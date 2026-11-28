@@ -7,7 +7,9 @@ import React from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { openClawChatUrl } from '@/lib/openclaw-ui';
-import { MAX_CHAT_MESSAGE, type TaskChatMessage } from '@/lib/task-chat';
+import { MAX_CHAT_MESSAGE, type ChatMessageView } from '@/lib/task-chat';
+import type { ChatLive } from '@/lib/chat-steps';
+import { chatWorkCss, DoneWork, LiveWork } from '../chat-work/ChatWork';
 
 /** Width of the folded-out chat window. */
 export const FOLD_W = 300;
@@ -52,10 +54,14 @@ export const CHAT_CSS = `
 .hzc-foot{display:flex;justify-content:flex-end;margin-top:7px;font:11px var(--hz-mono)}
 .hzc-foot a{color:var(--hz-dim);text-decoration:none}
 .hzc-foot a:hover,.hzc-foot a:focus-visible{color:#ffd2a8;outline:none}
+.hzc-send.stop{display:grid;place-items:center}
+.hzc-send.stop::before{content:"";width:8px;height:8px;border-radius:2px;background:#1b0d05}
 @media (prefers-reduced-motion:reduce){.hzc-dots i,.hzc-head b i{animation:none;opacity:.7}}
+/* What OpenClaw is doing in the turn that is out, and what it did for each answer (chat-work/ChatWork.tsx). */
+${chatWorkCss('.hzc', { ink: '#f3efe7', mid: '#c9d1dd', dim: '#a9b4c4', line: 'rgba(255,255,255,.16)', accent: '#ffd2a8', fail: '#ff8a5c', term: 'rgba(0,0,0,.42)', termInk: '#dfe6f0', mono: 'var(--hz-mono)' })}
 `;
 
-interface ChatView { sessionKey: string; messages: TaskChatMessage[]; pending: boolean; error: string | null }
+interface ChatView { sessionKey: string; messages: ChatMessageView[]; pending: boolean; error: string | null; live?: ChatLive }
 
 const POLL_MS = 2500;
 const SUGGESTIONS = ['What should I do first?', 'How long will this take?', 'What am I missing?'];
@@ -96,10 +102,28 @@ export function BriefChat({ taskId, title, onClose }: { taskId: string; title: s
   }, [pending, load]);
 
   const count = chat?.messages.length ?? 0;
+  const live = pending ? chat?.live : undefined;
+  // How far the turn that is out has got: the chat follows it down as it grows, unless he has scrolled up to read.
+  const liveSize = live ? live.steps.length * 10000 + live.said.length : -1;
+  const atEnd = React.useRef(true);
   React.useEffect(() => {
     const log = logRef.current;
-    if (log) log.scrollTop = log.scrollHeight;
+    if (log) { log.scrollTop = log.scrollHeight; atEnd.current = true; }
   }, [count, pending]);
+  React.useEffect(() => {
+    const log = logRef.current;
+    if (log && atEnd.current) log.scrollTop = log.scrollHeight;
+  }, [liveSize]);
+
+  const [stopping, setStopping] = React.useState(false);
+  const stop = async () => {
+    if (stopping) return;
+    setStopping(true);
+    setSendError(null);
+    try { setChat(await post({ action: 'stop', taskId })); }
+    catch (err) { setSendError(err instanceof Error ? err.message : 'That could not be stopped.'); }
+    finally { setStopping(false); void load(); }
+  };
 
   // Grow the box with what's typed, up to its max-height.
   React.useLayoutEffect(() => {
@@ -157,7 +181,7 @@ export function BriefChat({ taskId, title, onClose }: { taskId: string; title: s
           <button type="button" className="hzc-x" onClick={onClose} aria-label="Fold the chat away">×</button>
         </div>
       </div>
-      <div className="hzc-log" ref={logRef} aria-live="polite">
+      <div className="hzc-log" ref={logRef} aria-live="polite" onScroll={(e) => { const log = e.currentTarget; atEnd.current = log.scrollHeight - log.scrollTop - log.clientHeight < 40; }}>
         {loaded && count === 0 && !pending && (
           <div className="hzc-empty">
             <p>Ask anything about this task. OpenClaw gets the brief with your first message.</p>
@@ -167,7 +191,9 @@ export function BriefChat({ taskId, title, onClose }: { taskId: string; title: s
           </div>
         )}
         {chat?.messages.map((m, i) => (
-          <div key={i} className={`hzc-m ${m.role}`}>
+          <React.Fragment key={i}>
+          {m.work && <DoneWork work={m.work} tight />}
+          <div className={`hzc-m ${m.role}`}>
             {m.role === 'openclaw' ? (
               <ReactMarkdown
                 remarkPlugins={[remarkGfm]}
@@ -177,8 +203,11 @@ export function BriefChat({ taskId, title, onClose }: { taskId: string; title: s
               </ReactMarkdown>
             ) : m.text}
           </div>
+          </React.Fragment>
         ))}
-        {pending && <div className="hzc-dots" role="status" aria-label="OpenClaw is answering"><i /><i /><i /></div>}
+        {live && <LiveWork live={live} tail={2} tight />}
+        {live?.said && <div className="hzc-m openclaw"><ReactMarkdown remarkPlugins={[remarkGfm]}>{live.said}</ReactMarkdown></div>}
+        {pending && !live && <div className="hzc-dots" role="status" aria-label="OpenClaw is answering"><i /><i /><i /></div>}
         {error && <div className="hzc-err" role="alert">{error}</div>}
       </div>
       <div className="hzc-bottom">
@@ -193,7 +222,9 @@ export function BriefChat({ taskId, title, onClose }: { taskId: string; title: s
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={onKeyDown}
           />
-          <button type="button" className="hzc-send" aria-label="Send" disabled={!draft.trim() || sending || pending} onClick={() => void send(draft)}>↑</button>
+          {pending
+            ? <button type="button" className="hzc-send stop" aria-label="Stop OpenClaw" title="Stop what OpenClaw is doing" disabled={stopping} onClick={() => void stop()} />
+            : <button type="button" className="hzc-send" aria-label="Send" disabled={!draft.trim() || sending || pending} onClick={() => void send(draft)}>↑</button>}
         </div>
         {chat && (
           <div className="hzc-foot">

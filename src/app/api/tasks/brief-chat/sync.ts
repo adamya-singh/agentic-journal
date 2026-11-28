@@ -5,9 +5,12 @@
 // thread whose history could not be read is left as it is and asked less often.
 import { isOpenClawCliAvailable, parseJsonObjectOutput, runOpenClawCli } from '@/lib/openclaw-cron';
 import { mergeChatHistory, readChatHistory, type TaskChatThread } from '@/lib/task-chat';
+import { readChatRuns } from '@/lib/chat-steps';
+import { saveChatRuns } from './runs';
 import { updateChatThreads } from './store';
 
-const HISTORY_LIMIT = 80;
+// Enough of the history to hold a long turn whole: each tool call is two messages.
+const HISTORY_LIMIT = 200;
 const CALL_TIMEOUT_MS = 15_000;
 const MAX_BACKOFF_MS = 5 * 60_000;
 
@@ -31,8 +34,11 @@ async function readHistory(sessionKey: string) {
     ['gateway', 'call', 'chat.history', '--params', JSON.stringify({ sessionKey, limit: HISTORY_LIMIT }), '--timeout', String(CALL_TIMEOUT_MS), '--json'],
     CALL_TIMEOUT_MS + 5000,
   );
-  const history = readChatHistory(parseJsonObjectOutput(stdout));
+  const raw = parseJsonObjectOutput(stdout);
+  const history = readChatHistory(raw);
   if (!history) throw new Error('chat.history printed no history');
+  // What OpenClaw did in each turn is kept beside the chat; a chat shows it while a turn is out and after.
+  try { saveChatRuns(sessionKey, readChatRuns(raw) ?? []); } catch (error) { console.warn('brief chat: could not keep the steps of a session:', error instanceof Error ? error.message : error); }
   return history;
 }
 
@@ -70,6 +76,12 @@ export function syncChatThread(thread: Pick<TaskChatThread, 'taskId' | 'id' | 's
   state.running.set(sessionKey, run);
   state.line = run;
   return run;
+}
+
+/** Stops the run that is in flight in a session. Resolves to whether OpenClaw stopped one. */
+export async function abortChatRun(sessionKey: string): Promise<boolean> {
+  const stdout = await runOpenClawCli(['gateway', 'call', 'chat.abort', '--params', JSON.stringify({ sessionKey }), '--timeout', String(CALL_TIMEOUT_MS), '--json'], CALL_TIMEOUT_MS + 5000);
+  return parseJsonObjectOutput(stdout)?.aborted === true;
 }
 
 /** Asks for every one of these threads that has something in it, behind the request, each at most once a minute. */

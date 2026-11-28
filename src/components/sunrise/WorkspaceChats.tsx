@@ -9,13 +9,15 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { canThinkAt, hasModel, modelInUse, modelName, thinkingName, type OpenClawModel, type OpenClawModels } from '@/lib/openclaw-models';
 import { openClawChatUrl } from '@/lib/openclaw-ui';
-import { MAX_CHAT_MESSAGE, type ChatState, type ChatSurfaceRef, type ChatThreadSummary, type ChatThreadView, type TaskChatMessage } from '@/lib/task-chat';
+import { MAX_CHAT_MESSAGE, type ChatState, type ChatSurfaceRef, type ChatThreadSummary, type ChatThreadView, type ChatMessageView } from '@/lib/task-chat';
 import { AGENT_LABEL } from '@/lib/code-agents/protocol';
 import { askingWords, isInternalHref, mergeChatRows, sessionActivityAt, type ChatRow } from '@/lib/code-sessions-ui';
 import { AgentMark, CodeMiniChat, CodeSessionRow } from './code-sessions/CodeRows';
 import { NewChat } from './code-sessions/NewChat';
 import { SessionPane } from './code-sessions/SessionPane';
 import type { CodeSessions } from './code-sessions/useCodeSessions';
+import { chatWorkCss, DoneWork, LiveWork, workKey } from '../chat-work/ChatWork';
+import { liveDoing } from '@/lib/chat-steps';
 
 export const CHATS_CSS = `
 .srk{display:flex;flex-direction:column;min-height:0;height:100%;font:13.5px/1.45 var(--sans);color:#22130a}
@@ -135,6 +137,17 @@ button.srk-about:hover{border-color:var(--a)}
 .cols-1 .srk-sugg button{min-height:44px;padding:8px 14px;font-size:15px}
 .cols-1 .srk-thread a{display:inline-block;padding:10px 0;margin:-10px 0}
 .cols-1 .srk-head{padding:12px 12px 8px 16px}
+/* What OpenClaw is doing in the turn that is out, and what it did for each answer (chat-work/ChatWork.tsx). */
+${chatWorkCss('.srk', { ink: '#22130a', mid: '#6a4a32', dim: '#8a6a52', line: 'rgba(60,30,10,.16)', accent: 'var(--a)', fail: '#a3361a', term: '#22130a', termInk: '#ffe9d2', mono: 'var(--mono)' })}
+.srk-row .l.doing,.srk-mini .st .doing{display:flex;align-items:center;gap:7px;min-width:0}
+.srk-row .l.doing span,.srk-mini .st .doing span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.srk-row .l.doing em{flex:none;font:10.5px var(--mono);font-style:normal;color:#8a6a52}
+.srk-mini .st .doing{flex:1}
+.srk-mini .ocw-spin{flex:none;box-sizing:border-box;width:11px;height:11px;border-radius:50%;border:1.6px solid rgba(60,30,10,.16);border-top-color:var(--a);animation:ocw-spin .8s linear infinite}
+/* While OpenClaw works, Send is Stop. */
+.srp .srk-send.stop{display:inline-flex;align-items:center;gap:7px;background:#fffdfa;border-color:#22130a;color:#22130a;box-shadow:none}
+.srp .srk-send.stop::before{content:"";width:9px;height:9px;border-radius:2px;background:currentColor}
+.srp .srk-send.stop:disabled{opacity:.5;background:#fffdfa;border-color:#22130a;color:#22130a}
 `;
 
 const POLL_BUSY_MS = 2500;
@@ -189,6 +202,9 @@ export interface TaskChats {
   startNew: () => void;
   back: () => void;
   send: (text: string, about: ChatSurfaceRef | null) => Promise<void>;
+  /** Stops the turn that is out in the open chat. */
+  stop: () => void;
+  stopping: boolean;
 }
 
 /**
@@ -270,6 +286,18 @@ export function useTaskChats(taskId: string, watching: boolean): TaskChats {
     }
   }, [taskId, sending, thread, load]);
 
+  const [stopping, setStopping] = React.useState(false);
+  const stop = React.useCallback(() => {
+    const id = currentRef.current;
+    if (!id || id === 'new' || stopping) return;
+    setStopping(true);
+    setError(null);
+    void post<ChatThreadView>({ action: 'stop', taskId, threadId: id })
+      .then((stoppedThread) => { reads.current += 1; if (currentRef.current === id) setThread(stoppedThread); })
+      .catch((err) => setError(err instanceof Error ? err.message : 'That could not be stopped.'))
+      .finally(() => { setStopping(false); void load(); });
+  }, [taskId, stopping, load]);
+
   const pick = React.useCallback((change: { action: 'model'; model: string | null } | { action: 'thinking'; thinking: string | null }) => {
     const id = currentRef.current;
     setError(null);
@@ -296,6 +324,8 @@ export function useTaskChats(taskId: string, watching: boolean): TaskChats {
     startNew: () => { setError(null); setThread(null); setCurrent('new'); },
     back: () => { setError(null); setThread(null); setCurrent(null); },
     send,
+    stop,
+    stopping,
   };
 }
 
@@ -345,6 +375,7 @@ export function ChatComposer({ chats, about, oneLine, autoFocus, touch, onShowSu
   const using = modelInUse(models, chats.model);
   const ref = React.useRef<HTMLTextAreaElement>(null);
   const pending = !!chats.thread?.pending;
+  const working = pending || chats.thread?.state === 'working';
   const shown = chats.current;
   React.useEffect(() => { if (autoFocus) ref.current?.focus({ preventScroll: true }); }, [autoFocus, shown]);
   // The box grows with what is typed, up to its max-height.
@@ -361,7 +392,7 @@ export function ChatComposer({ chats, about, oneLine, autoFocus, touch, onShowSu
     if (e.key === 'Escape') { e.preventDefault(); e.currentTarget.blur(); return; }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !newlines) { e.preventDefault(); submit(); }
   };
-  const placeholder = chats.thread ? (pending ? 'OpenClaw is answering…' : 'Message OpenClaw…') : chats.current === null && chats.threads.length > 0 ? 'Start a new chat with OpenClaw…' : 'Ask OpenClaw about this, or tell it what to do…';
+  const placeholder = chats.thread ? (pending ? 'OpenClaw is working…' : 'Message OpenClaw…') : chats.current === null && chats.threads.length > 0 ? 'Start a new chat with OpenClaw…' : 'Ask OpenClaw about this, or tell it what to do…';
   const box = (
     <div className="srk-box">
       <textarea
@@ -376,7 +407,9 @@ export function ChatComposer({ chats, about, oneLine, autoFocus, touch, onShowSu
         onKeyUp={(e) => e.stopPropagation()}
         enterKeyHint={newlines ? 'enter' : 'send'}
       />
-      <button type="button" className="srk-send" disabled={!chats.draft.trim() || chats.sending || pending} onClick={submit}>Send</button>
+      {working
+        ? <button type="button" className="srk-send stop" disabled={chats.stopping} onClick={chats.stop} title="Stop what OpenClaw is doing in this chat">{chats.stopping ? 'Stopping' : 'Stop'}</button>
+        : <button type="button" className="srk-send" disabled={!chats.draft.trim() || chats.sending || pending} onClick={submit}>Send</button>}
     </div>
   );
   if (oneLine) return box;
@@ -419,10 +452,11 @@ const mdLink = { a: ({ href, ...props }: React.AnchorHTMLAttributes<HTMLAnchorEl
  * One message of a chat. Drawn again only when it changed: the panel redraws on every key typed in the composer
  * and on every poll, and a long chat would otherwise parse all of its markdown each time.
  */
-const ChatMessage = React.memo(function ChatMessage({ message: m, onShowSurface }: { message: TaskChatMessage; onShowSurface: (about: ChatSurfaceRef) => void }) {
+const ChatMessage = React.memo(function ChatMessage({ message: m, onShowSurface }: { message: ChatMessageView; onShowSurface: (about: ChatSurfaceRef) => void }) {
   return (
     <>
       <span className={`srk-who ${m.role}`}>{m.role === 'you' ? 'You' : 'OpenClaw'}{m.from === 'app' && <em title="Said in this OpenClaw session outside the Journal"> · in the OpenClaw app</em>}</span>
+      {m.work && <DoneWork work={m.work} />}
       <div className={`srk-m ${m.role}`}>
         {m.role === 'openclaw' ? <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdLink}>{m.text}</ReactMarkdown> : m.text}
       </div>
@@ -432,7 +466,7 @@ const ChatMessage = React.memo(function ChatMessage({ message: m, onShowSurface 
 }, (was, now) => was.onShowSurface === now.onShowSurface && was.message.role === now.message.role && was.message.text === now.message.text
   && was.message.at === now.message.at && was.message.about?.kind === now.message.about?.kind && was.message.about?.label === now.message.about?.label
   && was.message.about?.url === now.message.about?.url && was.message.about?.block === now.message.about?.block && was.message.about?.page === now.message.about?.page
-  && was.message.from === now.message.from);
+  && was.message.from === now.message.from && workKey(was.message.work) === workKey(now.message.work));
 
 /**
  * The chats panel: the list, or the one chat that is open. `phone` is the whole Chat tab of a phone's workspace:
@@ -449,10 +483,17 @@ export function ChatsPanel({ chats, code, about, autoFocus, phone, onShowSurface
   const count = thread?.messages.length ?? 0;
   const pending = !!thread?.pending || thread?.state === 'working';
   const shown = chats.current;
+  const live = pending ? thread?.live : undefined;
+  // How far the turn that is out has got: the chat follows it down as it grows.
+  const liveSize = live ? live.steps.length * 10000 + live.said.length : -1;
   React.useEffect(() => {
     const log = logRef.current;
     if (log) log.scrollTop = log.scrollHeight;
   }, [count, pending, shown]);
+  React.useEffect(() => {
+    const log = logRef.current;
+    if (log && atEnd.current) log.scrollTop = log.scrollHeight;
+  }, [liveSize]);
   // Read to the end, the chat stays at its end when its room changes: the keyboard coming up or going down, or the
   // composer growing as he types.
   const atEnd = React.useRef(true);
@@ -496,7 +537,9 @@ export function ChatsPanel({ chats, code, about, autoFocus, phone, onShowSurface
               {coding && <AgentMark agent="openclaw" />}
               <button type="button" className="srk-rowmain" onClick={() => chats.open(t.id)}>
                 <span className="t"><b>{t.title}</b><i className={`srk-pill ${t.state}`} style={{ fontStyle: 'normal' }}>{STATE_WORDS[t.state]}</i></span>
-                {t.last && <span className="l">{t.lastRole === 'openclaw' ? 'OpenClaw: ' : 'You: '}{t.last}</span>}
+                {t.state === 'working' && t.doing
+                  ? <span className="l doing"><i className="ocw-spin" aria-hidden="true" /><span>{t.doing}</span>{!!t.step && <em>step {t.step}</em>}</span>
+                  : t.last && <span className="l">{t.lastRole === 'openclaw' ? 'OpenClaw: ' : 'You: '}{t.last}</span>}
               </button>
               <span className="srk-meta">
                 {chatWhen(t.updatedAt)}{t.about && <AboutChip about={t.about} onShow={onShowSurface} />}
@@ -549,7 +592,9 @@ export function ChatsPanel({ chats, code, about, autoFocus, phone, onShowSurface
           </div>
         )}
         {thread?.messages.map((m, i) => <ChatMessage key={i} message={m} onShowSurface={onShowSurface} />)}
-        {(pending || thread?.state === 'working') && <div className="srk-dots" role="status" aria-label="OpenClaw is answering"><i /><i /><i /></div>}
+        {live && <><span className="srk-who openclaw">OpenClaw</span><LiveWork live={live} /></>}
+        {live?.said && <div className="srk-m openclaw"><ReactMarkdown remarkPlugins={[remarkGfm]} components={mdLink}>{live.said}</ReactMarkdown></div>}
+        {pending && !live && <div className="srk-dots" role="status" aria-label="OpenClaw is answering"><i /><i /><i /></div>}
         {thread?.error && <p className="srk-err" role="alert">{thread.error}</p>}
         {thread?.outside === 'unreachable' && <p className="srk-note" role="status">Couldn’t reach OpenClaw for what was said in this chat outside the Journal.</p>}
       </div>
@@ -571,7 +616,10 @@ export function MiniChat({ chats, code, about, onOpen }: { chats: TaskChats; cod
   const last = thread?.messages[thread.messages.length - 1];
   const asking = sessions.find((s) => s.state === 'needs-you');
   const busy = sessions.find((s) => s.state === 'working');
+  // While OpenClaw works, the strip names the step it is on: in the open chat, or else in whichever chat is working.
+  const doing = thread?.live ? liveDoing(thread.live).doing : (!thread ? chats.threads.find((t) => t.state === 'working' && t.doing)?.doing : undefined);
   const status = chats.error ? chats.error
+    : doing ? null
     : thread?.pending ? 'OpenClaw is answering…'
       : thread?.error ? thread.error
         : thread && last?.role === 'openclaw' ? `OpenClaw: ${last.text.replace(/[*_`#>]+/g, '').replace(/\s+/g, ' ').slice(0, 160)}`
@@ -582,6 +630,7 @@ export function MiniChat({ chats, code, about, onOpen }: { chats: TaskChats; cod
   const waiting = chats.waiting > 0 || !!code?.waiting;
   return (
     <div className="srk-mini">
+      {!chats.error && doing && <div className="st" role="status"><span className="doing"><i className="ocw-spin" aria-hidden="true" /><span>{doing}</span></span><button type="button" onClick={onOpen}>Open</button></div>}
       {status && <div className="st" role="status"><span>{status}</span><button type="button" onClick={onOpen}>Open</button></div>}
       <div className="srk-box">
         <button type="button" className={`srk-orb${working ? ' working' : waiting ? ' waiting' : ''}`} onClick={onOpen} aria-label={`Open the chats${count ? ` (${count})` : ''}`} title="Chats about this task">

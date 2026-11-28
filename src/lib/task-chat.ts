@@ -6,6 +6,7 @@
 import type { TaskBrief } from '@/lib/task-brief';
 import { isModelKey, isThinkingLevel } from '@/lib/openclaw-models';
 import { pageKey } from '@/lib/task-surfaces';
+import type { ChatLive, ChatWork } from '@/lib/chat-steps';
 
 /** What he was looking at in the task's workspace when he wrote: the work OpenClaw started, a page in OpenClaw's browser, or a file of the task. */
 export interface ChatSurfaceRef {
@@ -62,10 +63,16 @@ export interface ChatThreadSummary {
   createdAt: string;
   updatedAt: string;
   mergedFrom?: string;           // the task this chat was in before that task was merged into this one
+  doing?: string;                // while it works: the step OpenClaw is on, in words (lib/chat-steps.ts)
+  step?: number;                 // and how many tool calls it has made in this turn
 }
 
-export interface ChatThreadView extends Omit<ChatThreadSummary, 'last' | 'lastRole' | 'count' | 'ask' | 'askAbout'> {
-  messages: TaskChatMessage[];
+/** A message as the page gets it: an answer carries the steps OpenClaw took to reach it. */
+export type ChatMessageView = TaskChatMessage & { work?: ChatWork };
+
+export interface ChatThreadView extends Omit<ChatThreadSummary, 'last' | 'lastRole' | 'count' | 'ask' | 'askAbout' | 'doing' | 'step'> {
+  messages: ChatMessageView[];
+  live?: ChatLive;               // the turn that is out: its steps so far
   pending: boolean;              // a Journal turn is out: he cannot send another yet
   error: string | null;
   outside?: 'unreachable';       // what was said in the session outside the Journal could not be read just now
@@ -466,6 +473,15 @@ export function typedTextOf(sent: string): string {
 }
 
 /**
+ * A turn the Journal sent whose end the history cut off. `chat.history` prints a long message only so far and ends
+ * it "...(truncated)..."; a first turn carries the brief and the workspace in front of his words, so it is his
+ * words that are cut. Such a line is the Journal's own turn, never something typed in OpenClaw's app.
+ */
+export function cutJournalTurn(sent: string): boolean {
+  return /\.\.\.\(truncated\)\.\.\.\s*$/.test(sent) && (sent.startsWith('Adamya is asking about one of the tasks in the Agentic Journal') || sent.startsWith('[Workspace of this task'));
+}
+
+/**
  * Merges the session's history into the thread. What the Journal already holds stays as it is (his words as he
  * typed them, the surface he was on); each of those is paired with its line in the history so it is not added
  * again, and only what the Journal does not have is added, marked `from: 'app'`. The whole thread is then in the
@@ -479,7 +495,10 @@ export function typedTextOf(sent: string): string {
 export function mergeChatHistory(thread: TaskChatThread, history: ChatHistory, now: Date): boolean {
   const lines = history.messages;
   const used = lines.map(() => false);
-  const held = thread.messages;
+  // A cut-off Journal turn that was once taken for something said in the app is his own message a second time.
+  const held = thread.messages.filter((m) => !(m.from === 'app' && m.role === 'you' && cutJournalTurn(m.text)));
+  const dropped = held.length !== thread.messages.length;
+  if (dropped) thread.messages = held;
   const keys: number[] = [];
   let lastAsked = -Infinity;       // where his latest question sits in the history's time
   held.forEach((m, index) => {
@@ -495,7 +514,7 @@ export function mergeChatHistory(thread: TaskChatThread, history: ChatHistory, n
         const gap = Math.abs(line.ms - at);
         if (gap > MATCH_WINDOW_MS) return;
         const exact = squash(typedTextOf(line.text)) === want;
-        if (!exact && !squash(line.text).includes(want)) return;
+        if (!exact && !squash(line.text).includes(want) && !cutJournalTurn(line.text)) return;
         const score = gap + (exact ? 0 : MATCH_WINDOW_MS);
         if (score < best) { best = score; hit = i; }
       });
@@ -529,7 +548,7 @@ export function mergeChatHistory(thread: TaskChatThread, history: ChatHistory, n
   const marked = !!thread.outsideRunAt;
   if (running) thread.outsideRunAt = now.toISOString();
   else if (marked) thread.outsideRunAt = null;
-  if (added.length === 0) return running || marked;
+  if (added.length === 0) return running || marked || dropped;
   const all = [...held.map((message, i) => ({ message, key: keys[i], order: i })), ...added.map((a, i) => ({ ...a, order: held.length + i }))];
   all.sort((a, b) => a.key - b.key || a.order - b.order);
   thread.messages = all.map((entry) => entry.message);

@@ -5,9 +5,8 @@ import { listOpenClawModels, runOpenClawAgentTurn, setOpenClawSessionPicks } fro
 import { canThinkAt, hasModel, isModelKey, isThinkingLevel, modelInUse } from '@/lib/openclaw-models';
 import {
   buildChatTurnMessage,
-  chatSummary,
+  chatState,
   chatTitle,
-  chatView,
   latestChat,
   listChats,
   markChatSeen,
@@ -25,13 +24,20 @@ import { loadTaskBrief } from '../brief/build';
 import { loadWorkspace } from '../workspace/load';
 import { readTaskPicks, setTaskPicks, type TaskChatPicks } from './models';
 import { mutateChatThreads, readChatThreads, settleStaleChatTurns } from './store';
-import { chatSyncFailed, syncChatThread, syncChatThreadsSoon } from './sync';
+import { chatSummaryWithWork, chatViewWithWork } from './runs';
+import { abortChatRun, chatSyncFailed, syncChatThread, syncChatThreadsSoon } from './sync';
 
 // How often an open thread is brought up to date with its OpenClaw session, and how long Dawn's chat waits for that.
 const OPEN_THREAD_SYNC_MS = 4000;
 const DAWN_SYNC_WAIT_MS = 2500;
+// While a turn is out its steps are read as often as the history can be: the chat shows them as they happen.
+const WORKING_SYNC_MS = 1200;
+const syncEvery = (thread: TaskChatThread) => (chatState(thread) === 'working' ? WORKING_SYNC_MS : OPEN_THREAD_SYNC_MS);
+// Turns he stopped: the turn that comes back empty-handed is not a failure.
+const sharedStops = globalThis as typeof globalThis & { __briefChatStops?: Set<string> };
+const stopped: Set<string> = (sharedStops.__briefChatStops ??= new Set());
 /** A thread as the page gets it; `outside` says its session's history could not be read just now. */
-const viewOf = (thread: TaskChatThread) => ({ ...chatView(thread), ...(chatSyncFailed(thread.sessionKey) ? { outside: 'unreachable' as const } : {}) });
+const viewOf = (thread: TaskChatThread) => ({ ...chatViewWithWork(thread), ...(chatSyncFailed(thread.sessionKey) ? { outside: 'unreachable' as const } : {}) });
 
 const BodySchema = z.discriminatedUnion('action', [
   z.object({
@@ -41,6 +47,7 @@ const BodySchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('new'), taskId: z.string().min(1), about: z.unknown().optional() }),
   z.object({ action: z.literal('seen'), taskId: z.string().min(1), threadId: z.string().min(1) }),
   z.object({ action: z.literal('unread'), taskId: z.string().min(1), threadId: z.string().min(1) }),
+  z.object({ action: z.literal('stop'), taskId: z.string().min(1), threadId: z.string().min(1).optional() }),
   z.object({ action: z.literal('model'), taskId: z.string().min(1), model: z.string().max(120).nullable(), threadId: z.string().min(1).optional() }),
   z.object({ action: z.literal('thinking'), taskId: z.string().min(1), thinking: z.string().max(20).nullable(), threadId: z.string().min(1).optional() }),
 ]);
@@ -84,7 +91,7 @@ export async function GET(request: NextRequest) {
     // Dawn's chat reads once when it opens: give the session's history a moment to arrive, then answer either way.
     let latest = latestChat(threads);
     if (latest && latest.messages.length > 0) {
-      const synced = syncChatThread(latest, OPEN_THREAD_SYNC_MS);
+      const synced = syncChatThread(latest, syncEvery(latest));
       const changed = await Promise.race([synced, new Promise<boolean>((resolve) => setTimeout(() => resolve(false), DAWN_SYNC_WAIT_MS))]);
       if (changed) latest = latestChat(readChatThreads(taskId));
     }
@@ -93,9 +100,11 @@ export async function GET(request: NextRequest) {
   const wanted = params.get('thread');
   const thread = wanted ? threads.find((t) => t.id === wanted) : undefined;
   // What was said in these sessions outside the Journal is fetched behind this answer; the next read has it.
-  if (thread) void syncChatThread(thread, OPEN_THREAD_SYNC_MS);
+  if (thread) void syncChatThread(thread, syncEvery(thread));
+  // A chat that is working says what it is doing in the list too.
+  for (const t of threads) if (t !== thread && t.messages.length > 0 && chatState(t) === 'working') void syncChatThread(t, OPEN_THREAD_SYNC_MS);
   syncChatThreadsSoon(threads);
-  return NextResponse.json({ success: true, data: { threads: listChats(threads).map((t) => chatSummary(t)), thread: thread ? viewOf(thread) : null, ...readTaskPicks(taskId) } });
+  return NextResponse.json({ success: true, data: { threads: listChats(threads).map((t) => chatSummaryWithWork(t)), thread: thread ? viewOf(thread) : null, ...readTaskPicks(taskId) } });
 }
 
 /**
@@ -108,6 +117,7 @@ export async function GET(request: NextRequest) {
  * { action: 'new', taskId, about? }      a new, empty chat in a fresh OpenClaw session; the others are kept
  * { action: 'seen', taskId, threadId }   he has this chat open: it no longer waits on him
  * { action: 'unread', taskId, threadId } he marks it unread: it waits on him again until he opens it
+ * { action: 'stop', taskId, threadId? }   stop the turn that is out in that chat (or the task's most recent one)
  * { action: 'model', taskId, model, threadId? }
  *     Pick the OpenClaw model for this task's chats ("provider/model", one of GET /api/openclaw/models), or null
  *     for OpenClaw's default. Every later message from the task's workspace runs on it. With threadId, that
@@ -132,7 +142,24 @@ export async function POST(request: NextRequest) {
         return t;
       });
       if (!thread) return NextResponse.json({ success: false, error: 'That chat is gone.' }, { status: 404 });
-      return NextResponse.json({ success: true, data: chatView(thread) });
+      return NextResponse.json({ success: true, data: viewOf(thread) });
+    }
+
+    if (body.action === 'stop') {
+      const threads = readChatThreads(body.taskId);
+      const thread = body.threadId ? threads.find((t) => t.id === body.threadId) : latestChat(threads);
+      if (!thread) return NextResponse.json({ success: false, error: 'That chat is gone.' }, { status: 404 });
+      if (!isOpenClawCliAvailable()) return NextResponse.json({ success: false, error: 'OpenClaw isn’t available here.' }, { status: 503 });
+      stopped.add(thread.sessionKey);
+      let aborted = false;
+      try { aborted = await abortChatRun(thread.sessionKey); } catch (error) { console.error(`brief chat ${body.taskId}: could not stop the turn:`, error); }
+      if (!aborted) {
+        stopped.delete(thread.sessionKey);
+        return NextResponse.json({ success: false, error: 'There was nothing to stop, or OpenClaw could not stop it.' }, { status: 409 });
+      }
+      await syncChatThread(thread, 0);
+      const now2 = readChatThreads(body.taskId).find((t) => t.id === thread.id) ?? thread;
+      return NextResponse.json({ success: true, data: viewOf(now2) });
     }
 
     if (body.action === 'model' || body.action === 'thinking') {
@@ -176,7 +203,7 @@ export async function POST(request: NextRequest) {
         list.push(made);
         return structuredClone(made);
       });
-      return NextResponse.json({ success: true, data: chatView(thread) });
+      return NextResponse.json({ success: true, data: viewOf(thread) });
     }
 
     if (!isOpenClawCliAvailable()) {
@@ -226,7 +253,7 @@ export async function POST(request: NextRequest) {
       }
     } catch (error) { console.error('brief chat: could not load the workspace:', error); }
     void answer(body.taskId, turn.thread.id, turn.thread.sessionKey, turn.thread.pendingSince, buildChatTurnMessage({ brief, text: body.text, first: turn.first, about, workspace }), workspace !== null);
-    return NextResponse.json({ success: true, data: chatView(turn.thread) });
+    return NextResponse.json({ success: true, data: viewOf(turn.thread) });
   } catch (error) {
     console.error('Error handling brief-chat request:', error);
     return NextResponse.json({ success: false, error: 'Internal server error' }, { status: 500 });
@@ -244,9 +271,13 @@ async function answer(taskId: string, threadId: string, sessionKey: string, sent
     await pickOnSession(taskId, threadId, sessionKey, picks);
     reply = await runOpenClawAgentTurn({ message, sessionKey, timeoutMs: CHAT_TURN_TIMEOUT_MS, ...(picks.model ? { model: picks.model } : {}), ...(picks.thinking ? { thinking: picks.thinking } : {}) });
   } catch (err) {
-    console.error(`brief chat ${taskId}: OpenClaw turn failed:`, err);
-    error = 'OpenClaw couldn’t answer. Try again, or continue in OpenClaw.';
+    if (stopped.has(sessionKey)) error = 'You stopped this turn.';
+    else {
+      console.error(`brief chat ${taskId}: OpenClaw turn failed:`, err);
+      error = 'OpenClaw couldn’t answer. Try again, or continue in OpenClaw.';
+    }
   }
+  stopped.delete(sessionKey);
   // What the workspace holds now that the turn is over is what this chat knows: its own changes are not news to it.
   let workSeen: string | null = null;
   if (toldWorkspace && !error) {

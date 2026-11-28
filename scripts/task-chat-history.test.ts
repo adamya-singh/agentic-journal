@@ -227,3 +227,15 @@ test('the route merges what was said in the app, keeps quiet when OpenClaw canno
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a first turn the history cut off is his own message, not a second one from the app; one taken for that earlier is dropped', () => {
+  const { thread, sent } = journalTurn();
+  const cut = `${sent.slice(0, 150)}\n...(truncated)...`;
+  const read = readChatHistory(history(user(2, cut), says(8, 'Done. It is cancelled.')))!;
+  assert.equal(mergeChatHistory(thread, read, new Date(ms(20))), false);
+  assert.deepEqual(texts(thread), ['you: Cancel the rent reporting', 'openclaw: Done. It is cancelled.']);
+  // As the store held it before this was recognised.
+  thread.messages.splice(1, 0, { role: 'you', text: cut, at: iso(2), from: 'app' });
+  assert.equal(mergeChatHistory(thread, read, new Date(ms(21))), true);
+  assert.deepEqual(texts(thread), ['you: Cancel the rent reporting', 'openclaw: Done. It is cancelled.']);
+});
