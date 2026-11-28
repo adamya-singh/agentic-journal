@@ -2,8 +2,9 @@ import type { JobListing } from '@/lib/types';
 
 /**
  * The job search's intake. Every posting any search finds comes through here: the public
- * SimplifyJobs new-grad feed, which the Journal reads itself, and whatever OpenClaw's daily search
- * (Jobright, SpeedyApply, company boards) found and did not keep. This file is the pure first cut,
+ * SimplifyJobs new-grad feed and Y Combinator's jobs board (job-yc-feed.ts), which the Journal reads
+ * itself, and whatever OpenClaw's daily search (Jobright, SpeedyApply, company boards) found and did
+ * not keep. This file is the pure first cut,
  * the rules a posting's own facts settle (open, entry level, in the US, posted this hiring season,
  * not seen before), New York and the Bay Area first, then newest first. OpenClaw does the rest (job-wide-net-judge.ts): it screens the
  * titles for software and ML roles, then reads each one and puts it in North Star, the wide net,
@@ -77,7 +78,7 @@ const NOT_ENTRY_LEVEL =
   /\b(?:senior|sr|staff|principal|lead|manager|director|head|ph\.?d|intern|internship|co-?op|ii|iii|iv)\b/i;
 /** "Member of Technical Staff" is what many AI companies call an engineer of any level, not a staff engineer. */
 const TECHNICAL_STAFF = /\bmembers? of (?:the )?technical staff\b/gi;
-const notEntryLevel = (title: string) => NOT_ENTRY_LEVEL.test(title.replace(TECHNICAL_STAFF, ''));
+export const notEntryLevel = (title: string) => NOT_ENTRY_LEVEL.test(title.replace(TECHNICAL_STAFF, ''));
 const US_STATES = new Set(
   ('AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK ' +
     'OR PA RI SC SD TN TX UT VT VA WA WV WI WY').split(' '),

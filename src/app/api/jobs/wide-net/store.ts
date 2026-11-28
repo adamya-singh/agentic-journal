@@ -9,6 +9,7 @@ import {
   type OfferOutcome, type WideNetCandidate, type WideNetFeedEntry, type WideNetOffer, type WideNetRun, type WideNetState,
   type WideNetTurnedDown,
 } from '@/lib/job-wide-net';
+import { parseYcJobsPage, selectYcCandidates, YC_JOBS_ORIGIN, YC_JOBS_PAGES, type YcPosting } from '@/lib/job-yc-feed';
 import { deployHoldsWorker } from '@/lib/deploy-hold';
 import type { JobListing } from '@/lib/types';
 import { readJobApplicationsStore } from '../application-store-utils';
@@ -59,6 +60,29 @@ async function fetchFeed(): Promise<WideNetFeedEntry[]> {
   return feed as WideNetFeedEntry[];
 }
 
+/**
+ * Y Combinator's jobs board, a few public pages one after another. A page that fails is passed
+ * over; only all of them failing is an error.
+ */
+async function fetchYcPostings(): Promise<YcPosting[]> {
+  const postings: YcPosting[] = [];
+  let failure: unknown;
+  for (const page of YC_JOBS_PAGES) {
+    try {
+      const response = await fetch(`${YC_JOBS_ORIGIN}${page}`, {
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS / 2), cache: 'no-store',
+        headers: { 'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36' },
+      });
+      if (!response.ok) throw new Error(`The Y Combinator jobs board answered ${response.status}`);
+      postings.push(...parseYcJobsPage(await response.text()));
+    } catch (error) {
+      failure = error;
+    }
+  }
+  if (postings.length === 0 && failure) throw failure;
+  return postings;
+}
+
 let running: Promise<WideNetRun> | null = null;
 
 /** A check is under way (the feed is being read or OpenClaw is judging). */
@@ -97,6 +121,8 @@ export function runWideNetImport(
   trigger: WideNetRun['trigger'],
   loadFeed: () => Promise<WideNetFeedEntry[]> = fetchFeed,
   judge: JudgeDeps = cliJudgeDeps,
+  // A caller that brings its own feed (a test) does not reach out to Y Combinator either.
+  loadYc: () => Promise<YcPosting[]> = loadFeed === fetchFeed ? fetchYcPostings : async () => [],
 ): Promise<WideNetRun> {
   running ??= (async () => {
     const at = new Date().toISOString();
@@ -112,22 +138,31 @@ export function runWideNetImport(
         feedError = error instanceof Error ? error.message : 'The SimplifyJobs feed could not be read';
         return [] as WideNetFeedEntry[];
       });
+      let ycError: string | undefined;
+      const ycPostings = await loadYc().catch((error) => {
+        ycError = error instanceof Error ? error.message : 'The Y Combinator jobs board could not be read';
+        return [] as YcPosting[];
+      });
       const before = readJobListings().listings;
       // With the wide net's queue full nothing is judged: a pass would have nowhere to go and be judged again.
       const wideHasRoom = WIDE_NET_QUEUE_TARGET - countWideNetWaiting(before) > 0;
       const offered = wideHasRoom ? Object.values(readWideNetState().offered ?? {}) : [];
-      if (feedError && offered.length === 0) throw new Error(feedError);
+      if (feedError && offered.length === 0 && ycPostings.length === 0) throw new Error(feedError);
       const screened = keptScreened(readWideNetState().screened, Date.now());
-      const { candidates: fromFeed, skipped } = selectWideNetCandidates(
-        feed,
-        known(before, turnedDown).concat(offered.map((candidate) => ({ company: candidate.company, positionTitle: candidate.positionTitle, link: candidate.link }))),
-        {
-          now: Date.now(), limit: wideHasRoom ? WIDE_NET_SCREEN_PER_RUN : 0,
-          notSoftware: new Set(Object.entries(screened).filter(([, entry]) => !entry.software).map(([key]) => key)),
-        },
+      const notSoftware = new Set(Object.entries(screened).filter(([, entry]) => !entry.software).map(([key]) => key));
+      const asKnown = (candidate: WideNetCandidate) => ({ company: candidate.company, positionTitle: candidate.positionTitle, link: candidate.link });
+      const alreadyKnown = known(before, turnedDown).concat(offered.map(asKnown));
+      // The YC board is small and goes first, so the long SimplifyJobs feed does not crowd it out.
+      const { candidates: fromYc, skipped: ycSkipped } = selectYcCandidates(
+        ycPostings, alreadyKnown, { now: Date.now(), limit: wideHasRoom ? WIDE_NET_SCREEN_PER_RUN : 0, notSoftware },
       );
+      const { candidates: fromFeed, skipped } = selectWideNetCandidates(
+        feed, alreadyKnown.concat(fromYc.map(asKnown)),
+        { now: Date.now(), limit: wideHasRoom ? WIDE_NET_SCREEN_PER_RUN : 0, notSoftware },
+      );
+      for (const reason of Object.keys(skipped) as (keyof typeof skipped)[]) skipped[reason] += ycSkipped[reason];
       // Titles first: OpenClaw says which of the ones it has not seen are software or ML roles.
-      const pool = [...offered, ...fromFeed];
+      const pool = [...offered, ...fromYc, ...fromFeed];
       const screen = await screenWideNetPostings(
         pool
           .filter((candidate) => !screened[linkKey(candidate.link)])
@@ -202,7 +237,7 @@ export function runWideNetImport(
         ? `OpenClaw could not judge the postings: ${outcome.error}`
         : screen.error && Object.keys(screen.software).length === 0
           ? `OpenClaw could not screen the postings: ${screen.error}`
-          : feedError;
+          : feedError ?? ycError;
       run = {
         at, trigger, added: added.length - addedToFocus, addedToFocus,
         screenedOut: Object.values(newlyScreened).filter((entry) => !entry.software).length, turnedDown: rejected, unjudged,

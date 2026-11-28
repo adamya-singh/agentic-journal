@@ -115,7 +115,7 @@ export function WideNetPanel({ onListingsChanged, onError }: { onListingsChanged
         </span>
       )}
       <p className="hint" style={{ flexBasis: '100%', margin: 0, fontSize: 12.5 }}>
-        Every new-grad software and ML posting the searches find (the SimplifyJobs feed, and what the daily search
+        Every new-grad software and ML posting the searches find (the SimplifyJobs feed, the Y Combinator jobs board, and what the daily search
         turns up on Jobright, SpeedyApply and company boards) is judged by OpenClaw for both searches. The wide net
         keeps real software engineering at a credible tech company, in New York or the Bay Area, or anywhere for a
         very good company. The worker applies to North Star postings first and to these when it has nothing else to do.

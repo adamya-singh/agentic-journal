@@ -6,6 +6,7 @@ import path from 'node:path';
 import { isUsLocation, linkKey, placeOf, selectOfferedCandidates, selectWideNetCandidates, type WideNetFeedEntry, type WideNetOffer } from '../src/lib/job-wide-net';
 import { buildJudgeBatches, buildJudgePrompt, buildScreenBatches, buildScreenPrompt, validateJudgeReply, validateScreenReply, type JudgeItem } from '../src/lib/job-wide-net-judge';
 import type { JudgeDeps } from '../src/app/api/jobs/wide-net/judge';
+import { parseYcJobsPage, selectYcCandidates, ycAgeDays, ycUsLocations, type YcPosting } from '../src/lib/job-yc-feed';
 
 const testRoot = mkdtempSync(path.join(tmpdir(), 'agentic-journal-wide-net-'));
 process.env.JOB_APPLICATION_JOBS_DIR = path.join(testRoot, 'jobs');
@@ -410,4 +411,77 @@ test('only North Star postings need Pros and Cons in their notes', async () => {
   assert.equal((await update({ id: wide.id, notes: 'Still unjudged.' })).status, 200);
   assert.equal((await update({ id: wide.id, track: 'focus', notes: 'Pros: strong team. Cons: none yet.' })).status, 200);
   assert.equal(jobStore.readJobListings().listings.find((listing) => listing.id === wide.id)!.track, 'focus');
+});
+
+// Y Combinator's jobs board, the second feed.
+const ycPosting = (overrides: Partial<YcPosting> = {}): YcPosting => ({
+  id: 1, title: 'Software Engineer', url: '/companies/acme/jobs/abc-software-engineer', location: 'San Francisco, CA, US / Remote (US)',
+  type: 'Full-time', role: 'eng', roleSpecificType: 'Backend', salaryRange: '$130K - $160K', minExperience: 'Any (new grads ok)',
+  companyName: 'Acme', companyBatchName: 'S24', companyOneLiner: 'Rockets for road runners.', createdAt: '9 days', lastActive: '2 days',
+  ...overrides,
+});
+const pickYc = (postings: YcPosting[], existing: Parameters<typeof selectYcCandidates>[1] = []) =>
+  selectYcCandidates(postings, existing, { now: NOW, limit: 10 });
+
+test('a YC jobs page gives up its postings, and says so when the data is gone', () => {
+  const page = JSON.stringify({ component: 'WaasJobListingsPage', props: { jobPostings: [ycPosting({ companyName: 'Ben & Jerry\'s "AI"' })] } })
+    .replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+  const postings = parseYcJobsPage(`<html><div data-page="${page}"></div></html>`);
+  assert.equal(postings.length, 1);
+  assert.equal(postings[0].companyName, 'Ben & Jerry\'s "AI"');
+  assert.throws(() => parseYcJobsPage('<html></html>'), /no posting data/);
+});
+
+test('a YC posting becomes a wide-net candidate with its link, pay and one-liner', () => {
+  const { candidates } = pickYc([ycPosting()]);
+  assert.deepEqual(candidates, [{
+    company: 'Acme', companySummary: 'Rockets for road runners (YC S24).', positionTitle: 'Software Engineer',
+    location: 'San Francisco, CA; Remote', applicationCategories: ['new-grad'], track: 'wide', status: 'saved',
+    salary: '$130K - $160K', link: 'https://www.ycombinator.com/companies/acme/jobs/abc-software-engineer',
+    source: { name: 'Y Combinator', link: 'https://www.ycombinator.com/jobs' },
+    notes: "Wide net: from Y Combinator's jobs board (S24).", postedDate: '2026-11-09', place: 'hub', category: 'Backend',
+  }]);
+});
+
+test('the YC first cut keeps new-grad engineering in the US and counts the rest', () => {
+  const { candidates, skipped } = pickYc([
+    ycPosting({ url: '/companies/a/jobs/1', companyName: 'Keep' }),
+    ycPosting({ url: '/companies/a/jobs/1', companyName: 'Keep' }), // the same posting from another page
+    ycPosting({ url: '/companies/b/jobs/1', companyName: 'No Experience Named', minExperience: null }),
+    ycPosting({ url: '/companies/c/jobs/1', companyName: 'Wants Years', minExperience: '3+ years' }),
+    ycPosting({ url: '/companies/d/jobs/1', companyName: 'Senior', title: 'Senior Software Engineer' }),
+    ycPosting({ url: '/companies/e/jobs/1', companyName: 'Intern', type: 'Internship' }),
+    ycPosting({ url: '/companies/f/jobs/1', companyName: 'Sales', role: 'sales' }),
+    ycPosting({ url: '/companies/g/jobs/1', companyName: 'Abroad', location: 'Toronto, ON, CA / Bengaluru, KA, IN' }),
+    ycPosting({ url: '/companies/h/jobs/1', companyName: 'Quiet', createdAt: '8 months', lastActive: null }),
+    ycPosting({ url: '/companies/i/jobs/1', companyName: 'Old But Tended', createdAt: 'over 1 year', lastActive: '5 days', location: 'Austin, TX, US' }),
+    ycPosting({ url: '/companies/j/jobs/1', companyName: 'Known' }),
+  ], [{ company: 'Known', positionTitle: 'Software Engineer', link: 'https://jobs.ashbyhq.com/known/1' }]);
+  assert.deepEqual(candidates.map((candidate) => candidate.company), ['Keep', 'No Experience Named', 'Old But Tended']);
+  assert.deepEqual(skipped, { closed: 1, notSoftware: 1, clearance: 0, old: 1, outsideUs: 1, level: 2, duplicate: 1, overLimit: 0 });
+});
+
+test('YC places are read as the board writes them', () => {
+  assert.deepEqual(ycUsLocations('San Francisco, CA, US / Remote (US)'), ['San Francisco, CA', 'Remote']);
+  assert.deepEqual(ycUsLocations('San Francisco / New York City'), ['San Francisco, CA', 'New York, NY']);
+  assert.deepEqual(ycUsLocations('Stockholm, Stockholm County, SE / London, England, GB / New York, NY, US'), ['New York, NY']);
+  assert.deepEqual(ycUsLocations('Toronto, ON, CA / Remote (CA)'), []);
+  assert.deepEqual(ycUsLocations('Remote'), ['Remote']);
+  assert.deepEqual([ycAgeDays('9 days'), ycAgeDays('about 2 months'), ycAgeDays('over 1 year'), ycAgeDays(null)], [9, 60, 365, null]);
+});
+
+test('a run judges YC postings with the feed, and a dead SimplifyJobs feed does not stop them', async () => {
+  const before = jobStore.readJobListings().listings.length;
+  const run = await wideNet.runWideNetImport(
+    'manual', async () => { throw new Error('feed down'); }, judgeWith(),
+    async () => [ycPosting({ companyName: 'Yc Startup', url: '/companies/yc-startup/jobs/1-engineer' })],
+  );
+  assert.equal(run.error, 'feed down');
+  const stored = jobStore.readJobListings().listings;
+  assert.equal(stored.length, before + 1);
+  assert.deepEqual(
+    { company: stored[0].company, source: stored[0].source, salary: stored[0].salary, link: stored[0].link },
+    { company: 'Yc Startup', source: { name: 'Y Combinator', link: 'https://www.ycombinator.com/jobs' }, salary: '$130K - $160K',
+      link: 'https://www.ycombinator.com/companies/yc-startup/jobs/1-engineer' },
+  );
 });
