@@ -195,3 +195,51 @@ test('a sent message is recorded, and a failed send is not', async () => {
   assert.match(second.message!, /^2 job applications are drafted/);
   assert.equal((await notify.notifyApplicationsReadyForReview(new Date(2026, 10, 19, 20, 0), deps(false))).decision, 'sent-today');
 });
+
+test('a message to a founder goes to Telegram once when its draft is held, and again when it changes', async () => {
+  const messageNotify = await import('../src/app/api/jobs/applications/message-notify');
+  const message = (answer: string): JobApplicationQuestion => ({
+    id: 'msg', prompt: 'Your message', kind: 'text', required: true, multiline: true, resolution: 'auto-resolved', answer,
+    section: 'Reach out to Hashim at Held Co', helpText: 'Start a conversation with the team at Held Co.',
+    pageUrl: 'https://www.workatastartup.com/jobs/1', discoveredAt: now,
+  });
+  const form: JobApplicationQuestion = { id: 'why', prompt: 'Why do you want to work here?', kind: 'text', required: true,
+    resolution: 'auto-resolved', answer: 'Because.', pageUrl: 'https://jobs.ashbyhq.com/held/1', discoveredAt: now };
+  assert.equal(messageNotify.isMessageToAPerson(message('Hey Hashim')), true);
+  assert.equal(messageNotify.isMessageToAPerson({ ...form, prompt: 'Note to the hiring manager' }), true);
+  assert.equal(messageNotify.isMessageToAPerson(form), false);
+  assert.equal(messageNotify.isMessageToAPerson({ ...form, prompt: 'What startup or founder experience do you have?' }), false);
+  assert.equal(messageNotify.isMessageToAPerson({ ...message(''), resolution: 'pending' }), false);
+  // A company's own form questions on Work at a Startup are not the message.
+  for (const prompt of ['Why Verdant?', 'What is your earliest available start date?', 'LinkedIn profile URL']) {
+    assert.equal(messageNotify.isMessageToAPerson({ ...message('An answer.'), prompt, section: 'Application questions', helpText: undefined }), false);
+  }
+
+  const setDraft = (answer: string) => store.mutateJobApplicationsStore((data) => {
+    data.applications = { held: waiting('held', [message(answer), form], { reviewHoldSince: now, autoSubmitEligibleAt: '2026-11-20T15:00:00.000Z' }) };
+  });
+  await setDraft('Hey Hashim, I am Adamya.');
+  const sent: string[][] = [];
+  const deps = (fail = false) => ({
+    available: () => true, target: async () => '42',
+    send: async (args: string[]) => { if (fail) throw new Error('down'); sent.push(args); return 'sent'; },
+  });
+  assert.equal((await messageNotify.notifyMessagesReadyToSend(new Date(2026, 10, 19, 2, 0), deps())).decision, 'quiet');
+  const noon = new Date(2026, 10, 19, 12, 0);
+  assert.equal((await messageNotify.notifyMessagesReadyToSend(noon, deps(true))).decision, 'failed');
+  const first = await messageNotify.notifyMessagesReadyToSend(noon, deps());
+  assert.equal(first.decision, 'sent');
+  assert.equal(first.messages.length, 1);
+  const lines = first.messages[0].split('\n');
+  assert.equal(lines[0], 'Ready to send: your message to Held Co (Engineer)');
+  assert.match(lines[1], /^It sends itself /);
+  assert.deepEqual(lines.slice(3, 8), [
+    'Reach out to Hashim at Held Co', 'Asked: Your message: Start a conversation with the team at Held Co.', '',
+    'What OpenClaw will send:', 'Hey Hashim, I am Adamya.',
+  ]);
+  assert.equal((await messageNotify.notifyMessagesReadyToSend(noon, deps())).decision, 'nothing');
+  await setDraft('Hey Hashim, a better draft.');
+  const again = await messageNotify.notifyMessagesReadyToSend(noon, deps());
+  assert.match(again.messages[0], /^Changed draft: your message to Held Co[^]*a better draft\./);
+  assert.equal(sent.length, 2);
+});

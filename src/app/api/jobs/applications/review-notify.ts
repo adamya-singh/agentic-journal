@@ -73,7 +73,7 @@ export function heldForReview(
 const plain = (text: string) => text.replace(/[*`~_]/g, '').replace(/\s+/g, ' ').trim();
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
 
-function sendsLine(held: HeldApplication, now: Date): string {
+export function sendsLine(held: HeldApplication, now: Date): string {
   if (held.toApprove > 0) {
     return `waits for you to approve ${held.toApprove} eligibility answer${held.toApprove === 1 ? '' : 's'}`;
   }

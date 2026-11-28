@@ -80,12 +80,15 @@ export async function register(): Promise<void> {
   setTimeout(topUpWideNet, 120_000).unref();
   // Once a day, from 09:00: which applications are drafted and when each sends itself.
   const { notifyApplicationsReadyForReview } = await import('./app/api/jobs/applications/review-notify');
+  // A message to a founder or hiring manager goes to Telegram as soon as it is drafted, a day before it sends.
+  const { notifyMessagesReadyToSend } = await import('./app/api/jobs/applications/message-notify');
   const interval = setInterval(() => {
     reconcileAndWakeJobApplicationWorker().catch((error) => {
       console.error('Scheduled job application reconcile failed:', error);
     });
     topUpWideNet();
     void notifyApplicationsReadyForReview();
+    void notifyMessagesReadyToSend();
     wakePreviews();
     reconcileTasks();
   }, RECONCILE_INTERVAL_MS);
