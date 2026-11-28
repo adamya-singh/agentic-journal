@@ -29,8 +29,8 @@ export interface ChatRun {
   live: boolean;                 // the session's history says a run is in flight, and this is its turn (it does not say so for a turn the Journal sent)
 }
 
-/** A finished turn's steps, as the page gets them on the answer they led to. */
-export interface ChatWork { steps: ChatStep[]; ms: number }
+/** A finished turn's steps, as the page gets them: on the answer they led to, or, for a turn that ended without one (he stopped it, it failed), on what he said (`unanswered`). */
+export interface ChatWork { steps: ChatStep[]; ms: number; unanswered?: boolean }
 /** The turn that is out: its steps so far, when it began, the server's clock, and what it has said so far. */
 export interface ChatLive { steps: ChatStep[]; since: number; now: number; said: string }
 
@@ -38,7 +38,7 @@ const TITLE_MAX = 160;
 const CMD_MAX = 700;
 const OUT_MAX = 1500;
 const STEPS_MAX = 200;
-const RUNS_MAX = 60;
+const RUNS_MAX = 150;
 const MATCH_WINDOW_MS = 10 * 60_000;
 
 const squash = (text: string) => text.replace(/\s+/g, ' ').trim();
@@ -164,9 +164,16 @@ export function mergeChatRuns(held: ChatRun[], read: ChatRun[]): ChatRun[] {
   return [...kept, ...read].slice(-RUNS_MAX);
 }
 
+/** Turns from further back in the session than anything kept, put in front of what is kept. What is kept is not touched. */
+export function withOlderChatRuns(held: ChatRun[], older: ChatRun[]): ChatRun[] {
+  const first = held[0]?.askedMs ?? Infinity;
+  return [...older.filter((r) => r.askedMs < first).map((r) => (r.live ? { ...r, live: false } : r)), ...held].slice(-RUNS_MAX);
+}
+
 /**
  * The steps of each turn, put on the chat as the Journal holds it. Every turn is paired with the thing he said that
- * started it (by its moment and its words); a finished turn's steps go on the first answer after that, and the
+ * started it (by its moment and its words); a finished turn's steps go on the first answer after that (or, when no
+ * answer came, on what he said), and the
  * turn that is still out is `live` (there a call that has not come back is still running; anywhere else it was cut). `working` is whether the chat has a turn out as far as the Journal knows;
  * while it has, there is always a `live`, empty until the history shows the turn.
  */
@@ -200,7 +207,10 @@ export function chatWork(messages: TaskChatMessage[], runs: ChatRun[], opts: { w
     if (run.steps.length === 0) return;
     const answer = messages.findIndex((later, j) => j > i && later.role === 'openclaw');
     const next = messages.findIndex((later, j) => j > i && later.role === 'you');
-    if (answer >= 0 && (next < 0 || answer < next)) work[answer] = { steps: settled(run), ms: Math.max(0, (run.endMs ?? run.askedMs) - run.askedMs) };
+    const done = { steps: settled(run), ms: Math.max(0, (run.endMs ?? run.askedMs) - run.askedMs) };
+    if (answer >= 0 && (next < 0 || answer < next)) work[answer] = done;
+    // No answer came of it (he stopped the turn, or it failed): what was done still shows, under what he said.
+    else if (!(i === lastAsked && opts.working)) work[i] = { ...done, unanswered: true };
   });
   if (!live && opts.working) {
     const since = opts.since ? Date.parse(opts.since) : lastAsked >= 0 ? Date.parse(messages[lastAsked].at) : opts.now;

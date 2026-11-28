@@ -192,7 +192,7 @@ export function BriefChat({ taskId, title, onClose }: { taskId: string; title: s
         )}
         {chat?.messages.map((m, i) => (
           <React.Fragment key={i}>
-          {m.work && <DoneWork work={m.work} tight />}
+          {m.work && !m.work.unanswered && <DoneWork work={m.work} tight />}
           <div className={`hzc-m ${m.role}`}>
             {m.role === 'openclaw' ? (
               <ReactMarkdown
@@ -203,6 +203,7 @@ export function BriefChat({ taskId, title, onClose }: { taskId: string; title: s
               </ReactMarkdown>
             ) : m.text}
           </div>
+          {m.work?.unanswered && <DoneWork work={m.work} tight />}
           </React.Fragment>
         ))}
         {live && <LiveWork live={live} tail={2} tight />}

@@ -128,6 +128,7 @@ export const DoneWork = React.memo(function DoneWork({ work, tight }: { work: Ch
         <span>
           {calls > 0 ? `Worked for ${spanWords(work.ms)} · ${calls} step${calls === 1 ? '' : 's'}` : `Thought for ${spanWords(work.ms)}`}
           {failed > 0 && <> · <span className="bad">{failed} failed</span></>}
+          {work.unanswered && ' · no answer'}
         </span>
         <span className="chev" aria-hidden="true">▶</span>
       </button>
@@ -142,5 +143,5 @@ export const DoneWork = React.memo(function DoneWork({ work, tight }: { work: Ch
 
 /** Enough of a turn's steps to tell whether what is drawn is still right, without comparing them all. */
 export function workKey(work: ChatWork | undefined): string {
-  return work ? `${work.steps.length}:${work.ms}:${work.steps[work.steps.length - 1]?.id ?? ''}` : '';
+  return work ? `${work.steps.length}:${work.ms}:${work.steps[work.steps.length - 1]?.id ?? ''}:${work.unanswered ? 'u' : ''}` : '';
 }

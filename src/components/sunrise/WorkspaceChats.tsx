@@ -456,11 +456,12 @@ const ChatMessage = React.memo(function ChatMessage({ message: m, onShowSurface 
   return (
     <>
       <span className={`srk-who ${m.role}`}>{m.role === 'you' ? 'You' : 'OpenClaw'}{m.from === 'app' && <em title="Said in this OpenClaw session outside the Journal"> · in the OpenClaw app</em>}</span>
-      {m.work && <DoneWork work={m.work} />}
+      {m.work && !m.work.unanswered && <DoneWork work={m.work} />}
       <div className={`srk-m ${m.role}`}>
         {m.role === 'openclaw' ? <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdLink}>{m.text}</ReactMarkdown> : m.text}
       </div>
       {m.about && <AboutChip about={m.about} onShow={onShowSurface} said />}
+      {m.work?.unanswered && <><span className="srk-who openclaw">OpenClaw</span><DoneWork work={m.work} /></>}
     </>
   );
 }, (was, now) => was.onShowSurface === now.onShowSurface && was.message.role === now.message.role && was.message.text === now.message.text

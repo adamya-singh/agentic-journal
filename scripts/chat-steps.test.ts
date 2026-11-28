@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chatWork, liveDoing, mergeChatRuns, readChatRuns, spanWords, stepTitle } from '../src/lib/chat-steps';
+import { chatWork, liveDoing, mergeChatRuns, readChatRuns, spanWords, stepTitle, withOlderChatRuns } from '../src/lib/chat-steps';
 import { buildChatTurnMessage, type TaskChatMessage } from '../src/lib/task-chat';
 
 const T0 = Date.UTC(2026, 10, 28, 15, 0, 0);
@@ -108,4 +108,34 @@ test('a turn with no steps puts nothing on its answer', () => {
   const runs = readChatRuns(history([user(0, 'hi'), says(2, 'hello')]))!;
   const { work } = chatWork([{ role: 'you', text: 'hi', at: iso(0) }, { role: 'openclaw', text: 'hello', at: iso(2) }], runs, { working: false, since: null, now: ms(5) });
   assert.deepEqual(work, [undefined, undefined]);
+});
+
+test('a turn that ended with no answer (he stopped it, it failed) keeps its steps under what he said', () => {
+  const stopped = [user(0, 'run the long check'), calls(2, 'c1', 'exec', { command: 'sleep 45' })];
+  const later = [user(100, 'never mind, what time is it?'), calls(101, 'c2', 'exec', { command: 'date' }), result(102, 'c2', 'Sat'), says(103, 'It is Saturday.')];
+  const you = (seconds: number, text: string): TaskChatMessage => ({ role: 'you', text, at: iso(seconds) });
+
+  // Just stopped: nothing after what he said, and no turn out.
+  const one = chatWork([you(0, 'run the long check')], readChatRuns(history(stopped))!, { working: false, since: null, now: ms(50) });
+  assert.equal(one.live, null);
+  assert.equal(one.work[0]?.unanswered, true);
+  assert.deepEqual(one.work[0]?.steps.map((s) => s.state), ['cut']);
+
+  // He went on: the stopped turn keeps its steps, and they are not put on the next turn's answer.
+  const messages: TaskChatMessage[] = [you(0, 'run the long check'), you(100, 'never mind, what time is it?'), { role: 'openclaw', text: 'It is Saturday.', at: iso(103) }];
+  const two = chatWork(messages, readChatRuns(history([...stopped, ...later]))!, { working: false, since: null, now: ms(200) });
+  assert.equal(two.work[0]?.unanswered, true);
+  assert.equal(two.work[1], undefined);
+  assert.deepEqual(two.work[2]?.steps.map((s) => s.title), ['date']);
+  assert.equal(two.work[2]?.unanswered, undefined);
+});
+
+test('turns read from further back go in front of what is kept, and what is kept is left as it is', () => {
+  const old = readChatRuns(history([user(-500, 'first'), calls(-499, 'a', 'exec', { command: 'ls' }), result(-498, 'a', 'x'), says(-497, 'ok')]))!;
+  const held = readChatRuns(history([user(0, 'second'), calls(1, 'b', 'exec', { command: 'pwd' })], true))!;
+  const stale = readChatRuns(history([user(0, 'second')]))!;
+  const all = withOlderChatRuns(held, [...old, ...stale]);
+  assert.deepEqual(all.map((r) => r.asked), ['first', 'second']);
+  assert.equal(all[1].steps.length, 1);
+  assert.equal(all[1].live, true);
 });

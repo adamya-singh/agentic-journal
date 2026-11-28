@@ -6,19 +6,24 @@
 import { isOpenClawCliAvailable, parseJsonObjectOutput, runOpenClawCli } from '@/lib/openclaw-cron';
 import { mergeChatHistory, readChatHistory, type TaskChatThread } from '@/lib/task-chat';
 import { readChatRuns } from '@/lib/chat-steps';
-import { saveChatRuns } from './runs';
+import { chatRunsWhole, saveChatRuns, saveOlderChatRuns } from './runs';
 import { updateChatThreads } from './store';
 
 // Enough of the history to hold a long turn whole: each tool call is two messages.
 const HISTORY_LIMIT = 200;
 const CALL_TIMEOUT_MS = 15_000;
 const MAX_BACKOFF_MS = 5 * 60_000;
+// Reading a session back to its start, once: the most the gateway gives per call, and how many calls at most.
+const PAGE_LIMIT = 1000;
+const MAX_PAGES = 20;
 
 interface SyncState {
   asked: Map<string, number>;                 // session key → when its history was last asked for
   failures: Map<string, number>;              // session key → failed calls in a row
   running: Map<string, Promise<boolean>>;     // session key → the call that is out
   line: Promise<unknown>;                     // one call at a time
+  wholeTried?: Set<string>;                   // sessions whose whole history was asked for since the server started
+  wholeLine?: Promise<unknown>;               // one such read at a time, beside the line
 }
 // One server process, but each route bundle may load this module separately.
 const shared = globalThis as typeof globalThis & { __briefChatSync?: SyncState };
@@ -29,16 +34,50 @@ export function chatSyncFailed(sessionKey: string): boolean {
   return (state.failures.get(sessionKey) ?? 0) > 0;
 }
 
-async function readHistory(sessionKey: string) {
+async function callHistory(sessionKey: string, limit: number, offset?: number) {
   const stdout = await runOpenClawCli(
-    ['gateway', 'call', 'chat.history', '--params', JSON.stringify({ sessionKey, limit: HISTORY_LIMIT }), '--timeout', String(CALL_TIMEOUT_MS), '--json'],
+    ['gateway', 'call', 'chat.history', '--params', JSON.stringify({ sessionKey, limit, ...(offset ? { offset } : {}) }), '--timeout', String(CALL_TIMEOUT_MS), '--json'],
     CALL_TIMEOUT_MS + 5000,
   );
-  const raw = parseJsonObjectOutput(stdout);
+  return parseJsonObjectOutput(stdout);
+}
+
+/**
+ * A session's history has more than one read gives (the gateway also cuts a read by size): once per session, the
+ * rest is read page by page back to the start, so the turns from before the window have their steps too. It runs
+ * beside the syncs and never holds one up; if it fails it is tried again after the server restarts.
+ */
+function readWholeOnce(sessionKey: string, latest: Record<string, unknown>): void {
+  if (latest.hasMore !== true || typeof latest.nextOffset !== 'number' || !Array.isArray(latest.messages)) return;
+  const tried = (state.wholeTried ??= new Set());
+  if (tried.has(sessionKey) || chatRunsWhole(sessionKey)) return;
+  tried.add(sessionKey);
+  state.wholeLine = (state.wholeLine ?? Promise.resolve()).then(async () => {
+    try {
+      let messages = latest.messages as unknown[];
+      let offset = latest.nextOffset as number;
+      let ended = false;
+      for (let page = 0; page < MAX_PAGES && !ended; page++) {
+        const raw = await callHistory(sessionKey, PAGE_LIMIT, offset);
+        if (!raw || !Array.isArray(raw.messages) || raw.messages.length === 0) throw new Error('a page of the history came back empty');
+        messages = [...raw.messages, ...messages];
+        ended = raw.hasMore !== true || typeof raw.nextOffset !== 'number' || raw.nextOffset <= offset;
+        if (!ended) offset = raw.nextOffset as number;
+      }
+      saveOlderChatRuns(sessionKey, readChatRuns({ messages }) ?? []);
+    } catch (error) {
+      console.warn('brief chat: could not read a session’s whole history:', error instanceof Error ? error.message.split('\n')[0] : error);
+    }
+  });
+}
+
+async function readHistory(sessionKey: string) {
+  const raw = await callHistory(sessionKey, HISTORY_LIMIT);
   const history = readChatHistory(raw);
   if (!history) throw new Error('chat.history printed no history');
   // What OpenClaw did in each turn is kept beside the chat; a chat shows it while a turn is out and after.
   try { saveChatRuns(sessionKey, readChatRuns(raw) ?? []); } catch (error) { console.warn('brief chat: could not keep the steps of a session:', error instanceof Error ? error.message : error); }
+  if (raw) readWholeOnce(sessionKey, raw);
   return history;
 }
 

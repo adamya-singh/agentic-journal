@@ -4,28 +4,49 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { tasksDataDir, writeJsonFileAtomic } from '@/lib/backend-data';
-import { chatWork, liveDoing, mergeChatRuns, type ChatRun } from '@/lib/chat-steps';
+import { chatWork, liveDoing, mergeChatRuns, withOlderChatRuns, type ChatRun } from '@/lib/chat-steps';
 import { chatState, chatSummary, chatView, type ChatThreadSummary, type ChatThreadView, type TaskChatThread } from '@/lib/task-chat';
 
 const fileOf = (sessionKey: string) => path.join(tasksDataDir(), 'chat-runs', `${sessionKey.replace(/[^a-zA-Z0-9-]+/g, '_').slice(0, 160)}.json`);
 
-export function readChatRunsFile(sessionKey: string): ChatRun[] {
+interface RunsFile { runs: ChatRun[]; whole: boolean }
+
+function readRunsFile(sessionKey: string): RunsFile {
   try {
-    const raw = JSON.parse(fs.readFileSync(fileOf(sessionKey), 'utf-8')) as { runs?: unknown };
-    return Array.isArray(raw.runs) ? raw.runs as ChatRun[] : [];
+    const raw = JSON.parse(fs.readFileSync(fileOf(sessionKey), 'utf-8')) as { runs?: unknown; whole?: unknown };
+    return { runs: Array.isArray(raw.runs) ? raw.runs as ChatRun[] : [], whole: raw.whole === true };
   } catch {
-    return [];
+    return { runs: [], whole: false };
   }
+}
+
+function writeRunsFile(sessionKey: string, runs: ChatRun[], whole: boolean): void {
+  const file = fileOf(sessionKey);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  writeJsonFileAtomic(file, { _comment: 'What OpenClaw did in each turn of one chat session (tool calls, thoughts), read from the session’s history. whole: the session was once read back to its start.', sessionKey, whole, runs });
+}
+
+export function readChatRunsFile(sessionKey: string): ChatRun[] {
+  return readRunsFile(sessionKey).runs;
+}
+
+/** The session's history was once read back to its start, so nothing older is left to fetch. */
+export function chatRunsWhole(sessionKey: string): boolean {
+  return readRunsFile(sessionKey).whole;
 }
 
 /** Brings what is kept for the session up to date with a fresh read of its history. Written only when it changed. */
 export function saveChatRuns(sessionKey: string, read: ChatRun[]): void {
-  const held = readChatRunsFile(sessionKey);
-  const next = mergeChatRuns(held, read);
-  if (next.length === 0 || JSON.stringify(next) === JSON.stringify(held)) return;
-  const file = fileOf(sessionKey);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  writeJsonFileAtomic(file, { _comment: 'What OpenClaw did in each turn of one chat session (tool calls, thoughts), read from the session’s history.', sessionKey, runs: next });
+  const held = readRunsFile(sessionKey);
+  const next = mergeChatRuns(held.runs, read);
+  if (next.length === 0 || JSON.stringify(next) === JSON.stringify(held.runs)) return;
+  writeRunsFile(sessionKey, next, held.whole);
+}
+
+/** Puts the turns of a read of the whole session in front of what is kept, and notes that the session was read whole. */
+export function saveOlderChatRuns(sessionKey: string, all: ChatRun[]): void {
+  const held = readRunsFile(sessionKey);
+  writeRunsFile(sessionKey, withOlderChatRuns(held.runs, all), true);
 }
 
 const worked = (thread: TaskChatThread) => chatWork(thread.messages, readChatRunsFile(thread.sessionKey), { working: chatState(thread) === 'working', since: thread.pendingSince, now: Date.now() });
