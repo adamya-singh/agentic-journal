@@ -37,7 +37,8 @@ export interface QueueNode {
   startsAt: number | null;     // estimated, for a waiting one; null when anything ahead of it has no estimate
 }
 
-export interface GpuReading { name: string; busy: number; memoryUsed: number; memoryTotal: number; heat: number; power: number }
+/** One look at the GPU: busy in %, memory in MiB, heat in °C, power in W, fan in %. Fan and the power limit are null when the card does not say. */
+export interface GpuReading { name: string; busy: number; memoryUsed: number; memoryTotal: number; heat: number; power: number; fan: number | null; powerLimit: number | null }
 
 export interface GpuQueueView {
   ok: boolean;
@@ -80,8 +81,8 @@ export function parseReading(raw: string): { gpu: GpuReading | null; now: number
     }
     if (section === 'gpu' && !gpu) {
       const cells = line.split(',').map((cell) => cell.trim());
-      const n = cells.slice(1).map(Number);
-      if (cells.length >= 6 && n.every(Number.isFinite)) gpu = { name: cells[0].replace(/^NVIDIA\s+(GeForce\s+)?/i, ''), busy: n[0], memoryUsed: n[1], memoryTotal: n[2], heat: n[3], power: n[4] };
+      const n = cells.slice(1, 6).map(Number), extra = (cell: string | undefined) => (cell !== undefined && cell !== '' && Number.isFinite(Number(cell)) ? Number(cell) : null);
+      if (cells.length >= 6 && n.every(Number.isFinite)) gpu = { name: cells[0].replace(/^NVIDIA\s+(GeForce\s+)?/i, ''), busy: n[0], memoryUsed: n[1], memoryTotal: n[2], heat: n[3], power: n[4], fan: extra(cells[6]), powerLimit: extra(cells[7]) };
     } else if (section === 'list') {
       const job = parseJobLine(line);
       if (job) jobs.push(job);

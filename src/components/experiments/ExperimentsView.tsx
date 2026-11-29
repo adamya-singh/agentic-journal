@@ -16,6 +16,7 @@ import { EXPERIMENTS_CSS } from './experiments-css';
 import { mountScenesIn } from './scenes';
 import { ExperimentHistory } from './ExperimentHistory';
 import { GpuQueue } from './GpuQueue';
+import { GpuWorkspace } from './GpuWorkspace';
 import { ExperimentPane } from './ExperimentPane';
 import { WriteupTab, useWriteup } from './ExperimentWork';
 import type { Experiment } from '@/lib/experiments/types';
@@ -136,7 +137,7 @@ export function ExperimentsView() {
     if (!engine || !view || linked.current) return;
     linked.current = true;
     const id = new URLSearchParams(location.search).get('open');
-    if (id && view.experiments.some((e) => e.id === id)) engine.openTask(`exp-${id}`);
+    if (id && (id === 'gpu' || view.experiments.some((e) => e.id === id))) engine.openTask(`exp-${id}`);
   }, [engine, view]);
 
   const openExperiment = React.useCallback((id: string) => {
@@ -146,7 +147,7 @@ export function ExperimentsView() {
   // On the sky and in the workspace an experiment goes by "exp-<number>".
   const opened = open && view ? view.experiments.find((e) => `exp-${e.id}` === open) ?? null : null;
   // An open experiment that is gone (deleted somewhere else) closes.
-  React.useEffect(() => { if (open && view && !opened) engineRef.current?.closeTask(); }, [open, view, opened]);
+  React.useEffect(() => { if (open && open !== 'exp-gpu' && view && !opened) engineRef.current?.closeTask(); }, [open, view, opened]);
 
   return (
     <>
@@ -163,9 +164,14 @@ export function ExperimentsView() {
           <ExperimentWorkspace key={open} experiment={opened} view={view} onGoto={openExperiment} onChange={change} onClose={() => engineRef.current?.closeTask()} onChanged={load} />,
           engine.slots.pane,
         )}
+        {/* The GPU's own workspace: its history (/experiments?open=gpu). */}
+        {engine && view && open === 'exp-gpu' && createPortal(
+          <GpuWorkspace view={view} onGoto={openExperiment} onClose={() => engineRef.current?.closeTask()} />,
+          engine.slots.pane,
+        )}
         {engine && view && error && <span className="xs-err" role="alert">{error}</span>}
       </section>
-      {view && <div className={serif.variable}><GpuQueue view={view} onOpen={openExperiment} /><ExperimentHistory view={view} onOpen={openExperiment} onChange={change} /></div>}
+      {view && <div className={serif.variable}><GpuQueue view={view} onOpen={openExperiment} onOpenGpu={() => openExperiment('gpu')} /><ExperimentHistory view={view} onOpen={openExperiment} onChange={change} /></div>}
     </>
   );
 }

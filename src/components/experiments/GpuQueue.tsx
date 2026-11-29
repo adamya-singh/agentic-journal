@@ -15,7 +15,7 @@ const ONE: Record<string, string> = { eval: 'evaluation', train: 'training' };
 
 const stageName = (stage: QueueStage) => (stage.total > 1 ? `${stage.total} ${MANY[stage.name] ?? stage.name}` : ONE[stage.name] ?? stage.name);
 /** "4 m", "1 h 50 m", "31 h", "5 d 13 h". */
-function span(seconds: number): string {
+export function span(seconds: number): string {
   const minutes = Math.max(0, Math.round(seconds / 60));
   if (minutes < 1) return `${Math.max(0, Math.round(seconds))} s`;
   if (minutes < 60) return `${minutes} m`;
@@ -25,7 +25,7 @@ function span(seconds: number): string {
   return `${Math.floor(hours / 24)} d ${hours % 24} h`;
 }
 /** "03:20" today, "Mon 10:20" this week, "Dec 7" after that. */
-function clock(at: number, now: number): string {
+export function clock(at: number, now: number): string {
   const when = new Date(at), today = new Date(now);
   const time = `${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}`;
   if (when.toDateString() === today.toDateString()) return time;
@@ -82,7 +82,7 @@ function Node({ node, place, next, view, now, onOpen }: { node: QueueNode; place
     : <div className={`gq-node loose${node.running ? ' on' : ''}`} style={style} aria-label={words} title="The Journal could not tell which experiment these jobs belong to.">{inside}</div>;
 }
 
-export function GpuQueue({ view, onOpen }: { view: ExperimentsView; onOpen: (id: string) => void }) {
+export function GpuQueue({ view, onOpen, onOpenGpu }: { view: ExperimentsView; onOpen: (id: string) => void; onOpenGpu: () => void }) {
   const [queue, setQueue] = React.useState<GpuQueueView | null>(null);
   const [now, setNow] = React.useState(() => Date.now());
   // Read on load, every 20 seconds while the tab is in view, and when it comes back.
@@ -119,16 +119,16 @@ export function GpuQueue({ view, onOpen }: { view: ExperimentsView; onOpen: (id:
           </div>
           <p>{!queue.ok ? `${queue.error} The queue is read from ${queue.host} over ssh.`
             : queue.nodes.length === 0 ? 'No job is running or waiting on the training machine.'
-            : 'Front of the line on the left. Press one to open its workspace.'}</p>
+            : 'Front of the line on the left. Press one to open its workspace; press the GPU for its history.'}</p>
         </div>
         {queue.ok && (
           <div className="gq-row">
-            <div className={`gq-gpu${running > 0 ? '' : ' idle'}`}>
+            <button type="button" className={`gq-gpu${running > 0 ? '' : ' idle'}`} onClick={onOpenGpu} aria-label="The GPU. Opens its workspace: how it has been used over time.">
               <h3>{gpu?.name ?? 'GPU'}</h3>
               {gpu
                 ? <>
                     <strong>{Math.round(gpu.busy)}<small>% busy</small></strong>
-                    <div className="gq-bar"><i style={{ width: `${Math.min(100, Math.max(0, gpu.busy))}%` }} /></div>
+                    <span className="gq-bar"><i style={{ width: `${Math.min(100, Math.max(0, gpu.busy))}%` }} /></span>
                     <dl>
                       <dt>memory</dt><dd>{(gpu.memoryUsed / 1024).toFixed(1)}/{Math.round(gpu.memoryTotal / 1024)} GB</dd>
                       <dt>heat</dt><dd>{Math.round(gpu.heat)} °C</dd>
@@ -136,7 +136,7 @@ export function GpuQueue({ view, onOpen }: { view: ExperimentsView; onOpen: (id:
                     </dl>
                   </>
                 : <dl><dt>no reading</dt><dd /></dl>}
-            </div>
+            </button>
             {queue.nodes.map((node, index) => (
               <React.Fragment key={node.key}>
                 <span className={`gq-link${index === 0 && node.running ? ' hot' : ''}`} aria-hidden="true" />

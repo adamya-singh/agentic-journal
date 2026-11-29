@@ -22,6 +22,10 @@ export async function register(): Promise<void> {
     ensureOverviewCron().catch(error => console.error('Job overview scheduler:',error));
   }
 
+  // The GPU's history for the Experiments page: a reading of the training machine every half minute.
+  const { startGpuSampler } = await import('./lib/experiments/queue-read');
+  startGpuSampler();
+
   // OpenClaw's morning pass that keeps the Media feed stocked.
   const { ensureFeedCuratorCron } = await import('./lib/media/feed-cron');
   ensureFeedCuratorCron().catch((error) => console.error('Feed curator cron:', error));

@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import { inLoginShell, sshArgs, sshBinary, sshEnv } from '@/lib/code-agents/ssh';
 import { buildQueue, noReading, type GpuQueueView } from './queue';
+import { appendReading } from './gpu-history';
 import { readStore } from './store';
 import { readWriteup } from './writeups';
 
@@ -17,7 +18,7 @@ export const queueHost = () => process.env.GPU_QUEUE_HOST || 'win11';
 // The start times asked for: every running job, and the first job of each experiment still in line.
 const SCRIPT = `
 echo @@gpu
-nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw --format=csv,noheader,nounits 2>/dev/null | head -1
+nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,fan.speed,power.limit --format=csv,noheader,nounits 2>/dev/null | head -1
 echo "@@now $(date +%s)"
 L=$(tsp -l) || exit 3
 echo @@list
@@ -60,8 +61,8 @@ let kept: GpuQueueView | null = null;
 let reading: Promise<GpuQueueView> | null = null;
 
 /** The line at the GPU now, at most a few seconds old. It never throws: a machine that does not answer is a view that says so. */
-export function readGpuQueue(): Promise<GpuQueueView> {
-  if (kept && Date.now() - kept.readAt < KEEP_MS) return Promise.resolve(kept);
+export function readGpuQueue(keepMs = KEEP_MS): Promise<GpuQueueView> {
+  if (kept && Date.now() - kept.readAt < keepMs) return Promise.resolve(kept);
   if (reading) return reading;
   const host = queueHost();
   const made = process.env.GPU_QUEUE_DISABLED === '1'
@@ -71,4 +72,28 @@ export function readGpuQueue(): Promise<GpuQueueView> {
       .catch((e: unknown) => noReading(host, e instanceof Error ? e.message : `${host} did not answer.`, Date.now()));
   reading = made.then((view) => { kept = view; reading = null; return view; });
   return reading;
+}
+
+const SAMPLE_MS = 30_000;
+const SAMPLER = Symbol.for('agentic-journal.gpu-sampler');
+
+/**
+ * Keeps a reading of the GPU every half minute (gpu-history.ts), for as long as the server runs. Started once, at
+ * server start (instrumentation.ts). A machine that does not answer leaves a gap. GPU_HISTORY_DISABLED=1 or
+ * GPU_QUEUE_DISABLED=1 turns it off.
+ */
+export function startGpuSampler(): void {
+  const state = globalThis as { [SAMPLER]?: boolean };
+  if (state[SAMPLER] || process.env.GPU_HISTORY_DISABLED === '1' || process.env.GPU_QUEUE_DISABLED === '1') return;
+  state[SAMPLER] = true;
+  let last = 0;
+  const sample = () => {
+    void readGpuQueue(SAMPLE_MS / 3).then((view) => {
+      if (view.readAt === last) return;
+      last = view.readAt;
+      appendReading(view);
+    }).catch((error) => console.error('GPU history:', error));
+  };
+  sample();
+  setInterval(sample, SAMPLE_MS).unref();
 }

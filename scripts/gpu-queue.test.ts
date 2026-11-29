@@ -41,7 +41,7 @@ test('the queue is a line of experiments: the one on the GPU first, each with it
   const now = 5_000_000_000;
   const view = buildQueue(READING, TEXTS, 'win11', now);
   assert.equal(view.ok, true);
-  assert.deepEqual(view.gpu, { name: 'RTX 3090', busy: 97, memoryUsed: 21914, memoryTotal: 24576, heat: 71, power: 338.2 });
+  assert.deepEqual(view.gpu, { name: 'RTX 3090', busy: 97, memoryUsed: 21914, memoryTotal: 24576, heat: 71, power: 338.2, fan: null, powerLimit: null });
   assert.equal(view.jobsLeft, 8);
   assert.deepEqual(view.nodes.map((n) => [n.experiment, n.running]), [['60', true], ['61', false], [null, false]]);
 
@@ -69,4 +69,8 @@ test('the queue is a line of experiments: the one on the GPU first, each with it
 test('an empty list is an idle GPU, and a reading with no list is still a view', () => {
   const idle = buildQueue('@@gpu\nNVIDIA GeForce RTX 3090, 0, 300, 24576, 30, 20.00\n@@now 5\n@@list\nID State\n@@end\n', {}, 'win11', 1);
   assert.deepEqual([idle.nodes.length, idle.jobsLeft, idle.freeAt, idle.gpu?.busy], [0, 0, null, 0]);
+  // A card that reports its fan and power limit; one that answers [N/A] has none.
+  const more = buildQueue('@@gpu\nNVIDIA GeForce RTX 3090, 1, 2420, 24576, 44, 55.53, 59, 370.00\n@@list\n@@end\n', {}, 'win11', 1);
+  assert.deepEqual([more.gpu?.fan, more.gpu?.powerLimit], [59, 370]);
+  assert.equal(buildQueue('@@gpu\nRTX 3090, 1, 2420, 24576, 44, 55.53, [N/A], [N/A]\n@@list\n@@end\n', {}, 'win11', 1).gpu?.fan, null);
 });

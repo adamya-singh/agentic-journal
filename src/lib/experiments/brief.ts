@@ -6,6 +6,7 @@ import type { BriefTaskRef, TaskBrief } from '../task-brief.ts';
 import { readStore } from './store.ts';
 import { readWriteup, writeupSummary } from './writeups.ts';
 import { STATUS_WORDS, type Experiment } from './types.ts';
+import { HEAT_LIMIT, gpuHistoryDir, lastReading, weekSummary } from './gpu-history.ts';
 
 const PREFIX = 'exp-';
 /** The id an experiment goes by in the workspace's stores (its work, its tabs, its chats). */
@@ -26,14 +27,20 @@ function find(taskId: string): { experiment: Experiment; all: Experiment[]; dire
   return { experiment, all: store.experiments, direction: store.directions.find((d) => d.id === experiment.direction)?.name ?? 'Experiments' };
 }
 
+/** The GPU has a workspace too (its history, and chats about it), under this id. It is in no record. */
+export const GPU_TASK_ID = `${PREFIX}gpu`;
+const GPU_TITLE = 'The GPU on the training machine: how it has been used';
+
 /** What the workspace's stores need to know an experiment is there: an id and its words. */
 export function experimentRef(taskId: string): BriefTaskRef | null {
+  if (taskId === GPU_TASK_ID) return { task: { id: taskId, text: GPU_TITLE }, listType: 'want-to-do' };
   const found = find(taskId);
   return found ? { task: { id: taskId, text: found.experiment.question }, listType: 'want-to-do' } : null;
 }
 
 /** The brief of an experiment: what it asked and found, its numbers, what it built on and led to, and his notes. */
 export function experimentBrief(taskId: string, now = new Date()): TaskBrief | null {
+  if (taskId === GPU_TASK_ID) return gpuBrief(now);
   const found = find(taskId);
   if (!found) return null;
   const { experiment: e, all, direction } = found;
@@ -64,5 +71,27 @@ export function experimentBrief(taskId: string, now = new Date()): TaskBrief | n
       ...(e.notes.trim() ? [{ title: 'Your notes', markdown: e.notes, src: 'notes' as const }] : []),
     ],
     history: [], notesMarkdown: told || null, images: [], generatedAt: now.toISOString(), hook: null, agent: null,
+  };
+}
+
+/** The GPU's brief: the newest reading, what is on it and the last week, which is also what a chat about it is told. */
+function gpuBrief(now: Date): TaskBrief {
+  const reading = lastReading(now.getTime()), week = weekSummary(now.getTime());
+  const on = reading?.on ?? null;
+  const onWords = on === null ? 'nothing (idle)' : on.startsWith('~') ? `jobs not in the record (${on.slice(1)})` : `experiment ${on}`;
+  const told = [
+    reading
+      ? `Newest reading of the GPU (${new Date(reading.at).toISOString()}): ${Math.round(reading.busy)} % busy, ${(reading.memory / 1024).toFixed(1)} GB of memory in use, ${Math.round(reading.heat)} °C (it slows itself down at ${HEAT_LIMIT} °C), ${reading.power} W${reading.fan === null ? '' : `, fan at ${Math.round(reading.fan)} %`}. On it: ${onWords}.`
+      : 'There is no reading of the GPU from the last ten minutes: the training machine may be off or unreachable.',
+    week.readings > 0 ? `Last 7 days: about ${Math.round(week.working)} h working (over 10 % busy), ${Math.round(week.idle)} h idle, ${Math.round(week.unread)} h with no reading; the most memory in use was ${(week.mostMemory / 1024).toFixed(1)} GB.` : '',
+    `Every reading (one each half minute, 30 days) is a line of ${gpuHistoryDir()}/<YYYY-MM-DD>.jsonl: [time in s, busy %, memory MiB, heat °C, power W, fan %, what was on it]. The queue itself is \`tsp -l\` on the training machine (ssh win11).`,
+  ].filter(Boolean).join('\n\n');
+  return {
+    id: GPU_TASK_ID, listType: 'want-to-do', kind: 'build', title: GPU_TITLE, short: 'The GPU', group: 'Training machine', course: null,
+    when: { due: null, day: '', left: null, zone: 'undated', implied: false, where: null, note: null },
+    stakes: null, next: null, steps: [],
+    facts: reading ? [{ k: 'On it', v: onWords, src: 'rule' }] : [],
+    links: [], flags: [], related: [], runway: false, sections: [],
+    history: [], notesMarkdown: told, images: [], generatedAt: now.toISOString(), hook: null, agent: null,
   };
 }

@@ -42,6 +42,29 @@ How the list becomes a line (`buildQueue`):
   own experiment, or of that kind in any experiment when none of its own has run. Up to three jobs nothing like which
   has run (a report, a gate) are counted as no time; more than that and no estimate is shown.
 
+### The GPU's workspace
+
+Pressing the GPU at the front of the line opens its workspace (`GpuWorkspace.tsx`; `/experiments?open=gpu`): the one
+a task gets, under the id `exp-gpu`, with chats, and one sheet, **History**. The sheet is one graph of the last
+1 hour, 6 hours, 24 hours, 7 days or 30 days. Utilization is drawn at first; memory, heat, power and fan are
+switched on beside it. Every line is a percent of its own limit, so they share one scale: memory of what the card
+has, heat of 93 °C (where a 3090 slows itself down, `HEAT_LIMIT`), power of the card's power limit. Pointing at the
+graph gives the real values, and the experiment that was on the GPU then. Under the graph a strip shows what was on
+it over the same time; pressing a stretch opens that experiment. The line breaks where nothing was read. "Table"
+shows the same readings as rows; "Pause" stops the 15-second refresh.
+
+The readings are kept by the server (`startGpuSampler` in `queue-read.ts`, started in `instrumentation.ts`): one
+every half minute, each a line of `experiments/gpu-history/<day>.jsonl` under the backend data dir,
+`[time in s, busy %, memory MiB, heat °C, power W, fan %, what was on it]` (`gpu-history.ts`). What was on it is the
+running experiment's id, `~name` for jobs not in the record, or null. Days older than 30 are dropped.
+`GPU_HISTORY_DISABLED=1` (or `GPU_QUEUE_DISABLED=1`) turns the keeping off. While the Journal is down or the machine
+does not answer, nothing is read and the graph has a gap.
+
+`GET /api/experiments/gpu?hours=6` answers with `queue` (the line now), `history` (360 evenly spaced points, each the
+mean of its readings, the stretches of what was on it, and the limits) and `week` (hours working over 10 % busy,
+idle, not read, and the most memory). A chat in the workspace is told the newest reading, the week, and where the
+readings are kept (`gpuBrief` in `brief.ts`).
+
 ## Write-ups
 
 An experiment's workspace opens on one tab of its own, **Write-up** (`WriteupTab` in `ExperimentWork.tsx`, given
