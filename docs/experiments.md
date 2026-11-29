@@ -7,7 +7,9 @@
   experiments sit nearest the sun, then the ones flagged for follow-up, then each direction's latest result, then
   other results from the last two weeks. The engine holds 16 things, so the sky holds at most that many.
 - **Under the horizon** (`ExperimentHistory.tsx`) is the whole record: the experiments on the sky first, above a bar, then everything else, newest at the top and the project's start at
-  the bottom, one line per direction beside the timeline.
+  the bottom, one line per direction beside the timeline. "One line" pulls the strands together: every experiment in
+  order down the timeline, left and right of it in turn, each tied to it in its direction's colour (remembered in the
+  browser).
 - Pressing an experiment anywhere opens the same workspace a task gets (`TaskPane`, with `record`): the Work
   surfaces, web tabs and chats with OpenClaw, kept under the id `exp-<number>`. The head of its brief is
   `ExperimentPane.tsx`: the 3D picture, the result, the network, notes, groups, the follow-up flag, its outcome and
@@ -26,7 +28,8 @@ job and how long is left.
 `GET /api/experiments/queue` answers with the line (`GpuQueueView` in `lib/experiments/queue.ts`). The page asks every
 20 seconds while it is in view; the server keeps a reading 15 seconds. `lib/experiments/queue-read.ts` reads the
 training machine over ssh (`win11`; `GPU_QUEUE_HOST` names another) with one read-only command: `nvidia-smi`, the task
-spooler's list (`tsp -l`) and the start time of each running job and of each waiting experiment's first job.
+spooler's list (`tsp -l`), the start time of each running job and of each waiting experiment's first job, and the
+machine's processors (`/proc/stat`, twice, half a second apart) and memory (`/proc/meminfo`).
 `GPU_QUEUE_DISABLED=1` turns the read off; `GPU_QUEUE_FIXTURE=<file>` reads what the machine would send from a file.
 
 How the list becomes a line (`buildQueue`):
@@ -48,8 +51,9 @@ How the list becomes a line (`buildQueue`):
 
 Pressing the GPU at the front of the line opens its workspace (`GpuWorkspace.tsx`; `/experiments?open=gpu`): the one
 a task gets, under the id `exp-gpu`, with chats, and one sheet, **History**. The sheet is one graph of the last
-1 hour, 6 hours, 24 hours, 7 days or 30 days. Utilization is drawn at first; memory, heat, power and fan are
-switched on beside it. Every line is a percent of its own limit, so they share one scale: memory of what the card
+1 hour, 6 hours, 24 hours, 7 days or 30 days. The GPU's utilization is drawn at first; its memory, heat, power and
+fan are switched on beside it, and so are the machine's processors (all together, and the busiest one: one pegged
+core of sixteen is 6 % of the machine and can still be what the GPU waits on) and its own memory. Every line is a percent of its own limit, so they share one scale: memory of what the card
 has, heat of 93 °C (where a 3090 slows itself down, `HEAT_LIMIT`), power of the card's power limit. Pointing at the
 graph gives the real values, and the experiment that was on the GPU then. Under the graph a strip shows what was on
 it over the same time; pressing a stretch opens that experiment. The line breaks where nothing was read. "Table"
@@ -57,7 +61,8 @@ shows the same readings as rows; "Pause" stops the 15-second refresh.
 
 The readings are kept by the server (`startGpuSampler` in `queue-read.ts`, started in `instrumentation.ts`): one
 every half minute, each a line of `experiments/gpu-history/<day>.jsonl` under the backend data dir,
-`[time in s, busy %, memory MiB, heat °C, power W, fan %, what was on it]` (`gpu-history.ts`). What was on it is the
+`[time in s, busy %, memory MiB, heat °C, power W, fan %, what was on it, processors busy %, machine memory MiB,
+busiest processor %]` (`gpu-history.ts`; lines from before Nov 29 2026 02:50 have no machine part). What was on it is the
 running experiment's id, `~name` for jobs not in the record, or null. Days older than 30 are dropped.
 `GPU_HISTORY_DISABLED=1` (or `GPU_QUEUE_DISABLED=1`) turns the keeping off. While the Journal is down or the machine
 does not answer, nothing is read and the graph has a gap.

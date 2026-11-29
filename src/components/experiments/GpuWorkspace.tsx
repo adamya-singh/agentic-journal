@@ -2,7 +2,8 @@
 
 // The GPU's workspace: what opens when he presses the GPU at the front of the queue. It is the workspace a task
 // gets (TaskPane, under the id "exp-gpu"), whose one sheet is the GPU's history: every measure on one graph as a
-// percent of its limit (memory of what the card has, heat of where it slows itself down, power of its cap), with
+// percent of its limit (memory of what the card has, heat of where it slows itself down, power of its cap; and of
+// the machine around it the processors and its own memory), with
 // the real values under the pointer, and under the graph what was on the GPU at each moment.
 import React from 'react';
 import { TaskPane } from '@/components/sunrise/TaskPane';
@@ -21,11 +22,16 @@ const RANGES: [number, string, string][] = [[1, '1 h', 'the last hour'], [6, '6 
 const gb = (mib: number) => (mib / 1024).toFixed(1);
 /** Each measure: its colour, its real value in words, and where it stands against its limit (0 to 100). */
 const MEASURES = [
-  { key: 'busy', name: 'Utilization', colour: '#f2b441', dash: '', value: (p: GpuPoint) => `${Math.round(p.busy)} %`, percent: (p: GpuPoint) => p.busy, limit: () => '' },
-  { key: 'memory', name: 'Memory', colour: '#4cc3d9', dash: '', value: (p: GpuPoint, l: Limits) => `${gb(p.memory)} / ${Math.round(l.memory / 1024)} GB`, percent: (p: GpuPoint, l: Limits) => p.memory / l.memory * 100, limit: (l: Limits) => `${Math.round(l.memory / 1024)} GB` },
+  { key: 'busy', name: 'GPU', colour: '#f2b441', dash: '', value: (p: GpuPoint) => `${Math.round(p.busy)} %`, percent: (p: GpuPoint) => p.busy, limit: () => '' },
+  { key: 'memory', name: 'GPU memory', colour: '#4cc3d9', dash: '', value: (p: GpuPoint, l: Limits) => `${gb(p.memory)} / ${Math.round(l.memory / 1024)} GB`, percent: (p: GpuPoint, l: Limits) => p.memory / l.memory * 100, limit: (l: Limits) => `${Math.round(l.memory / 1024)} GB` },
   { key: 'heat', name: 'Heat', colour: '#ee6f8c', dash: '', value: (p: GpuPoint) => `${Math.round(p.heat)} °C`, percent: (p: GpuPoint, l: Limits) => p.heat / l.heat * 100, limit: (l: Limits) => `${l.heat} °C` },
   { key: 'power', name: 'Power', colour: '#9d8cf7', dash: '', value: (p: GpuPoint) => `${Math.round(p.power)} W`, percent: (p: GpuPoint, l: Limits) => p.power / l.power * 100, limit: (l: Limits) => `${Math.round(l.power)} W` },
   { key: 'fan', name: 'Fan', colour: '#57c78a', dash: '', value: (p: GpuPoint) => (p.fan === null ? 'no reading' : `${Math.round(p.fan)} %`), percent: (p: GpuPoint) => p.fan, limit: () => '' },
+  // The machine around the GPU. All its processors together, and the busiest one: a single pegged core is a few
+  // percent of the machine and can still be what the GPU waits on.
+  { key: 'cpu', name: 'CPU', colour: '#e9dcc6', dash: '', value: (p: GpuPoint, l: Limits) => (p.cpu === null ? 'no reading' : `${Math.round(p.cpu)} %${l.cores ? ` of ${l.cores} cores` : ''}`), percent: (p: GpuPoint) => p.cpu, limit: () => '' },
+  { key: 'core', name: 'Busiest core', colour: '#f5804f', dash: '', value: (p: GpuPoint) => (p.core === null ? 'no reading' : `${Math.round(p.core)} %`), percent: (p: GpuPoint) => p.core, limit: () => '' },
+  { key: 'ram', name: 'RAM', colour: '#b7c94a', dash: '', value: (p: GpuPoint, l: Limits) => (p.ram === null ? 'no reading' : `${gb(p.ram)}${l.ram > 0 ? ` / ${Math.round(l.ram / 1024)}` : ''} GB`), percent: (p: GpuPoint, l: Limits) => (p.ram === null || l.ram <= 0 ? null : p.ram / l.ram * 100), limit: (l: Limits) => (l.ram > 0 ? `${Math.round(l.ram / 1024)} GB` : '') },
 ] as const;
 type Key = typeof MEASURES[number]['key'];
 const within = (value: number) => Math.min(100, Math.max(0, value));
@@ -74,15 +80,17 @@ function HistorySheet({ gpu, view, hours, setHours, live, setLive, onGoto }: {
   const points = history.points;
   const latest = [...points].reverse().find((p): p is GpuPoint => p !== null) ?? null;
   // The reading right now is the queue's; the graph's last point is a mean, a little behind it.
-  const current: GpuPoint | null = queue.gpu ? { t: queue.readAt, busy: queue.gpu.busy, memory: queue.gpu.memoryUsed, heat: queue.gpu.heat, power: queue.gpu.power, fan: queue.gpu.fan } : null;
-  /** A line through the points that were read; it breaks where nothing was. */
+  const current: GpuPoint | null = queue.gpu ? { t: queue.readAt, busy: queue.gpu.busy, memory: queue.gpu.memoryUsed, heat: queue.gpu.heat, power: queue.gpu.power, fan: queue.gpu.fan, cpu: queue.machine?.cpu ?? null, ram: queue.machine?.ramUsed ?? null, core: queue.machine?.core ?? null } : null;
+  /** A line through the points that were read. */
   const path = (m: typeof MEASURES[number]) => {
-    let d = '', pen = false;
+    // A missed reading or two does not break the line; a longer silence does. A reading alone is a dot.
+    const reach = Math.max(2.5 * (history.to - history.from) / points.length, 150_000);
+    let d = '', last: number | null = null;
     for (const p of points) {
       const value = p === null ? null : m.percent(p, limits);
-      if (p === null || value === null) { pen = false; continue; }
-      d += `${pen ? 'L' : 'M'}${x(p.t).toFixed(1)} ${y(value).toFixed(1)}`;
-      pen = true;
+      if (p === null || value === null) continue;
+      d += `${last !== null && p.t - last <= reach ? 'L' : 'M'}${x(p.t).toFixed(1)} ${y(value).toFixed(1)}h0`;
+      last = p.t;
     }
     return d;
   };
@@ -92,7 +100,8 @@ function HistorySheet({ gpu, view, hours, setHours, live, setLive, onGoto }: {
     return next.size === 0 ? before : next;
   });
   const index = hover === null ? null : Math.min(points.length - 1, Math.max(0, Math.round(hover * points.length - 0.5)));
-  const under = index === null ? null : points[index];
+  // The reading under the pointer, or the nearest one a step or two away.
+  const under = index === null ? null : [0, -1, 1, -2, 2].map((step) => points[index + step] ?? null).find((p) => p !== null) ?? null;
   const hoverT = hover === null ? null : history.from + hover * (history.to - history.from);
   const underSpan = hoverT === null ? null : history.spans.find((s) => hoverT >= s.from - 30_000 && hoverT <= s.to + 30_000) ?? null;
   const move = (event: React.PointerEvent) => {
@@ -107,12 +116,12 @@ function HistorySheet({ gpu, view, hours, setHours, live, setLive, onGoto }: {
   for (let t = Math.ceil((history.from - offset) / step) * step + offset; t <= history.to; t += step) if (x(t) > LEFT + 20 && x(t) < W - RIGHT - 60) ticks.push(t);
   const tickWord = (t: number) => (hours >= 168 ? new Date(t).toLocaleDateString('en-US', hours > 168 ? { month: 'short', day: 'numeric' } : { weekday: 'short', day: 'numeric' }) : clock(t, now));
   const range = RANGES.find(([h]) => h === hours) ?? RANGES[1];
-  const limitWords = shown.map((m) => (m.limit(limits) ? `${m.name.toLowerCase()} ${m.limit(limits)}` : '')).filter(Boolean);
+  const limitWords = shown.map((m) => (m.limit(limits) ? `${m.name === 'RAM' ? 'RAM' : m.name === 'GPU memory' ? 'GPU memory' : m.name.toLowerCase()} ${m.limit(limits)}` : '')).filter(Boolean);
   const rows = Array.from({ length: 13 }, (_, i) => points[Math.min(points.length - 1, Math.round((12 - i) / 12 * (points.length - 1)))]);
 
   return (
     <div className="gh">
-      <h2>The GPU, <em>{range[2]}.</em></h2>
+      <h2>The GPU and its machine, <em>{range[2]}.</em></h2>
       <div className="gh-row">
         <div className="gh-seg" role="group" aria-label="How far back">
           {RANGES.map(([h, word]) => <button key={h} type="button" aria-pressed={h === hours} onClick={() => setHours(h)}>{word}</button>)}
@@ -140,7 +149,7 @@ function HistorySheet({ gpu, view, hours, setHours, live, setLive, onGoto }: {
               <table>
                 <thead><tr><th>When</th>{MEASURES.map((m) => <th key={m.key}>{m.name}</th>)}</tr></thead>
                 <tbody>{rows.map((p, i) => (p === null
-                  ? <tr key={i}><td colSpan={6}>no reading</td></tr>
+                  ? <tr key={i}><td colSpan={MEASURES.length + 1}>no reading</td></tr>
                   : <tr key={i}><td>{clock(p.t, now)}</td>{MEASURES.map((m) => <td key={m.key}>{m.value(p, limits)}</td>)}</tr>))}</tbody>
               </table>
             </div>
@@ -211,6 +220,8 @@ function Brief({ gpu, view, onGoto }: { gpu: Gpu | null; view: ExperimentsView; 
                   <dt>heat</dt><dd>{Math.round(card.heat)} °C</dd>
                   <dt>power</dt><dd>{Math.round(card.power)} W{card.powerLimit !== null && ` of ${Math.round(card.powerLimit)}`}</dd>
                   {card.fan !== null && <><dt>fan</dt><dd>{Math.round(card.fan)} %</dd></>}
+                  {queue.machine?.cpu != null && <><dt>cpu</dt><dd>{Math.round(queue.machine.cpu)} %{queue.machine.core !== null && ` · top core ${Math.round(queue.machine.core)} %`}</dd></>}
+                  {queue.machine?.ramUsed != null && <><dt>ram</dt><dd>{gb(queue.machine.ramUsed)}{queue.machine.ramTotal !== null && ` / ${Math.round(queue.machine.ramTotal / 1024)}`} GB</dd></>}
                 </dl>
               </>
             : <dl><dt>{queue.error || 'no reading'}</dt><dd /></dl>}

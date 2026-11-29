@@ -232,6 +232,7 @@ a.xw-tile:hover,a.xw-tile:focus-visible{outline:2px solid var(--xa);outline-offs
 .xh-brow b{font:700 12.5px var(--mono);color:var(--c)}
 .xh-brow i{width:7px;height:7px;border-radius:50%;background:var(--s);flex:none}
 .xh-brow em{font-style:normal;color:var(--s)}
+.xh-of{color:var(--c);overflow:hidden;text-overflow:ellipsis}
 .xh-q{font:400 15.5px/1.15 var(--serif);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .xh-flag{position:absolute;top:0;right:10px;font:600 9px var(--mono);letter-spacing:.06em;text-transform:uppercase;background:#ff8a4c;color:#1a0d05;border-radius:0 0 5px 5px;padding:1px 6px}
 .xh-start{position:absolute;transform:translate(-50%,0);font:11px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#a9998a;white-space:nowrap}

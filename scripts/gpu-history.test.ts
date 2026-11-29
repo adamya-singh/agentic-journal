@@ -26,6 +26,7 @@ const node = (experiment: string | null, running: boolean): QueueNode => ({
 const reading = (minutesAgo: number, busy: number, on: string | null, memory = 2048): GpuQueueView => ({
   ok: true, error: '', host: 'win11', readAt: NOW - minutesAgo * 60_000,
   gpu: { name: 'RTX 3090', busy, memoryUsed: memory, memoryTotal: 24576, heat: 60, power: 200, fan: 50, powerLimit: 370 },
+  machine: { cpu: 12, cores: 16, core: 97, ramUsed: 6144, ramTotal: 24031 },
   nodes: on === null ? [node('61', false)] : [node(on === '?' ? null : on, true), node('61', false)], jobsLeft: 3, freeAt: null,
 });
 
@@ -45,7 +46,12 @@ test('readings are kept by day and read back as evenly spaced means with what wa
   const history = readGpuHistory(1, NOW, { memoryTotal: 24576, powerLimit: 370 }, 6);   // six ten-minute points
   assert.equal(history.readings, 40);
   assert.deepEqual(history.points.map((p) => (p === null ? null : Math.round(p.busy))), [80, 80, 8, 0, null, 40]);   // a reading on a boundary belongs to the later point
-  assert.deepEqual(history.limits, { memory: 24576, heat: 93, power: 370 });
+  assert.deepEqual(history.limits, { memory: 24576, heat: 93, power: 370, ram: 0, cores: null });
+  // The machine's processors and memory ride along; a line from before they were read has none.
+  assert.deepEqual([history.points[0]?.cpu, history.points[0]?.core, history.points[0]?.ram], [12, 97, 6144]);
+  fs.appendFileSync(path.join(dir, 'experiments', 'gpu-history', '2026-11-28.jsonl'), `[${(NOW - 30 * 3_600_000) / 1000},50,1000,50,100,40,"59"]\n`);
+  const older = readGpuHistory(48, NOW, null, 48, { ramTotal: 24031, cores: 16 });
+  assert.deepEqual([older.points[18]?.busy, older.points[18]?.cpu, older.limits.ram, older.limits.cores], [50, null, 24031, 16]);
   assert.deepEqual(history.spans.map((s) => [s.on, (s.to - s.from) / 60_000]), [['60', 19], ['61', 9]]);
   assert.equal(history.since, NOW - 59 * 60_000);
 
@@ -71,4 +77,5 @@ test('the GPU has a workspace: a ref and a brief under "exp-gpu" that tell a cha
   const brief = experimentBrief('exp-gpu', new Date(NOW));
   assert.match(brief?.notesMarkdown ?? '', /80 % busy, 2\.0 GB of memory in use, 60 °C/);
   assert.match(brief?.notesMarkdown ?? '', /On it: experiment 60\./);
+  assert.match(brief?.notesMarkdown ?? '', /processors are 12 % busy all together \(the busiest one 97 %\), with 6\.0 GB/);
 });

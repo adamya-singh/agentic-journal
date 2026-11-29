@@ -10,6 +10,7 @@ import { HUES, STATUS_COLOURS } from './experiments-css';
 import { SceneCanvas } from './SceneCanvas';
 
 const LANE = 262, CARD_W = 240, CARD_H = 82, STEP = CARD_H + 30, TOP = 62, PAD = 24;
+const REACH = 26;   // one line: how far a card stands from the timeline
 const monthName = (month: string) => new Date(`${month}-15T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 export function ExperimentHistory({ view, onOpen, onChange }: {
@@ -21,6 +22,9 @@ export function ExperimentHistory({ view, onOpen, onChange }: {
   const [onlyFlagged, setOnlyFlagged] = React.useState(false);
   const [group, setGroup] = React.useState<string | null>(null);
   const [adding, setAdding] = React.useState(false);
+  // One line: the strands pulled together, every experiment in order down the timeline, left and right of it in turn.
+  const [together, setTogether] = React.useState(() => { try { return localStorage.getItem('experiments-one-line') === '1'; } catch { return false; } });
+  const pull = () => setTogether((before) => { try { localStorage.setItem('experiments-one-line', before ? '0' : '1'); } catch { /* not remembered */ } return !before; });
   const scroller = React.useRef<HTMLDivElement>(null);
 
   const layout = React.useMemo(() => {
@@ -32,8 +36,8 @@ export function ExperimentHistory({ view, onOpen, onChange }: {
     const side = new Map<string, number>();
     let left = 0, right = 0;
     lanes.forEach((lane, index) => side.set(lane.id, index % 2 === 0 ? -++left : ++right));
-    const centre = PAD + left * LANE + LANE / 2;
-    const width = centre + right * LANE + LANE / 2 + PAD;
+    const centre = together ? PAD + CARD_W + REACH : PAD + left * LANE + LANE / 2;
+    const width = together ? 2 * centre : centre + right * LANE + LANE / 2 + PAD;
     const laneX = (id: string) => centre + (side.get(id) ?? right + 1) * LANE;
     let cursor = TOP, month: string | null = null;
     const months: { month: string; y: number }[] = [];
@@ -48,15 +52,17 @@ export function ExperimentHistory({ view, onOpen, onChange }: {
       }
       const m = index < onSky.length ? null : e.when.slice(0, 7);
       if (m !== null && m !== month) { if (month !== null) cursor += 34; months.push({ month: m, y: cursor }); cursor += 30; month = m; }
-      const y = Math.max(cursor, (lastY.get(e.direction) ?? -Infinity) + STEP);
-      lastY.set(e.direction, y);
-      if (!firstY.has(e.direction)) firstY.set(e.direction, y);
+      // Together, a card's lane is its side of the timeline; apart, its direction's strand.
+      const turn = index % 2 === 0 ? -1 : 1, lane = together ? String(turn) : e.direction;
+      const y = Math.max(cursor, (lastY.get(lane) ?? -Infinity) + STEP);
+      lastY.set(lane, y);
+      if (!firstY.has(lane)) firstY.set(lane, y);
       cursor = y + 36;
-      return { e, x: laneX(e.direction), y };
+      return { e, x: together ? centre + turn * (CARD_W / 2 + REACH) : laneX(e.direction), y, turn };
     });
     const height = cursor + CARD_H + 230;
     return { lanes, cards, months, centre, width, height, laneX, lastY, firstY, bar: bar as number | null, count: history.length, sky: onSky.length };
-  }, [view]);
+  }, [view, together]);
 
   // Open with the timeline in the middle.
   React.useLayoutEffect(() => {
@@ -97,6 +103,8 @@ export function ExperimentHistory({ view, onOpen, onChange }: {
         </div>
         <div className="xh-dirs">
           <input className="xh-find" type="search" value={find} placeholder="Find in questions, answers and notes" aria-label="Find experiments" onChange={(event) => setFind(event.target.value)} />
+          <button type="button" className="xh-dir" aria-pressed={together} style={{ '--c': '#ffd2a8' } as React.CSSProperties} onClick={pull}
+            title={together ? 'One line: every experiment in order. Press to spread the directions out again.' : 'Pull the directions together into one line, every experiment in order.'}><i />One line</button>
           <button type="button" className="xh-dir" aria-pressed={onlyFlagged} style={{ '--c': '#ff8a4c' } as React.CSSProperties} onClick={() => setOnlyFlagged(!onlyFlagged)}><i />Needs follow-up<small>{flagged}</small></button>
           {groups.map((name) => (
             <button key={name} type="button" className="xh-dir" aria-pressed={group === name} style={{ '--c': '#e9dcc6' } as React.CSSProperties} onClick={() => setGroup(group === name ? null : name)}>
@@ -110,7 +118,7 @@ export function ExperimentHistory({ view, onOpen, onChange }: {
           <svg viewBox={`0 0 ${layout.width} ${layout.height}`} aria-hidden="true">
             <path d={`M${layout.centre} 0V${layout.height - 46}`} stroke="#e9dcc6" strokeWidth="2" fill="none" />
             <circle cx={layout.centre} cy={layout.height - 46} r="5" fill="#e9dcc6" />
-            {layout.lanes.map((lane) => {
+            {!together && layout.lanes.map((lane) => {
               const x = layout.laneX(lane.id), colour = HUES[lane.hue % 10], top = layout.firstY.get(lane.id)!, end = layout.lastY.get(lane.id)! + CARD_H + 18;
               return (
                 <g key={lane.id} fill="none" stroke={colour} strokeLinecap="round">
@@ -123,12 +131,20 @@ export function ExperimentHistory({ view, onOpen, onChange }: {
                 </g>
               );
             })}
-            {layout.cards.map(({ e, x, y }) => {
-              const lane = view.directions.find((d) => d.id === e.direction);
-              return <circle key={e.id} cx={x} cy={y - 8} r="6" fill="#0b0807" stroke={HUES[(lane?.hue ?? 9) % 10]} strokeWidth="3" />;
+            {layout.cards.map(({ e, x, y, turn }) => {
+              const lane = view.directions.find((d) => d.id === e.direction), colour = HUES[(lane?.hue ?? 9) % 10];
+              if (!together) return <circle key={e.id} cx={x} cy={y - 8} r="6" fill="#0b0807" stroke={colour} strokeWidth="3" />;
+              // One line: each card is tied to its place on the timeline, in its direction's colour.
+              const at = y + CARD_H / 2;
+              return (
+                <g key={e.id}>
+                  <path d={`M${layout.centre} ${at}H${layout.centre + turn * REACH}`} stroke={colour} strokeWidth="3" fill="none" />
+                  <circle cx={layout.centre} cy={at} r="6" fill="#0b0807" stroke={colour} strokeWidth="3" />
+                </g>
+              );
             })}
           </svg>
-          {layout.lanes.map((lane) => (
+          {!together && layout.lanes.map((lane) => (
             <span key={lane.id} className="xh-name" style={{ left: layout.laneX(lane.id), '--c': HUES[lane.hue % 10] } as React.CSSProperties}>{lane.name}<small>{lane.count}</small></span>
           ))}
           {layout.bar !== null && (
@@ -145,7 +161,7 @@ export function ExperimentHistory({ view, onOpen, onChange }: {
                 aria-label={`Experiment ${e.id}, ${e.day}, ${lane?.name ?? 'no direction'}, ${STATUS_WORDS[e.status]}: ${e.question}`}>
                 <span className="xh-pic"><SceneCanvas scene={e.picture || 'stack'} sharp={2} label="" /></span>
                 <span className="xh-text">
-                  <span className="xh-brow"><b>{e.id}</b><i /><em>{STATUS_WORDS[e.status]}</em><span>{e.day}</span></span>
+                  <span className="xh-brow"><b>{e.id}</b><i /><em>{STATUS_WORDS[e.status]}</em><span>{e.day}</span>{together && lane && <span className="xh-of">{lane.name}</span>}</span>
                   <span className="xh-q">{e.question}</span>
                 </span>
                 {e.flagged && <span className="xh-flag">follow-up</span>}

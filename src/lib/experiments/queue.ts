@@ -40,12 +40,16 @@ export interface QueueNode {
 /** One look at the GPU: busy in %, memory in MiB, heat in °C, power in W, fan in %. Fan and the power limit are null when the card does not say. */
 export interface GpuReading { name: string; busy: number; memoryUsed: number; memoryTotal: number; heat: number; power: number; fan: number | null; powerLimit: number | null }
 
+/** The machine around the GPU: its processors busy in % (all cores together), how many there are, the busiest one in %, and its memory in MiB. */
+export interface MachineReading { cpu: number | null; cores: number | null; core: number | null; ramUsed: number | null; ramTotal: number | null }
+
 export interface GpuQueueView {
   ok: boolean;
   error: string;               // why there is no reading; '' when ok
   host: string;
   readAt: number;              // ms, by the Journal's clock
   gpu: GpuReading | null;
+  machine: MachineReading | null;
   nodes: QueueNode[];          // the front of the line first
   jobsLeft: number;
   freeAt: number | null;       // estimated; null when unknown or nothing is in line
@@ -66,16 +70,23 @@ export function parseJobLine(line: string): QueueJob | null {
   return { id: Number(row[1]), state, exit, seconds, label: named ? named[1] : '', command: named ? rest.slice(named[0].length) : rest };
 }
 
-/** The sections of what the machine sent: `@@gpu`, `@@now <epoch>`, `@@list`, and `@@start <job> <epoch>` lines. */
-export function parseReading(raw: string): { gpu: GpuReading | null; now: number | null; jobs: QueueJob[]; starts: Map<number, number> } {
+/**
+ * The sections of what the machine sent: `@@gpu`, `@@now <epoch>`, `@@list`, `@@start <job> <epoch>` lines, and of the
+ * machine itself `@@cpu <busy %> <cores> <busiest core %>` and `@@ram <used MiB> <total MiB>`.
+ */
+export function parseReading(raw: string): { gpu: GpuReading | null; machine: MachineReading | null; now: number | null; jobs: QueueJob[]; starts: Map<number, number> } {
   let section = '', gpu: GpuReading | null = null, now: number | null = null;
+  const machine: MachineReading = { cpu: null, cores: null, core: null, ramUsed: null, ramTotal: null };
+  const number = (word: string | undefined) => (word !== undefined && /^\d+(\.\d+)?$/.test(word) ? Number(word) : null);
   const jobs: QueueJob[] = [], starts = new Map<number, number>();
   for (const line of raw.split('\n')) {
     const mark = /^@@(\w+)\s*(.*)$/.exec(line);
     if (mark) {
       section = mark[1];
-      const [a, b] = mark[2].trim().split(/\s+/);
+      const [a, b, c] = mark[2].trim().split(/\s+/);
       if (section === 'now' && /^\d+$/.test(a ?? '')) now = Number(a) * 1000;
+      if (section === 'cpu') { machine.cpu = number(a); machine.cores = number(b); machine.core = number(c); }
+      if (section === 'ram') { machine.ramUsed = number(a); machine.ramTotal = number(b); }
       if (section === 'start' && /^\d+$/.test(a ?? '') && /^\d+$/.test(b ?? '')) starts.set(Number(a), Number(b) * 1000);
       continue;
     }
@@ -88,7 +99,7 @@ export function parseReading(raw: string): { gpu: GpuReading | null; now: number
       if (job) jobs.push(job);
     }
   }
-  return { gpu, now, jobs, starts };
+  return { gpu, machine: machine.cpu === null && machine.ramUsed === null ? null : machine, now, jobs, starts };
 }
 
 const active = (job: QueueJob) => job.state === 'queued' || job.state === 'running';
@@ -119,7 +130,7 @@ function namesIn(command: string): string[] {
  * `texts`.
  */
 export function buildQueue(raw: string, texts: Record<string, string>, host: string, readAt: number): GpuQueueView {
-  const { gpu, now, jobs, starts } = parseReading(raw);
+  const { gpu, machine, now, jobs, starts } = parseReading(raw);
   const clock = now ?? readAt;
   const byId = new Map(jobs.map((job) => [job.id, job]));
   const order = new Map(jobs.map((job, index) => [job.id, index]));   // the list is in running order
@@ -212,11 +223,11 @@ export function buildQueue(raw: string, texts: Record<string, string>, host: str
     if (node.current?.startedAt != null) node.current.startedAt += readAt - clock;
   }
   return {
-    ok: true, error: '', host, readAt, gpu, nodes,
+    ok: true, error: '', host, readAt, gpu, machine, nodes,
     jobsLeft: jobs.filter(active).length,
     freeAt: nodes.length > 0 && ahead !== null ? readAt + ahead * 1000 : null,
   };
 }
 
 /** What the page shows when the machine did not answer. */
-export const noReading = (host: string, error: string, readAt: number): GpuQueueView => ({ ok: false, error, host, readAt, gpu: null, nodes: [], jobsLeft: 0, freeAt: null });
+export const noReading = (host: string, error: string, readAt: number): GpuQueueView => ({ ok: false, error, host, readAt, gpu: null, machine: null, nodes: [], jobsLeft: 0, freeAt: null });

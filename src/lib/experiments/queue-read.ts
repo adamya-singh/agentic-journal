@@ -16,7 +16,19 @@ const TIMEOUT_MS = 25_000;
 export const queueHost = () => process.env.GPU_QUEUE_HOST || 'win11';
 
 // The start times asked for: every running job, and the first job of each experiment still in line.
+// The processors are read twice, half a second apart, beside the rest: their busy share is the difference, for all
+// of them together and for the busiest one (one pegged core of sixteen is 6 % of the machine and can still be what
+// the GPU waits on).
 const SCRIPT = `
+C=$(mktemp)
+( one=$(grep '^cpu' /proc/stat); sleep 0.5; two=$(grep '^cpu' /proc/stat)
+  printf '%s\\n@\\n%s\\n' "$one" "$two" | awk '
+    $1=="@"{second=1; next}
+    {t=0; for(k=2;k<=9;k++) t+=$k; idle=$5+$6
+     if(!second){T[$1]=t; I[$1]=idle; next}
+     dt=t-T[$1]; if(dt<=0) next; busy=(dt-(idle-I[$1]))*100/dt
+     if($1=="cpu") all=busy; else {cores++; if(busy>top) top=busy}}
+    END{if(cores>0) printf "@@cpu %d %d %d\\n", all, cores, top}' ) > "$C" 2>/dev/null &
 echo @@gpu
 nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,fan.speed,power.limit --format=csv,noheader,nounits 2>/dev/null | head -1
 echo "@@now $(date +%s)"
@@ -29,6 +41,9 @@ for id in $ids $firsts; do
   s=$(tsp -i "$id" 2>/dev/null | sed -n 's/^Start time: //p')
   if [ -n "$s" ]; then echo "@@start $id $(date -d "$s" +%s)"; fi
 done
+wait
+cat "$C"; rm -f "$C"
+awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} END{if(t>0) printf "@@ram %d %d\\n", (t-a)/1024, t/1024}' /proc/meminfo
 echo @@end
 `;
 

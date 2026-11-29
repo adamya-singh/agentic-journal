@@ -72,6 +72,8 @@ test('an empty list is an idle GPU, and a reading with no list is still a view',
   // A card that reports its fan and power limit; one that answers [N/A] has none.
   const more = buildQueue('@@gpu\nNVIDIA GeForce RTX 3090, 1, 2420, 24576, 44, 55.53, 59, 370.00\n@@list\n@@end\n', {}, 'win11', 1);
   assert.deepEqual([more.gpu?.fan, more.gpu?.powerLimit], [59, 370]);
+  assert.deepEqual(buildQueue('@@gpu\n@@cpu 8 16 97\n@@ram 5707 24031\n@@list\n@@end\n', {}, 'win11', 1).machine, { cpu: 8, cores: 16, core: 97, ramUsed: 5707, ramTotal: 24031 });
+  assert.equal(more.machine, null);
   assert.equal(buildQueue('@@gpu\nRTX 3090, 1, 2420, 24576, 44, 55.53, [N/A], [N/A]\n@@list\n@@end\n', {}, 'win11', 1).gpu?.fan, null);
 });
 

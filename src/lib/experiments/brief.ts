@@ -81,10 +81,10 @@ function gpuBrief(now: Date): TaskBrief {
   const onWords = on === null ? 'nothing (idle)' : on.startsWith('~') ? `jobs not in the record (${on.slice(1)})` : `experiment ${on}`;
   const told = [
     reading
-      ? `Newest reading of the GPU (${new Date(reading.at).toISOString()}): ${Math.round(reading.busy)} % busy, ${(reading.memory / 1024).toFixed(1)} GB of memory in use, ${Math.round(reading.heat)} °C (it slows itself down at ${HEAT_LIMIT} °C), ${reading.power} W${reading.fan === null ? '' : `, fan at ${Math.round(reading.fan)} %`}. On it: ${onWords}.`
+      ? `Newest reading of the GPU (${new Date(reading.at).toISOString()}): ${Math.round(reading.busy)} % busy, ${(reading.memory / 1024).toFixed(1)} GB of memory in use, ${Math.round(reading.heat)} °C (it slows itself down at ${HEAT_LIMIT} °C), ${reading.power} W${reading.fan === null ? '' : `, fan at ${Math.round(reading.fan)} %`}. On it: ${onWords}.${reading.cpu === null ? '' : ` The machine's processors are ${Math.round(reading.cpu)} % busy all together (the busiest one ${Math.round(reading.core ?? reading.cpu)} %)${reading.ram === null ? '' : `, with ${(reading.ram / 1024).toFixed(1)} GB of its own memory in use`}.`}`
       : 'There is no reading of the GPU from the last ten minutes: the training machine may be off or unreachable.',
     week.readings > 0 ? `Last 7 days: about ${Math.round(week.working)} h working (over 10 % busy), ${Math.round(week.idle)} h idle, ${Math.round(week.unread)} h with no reading; the most memory in use was ${(week.mostMemory / 1024).toFixed(1)} GB.` : '',
-    `Every reading (one each half minute, 30 days) is a line of ${gpuHistoryDir()}/<YYYY-MM-DD>.jsonl: [time in s, busy %, memory MiB, heat °C, power W, fan %, what was on it]. The queue itself is \`tsp -l\` on the training machine (ssh win11).`,
+    `Every reading (one each half minute, 30 days) is a line of ${gpuHistoryDir()}/<YYYY-MM-DD>.jsonl: [time in s, busy %, memory MiB, heat °C, power W, fan %, what was on it, processors busy %, machine memory MiB, busiest processor %]. The queue itself is \`tsp -l\` on the training machine (ssh win11).`,
   ].filter(Boolean).join('\n\n');
   return {
     id: GPU_TASK_ID, listType: 'want-to-do', kind: 'build', title: GPU_TITLE, short: 'The GPU', group: 'Training machine', course: null,
