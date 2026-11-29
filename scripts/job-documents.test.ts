@@ -242,4 +242,25 @@ test('a message to a founder goes to Telegram once when its draft is held, and a
   const again = await messageNotify.notifyMessagesReadyToSend(noon, deps());
   assert.match(again.messages[0], /^Changed draft: your message to Held Co[^]*a better draft\./);
   assert.equal(sent.length, 2);
+
+  // Twice a day until it sends: from 09:00 and from 17:00, not for a draft sent in the last few hours.
+  const at = (day: number, hour: number) => new Date(2026, 10, day, hour, 5);
+  assert.equal((await messageNotify.notifyMessagesReadyToSend(at(19, 14), deps())).decision, 'nothing');
+  const evening = await messageNotify.notifyMessagesReadyToSend(at(19, 17), deps());
+  assert.equal(evening.decision, 'sent');
+  assert.deepEqual(evening.messages[0].split('\n').map((line) => line.replace(/sends .*$/, 'sends')), [
+    '1 message to founders is drafted and waiting to send', '• Held Co, Engineer: sends', '  “Hey Hashim, a better draft.”',
+    'Read or change them: ' + evening.messages[0].split('Read or change them: ')[1],
+  ]);
+  assert.equal((await messageNotify.notifyMessagesReadyToSend(at(19, 20), deps())).decision, 'nothing');
+  assert.equal((await messageNotify.notifyMessagesReadyToSend(at(20, 8), deps())).decision, 'nothing');
+  assert.equal((await messageNotify.notifyMessagesReadyToSend(at(20, 9), deps(true))).decision, 'failed');
+  assert.equal((await messageNotify.notifyMessagesReadyToSend(at(20, 9), deps())).decision, 'sent');
+  assert.equal((await messageNotify.notifyMessagesReadyToSend(at(20, 12), deps())).decision, 'nothing');
+  assert.equal((await messageNotify.notifyMessagesReadyToSend(at(20, 17), deps())).decision, 'sent');
+  assert.equal((await messageNotify.notifyMessagesReadyToSend(at(20, 21), deps())).decision, 'nothing');
+  assert.equal(sent.length, 5);
+  // Once it is sent to the founder there is nothing to remind about.
+  await store.mutateJobApplicationsStore((data) => { data.applications.held.status = 'submitted'; });
+  assert.equal((await messageNotify.notifyMessagesReadyToSend(at(21, 9), deps())).decision, 'nothing');
 });
