@@ -15,6 +15,7 @@ import { SKY_RINGS, type ExperimentsView as View } from '@/lib/experiments/types
 import { EXPERIMENTS_CSS } from './experiments-css';
 import { mountScenesIn } from './scenes';
 import { ExperimentHistory } from './ExperimentHistory';
+import { GpuQueue } from './GpuQueue';
 import { ExperimentPane } from './ExperimentPane';
 import { WriteupTab, useWriteup } from './ExperimentWork';
 import type { Experiment } from '@/lib/experiments/types';
@@ -164,7 +165,7 @@ export function ExperimentsView() {
         )}
         {engine && view && error && <span className="xs-err" role="alert">{error}</span>}
       </section>
-      {view && <div className={serif.variable}><ExperimentHistory view={view} onOpen={openExperiment} onChange={change} /></div>}
+      {view && <div className={serif.variable}><GpuQueue view={view} onOpen={openExperiment} /><ExperimentHistory view={view} onOpen={openExperiment} onChange={change} /></div>}
     </>
   );
 }

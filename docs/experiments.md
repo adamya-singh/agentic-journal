@@ -16,6 +16,32 @@
   the experiment's brief, and `workspaceRef` (brief/build.ts) lets the work and workspace stores accept its id.
   Experiments are not tasks: they are on no list and cannot be handed to OpenClaw's task work, done or let go.
 
+## On the GPU
+
+Between the sky and the history is the GPU's queue as a line (`GpuQueue.tsx`): the GPU at the left, then the
+experiment running on it (cream), then the ones waiting, in order, with arrows toward the GPU. Pressing one opens its
+workspace. Each shows one segment per stage (green done, red failed or skipped), and the running one its stage, its
+job and how long is left.
+
+`GET /api/experiments/queue` answers with the line (`GpuQueueView` in `lib/experiments/queue.ts`). The page asks every
+20 seconds while it is in view; the server keeps a reading 15 seconds. `lib/experiments/queue-read.ts` reads the
+training machine over ssh (`win11`; `GPU_QUEUE_HOST` names another) with one read-only command: `nvidia-smi`, the task
+spooler's list (`tsp -l`) and the start time of each running job and of each waiting experiment's first job.
+`GPU_QUEUE_DISABLED=1` turns the read off; `GPU_QUEUE_FIXTURE=<file>` reads what the machine would send from a file.
+
+How the list becomes a line (`buildQueue`):
+
+- A queue script ends an experiment's jobs with an `[analysis]` job that names their ids (`--jobs 513-541`, or
+  `--stage analysis 290-428`). While that job has not run, those jobs are one place in line. Waiting jobs outside any
+  such range are grouped by the first word of their label and shown with a dashed border, not pressable.
+- A place is an experiment of the record when the experiment's details, notes or write-up name the analysis job's
+  queue script, note or results folder (`queue_zero_shift_20261129.sh`, `zero-shift-20261129`). Only running and
+  planned experiments are looked at. The `--experiment` number is believed only when nothing else matches.
+- A stage is the second word of the jobs' labels (`zs-eval-base_s202-3deg` is `eval`), in the order they were queued.
+- Times with "about" are estimates: each waiting job is given the mean time of the finished jobs of its kind in its
+  own experiment, or of that kind in any experiment when none of its own has run. Up to three jobs nothing like which
+  has run (a report, a gate) are counted as no time; more than that and no estimate is shown.
+
 ## Write-ups
 
 An experiment's workspace opens on one tab of its own, **Write-up** (`WriteupTab` in `ExperimentWork.tsx`, given

@@ -235,6 +235,70 @@ a.xw-tile:hover,a.xw-tile:focus-visible{outline:2px solid var(--xa);outline-offs
 .xh-q{font:400 15.5px/1.15 var(--serif);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .xh-flag{position:absolute;top:0;right:10px;font:600 9px var(--mono);letter-spacing:.06em;text-transform:uppercase;background:#ff8a4c;color:#1a0d05;border-radius:0 0 5px 5px;padding:1px 6px}
 .xh-start{position:absolute;transform:translate(-50%,0);font:11px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#a9998a;white-space:nowrap}
+/* On the GPU: the queue as a line, the one on the GPU at the left. Between the sky and the history. */
+.gq{background:linear-gradient(#17110d,#16100c);color:#f3efe7;font:14px/1.45 var(--sans);padding:26px 0 22px;border-bottom:1px solid rgba(255,210,168,.12);--serif:var(--font-instrument-serif),'Instrument Serif',Georgia,serif;--sans:var(--font-geist-sans),Geist,system-ui,sans-serif;--mono:var(--font-geist-mono),'Geist Mono',ui-monospace,monospace;--gq-done:#57c78a;--gq-run:#ffb872;--gq-bad:#e2555c;--gq-rest:rgba(255,255,255,.14)}
+.gq-in{max-width:1180px;margin:0 auto;padding:0 max(16px,env(safe-area-inset-right,0px)) 0 max(16px,env(safe-area-inset-left,0px))}
+.gq-head{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 18px;margin-bottom:10px}
+.gq-head h2{margin:0;font:400 30px/1.1 var(--serif)}
+.gq-head h2 em{color:#ffd2a8;font-style:italic}
+.gq-head p{flex-basis:100%;margin:0;color:#a9998a;font-size:13.5px}
+.gq-meta{margin-left:auto;display:flex;flex-wrap:wrap;gap:8px;align-items:center;font:500 11px var(--mono);color:#a9998a;margin-bottom:4px}
+.gq-meta span{border:1px solid rgba(255,255,255,.14);border-radius:999px;padding:3px 10px;background:rgba(255,255,255,.04);white-space:nowrap}
+.gq-meta b{color:#f3efe7;font-weight:600}
+.gq-live{display:inline-flex;align-items:center;gap:6px}
+.gq-live i{width:7px;height:7px;border-radius:50%;background:#57c78a;box-shadow:0 0 0 3px rgba(87,199,138,.2)}
+.gq-live.off i{background:#e0a23a;box-shadow:0 0 0 3px rgba(224,162,58,.2)}
+.gq-row{display:flex;align-items:stretch;overflow-x:auto;margin:0 -16px;padding:14px 16px 16px;scrollbar-width:thin;scrollbar-color:#4a3020 transparent}
+.gq-gpu{flex:none;width:150px;border-radius:14px;border:1px solid #ffb872;background:radial-gradient(120% 90% at 50% 0,#4a2a12,#1d130c 70%);padding:12px 12px 11px;display:grid;gap:7px;align-content:start;box-shadow:0 0 34px rgba(255,160,80,.22)}
+.gq-gpu.idle{border-color:rgba(255,255,255,.2);background:#1a140f;box-shadow:none}
+.gq-gpu h3{margin:0;font:600 10.5px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:#ffd2a8}
+.gq-gpu strong{font:400 34px/1 var(--serif);color:#fff3e2}
+.gq-gpu strong small{font:500 11px var(--mono);color:#d9b894;margin-left:4px}
+.gq-bar{height:5px;border-radius:3px;background:rgba(255,255,255,.12);overflow:hidden}
+.gq-bar i{display:block;height:100%;background:linear-gradient(90deg,#ffb872,#ff8a4c);border-radius:3px}
+.gq-gpu dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:1px 8px;font:500 10.5px var(--mono);color:#b99f88}
+.gq-gpu dd{margin:0;text-align:right;color:#f3efe7;white-space:nowrap}
+.gq-link{flex:none;width:28px;position:relative;align-self:center;height:20px}
+.gq-link:before{content:"";position:absolute;left:0;right:0;top:9px;border-top:2px dashed rgba(255,210,168,.38)}
+.gq-link:after{content:"";position:absolute;left:1px;top:5px;width:8px;height:8px;border-left:2px solid #ffd2a8;border-bottom:2px solid #ffd2a8;transform:rotate(45deg)}
+.gq-link.hot:before{border-top:2px solid #ffb872;box-shadow:0 0 10px rgba(255,160,80,.7)}
+.gq-node{position:relative;flex:1 0 196px;min-width:0;text-align:left;border-radius:14px;border:1px solid rgba(255,255,255,.14);background:#1a140f;color:#f3efe7;padding:13px 13px 12px;display:flex;flex-direction:column;gap:9px;box-shadow:0 8px 22px rgba(0,0,0,.35);font:inherit}
+button.gq-node{cursor:pointer}
+button.gq-node:hover,button.gq-node:focus-visible{border-color:var(--c);background:#211912;outline:none}
+.gq-node.loose{border-style:dashed}
+.gq-pos{position:absolute;top:-11px;left:-11px;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font:700 11.5px var(--mono);background:#17110d;color:#e9dcc6;border:1px solid rgba(233,220,198,.4)}
+.gq-top{display:grid;grid-template-columns:44px minmax(0,1fr);gap:10px;align-items:center}
+.gq-pic.xh-pic{display:block;width:44px;height:44px;border-radius:8px}
+.gq-who{min-width:0;display:grid;gap:2px}
+.gq-brow{display:flex;align-items:center;gap:6px;font:500 10.5px var(--mono);color:#a9998a;white-space:nowrap;overflow:hidden}
+.gq-brow b{font:700 13px var(--mono);color:var(--c)}
+.gq-brow>span{overflow:hidden;text-overflow:ellipsis}
+.gq-state{font:600 10px var(--mono);letter-spacing:.07em;text-transform:uppercase;color:#a9998a}
+.gq-q{font:400 16px/1.16 var(--serif);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.gq-pips{display:flex;gap:3px}
+.gq-pips i{flex:1;height:5px;border-radius:3px;background:var(--gq-rest)}
+.gq-fail{font:600 10.5px var(--mono);color:var(--gq-bad)}
+.gq-foot{margin-top:auto;display:flex;flex-direction:column;gap:1px;font:500 10.5px var(--mono);color:#a9998a;white-space:nowrap}
+.gq-foot b{color:#e9dcc6;font-weight:500}
+.gq-none{align-self:center;margin-left:16px;color:#a9998a;font:400 19px var(--serif)}
+/* The one on the GPU: cream, as a running experiment is on the sky. */
+.gq-node.on{flex:1.35 0 268px;background:linear-gradient(#fff8ee,#fbe9d2);color:#22130a;border-color:#ffb872;box-shadow:0 0 0 1px rgba(255,184,114,.5),0 10px 34px rgba(255,150,70,.28);--gq-done:#3f9f6c;--gq-run:#e2591c;--gq-bad:#c8323a;--gq-rest:rgba(60,30,10,.13)}
+button.gq-node.on:hover,button.gq-node.on:focus-visible{background:#fffaf2;border-color:#ff8a4c}
+.gq-node.on .gq-pos{background:#ff8a4c;border-color:#ff8a4c;color:#1a0d05}
+.gq-node.on .gq-brow{color:#7a6656}
+.gq-node.on .gq-brow b{color:color-mix(in srgb,var(--c) 62%,#10202a)}
+.gq-node.on .gq-state{color:#c2410c;display:inline-flex;align-items:center;gap:5px}
+.gq-node.on .gq-state:before{content:"";width:6px;height:6px;border-radius:50%;background:#e2591c;box-shadow:0 0 0 3px rgba(226,89,28,.22);flex:none}
+.gq-node.on .gq-q{font-size:18px}
+.gq-node.on .gq-pips i{height:7px}
+.gq-now{display:grid;gap:2px;border-top:1px solid rgba(60,30,10,.12);padding-top:8px;min-width:0}
+.gq-line{font-size:12.5px;color:#4a382c;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gq-line b{color:#22130a;font-weight:600}
+.gq-now code{font:500 11px var(--mono);color:#7a6656;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+.gq-node.on .gq-foot{flex-direction:row;justify-content:space-between;gap:8px;color:#7a6656}
+.gq-node.on .gq-foot b{color:#22130a}
+@media (prefers-reduced-motion:no-preference){.gq-node.on .gq-state:before{animation:gq-beat 1.8s ease-in-out infinite}}
+@keyframes gq-beat{50%{box-shadow:0 0 0 6px rgba(226,89,28,0)}}
 `;
 
 // The workspace parts (the brief's head, the write-up, its post) follow the site's dark theme; the sky and the
