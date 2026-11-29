@@ -36,7 +36,9 @@ How the list becomes a line (`buildQueue`):
   such range are grouped by the first word of their label and shown with a dashed border, not pressable.
 - A place is an experiment of the record when the experiment's details, notes or write-up name the analysis job's
   queue script, note or results folder (`queue_zero_shift_20261129.sh`, `zero-shift-20261129`). Only running and
-  planned experiments are looked at. The `--experiment` number is believed only when nothing else matches.
+  planned experiments are looked at. One script can queue several experiments (`queue_vla_baselines_20261129.sh
+  smolvla`, `… pi05`): the script with its first argument is tried first, and a name that several experiments hold
+  decides nothing. The `--experiment` number is believed only when nothing else matches.
 - A stage is the second word of the jobs' labels (`zs-eval-base_s202-3deg` is `eval`), in the order they were queued.
 - Times with "about" are estimates: each waiting job is given the mean time of the finished jobs of its kind in its
   own experiment, or of that kind in any experiment when none of its own has run. Up to three jobs nothing like which

@@ -98,10 +98,14 @@ const kindOf = (label: string) => (label.includes('-') ? label.split('-')[1].rep
 const estimateKey = (job: QueueJob) => `${prefixOf(job.label)}/${kindOf(job.label)}`;
 const flat = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, '');
 
-/** The names an analysis job gives its experiment: the queue script, the note, the results folder. */
+/**
+ * The names an analysis job gives its experiment, the most exact first: the queue script with its first argument
+ * (one script can queue several experiments: `queue_vla_baselines_20261129.sh pi05`), the note, the results folder,
+ * the queue script alone.
+ */
 function namesIn(command: string): string[] {
   const names: string[] = [];
-  for (const pattern of [/queue_([a-z0-9_]+)\.sh/i, /--note\s+\S*?([\w-]+)\.md/, /--dir\s+\S*\/([\w-]+)/]) {
+  for (const pattern of [/(queue_[a-z0-9_]+\.sh\s+[a-z][\w.]*)(?=\s|$)/i, /--note\s+\S*?([\w-]+)\.md/, /--dir\s+\S*\/([\w-]+)/, /queue_([a-z0-9_]+)\.sh/i]) {
     const found = pattern.exec(command);
     if (found && found[1] !== 'analysis') names.push(found[1]);
   }
@@ -167,12 +171,20 @@ export function buildQueue(raw: string, texts: Record<string, string>, host: str
       return started === undefined ? each : Math.max(0, each - (clock - started) / 1000);
     });
     const ran = members.filter((job) => !active(job) && starts.has(job.id)).map((job) => starts.get(job.id)!);
-    const named = group.names.map(flat).filter((name) => name.length >= 6);
-    const match = flatTexts.find(([, text]) => named.some((name) => text.includes(name)))?.[0] ?? (group.given !== null && group.given in texts ? group.given : null);
+    // The most exact name that only one experiment's text holds decides. A name several hold (two experiments
+    // queued by one script) decides nothing, unless the number the job was given is one of them.
+    const given = group.given !== null && group.given in texts ? group.given : null;
+    let match: string | null = null, shared: string[] = [];
+    for (const name of group.names.map(flat).filter((each) => each.length >= 6)) {
+      const holders = flatTexts.filter(([, text]) => text.includes(name)).map(([id]) => id);
+      if (holders.length === 1) { match = holders[0]; break; }
+      if (holders.length > 1 && shared.length === 0) shared = holders;
+    }
+    if (match === null) match = shared.length > 0 ? (given !== null && shared.includes(given) ? given : null) : given;
     return {
       key: group.key,
       experiment: match,
-      name: (group.names[0] ?? 'jobs').replace(/[_-]+/g, ' '),
+      name: (group.names[group.names.length - 1] ?? 'jobs').replace(/[_-]+/g, ' '),
       running: current !== null,
       stages,
       stage: on >= 0 ? on : Math.max(0, stages.findIndex((s) => s.done + s.failed < s.total)),

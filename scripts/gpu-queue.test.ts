@@ -74,3 +74,19 @@ test('an empty list is an idle GPU, and a reading with no list is still a view',
   assert.deepEqual([more.gpu?.fan, more.gpu?.powerLimit], [59, 370]);
   assert.equal(buildQueue('@@gpu\nRTX 3090, 1, 2420, 24576, 44, 55.53, [N/A], [N/A]\n@@list\n@@end\n', {}, 'win11', 1).gpu?.fan, null);
 });
+
+test('one queue script that queues two experiments gives each its own place in line', () => {
+  const list = `@@list
+40   running    /tmp/ts-out.a                                [svb-rehearsal]bash /p/queue_vla_baselines_20261129.sh smolvla --stage rehearsal
+41   queued     (file)                                       [analysis]bash /p/queue_vla_baselines_20261129.sh smolvla --stage analysis 40-40
+50   queued     (file)                                       [p5b-rehearsal]bash /p/queue_vla_baselines_20261129.sh pi05 --stage rehearsal
+51   queued     (file)                                       [analysis]bash /p/queue_vla_baselines_20261129.sh pi05 --stage analysis 50-50
+60   queued     (file)                                       [x-train-a]bash /p/queue_vla_baselines_20261129.sh act --stage train
+61   queued     (file)                                       [analysis]bash /p/queue_vla_baselines_20261129.sh act --stage analysis 60-60
+@@end
+`;
+  const texts = { '71': 'bash simulation_code/queue_vla_baselines_20261129.sh smolvla', '72': 'bash simulation_code/queue_vla_baselines_20261129.sh pi05' };
+  const view = buildQueue(list, texts, 'win11', 1);
+  // The third is queued by the same script for something neither write-up names: no experiment, not the first one.
+  assert.deepEqual(view.nodes.map((n) => [n.experiment, n.name]), [['71', 'vla baselines 20261129'], ['72', 'vla baselines 20261129'], [null, 'vla baselines 20261129']]);
+});
