@@ -6,10 +6,12 @@ import {
   buildBriefAgentPrompt,
   mergeAgentLayer,
   needsFill,
+  queueFills,
   taskFingerprint,
   validateAgentReply,
   BRIEF_PROMPT_VERSION,
   type AgentRecord,
+  type QueuedAgentRecord,
 } from '../src/lib/brief-agent';
 import { nextWorkRecord, resolveWork, workHash } from '../src/lib/hook-work';
 import type { WorkBlock } from '../src/lib/shapes/work';
@@ -338,4 +340,52 @@ test('a rule next that already opens the item is never replaced', () => {
     finishedAt: now.toISOString(), error: null, failures: 0, layer: checked.layer, doneActions: [],
   }, { tasks: new Map(tasks.map((r) => [r.task.id, r])), now });
   assert.equal(merged.next?.href, 'https://rutgers.instructure.com/courses/1/assignments/9');
+});
+
+test('a task he opens or refreshes is filled ahead of the queue, on the background list or not', () => {
+  const open = new Map(tasks.map((r) => [r.task.id, r.task]));
+  const later = (ms: number) => new Date(now.getTime() + ms);
+  const done = (id: string, rank: number, at: Date): QueuedAgentRecord => ({
+    taskId: id, fingerprint: taskFingerprint(open.get(id)!), status: 'done', queuedAt: at.toISOString(), startedAt: at.toISOString(),
+    finishedAt: at.toISOString(), error: null, failures: 0, layer: null, doneActions: [], promptVersion: BRIEF_PROMPT_VERSION, rank,
+  });
+
+  // The background list is queued in its order; a task that is not on it is left alone.
+  const records: Record<string, QueuedAgentRecord> = {};
+  queueFills(records, { open, background: ['ff', 'pres'], now });
+  assert.deepEqual(Object.values(records).map((r) => [r.taskId, r.status, r.rank]), [['ff', 'queued', 0], ['pres', 'queued', 1]]);
+
+  // Opening a task outside the list queues it first. Opening it again while it waits changes nothing.
+  queueFills(records, { open, background: ['ff', 'pres'], opened: 'movie', now });
+  assert.equal(records.movie.status, 'queued');
+  assert.equal(records.movie.rank, -1);
+  const queuedAt = records.movie.queuedAt;
+  queueFills(records, { open, background: ['ff', 'pres'], opened: 'movie', now: later(60_000) });
+  assert.equal(records.movie.queuedAt, queuedAt);
+
+  // Once filled it is not filled again on the next open, nor by the background, until it is as stale as any other.
+  records.movie = done('movie', -1, now);
+  queueFills(records, { open, background: ['ff', 'pres'], opened: 'movie', now: later(3600_000) });
+  queueFills(records, { open, background: ['ff', 'pres'], now: later(4 * 864e5) });
+  assert.equal(records.movie.status, 'done');
+  assert.equal(records.movie.rank, -1);
+  queueFills(records, { open, background: ['ff', 'pres'], opened: 'movie', now: later(4 * 864e5) });
+  assert.equal(records.movie.status, 'queued');
+
+  // Refresh fills a fresh brief again, on the list or off it, but never doubles a fill that is running.
+  records.movie = done('movie', -1, now);
+  records.dup = { ...done('dup', -1, now), status: 'running' };
+  queueFills(records, { open, background: ['ff', 'pres'], force: 'movie', now: later(60_000) });
+  queueFills(records, { open, background: ['ff', 'pres'], force: 'dup', now: later(60_000) });
+  assert.equal(records.movie.status, 'queued');
+  assert.equal(records.dup.status, 'running');
+
+  // An opened task on the list jumps the queue only when it is due a fill; something that is not an open task is never queued.
+  records.ff = done('ff', 0, now);
+  queueFills(records, { open, background: ['pres', 'ff'], opened: 'ff', now: later(60_000) });
+  assert.equal(records.ff.rank, 1);
+  queueFills(records, { open, background: ['pres', 'ff'], opened: 'ff', now: later(4 * 864e5) });
+  assert.equal(records.ff.rank, -1);
+  queueFills(records, { open, background: ['pres', 'ff'], opened: 'job-123', now });
+  assert.equal(records['job-123'], undefined);
 });

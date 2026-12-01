@@ -1,10 +1,10 @@
 // The background worker that asks OpenClaw to fill in Horizon briefs. One fill at a time (OpenClaw's
-// browser is shared), holds first, then tasks due in the next two weeks, then undated ones. A task is
-// filled again when it changes, after a few days, or when Adamya presses Refresh.
+// browser is shared), holds first, then tasks due in the next two weeks, then undated ones, then the head of
+// the far side. A task is filled again when it changes, after a few days, or when Adamya presses Refresh. Any
+// other open task is filled when he opens it, ahead of the queue.
 import {
   buildBriefAgentPrompt,
-  needsFill,
-  taskFingerprint,
+  queueFills,
   validateAgentReply,
   BRIEF_PROMPT_VERSION,
   RUNNING_TIMEOUT_MS,
@@ -17,6 +17,8 @@ import { jobBrowserBusy } from '../../jobs/application-store-utils';
 import { taskWorkLeaseLive } from '../work/store';
 import { runOpenClawAgentTurn } from '@/lib/openclaw-agent';
 import { loadHorizon } from '../horizon/load';
+import { loadFarSide } from '../far/rank';
+import { HEAD_SIZE } from '@/lib/far-side/rank';
 import { loadRuleBrief, openTaskRefs } from '../brief/build';
 import { nextWorkRecord, workHash } from '@/lib/hook-work';
 import type { WorkBlock } from '@/lib/shapes/work';
@@ -44,59 +46,46 @@ export function briefAgentDisabled(): boolean {
   return process.env.BRIEF_AGENT_DISABLED === '1';
 }
 
-/** Task ids worth filling, in the order to fill them. */
-export function candidateTaskIds(): string[] {
+/** The head of the far side, best payoff first: what its page shows nearest the sun. */
+function farHeadIds(now: Date): string[] {
+  try {
+    return loadFarSide(now).tasks.slice(0, HEAD_SIZE).map((task) => task.id);
+  } catch (error) {
+    // The dated tasks are still filled when the far side cannot be read.
+    console.error('Brief fill scheduling: the far side could not be read:', error);
+    return [];
+  }
+}
+
+/** Task ids filled in the background, in the order to fill them. */
+export function candidateTaskIds(now = new Date()): string[] {
   const data = loadHorizon();
   const soon = data.items.filter((i) => i.hours <= HORIZON_DAYS * 24).sort((a, b) => a.hours - b.hours);
-  return [...new Set([...data.holds.map((h) => h.id), ...soon.map((i) => i.id), ...data.undated.map((u) => u.id)])];
+  return [...new Set([...data.holds.map((h) => h.id), ...soon.map((i) => i.id), ...data.undated.map((u) => u.id), ...farHeadIds(now)])];
 }
 
 /**
  * Queues every candidate that needs a (new) fill, forgets tasks that are no longer open, and starts the
- * worker. Cheap enough to call on every Horizon load; throttled unless `force` names a task to refresh.
+ * worker. Cheap enough to call on every Horizon load; throttled unless `force` names a task to refresh or
+ * `opened` names the task he has just opened (lib/brief-agent.ts, queueFills).
  */
-export function scheduleBriefFills(opts: { force?: string } = {}): void {
+export function scheduleBriefFills(opts: { force?: string; opened?: string } = {}): void {
   if (briefAgentDisabled()) return;
   const s = state();
   const now = new Date();
-  if (!opts.force && now.getTime() - s.lastScheduleAt < SCHEDULE_THROTTLE_MS) return;
+  if (!opts.force && !opts.opened && now.getTime() - s.lastScheduleAt < SCHEDULE_THROTTLE_MS) return;
   s.lastScheduleAt = now.getTime();
 
   try {
     const open = new Map(openTaskRefs().map((r) => [r.task.id, r.task]));
-    const ids = candidateTaskIds();
+    const ids = candidateTaskIds(now);
     mutateAgentRecords((records) => {
       for (const id of Object.keys(records)) {
         if (open.has(id)) continue;
         keepStepWork(id, records[id]);
         delete records[id];
       }
-      ids.forEach((id, rank) => {
-        const task = open.get(id);
-        if (!task) return;
-        const fingerprint = taskFingerprint(task);
-        const record = records[id];
-        const forced = opts.force === id;
-        if (!forced && !needsFill(record, fingerprint, now)) {
-          if (record) record.rank = rank;
-          return;
-        }
-        if (forced && record?.status === 'running') return;
-        records[id] = {
-          taskId: id,
-          fingerprint,
-          status: 'queued',
-          queuedAt: now.toISOString(),
-          startedAt: null,
-          finishedAt: record?.finishedAt ?? null,
-          error: null,
-          failures: record && record.fingerprint === fingerprint && !forced ? record.failures : 0,
-          layer: record?.layer ?? null,
-          doneActions: record?.doneActions ?? [],
-          promptVersion: record?.promptVersion,
-          rank: forced ? -1 : rank,
-        };
-      });
+      queueFills(records, { open, background: ids, force: opts.force, opened: opts.opened, now });
     });
   } catch (error) {
     console.error('Brief fill scheduling failed:', error);

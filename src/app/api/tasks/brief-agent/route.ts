@@ -5,6 +5,7 @@ import { briefAgentDisabled, scheduleBriefFills } from './worker';
 
 const BodySchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('refresh'), taskId: z.string().min(1) }),
+  z.object({ action: z.literal('open'), taskId: z.string().min(1) }),
   // `fill` is the finishedAt of the fill whose action list the click was made on.
   z.object({ action: z.literal('action-done'), taskId: z.string().min(1), actionId: z.string().min(1), fill: z.string().nullish() }),
 ]);
@@ -12,6 +13,7 @@ const BodySchema = z.discriminatedUnion('action', [
 /**
  * POST /api/tasks/brief-agent
  * { action: 'refresh', taskId }                 ask OpenClaw to fill this brief again, ahead of the queue
+ * { action: 'open', taskId }                    he opened this task: fill its brief if it is due one, ahead of the queue
  * { action: 'action-done', taskId, actionId }   a suggested action was carried out; stop offering it
  */
 export async function POST(request: NextRequest) {
@@ -23,6 +25,11 @@ export async function POST(request: NextRequest) {
     if (body.action === 'refresh') {
       if (briefAgentDisabled()) return NextResponse.json({ success: false, error: 'Brief fills are turned off here' }, { status: 409 });
       scheduleBriefFills({ force: body.taskId });
+      return NextResponse.json({ success: true });
+    }
+    if (body.action === 'open') {
+      // Not an error where fills are off, or for something that is not a task (an experiment, a job's thread).
+      scheduleBriefFills({ opened: body.taskId });
       return NextResponse.json({ success: true });
     }
 

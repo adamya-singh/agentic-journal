@@ -85,6 +85,52 @@ export function needsFill(record: AgentRecord | undefined, fingerprint: string, 
   return now.getTime() - Date.parse(record.finishedAt ?? record.queuedAt) > REFILL_AFTER_MS;
 }
 
+/** A record in the fill queue: the lower rank runs first. */
+export type QueuedAgentRecord = AgentRecord & { rank: number };
+
+/**
+ * Queues the fills that are due, in `records`. The background list is filled in its order. A task he opened, or
+ * asked to have looked at again, is filled whether or not it is on that list, and ahead of it: he is looking at it.
+ * An opened task follows the same rules as the background (new, changed, stale, due a retry); a forced one is
+ * filled whatever its state, unless a fill of it is running. Tasks that are not open are never queued.
+ */
+export function queueFills(
+  records: Record<string, QueuedAgentRecord>,
+  input: { open: Map<string, Task>; background: string[]; force?: string; opened?: string; now: Date },
+): void {
+  const { open, background, force, opened, now } = input;
+  const asked = force ?? opened;
+  const ids = asked && !background.includes(asked) ? [...background, asked] : background;
+  ids.forEach((id, rank) => {
+    const task = open.get(id);
+    if (!task) return;
+    const fingerprint = taskFingerprint(task);
+    const record = records[id];
+    const forced = force === id;
+    const first = forced || opened === id;
+    if (!forced && !needsFill(record, fingerprint, now)) {
+      // A fill he asked for outside the background list keeps its place: only the list reorders its own.
+      if (record && rank < background.length) record.rank = rank;
+      return;
+    }
+    if (forced && record?.status === 'running') return;
+    records[id] = {
+      taskId: id,
+      fingerprint,
+      status: 'queued',
+      queuedAt: now.toISOString(),
+      startedAt: null,
+      finishedAt: record?.finishedAt ?? null,
+      error: null,
+      failures: record && record.fingerprint === fingerprint && !forced ? record.failures : 0,
+      layer: record?.layer ?? null,
+      doneActions: record?.doneActions ?? [],
+      promptVersion: record?.promptVersion,
+      rank: first ? -1 : rank,
+    };
+  });
+}
+
 // ───────────── the reply ─────────────
 
 const str = (max: number) => z.string().trim().min(1).max(max);

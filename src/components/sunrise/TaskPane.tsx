@@ -1643,7 +1643,13 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
       .then((json) => setBrief(json.success ? json.data as TaskBrief : null))
       .catch(() => setBrief((b) => b ?? null));
   }, [taskId]);
-  React.useEffect(() => { loadBrief(); }, [loadBrief]);
+  // Opening a task has OpenClaw fill its brief when it is due one (a task outside the background list has none
+  // until it is opened); the brief is read once at once and again when that is queued.
+  React.useEffect(() => {
+    loadBrief();
+    if (jobMode || taskId.startsWith('card:')) return;
+    void post('/api/tasks/brief-agent', { action: 'open', taskId }).then(loadBrief).catch(() => null);
+  }, [loadBrief, jobMode, taskId]);
   // Opening a task marks it started, and brings back its work as it stands: his text, or OpenClaw's. A job is never
   // started (its steps are): its own work is only read.
   React.useEffect(() => {
