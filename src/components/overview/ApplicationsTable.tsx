@@ -8,6 +8,7 @@ import { elapsed, type Overview, type OverviewRow } from '@/lib/job-overview';
 import {
   AUTOMATION_LABELS,
   MILESTONE_LABELS,
+  SORT_KEYS,
   SORT_LABELS,
   ageDays,
   currentStage,
@@ -17,6 +18,7 @@ import {
   type SortKey,
   type TableStatus,
 } from '@/lib/job-overview-view';
+import { describeResumeMatch } from '@/lib/job-resume-match';
 import { Band, Button, LinkButton, Pill, SegmentedControl, Select } from './primitives';
 
 const STATUS_OPTIONS: { value: TableStatus; label: string }[] = [
@@ -50,6 +52,15 @@ function StageCell({ row, now }: { row: OverviewRow; now: number }) {
       {stage === 'received' && age !== null && (
         <span className="text-xs text-slate-500 dark:text-slate-400">no decision · {age} d</span>
       )}
+    </span>
+  );
+}
+/** "Match 36", with Simplify's wording and keyword count on hover. */
+function MatchScore({ row, className = '' }: { row: OverviewRow; className?: string }) {
+  if (!row.resumeMatch) return null;
+  return (
+    <span className={`mono tabular-nums ${className}`} title={`Simplify resume match: ${describeResumeMatch(row.resumeMatch)}`}>
+      Match {row.resumeMatch.score}
     </span>
   );
 }
@@ -121,7 +132,7 @@ export function ApplicationsTable({
             onChange={(e) => onSort(e.target.value as SortKey)}
             className="min-h-8 py-0.5 text-xs"
           >
-            {(Object.keys(SORT_LABELS) as SortKey[]).map((key) => (
+            {SORT_KEYS.map((key) => (
               <option key={key} value={key}>
                 {SORT_LABELS[key]}
               </option>
@@ -249,6 +260,7 @@ export function ApplicationsTable({
                             reconstructed
                           </span>
                         )}
+                        <MatchScore row={row} className="block text-xs text-slate-400" />
                       </td>
                       <td>
                         <StageCell row={row} now={now} />
@@ -308,6 +320,11 @@ export function ApplicationsTable({
                       <StageCell row={row} now={now} />
                       <span className="tabular-nums">{submittedLabel(row)}</span>
                       <span>· {row.resume}</span>
+                      {row.resumeMatch && (
+                        <span>
+                          · <MatchScore row={row} />
+                        </span>
+                      )}
                       {last && <span>· active {relativeTime(last, now)}</span>}
                     </span>
                     {row.milestones.length > 0 && (

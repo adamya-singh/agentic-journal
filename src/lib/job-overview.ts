@@ -175,6 +175,8 @@ export function overview(
       family: roleFamily(metadata.positionTitle),
       resume: snap?.resumeVariant ?? a?.resumeVariant ?? 'Unknown',
       resumeHash: snap?.resumeHash ?? 'Unknown historical version',
+      // Simplify's resume match score: the reading kept with the submission, else the latest one.
+      resumeMatch: snap?.resumeMatch ?? a?.resumeMatch,
       postedDate: metadata.postedDate,
       submitted,
       submittedAt: a?.submittedAt,

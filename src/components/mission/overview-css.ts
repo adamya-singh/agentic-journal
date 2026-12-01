@@ -122,6 +122,21 @@ export const OVERVIEW_CSS = `
 .mi .ov-heat td.c{font:12px var(--mono);color:var(--ink);background:color-mix(in srgb,var(--k) var(--p),rgba(120,190,255,.03))}
 .mi .ov-heat tr.flag td:first-child{box-shadow:inset 2px 0 0 var(--em)}
 .mi .ov-heat tr.thin td{opacity:.55}
+/* Simplify resume match: score rows on a 0-100 ruler */
+.mi .ov-rm{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:22px 32px;align-items:start}
+.mi .ov-rm.dims{grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:16px 32px}
+.mi .ov-rm-sec{display:grid;gap:10px;min-width:0}
+.mi .ov-mrows{display:grid}
+.mi .ov-mrow{display:grid;grid-template-columns:minmax(0,10rem) minmax(70px,1fr) 4.2rem;gap:12px;align-items:center;padding:6px 0;border-top:1px dashed var(--line)}
+.mi .ov-mrow:first-child{border-top:0}
+.mi .ov-mrow.thin{opacity:.6}
+.mi .ov-mrow .ov-link{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.mi .ov-mbar{position:relative;height:12px}
+.mi .ov-mbar::before{content:"";position:absolute;left:0;right:0;top:5px;height:2px;background:rgba(120,190,255,.1);border-radius:2px}
+.mi .ov-mbar .rng{position:absolute;top:3px;height:6px;border-radius:6px;background:color-mix(in srgb,var(--k) 40%,transparent)}
+.mi .ov-mbar .med{position:absolute;top:1px;width:10px;height:10px;margin-left:-5px;border-radius:50%;background:var(--k);box-shadow:0 0 0 2px #02050b,0 0 10px var(--k)}
+.mi .ov-mrow .v{font:500 14px var(--sans);font-variant-numeric:tabular-nums;color:var(--ink);text-align:right;white-space:nowrap}
+.mi .ov-mrow .v small{font:11px var(--mono);color:var(--dim);margin-left:4px}
 /* AI report as lessons */
 .mi .ov-lesson{font:italic 400 21px/1.34 var(--serif);color:var(--ink);padding-left:18px;border-left:1px solid var(--line2);margin-top:10px}
 .mi .ov-lesson small{display:block;font:11.5px/1.5 var(--mono);font-style:normal;color:var(--dim);margin-top:8px}

@@ -15,6 +15,8 @@ import {
   filtersFromQuery,
   filtersToQuery,
   lastActivityAt,
+  resumeMatchView,
+  SORT_KEYS,
   sortRows,
   stageDistribution,
   timeline,
@@ -409,4 +411,127 @@ test('last activity and sorting use real timestamps, and timelines interleave mi
   assert.deepEqual(sortRows(data.rows, 'activity').map((r) => r.id), ['a', 'b']);
   assert.deepEqual(sortRows(data.rows, 'submitted').map((r) => r.id), ['b', 'a']);
   assert.deepEqual(timeline(a).map((t) => t.kind), ['submitted', 'event', 'milestone']);
+});
+
+const match = (score: number, recordedAt = '2026-08-01T12:00:00Z') => ({
+  resumeMatch: { score, recordedAt, attemptCount: 1 },
+});
+
+test('resume match bands use the comparisons window rule and count too-recent applications', () => {
+  const data = rows([
+    // Mature, 80-100: assessment within the window, rejection after it.
+    {
+      listing: listing('a'),
+      application: application('a', '2026-08-01T12:00:00Z', {
+        ...match(85),
+        employerUpdates: [
+          event('assessment', '2026-08-03T12:00:00Z'),
+          event('rejected', '2026-08-30T12:00:00Z'),
+        ],
+      }),
+    },
+    // Mature, 80-100 boundary: rejection a minute before the baseline still counts (2-minute tolerance).
+    {
+      listing: listing('b'),
+      application: application('b', '2026-08-01T12:00:00Z', {
+        ...match(80),
+        employerUpdates: [event('rejected', '2026-08-01T11:58:30Z')],
+      }),
+    },
+    // Mature, 0-39.
+    { listing: listing('c'), application: application('c', '2026-08-01T12:00:00Z', match(39)) },
+    // Scored but only two days old: not in any band yet.
+    { listing: listing('d'), application: application('d', '2026-09-20T12:00:00Z', match(70)) },
+    // Scored, manually confirmed: no baseline, never enters the rates.
+    {
+      listing: listing('e'),
+      application: application('e', '2026-08-01T12:00:00Z', {
+        ...match(60),
+        submissionAttemptedAt: undefined,
+        submissionEvidence: { message: 'Submission confirmed manually' } as JobApplicationRecord['submissionEvidence'],
+      }),
+    },
+    // Not scored.
+    { listing: listing('f'), application: application('f', '2026-08-01T12:00:00Z') },
+  ]);
+  const cohort = deriveView(data.rows, data.groups, DEFAULT_FILTERS, null, NOW).cohort;
+  const v = resumeMatchView(cohort, 14, NOW);
+  assert.equal(v.cohort, 6);
+  assert.equal(v.scored, 5);
+  assert.equal(v.median, 70);
+  assert.equal(v.since, '2026-08-01T12:00:00Z');
+  assert.equal(v.mature, 3);
+  assert.deepEqual(v.bands.map((b) => [b.key, b.n]), [['80-100', 2], ['60-79', 0], ['40-59', 0], ['0-39', 1]]);
+  const top = v.bands[0];
+  assert.deepEqual(top.ids.sort(), ['a', 'b']);
+  assert.deepEqual(top.hits, { assessment: 1, interview: 0, offer: 0, rejected: 1 });
+  assert.equal(top.thin, true);
+  assert.equal(v.tooRecent, 1);
+  assert.equal(v.maturesAt, new Date(Date.parse('2026-09-20T12:00:00Z') - 40000 + 14 * 86400000).toISOString());
+  assert.equal(v.noBaseline, 1);
+  // A 30-day window catches the late rejection.
+  assert.equal(resumeMatchView(cohort, 30, NOW).bands[0].hits.rejected, 2);
+});
+
+test('resume match medians by outcome reached and by data point', () => {
+  const data = rows([
+    {
+      listing: listing('a'),
+      application: application('a', '2026-08-01T12:00:00Z', {
+        ...match(90),
+        employerUpdates: [event('received', '2026-08-01T12:01:00Z'), event('interview', '2026-08-05T12:00:00Z')],
+      }),
+    },
+    {
+      listing: listing('b'),
+      application: application('b', '2026-08-01T12:00:00Z', {
+        ...match(50),
+        employerUpdates: [event('received', '2026-08-01T12:01:00Z')],
+      }),
+    },
+    { listing: listing('ml-c'), application: application('ml-c', '2026-08-01T12:00:00Z', match(30)) },
+    { listing: { ...listing('ml-d'), track: 'wide' }, application: application('ml-d', '2026-08-01T12:00:00Z', match(41)) },
+  ]);
+  const v = resumeMatchView(data.rows.filter((r) => r.submitted), 14, NOW);
+  const reached = Object.fromEntries(v.reached.map((r) => [r.key, r]));
+  assert.deepEqual([reached.none.n, reached.none.median, reached.none.min, reached.none.max], [2, 35.5, 30, 41]);
+  assert.deepEqual(reached.received.ids, ['b']);
+  assert.equal(reached.interview.median, 90);
+  assert.equal(reached.rejected.n, 0);
+  assert.equal(reached.rejected.median, null);
+  const dim = (d: string) => v.dimensions.find((x) => x.dimension === d)!;
+  assert.deepEqual(
+    dim('resume').groups.map((g) => [g.value, g.n, g.median, g.thin]),
+    [['swe', 2, 70, true], ['mle', 2, 35.5, true]],
+  );
+  assert.deepEqual(dim('track').groups.map((g) => [g.value, g.n]), [['North Star', 3], ['Wide net', 1]]);
+  assert.equal(dim('track').label, 'Track');
+  assert.deepEqual(dim('category').groups.map((g) => g.value), ['new-grad']);
+  assert.deepEqual(dim('posting-delay').groups.map((g) => g.value), ['Unknown']);
+  assert.deepEqual(
+    v.dimensions.map((d) => d.dimension),
+    ['resume', 'family', 'source', 'track', 'category', 'posting-delay'],
+  );
+});
+
+test('resume match with no scores says so and sorts unscored rows last', () => {
+  const data = fixture();
+  const cohort = deriveView(data.rows, data.groups, DEFAULT_FILTERS, null, NOW).cohort;
+  const v = resumeMatchView(cohort, 14, NOW);
+  assert.equal(v.scored, 0);
+  assert.equal(v.cohort, 2);
+  assert.equal(v.median, null);
+  assert.equal(v.since, undefined);
+  assert.equal(v.tooRecent, 0);
+  assert.equal(v.maturesAt, undefined);
+  assert.ok(v.bands.every((b) => b.n === 0));
+  assert.ok(v.reached.every((r) => r.n === 0));
+  assert.deepEqual(v.dimensions, []);
+  const scored = rows([
+    { listing: listing('x'), application: application('x', '2026-09-21T12:00:00Z') },
+    { listing: listing('y'), application: application('y', '2026-09-01T12:00:00Z', match(36)) },
+    { listing: listing('z'), application: application('z', '2026-09-02T12:00:00Z', match(80)) },
+  ]);
+  assert.deepEqual(sortRows(scored.rows, 'match').map((r) => r.id), ['z', 'y', 'x']);
+  assert.ok(SORT_KEYS.includes('match'));
 });

@@ -4,6 +4,7 @@ import React from 'react';
 import type { Milestone } from './job-overview';
 import {
   DEFAULT_FILTERS,
+  SORT_KEYS,
   filtersFromQuery,
   filtersToQuery,
   type Cited,
@@ -13,7 +14,7 @@ import {
 
 const WINDOWS = [7, 14, 30] as const;
 export type WindowDays = (typeof WINDOWS)[number];
-const SORTS: SortKey[] = ['submitted', 'company', 'activity'];
+const SORTS: SortKey[] = SORT_KEYS;
 
 /**
  * Filter, sort, and selection state for the overview, mirrored into the URL

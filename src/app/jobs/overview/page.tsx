@@ -14,6 +14,7 @@ import { HowToRead } from '@/components/overview/HowToRead';
 import { OverviewFilterBar } from '@/components/overview/OverviewFilterBar';
 import { RejectionReasonsCard } from '@/components/overview/RejectionReasonsCard';
 import { ResponseTimes } from '@/components/overview/ResponseTimes';
+import { ResumeMatchCard } from '@/components/overview/ResumeMatchCard';
 import { StatusTiles } from '@/components/overview/StatusTiles';
 import { missionSerif } from '@/components/mission/fonts';
 import { MISSION_JOBS_CSS } from '@/components/mission/jobs-css';
@@ -28,6 +29,7 @@ import {
   comparisonEmptyState,
   deriveView,
   periodBounds,
+  resumeMatchView,
   sortRows,
   stageDistribution,
   tileCounts,
@@ -67,6 +69,10 @@ export default function JobsOverview() {
   const patterns = React.useMemo(() => observedPatterns(stats), [stats]);
   const cards = React.useMemo(() => comparisonCards(stats, patterns), [stats, patterns]);
   const counts = React.useMemo(() => tileCounts(view.cohort, stats), [view.cohort, stats]);
+  const match = React.useMemo(
+    () => resumeMatchView(view.cohort, f.windowDays, now),
+    [view.cohort, f.windowDays, now],
+  );
   const distribution = React.useMemo(() => stageDistribution(view.cohort), [view.cohort]);
   const series = React.useMemo(() => {
     const { from, to } = periodBounds(f.filters, now);
@@ -176,6 +182,7 @@ export default function JobsOverview() {
                     now={now}
                   />
                 </div>
+                <ResumeMatchCard view={match} onCite={cite} />
                 <div id="applications" className="scroll-mt-24">
                   <ApplicationsTable
                     rows={sorted}

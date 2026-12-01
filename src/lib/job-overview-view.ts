@@ -1,6 +1,7 @@
 import { JOB_TRACK_LABELS, JOB_TRACKS } from './types';
 import type { JobEmployerStage, JobEmployerUpdate, JobTrack } from './types';
 import {
+  duration,
   easternInput,
   elapsed,
   epoch,
@@ -153,12 +154,14 @@ export type OverviewFilters = {
   merge: boolean; // fold confirmed duplicate groups into one row
 };
 export type Cited = { label: string; ids: string[] } | null;
-export type SortKey = 'submitted' | 'company' | 'activity';
+export type SortKey = 'submitted' | 'company' | 'activity' | 'match';
 export const SORT_LABELS: Record<SortKey, string> = {
   submitted: 'Latest submitted',
   company: 'Company',
   activity: 'Last activity',
+  match: 'Resume match',
 };
+export const SORT_KEYS = Object.keys(SORT_LABELS) as SortKey[];
 export const DEFAULT_FILTERS: OverviewFilters = {
   period: 'all',
   start: '',
@@ -392,12 +395,17 @@ export function lastActivityAt(r: OverviewRow): string | undefined {
   return best;
 }
 export function sortRows(rows: OverviewRow[], sort: SortKey) {
+  const latest = (a: OverviewRow, b: OverviewRow) =>
+    (epoch(b.submittedAt) ?? 0) - (epoch(a.submittedAt) ?? 0);
   return [...rows].sort((a, b) =>
     sort === 'company'
       ? a.company.localeCompare(b.company) || a.role.localeCompare(b.role)
       : sort === 'activity'
         ? (epoch(lastActivityAt(b)) ?? 0) - (epoch(lastActivityAt(a)) ?? 0)
-        : (epoch(b.submittedAt) ?? 0) - (epoch(a.submittedAt) ?? 0),
+        : sort === 'match'
+          ? // Highest score first; unscored rows last, each part newest first.
+            (b.resumeMatch?.score ?? -1) - (a.resumeMatch?.score ?? -1) || latest(a, b)
+          : latest(a, b),
   );
 }
 
@@ -513,6 +521,7 @@ export const DIMENSION_LABELS: Record<string, string> = {
   source: 'Source',
   category: 'Category',
   'posting-delay': 'Applied after posting',
+  track: 'Track',
 };
 type Stats = ReturnType<typeof summarize>;
 type Pattern = ReturnType<typeof observedPatterns>[number];
@@ -586,6 +595,206 @@ export function comparisonEmptyState(stats: Stats) {
   return best && bestSecond >= 0
     ? `${need}. Closest so far: ${best.label} — ${best.groups}.`
     : `${need}. ${stats.eligible} applications are mature enough right now.`;
+}
+
+// ---------- resume match ----------
+
+export const RESUME_MATCH_OUTCOMES = ['assessment', 'interview', 'offer', 'rejected'] as const;
+export type ResumeMatchOutcome = (typeof RESUME_MATCH_OUTCOMES)[number];
+/** Score bands, highest first. A score belongs to the first band whose `min` it reaches. */
+export const RESUME_MATCH_BANDS = [
+  { key: '80-100', label: '80–100', min: 80 },
+  { key: '60-79', label: '60–79', min: 60 },
+  { key: '40-59', label: '40–59', min: 40 },
+  { key: '0-39', label: '0–39', min: 0 },
+] as const;
+export type ResumeMatchReachedKey = 'none' | 'received' | ResumeMatchOutcome;
+export const RESUME_MATCH_REACHED_LABELS: Record<ResumeMatchReachedKey, string> = {
+  none: 'No reply yet',
+  received: 'Acknowledged only',
+  assessment: 'Assessment',
+  interview: 'Interview',
+  offer: 'Offer',
+  rejected: 'Rejected',
+};
+export const RESUME_MATCH_DIMENSIONS = [
+  'resume',
+  'family',
+  'source',
+  'track',
+  'category',
+  'posting-delay',
+] as const;
+/** Median, range, and members of a set of scored applications. */
+export type ScoreSpread = {
+  n: number;
+  ids: string[];
+  median: number | null;
+  min: number | null;
+  max: number | null;
+  /** Fewer than MIN_GROUP_N applications: shown, but muted. */
+  thin: boolean;
+};
+export type ResumeMatchBand = {
+  key: (typeof RESUME_MATCH_BANDS)[number]['key'];
+  label: string;
+  /** Scored applications in this band observed for at least the window. */
+  n: number;
+  ids: string[];
+  /** Outcomes that arrived within the window of the baseline. */
+  hits: Record<ResumeMatchOutcome, number>;
+  thin: boolean;
+};
+export type ResumeMatchReached = ScoreSpread & { key: ResumeMatchReachedKey; label: string };
+export type ResumeMatchGroup = ScoreSpread & { value: string };
+export type ResumeMatchDimension = { dimension: string; label: string; groups: ResumeMatchGroup[] };
+export type ResumeMatchView = {
+  /** Cohort applications with a score. */
+  scored: number;
+  cohort: number;
+  median: number | null;
+  /** Earliest `recordedAt` among the scored applications. */
+  since?: string;
+  windowDays: number;
+  /** Scored applications observed for at least the window: the basis for `bands`. */
+  mature: number;
+  bands: ResumeMatchBand[];
+  /** Scored applications with a baseline that is not yet `windowDays` old. */
+  tooRecent: number;
+  /** When the earliest of those reaches the window. */
+  maturesAt?: string;
+  /** Scored applications without a reliable submission time; they never enter the band rates. */
+  noBaseline: number;
+  reached: ResumeMatchReached[];
+  dimensions: ResumeMatchDimension[];
+};
+
+const DAY_MS = 86400000;
+function medianOf(sorted: number[]) {
+  if (!sorted.length) return null;
+  const m = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[m] : (sorted[m - 1] + sorted[m]) / 2;
+}
+function scoreSpread(rows: OverviewRow[]): ScoreSpread {
+  const scores = rows.map((r) => r.resumeMatch!.score).sort((a, b) => a - b);
+  return {
+    n: rows.length,
+    ids: rows.map((r) => r.id),
+    median: medianOf(scores),
+    min: scores.length ? scores[0] : null,
+    max: scores.length ? scores[scores.length - 1] : null,
+    thin: rows.length < MIN_GROUP_N,
+  };
+}
+/** The same buckets as `summarize`'s `posting-delay` dimension (kept in step by hand: summarize is fingerprinted). */
+function postingDelay(r: OverviewRow) {
+  const t = duration(r.postedDate, r.baseline);
+  return t === null || t < 0 ? 'Unknown' : t <= 7 * DAY_MS ? 'Within 7 days' : 'After 7 days';
+}
+function resumeMatchValue(r: OverviewRow, dimension: (typeof RESUME_MATCH_DIMENSIONS)[number]) {
+  switch (dimension) {
+    case 'category':
+      return r.categories.join(', ') || 'Unknown';
+    case 'posting-delay':
+      return postingDelay(r);
+    case 'track':
+      return JOB_TRACK_LABELS[r.track] ?? r.track;
+    default:
+      return r[dimension];
+  }
+}
+
+/**
+ * Simplify's resume match score next to everything else the page measures, for
+ * the cohort (submitted, inside the period, after attribute filters). Band
+ * rates use the window rule of `summarize`'s comparisons: an application
+ * counts once its baseline is at least `windowDays` old, and an outcome counts
+ * when it arrived within `windowDays` of the baseline (two minutes early is
+ * tolerated). Everything else is "ever reached" and needs no window.
+ */
+export function resumeMatchView(
+  cohort: OverviewRow[],
+  windowDays: number,
+  now: number,
+): ResumeMatchView {
+  const scored = cohort.filter((r) => r.resumeMatch !== undefined);
+  const windowMs = windowDays * DAY_MS;
+  const mature = scored.filter(
+    (r) => epoch(r.baseline) !== undefined && now - epoch(r.baseline)! >= windowMs,
+  );
+  const pending = scored
+    .filter((r) => epoch(r.baseline) !== undefined && now - epoch(r.baseline)! < windowMs)
+    .map((r) => epoch(r.baseline)! + windowMs)
+    .sort((a, b) => a - b);
+  const bands = RESUME_MATCH_BANDS.map((band, i) => {
+    const members = mature.filter((r) => {
+      const score = r.resumeMatch!.score;
+      return score >= band.min && (i === 0 || score < RESUME_MATCH_BANDS[i - 1].min);
+    });
+    return {
+      key: band.key,
+      label: band.label,
+      n: members.length,
+      ids: members.map((r) => r.id),
+      hits: Object.fromEntries(
+        RESUME_MATCH_OUTCOMES.map((k) => [
+          k,
+          members.filter((r) => {
+            const t = duration(r.baseline, r.first[k]?.receivedAt);
+            return t !== null && t >= -120000 && t <= windowMs;
+          }).length,
+        ]),
+      ) as Record<ResumeMatchOutcome, number>,
+      thin: members.length < MIN_GROUP_N,
+    };
+  });
+  // "No reply yet" and "Acknowledged only" split the "No decision yet" tile; the rest are ever reached.
+  const reachedBy: Record<ResumeMatchReachedKey, (r: OverviewRow) => boolean> = {
+    none: (r) => !acknowledged(r) && !r.substantive && !withdrawn(r),
+    received: (r) => acknowledged(r) && !r.substantive && !withdrawn(r),
+    assessment: (r) => matchesOutcome(r, 'assessment'),
+    interview: (r) => matchesOutcome(r, 'interview'),
+    offer: (r) => matchesOutcome(r, 'offer'),
+    rejected: (r) => matchesOutcome(r, 'rejected'),
+  };
+  const reached = (Object.keys(reachedBy) as ResumeMatchReachedKey[]).map((key) => ({
+    key,
+    label: RESUME_MATCH_REACHED_LABELS[key],
+    ...scoreSpread(scored.filter(reachedBy[key])),
+  }));
+  const dimensions = scored.length
+    ? RESUME_MATCH_DIMENSIONS.map((dimension) => {
+        const values = [...new Set(scored.map((r) => resumeMatchValue(r, dimension)))];
+        return {
+          dimension,
+          label: DIMENSION_LABELS[dimension] ?? dimension,
+          groups: values
+            .map((value) => ({
+              value,
+              ...scoreSpread(scored.filter((r) => resumeMatchValue(r, dimension) === value)),
+            }))
+            .sort((a, b) => b.n - a.n || (b.median ?? 0) - (a.median ?? 0)),
+        };
+      })
+    : [];
+  const since = scored
+    .map((r) => r.resumeMatch!.recordedAt)
+    .filter((at) => epoch(at) !== undefined)
+    .sort((a, b) => epoch(a)! - epoch(b)!)[0];
+  return {
+    scored: scored.length,
+    cohort: cohort.length,
+    median: medianOf(scored.map((r) => r.resumeMatch!.score).sort((a, b) => a - b)),
+    ...(since ? { since } : {}),
+    windowDays,
+    mature: mature.length,
+    bands,
+    tooRecent: pending.length,
+    ...(pending.length ? { maturesAt: new Date(pending[0]).toISOString() } : {}),
+    noBaseline: scored.filter((r) => epoch(r.baseline) === undefined).length,
+    reached,
+    dimensions,
+  };
 }
 
 // ---------- detail timeline ----------
