@@ -9,6 +9,9 @@ import { readCompletedTaskIndex, readGeneralTasks } from '../today/today-store-u
 import { readJobListings } from '../../jobs/job-store-utils';
 import { readJobApplicationsStore } from '../../jobs/application-store-utils';
 import { readAgentRecord, readAgentRecords } from '../brief-agent/store';
+import { jobBrief, jobRef } from '../../jobs/thread/brief';
+import { adoptedListingOf } from '../../jobs/thread/store';
+import { getCompletedTaskFromIndex } from '../today/today-store-utils';
 
 const JOURNAL_WINDOW_DAYS = 45;
 
@@ -66,11 +69,23 @@ export function openTaskRefs(): BriefTaskRef[] {
 }
 
 /**
- * What a workspace is opened on: an open task, or an experiment (lib/experiments/brief.ts). The workspace's own
- * stores (its work, its tabs) ask this; everything about lists, dates and OpenClaw's task work asks openTaskRefs.
+ * What a workspace is opened on: an open task, an experiment (lib/experiments/brief.ts) or a job's thread
+ * (jobs/thread/brief.ts). The workspace's own stores (its work, its tabs) ask this; everything about lists,
+ * dates and OpenClaw's task work asks openTaskRefs.
  */
 export function workspaceRef(taskId: string): BriefTaskRef | null {
-  return openTaskRefs().find((r) => r.task.id === taskId) ?? experimentRef(taskId);
+  return openTaskRefs().find((r) => r.task.id === taskId) ?? experimentRef(taskId) ?? jobRef(taskId);
+}
+
+/**
+ * What a workspace can still be read for: anything it can be opened on, and a finished task that was a step of
+ * a job's thread, whose work stays a tab of that thread. Reads only: a finished step is never written to.
+ */
+export function readableRef(taskId: string): BriefTaskRef | null {
+  const open = workspaceRef(taskId);
+  if (open || !adoptedListingOf(taskId)) return open;
+  const done = getCompletedTaskFromIndex(taskId);
+  return done ? { task: done, listType: 'have-to-do' } : null;
 }
 
 /**
@@ -115,6 +130,9 @@ export function loadTaskBrief(taskId: string, now = new Date()): TaskBrief | nul
   // An experiment opens to the same workspace as a task; its brief comes from the experiment record.
   const experiment = experimentBrief(taskId, now);
   if (experiment) return experiment;
+  // So does a job's thread; its brief comes from the casebook.
+  const job = jobBrief(taskId, now);
+  if (job) return job;
   const tasks = openTaskRefs();
   const brief = loadRuleBrief(taskId, now, tasks);
   if (!brief) return null;

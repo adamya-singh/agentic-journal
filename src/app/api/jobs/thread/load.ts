@@ -1,4 +1,8 @@
+import * as fs from 'fs';
+import * as path from 'path';
 import type { ListType, Task } from '@/lib/types';
+import { jobsDataDir, tasksDataDir } from '@/lib/backend-data';
+import { interviewsDir } from '@/lib/interviews/store';
 import { readInterviews } from '@/lib/interviews/store';
 import { jobsProcess, type CasebookTasks } from '@/lib/interviews/view';
 import { buildThread, jobThreadId, listingIdOf, stepIndex, type JobThreadView, type ThreadWaiting } from '@/lib/interviews/thread';
@@ -7,7 +11,7 @@ import { readJobApplicationsStore } from '../application-store-utils';
 import { readExtras } from '../overview/store';
 import { gmailLink } from '../assessment-task-utils';
 import { readCompletedTaskIndex, readGeneralTasks } from '../../tasks/today/today-store-utils';
-import { adoptedListingOf, mutateThreads, readThreads } from './store';
+import { adoptedListingOf, mutateThreads, readThreads, threadsFilePath } from './store';
 
 const LISTS: ListType[] = ['have-to-do', 'want-to-do'];
 
@@ -67,4 +71,27 @@ export function allSteps(): Map<string, string> {
   const { open, done } = journalTasks();
   const processes = Object.fromEntries(readInterviews().processes.filter((p) => p.listingId).map((p) => [p.id, p.listingId!]));
   return stepIndex(readJobApplicationsStore().applications, [...open, ...Object.values(done)], processes);
+}
+
+// A thread is read from eight files, one of them large. The workspace asks for it on every request it serves, so
+// the last one read is kept for as long as none of those files has changed.
+const sources = () => [
+  ...['applications.json', 'listings.json', 'overview-metadata.json'].map((name) => path.join(jobsDataDir(), name)),
+  threadsFilePath(),
+  path.join(interviewsDir(), 'index.json'),
+  ...['have-to-do.json', 'want-to-do.json', 'completed-index.json'].map((name) => path.join(tasksDataDir(), name)),
+];
+const stamp = () => sources().map((file) => { try { return fs.statSync(file).mtimeMs; } catch { return 0; } }).join(':');
+const kept = new Map<string, { stamp: string; thread: JobThreadView | null }>();
+
+/** loadThread, without reading anything again while the job's files are as they were. Round states are as of that read. */
+export function cachedThread(id: string): JobThreadView | null {
+  const now = stamp();
+  const hit = kept.get(id);
+  if (hit && hit.stamp === now) return hit.thread;
+  const thread = loadThread(id);
+  // Reading may have brought the thread's step ids up to date, which changes its own file.
+  kept.set(id, { stamp: stamp(), thread });
+  if (kept.size > 40) kept.delete(kept.keys().next().value!);
+  return thread;
 }

@@ -1,6 +1,17 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import type { JobApplicationRecord, JobEmployerUpdate, JobListing } from '../src/lib/types';
+
+const root = mkdtempSync(path.join(tmpdir(), 'job-thread-'));
+process.env.BACKEND_DATA_DIR = root;
+process.env.JOB_APPLICATION_JOBS_DIR = path.join(root, 'jobs');
+fs.mkdirSync(path.join(root, 'jobs'), { recursive: true });
+fs.mkdirSync(path.join(root, 'tasks'), { recursive: true });
+after(() => rmSync(root, { recursive: true, force: true }));
 
 const update = (id: string, receivedAt: string, extra: Partial<JobEmployerUpdate>): JobEmployerUpdate =>
   ({ id, source: 'email', receivedAt, appliedAt: receivedAt, stage: null, ...extra }) as JobEmployerUpdate;
@@ -73,4 +84,16 @@ test('progress outside its section is not read as progress', async () => {
   const { parseProgress } = await import('../src/lib/interviews/thread.ts');
   assert.deepEqual(parseProgress('Interview invite.\n- a bullet\n\n## Progress\n- **Next:**\n- Nov 3: did it\n\n## Other\n- not this'), { log: ['Nov 3: did it'] });
   assert.deepEqual(parseProgress(undefined), { log: [] });
+});
+
+test('progress for an adopted thread is kept beside the casebook, and a thread that is not adopted takes none', async () => {
+  const { recordTaskProgress } = await import('../src/app/api/tasks/progress/record.ts');
+  const { mutateThreads, readThreads, adoptedListingOf } = await import('../src/app/api/jobs/thread/store.ts');
+  assert.equal(recordTaskProgress('job-pk', { did: 'Too early' }), null);
+  mutateThreads((threads) => { threads.pk = { adoptedAt: '2026-12-01T17:00:00Z', steps: ['screen'] }; });
+  const written = recordTaskProgress('job-pk', { did: 'Saved the transcript', next: 'Round 1', waitingOn: 'Francesca' });
+  assert.match(written!.notesMarkdown, /^## Progress\n- \*\*Next:\*\* Round 1\n- \*\*Waiting on:\*\* Francesca\n- \w+ \d+: Saved the transcript$/);
+  assert.equal(readThreads().pk.progress, written!.notesMarkdown);
+  assert.equal(adoptedListingOf('screen'), 'pk');
+  assert.equal(adoptedListingOf('book'), null);
 });

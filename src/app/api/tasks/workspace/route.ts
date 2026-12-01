@@ -5,6 +5,7 @@ import { applyWorkspaceOp } from '@/lib/task-workspace';
 import { mergedInto } from '../merge/store';
 import { changePastedTabs } from '../workspace-tabs/store';
 import { loadWorkspace, peekWorkspace, writeWorkspaceBlocks } from './load';
+import { workspaceRef } from '../brief/build';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -53,7 +54,8 @@ export async function POST(request: NextRequest) {
   if (!parsed.success) return NextResponse.json({ success: false, error: HOW }, { status: 400 });
   const body = { ...parsed.data, taskId: mergedInto(parsed.data.taskId) };
   try {
-    const loaded = loadWorkspace(body.taskId);
+    // A finished step of a job's thread can still be read (loadWorkspace), but it is never written to.
+    const loaded = workspaceRef(body.taskId) ? loadWorkspace(body.taskId) : null;
     if (!loaded) return NextResponse.json({ success: false, error: `No open task has the id ${body.taskId}.` }, { status: 404 });
     let problems: string[] = [];
     if (body.action === 'open-tab' || body.action === 'close-tab') {

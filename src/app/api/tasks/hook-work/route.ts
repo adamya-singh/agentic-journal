@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { mergeWork, nextWorkRecord, readBlocks, resolveWork, WORK_BODY_MAX } from '@/lib/hook-work';
 import { parseBlocks } from '@/lib/shapes/work';
-import { loadTaskBrief, workspaceRef } from '../brief/build';
+import { loadTaskBrief, readableRef, workspaceRef } from '../brief/build';
 import { mutateHookWorkRecords, readHookWorkRecord } from './store';
 
 function resolved(taskId: string, title: string) {
@@ -17,7 +17,8 @@ export async function GET(request: NextRequest) {
   const taskId = request.nextUrl.searchParams.get('id');
   if (!taskId) return NextResponse.json({ success: false, error: 'Missing id' }, { status: 400 });
   try {
-    const ref = workspaceRef(taskId);
+    // A finished step of a job's thread is still shown there, as it was left.
+    const ref = readableRef(taskId);
     if (!ref) return NextResponse.json({ success: false, error: 'Task not found' }, { status: 404 });
     return NextResponse.json({ success: true, data: resolved(taskId, ref.task.text) });
   } catch (error) {

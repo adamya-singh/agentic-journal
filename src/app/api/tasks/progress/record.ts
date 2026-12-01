@@ -3,6 +3,8 @@ import type { ListType, Task } from '@/lib/types';
 import { withCliFileLock } from '@/lib/cli-file-lock';
 import { getGeneralTasksFilePath, readGeneralTasks, writeGeneralTasks } from '../today/today-store-utils';
 import { scheduleBriefFills } from '../brief-agent/worker';
+import { listingIdOf } from '@/lib/interviews/thread';
+import { mutateThreads } from '../../jobs/thread/store';
 
 /** The task with this id; subtasks are their own entries in the list (with parentTaskId), a nested one is found too. */
 function findTask(tasks: Task[], taskId: string): Task | undefined {
@@ -16,9 +18,20 @@ function findTask(tasks: Task[], taskId: string): Task | undefined {
 
 /**
  * Adds one entry to a task's "## Progress" notes and has its brief filled again. Shared by POST /api/tasks/progress
- * and the task worker's `progress` update, so both write the same way. Null when no open task has the id.
+ * and the task worker's `progress` update, so both write the same way. Null when no open task (or adopted job
+ * thread) has the id.
  */
 export function recordTaskProgress(taskId: string, entry: ProgressEntry): { listType: ListType; notesMarkdown: string } | null {
+  // A job's thread keeps its progress beside the casebook, not in a task's notes: its steps come and go.
+  const listingId = listingIdOf(taskId);
+  if (listingId) {
+    return mutateThreads((threads) => {
+      const thread = threads[listingId];
+      if (!thread?.adoptedAt) return null;
+      thread.progress = recordProgress(thread.progress, entry, new Date());
+      return { listType: 'have-to-do' as const, notesMarkdown: thread.progress };
+    });
+  }
   for (const listType of ['have-to-do', 'want-to-do'] as const) {
     // OpenClaw's CLI may be rewriting the same list in the same turn: the read and the write share its lock.
     const notesMarkdown = withCliFileLock(getGeneralTasksFilePath(listType), () => {

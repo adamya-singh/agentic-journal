@@ -4,6 +4,7 @@ import { PROGRESS_LINE_MAX } from '@/lib/task-progress';
 import { mergedInto } from '../merge/store';
 import { recordTaskProgress } from './record';
 import { noteChatProgress } from '../work/actions';
+import { adoptedThreadOf } from '../../jobs/thread/load';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -22,7 +23,9 @@ export async function POST(request: NextRequest) {
   if (!parsed.success) return NextResponse.json({ success: false, error: 'Send { taskId, did, next?, waitingOn? }, each one line.' }, { status: 400 });
   const { did, next, waitingOn } = parsed.data;
   // A chat begun in a task that was since merged into another still names the old task: it leads to the merged one.
-  const taskId = mergedInto(parsed.data.taskId);
+  // A step of a job's thread leads to the thread: what was done for a round is the job's progress.
+  const asked = mergedInto(parsed.data.taskId);
+  const taskId = adoptedThreadOf(asked) ?? asked;
   const written = recordTaskProgress(taskId, { did, next, waitingOn });
   if (!written) return NextResponse.json({ success: false, error: `No open task has the id ${taskId}.` }, { status: 404 });
   try {
