@@ -2017,6 +2017,17 @@ function normalizeApplicationRecord(
     const gmailMessageId = normalizeString(value.interviewTask.gmailMessageId);
     if (taskId && createdAt) record.interviewTask = { taskId, createdAt, ...(gmailMessageId ? { gmailMessageId } : {}) };
   }
+  if (Array.isArray(value.stepTasks)) {
+    const steps = value.stepTasks.flatMap((step: unknown) => {
+      if (!isRecord(step)) return [];
+      const taskId = normalizeString(step.taskId);
+      const createdAt = normalizeString(step.createdAt);
+      const gmailMessageId = normalizeString(step.gmailMessageId);
+      const kind = step.kind === 'interview' || step.kind === 'assessment' ? step.kind : 'other';
+      return taskId && createdAt ? [{ taskId, kind, createdAt, ...(gmailMessageId ? { gmailMessageId } : {}) } as const] : [];
+    });
+    if (steps.length > 0) record.stepTasks = steps;
+  }
   if (isRecord(value.progress)) {
     const step = normalizeString(value.progress.step);
     const label = normalizeString(value.progress.label);

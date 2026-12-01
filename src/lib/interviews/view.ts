@@ -97,7 +97,7 @@ export function deriveRounds(updates: JobEmployerUpdate[], milestones: Milestone
     const done = milestones.some((m) => m.kind.startsWith('assessment-') && epoch(m.occurredAt) >= epoch(u.receivedAt));
     rounds.push({
       id: `oa-${u.id}`, name: u.assessmentType || 'Online assessment', kind: 'oa', at: u.receivedAt,
-      people: [], state: done ? 'done' : 'unrecorded', noteIds: [],
+      people: [], state: done ? 'done' : 'unrecorded', noteIds: [], updateIds: [u.id],
       note: u.deadline ? `Due ${new Date(u.deadline).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' })}` : undefined,
     });
   }
@@ -114,9 +114,10 @@ export function deriveRounds(updates: JobEmployerUpdate[], milestones: Milestone
     if (item.u) {
       const u = item.u;
       if (!current || past) {
-        current = { id: `int-${u.id}`, name: u.interviewRound || 'Interview', kind: 'other', people: [], state: 'unscheduled', invitedAt: u.receivedAt, noteIds: [] };
+        current = { id: `int-${u.id}`, name: u.interviewRound || 'Interview', kind: 'other', people: [], state: 'unscheduled', invitedAt: u.receivedAt, noteIds: [], updateIds: [] };
         rounds.push(current);
       } else if (u.interviewRound) current.name = u.interviewRound;
+      current.updateIds?.push(u.id);
       const person = senderPerson(u.from);
       if (person && !current.people.includes(person.name)) current.people.push(person.name);
       current.lastEventAt = item.t;

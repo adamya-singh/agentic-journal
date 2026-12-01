@@ -32,7 +32,7 @@ function namesCompany(text: string, company: string): boolean {
 }
 
 /** The applications and Interviews pages a task's notes link to. */
-function linkedJobs(notes: string | undefined): string[] {
+export function linkedJobs(notes: string | undefined): string[] {
   if (!notes) return [];
   return [...notes.matchAll(/[?&](?:application|process)=([^)\s>&#"']+)/g)].map((m) => {
     try { return decodeURIComponent(m[1]); } catch { return m[1]; }
@@ -65,7 +65,7 @@ export function relatedTasks(input: {
   company: string;
   listingId?: string;
   processKey: string;
-  application?: Pick<JobApplicationRecord, 'assessmentTask' | 'interviewTask'>;
+  application?: Pick<JobApplicationRecord, 'assessmentTask' | 'interviewTask' | 'stepTasks'>;
   /** When the job began (applied) and, once it is over, when it ended: the span a finished name match must fall in. */
   from?: string;
   until?: string;
@@ -75,6 +75,8 @@ export function relatedTasks(input: {
 }): ProcessTask[] {
   const { company, listingId, processKey, application, open, done } = input;
   const made = new Map<string, ProcessTask['via']>();
+  // An earlier round's task is no longer the application's current one, but it was still made for this job.
+  for (const step of application?.stepTasks ?? []) made.set(step.taskId, step.kind === 'other' ? 'link' : step.kind);
   if (application?.assessmentTask) made.set(application.assessmentTask.taskId, 'assessment');
   if (application?.interviewTask) made.set(application.interviewTask.taskId, 'interview');
   const from = Date.parse(input.from ?? ''), until = Date.parse(input.until ?? '');

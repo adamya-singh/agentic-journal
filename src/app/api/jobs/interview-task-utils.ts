@@ -119,6 +119,7 @@ export function ensureInterviewTask(
     createdAt: now,
     ...(inviteId ? { gmailMessageId: inviteId } : {}),
   };
+  application.stepTasks = [...(application.stepTasks ?? []), { ...application.interviewTask, kind: 'interview' }];
   const received = new Date(invitation.receivedAt);
   const task: Task = {
     id: application.interviewTask.taskId,

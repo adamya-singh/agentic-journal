@@ -184,6 +184,7 @@ export function ensureAssessmentTask(
   addTaskToCurrent(LIST_TYPE, task.id, 0);
   refreshActiveDailySnapshots();
   application.assessmentTask = { taskId: task.id, createdAt: now, ...(task.dueDate ? { emailDueDate: task.dueDate } : {}) };
+  application.stepTasks = [...(application.stepTasks ?? []), { taskId: task.id, kind: 'assessment', createdAt: now }];
   return true;
 }
 

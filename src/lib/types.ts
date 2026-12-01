@@ -396,6 +396,15 @@ export interface JobApplicationScreenshotCapture {
   screenshots: JobApplicationScreenshot[];
 }
 
+/** One journal task that is a step of a job: an assessment, an interview round, or something else made for it. */
+export interface JobStepTask {
+  taskId: string;
+  kind: 'interview' | 'assessment' | 'other';
+  createdAt: string;
+  /** The invite email the task was made from, which ties it to its round in the casebook. */
+  gmailMessageId?: string;
+}
+
 export interface JobApplicationRecord {
   submissionSnapshot?: import('./job-overview').SubmissionSnapshot;
   listingId: string;
@@ -438,6 +447,8 @@ export interface JobApplicationRecord {
   assessmentTask?: { taskId: string; createdAt: string; emailDueDate?: string; preview?: AssessmentPreview };
   /** The journal task created when the employer invited Adamya to book an interview. */
   interviewTask?: { taskId: string; createdAt: string; gmailMessageId?: string };
+  /** Every journal task made for this job, oldest first: the steps of its thread (lib/interviews/thread.ts). */
+  stepTasks?: JobStepTask[];
   /** Live worker progress report; only meaningful while a lease is active. */
   progress?: JobApplicationProgress;
   screenshotCapture?: JobApplicationScreenshotCapture;

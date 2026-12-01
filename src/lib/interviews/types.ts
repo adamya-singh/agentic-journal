@@ -122,6 +122,8 @@ export interface RoundView {
   state: RoundState;
   invitedAt?: string;
   noteIds: string[];
+  /** The employer emails folded into this round, by their update id: what ties a step task to its round. */
+  updateIds?: string[];
 }
 
 export interface NoteView extends Omit<StoredNote, 'file' | 'importedFrom'> {

@@ -5,7 +5,7 @@ import { readJobListings } from '../job-store-utils';
 import { readJobApplicationsStore } from '../application-store-utils';
 import { readExtras } from '../overview/store';
 import { gmailLink } from '../assessment-task-utils';
-import { readCompletedTaskIndex, readGeneralTasks } from '../../tasks/today/today-store-utils';
+import { journalTasks } from '../thread/load';
 import { mutateInterviews, readInterviews } from '@/lib/interviews/store';
 import { buildCasebook } from '@/lib/interviews/view';
 import { addPerson, NOTE_KINDS, resolveFlag, saveNote, setDomain, setRound } from '@/lib/interviews/actions';
@@ -15,16 +15,6 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const source = () => ({ listings: readJobListings().listings, applications: readJobApplicationsStore().applications });
-
-/** Every open task and the finished ones, for the casebook to tie to jobs. A list that will not read is left out. */
-function journalTasks() {
-  const open = (['have-to-do', 'want-to-do'] as const).flatMap((list) => {
-    try { return readGeneralTasks(list).tasks ?? []; } catch { return []; }
-  });
-  let done = {};
-  try { done = readCompletedTaskIndex().tasks ?? {}; } catch { /* no finished tasks shown */ }
-  return { open, done };
-}
 
 export async function GET() {
   try {
