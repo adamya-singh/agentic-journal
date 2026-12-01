@@ -315,7 +315,8 @@ export function ApplicationDetailModal({
                             {formatEastern(entry.at)}
                           </time>
                           <span className="text-xs text-slate-400 dark:text-slate-500">
-                            recorded by you {relativeTime(entry.milestone.createdAt, now)}
+                            {entry.milestone.source === 'task' ? 'from completing the OA task' : 'recorded by you'}{' '}
+                            {relativeTime(entry.milestone.createdAt, now)}
                             {entry.milestone.supersedes ? ' · correction' : ''}
                           </span>
                           <Button

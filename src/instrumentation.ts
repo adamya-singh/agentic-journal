@@ -86,7 +86,18 @@ export async function register(): Promise<void> {
   const { notifyApplicationsReadyForReview } = await import('./app/api/jobs/applications/review-notify');
   // A message to a founder or hiring manager goes to Telegram as soon as it is drafted, a day before it sends.
   const { notifyMessagesReadyToSend } = await import('./app/api/jobs/applications/message-notify');
+  // An OA task completed anywhere (the page, the CLI, OpenClaw) is recorded on its application.
+  const { recordAssessmentCompletions } = await import('./app/api/jobs/assessment-completion-utils');
+  const recordAssessments = () => {
+    try {
+      recordAssessmentCompletions();
+    } catch (error) {
+      console.error('OA completion sync failed:', error);
+    }
+  };
+  setTimeout(recordAssessments, 45_000).unref();
   const interval = setInterval(() => {
+    recordAssessments();
     reconcileAndWakeJobApplicationWorker().catch((error) => {
       console.error('Scheduled job application reconcile failed:', error);
     });

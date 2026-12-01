@@ -14,7 +14,9 @@ export type Milestone = {
   kind: (typeof milestoneKinds)[number];
   occurredAt: string;
   createdAt: string;
-  source: 'manual';
+  /** 'task': recorded when the OA's journal task was completed. */
+  source: 'manual' | 'task';
+  taskId?: string;
   note: string;
   supersedes?: string;
 };

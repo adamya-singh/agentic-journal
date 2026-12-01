@@ -57,3 +57,24 @@ export async function withOverviewLock<T>(name: string, run: () => Promise<T>): 
     fs.unlinkSync(lock);
   }
 }
+
+/** The same lock, for callers that cannot wait: returns undefined when another writer holds it. */
+export function tryOverviewLockSync<T>(name: string, run: () => T): T | undefined {
+  fs.mkdirSync(directory(), { recursive: true });
+  const lock = path.join(directory(), `.${name}.lock`);
+  try {
+    if (fs.existsSync(lock) && Date.now() - fs.statSync(lock).mtimeMs > 300000) fs.unlinkSync(lock);
+  } catch {}
+  let fd: number;
+  try {
+    fd = fs.openSync(lock, 'wx');
+  } catch {
+    return undefined;
+  }
+  try {
+    return run();
+  } finally {
+    fs.closeSync(fd);
+    fs.unlinkSync(lock);
+  }
+}
