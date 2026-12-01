@@ -104,7 +104,7 @@ export function experimentsView(store: ExperimentStore, now: Date): ExperimentsV
   }
   const sunrise: SunriseData = {
     horizon: {
-      now: now.toISOString(), items, further: [], holds: [], stale: [], undated: [], undatedRest: [], wants: [], wantTracks: [], wantsBySection: {},
+      now: now.toISOString(), items, further: [], holds: [], stale: [], waiting: [], undated: [], undatedRest: [], wants: [], wantTracks: [], wantsBySection: {},
       cleared: [], dailies: [], dailyWeek: [],
       hiddenStale: 0, letGoThisWeek: 0, bounds: BOUNDS,
     },

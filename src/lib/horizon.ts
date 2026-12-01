@@ -19,7 +19,7 @@ export interface HorizonItem {
   hours: number;          // hours until due; negative when overdue
   zone: HorizonZone;
   day: string;            // "Tomorrow", "Fri", "Mon Oct 26"
-  left: string;           // "2d", "8h", "11d over"
+  left: string;           // "2d", "8h", "11d over", or "waiting" for one whose part is done (HorizonData.waiting)
 }
 
 export interface HorizonUndated {
@@ -70,6 +70,7 @@ export interface HorizonData {
   further: HorizonItem[];   // later tasks the outer ring has no room for; the pulled-back view shows them
   holds: HorizonItem[];
   stale: HorizonItem[];     // overdue too long (or too many) to lead with; still listed under Overdue, most recent first
+  waiting: HorizonItem[];   // past due, but his part is done and it only waits on someone outside: not overdue, most recent first
   undated: HorizonUndated[];
   undatedRest: HorizonUndated[];    // have-to-do tasks with no date that are not in his Current queue, in the list's order
   wants: HorizonWant[];             // want-to-do tasks with no date, the top of each section
@@ -240,6 +241,9 @@ export interface HorizonInputs {
   completed: { id: string; text: string; completedAt?: string }[];
   letGoThisWeek?: number;
   dailyDoneByDay?: string[][];   // ids of dailies checked off on each of the last 7 days, oldest first
+  // Tasks whose own part is done and that only wait on a reply (task-work `waiting.partDone`). Their date passing
+  // leaves nothing for him to clear, so they are listed apart rather than as overdue.
+  waitingOnly?: Iterable<string>;
   now?: Date;
 }
 
@@ -247,6 +251,8 @@ export function buildHorizon(input: HorizonInputs): HorizonData {
   const now = input.now ?? new Date();
   const items: HorizonItem[] = [];
   const stale: HorizonItem[] = [];
+  const waiting: HorizonItem[] = [];
+  const waitingOnly = new Set(input.waitingOnly ?? []);
   const pending = (t: Task) => !t.completed && !t.isDaily;
 
   const add = (task: Task, listType: HorizonItem['listType']) => {
@@ -263,7 +269,9 @@ export function buildHorizon(input: HorizonInputs): HorizonData {
     const old = hours < -30 * 24 ||
       (hours < 0 && !implied && (/\battendance\b/i.test(task.text) || (hours < -HOLD_WINDOW_DAYS * 24 && weight < 5)));
     const { short, label } = shortenTask(task.text);
-    (old ? stale : items).push({
+    // Past due but only waiting on someone outside: not overdue. One still to come is dated as any other.
+    const waits = hours < 0 && waitingOnly.has(task.id);
+    (waits ? waiting : old ? stale : items).push({
       id: task.id,
       listType,
       title: task.text,
@@ -274,9 +282,9 @@ export function buildHorizon(input: HorizonInputs): HorizonData {
       due: due.toISOString(),
       implied,
       hours,
-      zone: zoneFor(due, hours, now),
+      zone: waits ? 'orbit' : zoneFor(due, hours, now),
       day: dayLabel(due, now, implied),
-      left: fmtLeft(hours),
+      left: waits ? 'waiting' : fmtLeft(hours),
     });
   };
   flatten(input.haveToDo).filter(pending).forEach((t) => add(t, 'have-to-do'));
@@ -284,7 +292,7 @@ export function buildHorizon(input: HorizonInputs): HorizonData {
 
   // Untagged tasks that name a course ("…with Regression notes") point in that course's direction.
   const courses = [...new Set(items.map((i) => i.label).filter((l) => l && l !== 'Want to do'))];
-  items.forEach((i) => {
+  [...items, ...waiting].forEach((i) => {
     if (i.group !== GROUP_OTHER) return;
     const hit = courses.find((c) => i.title.toLowerCase().includes(c.toLowerCase()));
     if (hit) i.group = hit;
@@ -299,6 +307,9 @@ export function buildHorizon(input: HorizonInputs): HorizonData {
   stale.push(...overdue.slice(HOLDS_MAX));
   stale.forEach((i) => { i.zone = 'hold'; });
   stale.sort((a, b) => b.hours - a.hours);
+  // Nor is what only waits: it is listed apart, in the calmest zone (the task brief says the same), so nothing
+  // that reads a zone paints it as overdue.
+  waiting.sort((a, b) => b.hours - a.hours);
   let orbitCount = 0;
   const further: HorizonItem[] = [];
   const ringItems = items.filter((i) => {
@@ -311,7 +322,7 @@ export function buildHorizon(input: HorizonInputs): HorizonData {
   });
 
   // Undated: whatever is queued in Current with no due date, in the order ranked there.
-  const datedIds = new Set([...items, ...stale].map((i) => i.id));
+  const datedIds = new Set([...items, ...stale, ...waiting].map((i) => i.id));
   const byId = new Map(flatten(input.haveToDo).map((t) => [t.id, t]));
   const undated: HorizonUndated[] = [];
   for (const id of input.currentHaveToDoIds) {
@@ -378,7 +389,7 @@ export function buildHorizon(input: HorizonInputs): HorizonData {
     altitude: (nextMonday.getTime() + 7 * 864e5 - now.getTime()) / 36e5,
   };
   return {
-    now: now.toISOString(), items: ringItems, further, holds, stale, undated, undatedRest, wants, wantTracks, wantsBySection, cleared,
+    now: now.toISOString(), items: ringItems, further, holds, stale, waiting, undated, undatedRest, wants, wantTracks, wantsBySection, cleared,
     dailies, dailyWeek: doneByDay.map((ids) => ids.length),
     hiddenStale: stale.length, letGoThisWeek: input.letGoThisWeek ?? 0, bounds,
   };

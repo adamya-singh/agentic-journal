@@ -12,6 +12,7 @@ import { readAgentRecord, readAgentRecords } from '../brief-agent/store';
 import { jobBrief, jobRef } from '../../jobs/thread/brief';
 import { adoptedListingOf } from '../../jobs/thread/store';
 import { getCompletedTaskFromIndex } from '../today/today-store-utils';
+import { waitingOnlyIds } from '../work/part-done';
 
 const JOURNAL_WINDOW_DAYS = 45;
 
@@ -100,6 +101,8 @@ export function loadRuleBriefs(taskIds: string[], now = new Date(), tasks = open
   const completed = Object.values(readCompletedTaskIndex().tasks).map((t) => ({ id: t.id, text: t.text, completedAt: t.completedAt }));
   let listings: ReturnType<typeof readJobListings>['listings'] | null = null;
   let applications: ReturnType<typeof readJobApplicationsStore>['applications'] | null = null;
+  // Read once for every brief: tasks whose own part is done and that only wait on a reply are not overdue.
+  const waitingOnly = waitingOnlyIds();
 
   for (const ref of tasks) {
     const taskId = ref.task.id;
@@ -112,7 +115,7 @@ export function loadRuleBriefs(taskIds: string[], now = new Date(), tasks = open
       applications ??= readJobApplicationsStore().applications;
       job = { listing: listings.find((l) => l.id === appId) ?? null, submittedAt: applications[appId]?.submittedAt ?? null };
     }
-    const brief = buildTaskBrief({ taskId, tasks, completed, journal: journal.get(taskId) ?? [], job, now });
+    const brief = buildTaskBrief({ taskId, tasks, completed, journal: journal.get(taskId) ?? [], job, waitingOnly, now });
     if (brief) out.set(taskId, brief);
   }
   return out;

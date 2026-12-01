@@ -5,6 +5,8 @@
 //   longer it has been due (a day by the sun, three months at Orbit's edge).
 // - nodate: a have-to-do task with no date. It is on no ring: a star past the last one, over its subject's slice.
 // - far: a dated task the rings had no room for, at its own distance and in its subject's slice.
+// - waiting: past due, but his part is done and it only waits on someone outside. Not overdue, so not on the
+//   horizon: a quiet star past the last ring over its subject's slice, among the ones with no date.
 // - want: a want-to-do task past the top of its section, deeper under the sun in that section's slice, in the order
 //   of his queue.
 // - ranked: on the far side (farside.ts), a task with no deadline past the sixteen seats on the rings. Its distance
@@ -14,7 +16,7 @@
 // names touch. Pure: the engine gives the stage, this gives every mote its point in world px.
 import {rings} from './geometry.ts'
 
-export type MoteKind = 'late' | 'nodate' | 'far' | 'want' | 'ranked'
+export type MoteKind = 'late' | 'nodate' | 'far' | 'want' | 'ranked' | 'waiting'
 export interface MoteItem {
   id: string
   kind: MoteKind
@@ -190,7 +192,7 @@ export function placeMotes(items: readonly MoteItem[], stage: MoteStage): Map<st
       const r = rings[4] * kx + 40 + (rings[band]! + through * (rings[band + 1]! - rings[band]!) - rings[0]) * outerK
       out.set(item.id, {x: cx + r * Math.cos(angle), y: cy - r * tall * Math.sin(angle)})
     })
-    const stars = items.filter(each => each.kind === 'nodate')
+    const stars = items.filter(each => each.kind === 'nodate' || each.kind === 'waiting')
     const grid = stars.length === 0 ? null : new Grid(stage.outerR + 46, tall, 900)
     // Subjects with a slice first, in the slices' order, so each fills the cells over its own slice.
     const order = (item: MoteItem) => { const index = stage.sectors.findIndex(slice => slice.name === item.group); return index < 0 ? stage.sectors.length : index }

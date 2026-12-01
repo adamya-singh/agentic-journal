@@ -55,6 +55,7 @@ export interface TaskBrief {
     left: string | null;         // "2d", "5d over"
     zone: HorizonZone | 'undated';
     implied: boolean;            // assumed, not stated
+    waiting?: true;              // past due, but his part is done and it only waits on someone outside: not overdue
     where: string | null;        // room and time window
     whereOc?: true;              // the room/time came from OpenClaw
     note: string | null;         // why the date is what it is
@@ -105,6 +106,7 @@ export interface BriefInputs {
   completed: { id: string; text: string; completedAt?: string }[];
   journal: JournalTaskEntry[];   // entries that point at this task
   job?: BriefJobContext | null;
+  waitingOnly?: ReadonlySet<string>;   // tasks whose own part is done and only wait on a reply: their date passing is not overdue
   now?: Date;
 }
 
@@ -327,8 +329,12 @@ export function buildTaskBrief(input: BriefInputs): TaskBrief | null {
     }
   }
 
-  // When and where.
-  const zone: TaskBrief['when']['zone'] = me.due ? zoneFor(me.due, me.hours, now) : 'undated';
+  // When and where. A task that only waits on someone outside is not overdue once its date passes: it sits in the
+  // calmest dated zone, with no "over" count, and says it is waiting.
+  const waitingOnly = input.waitingOnly ?? new Set<string>();
+  const waitingPast = (p: Placed) => p.hours < 0 && waitingOnly.has(p.ref.task.id);
+  const meWaiting = !!me.due && waitingPast(me);
+  const zone: TaskBrief['when']['zone'] = !me.due ? 'undated' : meWaiting ? 'orbit' : zoneFor(me.due, me.hours, now);
   const room = /\b([A-Z]{2,4}-\d{2,4}[A-Z]?)\b(?:\s*\(([^)]+)\))?/.exec(notes);
   let where: string | null = null;
   if (task.dueTimeStart && task.dueTimeEnd) where = `${fmtTime(task.dueTimeStart)}–${fmtTime(task.dueTimeEnd)}`;
@@ -413,7 +419,7 @@ export function buildTaskBrief(input: BriefInputs): TaskBrief | null {
       if (!parsed.links.some((l) => l.href === m[2])) parsed.links.unshift({ label: clean(m[1]), href: m[2], kind: linkKind(m[2], m[1], ''), src: 'notes' });
     }
   }
-  const stateOf = (p: Placed): BriefRelState => (p.hours < 0 ? 'over' : 'open');
+  const stateOf = (p: Placed): BriefRelState => (p.hours < 0 && !waitingPast(p) ? 'over' : 'open');
   const related: BriefRelated[] = [];
   const addRel = (p: Placed, rel: string, src: BriefSource = 'rule') => {
     if (related.some((r) => r.taskId === p.ref.task.id)) return;
@@ -568,9 +574,10 @@ export function buildTaskBrief(input: BriefInputs): TaskBrief | null {
     when: {
       due: me.due ? me.due.toISOString() : null,
       day: relDay(me, now),
-      left: me.due ? fmtLeft(me.hours) : null,
+      left: me.due && !meWaiting ? fmtLeft(me.hours) : null,
       zone,
       implied: me.implied,
+      ...(meWaiting ? { waiting: true as const } : {}),
       where,
       note: whenNote,
     },

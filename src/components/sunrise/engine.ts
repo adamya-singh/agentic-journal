@@ -976,6 +976,11 @@ export class SunriseEngine {
     for (const item of [...horizon.holds, ...horizon.stale]) {
       add({id: item.id, kind: 'late', name: trimDots(item.short), title: `${item.title} · ${item.left || 'overdue'}`, group: item.group, hours: Math.min(0, item.hours)})
     }
+    // Past due, but his part is done and it only waits on a reply: a quiet star, not a red light on the horizon, and
+    // not counted as overdue. (Older data has no such list.)
+    for (const item of horizon.waiting ?? []) {
+      add({id: item.id, kind: 'waiting', name: trimDots(item.short), title: `${item.title} · waiting`, group: item.group, hours: 0})
+    }
     // A dated task the rings and the outer rings had no room for.
     for (const item of [...horizon.items, ...horizon.further]) {
       if (item.zone === 'hold') continue

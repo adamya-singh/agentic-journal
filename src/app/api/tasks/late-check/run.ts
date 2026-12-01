@@ -24,6 +24,7 @@ import type { ListType, Task } from '@/lib/types';
 import { applyDoneAt } from '../done-at/apply';
 import { POST as letGoRoute } from '../let-go/route';
 import { readGeneralTasks } from '../today/today-store-utils';
+import { waitingOnlyIds } from '../work/part-done';
 import { POST as updateRoute } from '../update/route';
 import {
   isOpenLate,
@@ -68,12 +69,15 @@ function flatten(tasks: Task[]): Task[] {
   return out;
 }
 
-/** Open, dated, non-daily tasks on both lists, with the due the home page uses for them. */
-function datedTasks(now: Date): OverdueTask[] {
+/**
+ * Open, dated, non-daily tasks on both lists, with the due the home page uses for them. A task whose own part is
+ * done and that only waits on someone outside (`waitingOnlyIds`) is left out: its date passing is not his to clear.
+ */
+function datedTasks(now: Date, waitingOnly: ReadonlySet<string> = waitingOnlyIds()): OverdueTask[] {
   const out: OverdueTask[] = [];
   for (const listType of ['have-to-do', 'want-to-do'] as const) {
     for (const task of flatten(readGeneralTasks(listType).tasks)) {
-      if (task.completed || task.isDaily) continue;
+      if (task.completed || task.isDaily || waitingOnly.has(task.id)) continue;
       let due = parseDue(task);
       let implied = false;
       if (!due && listType === 'have-to-do') {
@@ -104,8 +108,11 @@ export type LateStartResult =
  * failure still open for the task is closed (declined): one open check per task.
  */
 export function startLateCheck(taskId: string, opts: { auto: boolean }, now = new Date()): LateStartResult {
-  const found = datedTasks(now).find((t) => t.task.id === taskId);
+  // Looked up with the waiting-only tasks kept in, so one of them is refused as not overdue rather than not found.
+  const waitingOnly = waitingOnlyIds();
+  const found = datedTasks(now, new Set()).find((t) => t.task.id === taskId);
   if (!found) return { ok: false, code: 'not-found', error: 'That task is not on your lists with a due date' };
+  if (waitingOnly.has(taskId)) return { ok: false, code: 'not-overdue', error: 'That task is not overdue: your part is done and it only waits on a reply' };
   if (found.hours >= 0) return { ok: false, code: 'not-overdue', error: 'That task is not overdue' };
   const at = now.toISOString();
   return mutateLateChecks((data) => {
@@ -148,7 +155,8 @@ export async function runLateCheckTurn(recordId: string, deps: LateCheckDeps = l
     record = readLateRecords(now).find((r) => r.id === recordId);
     if (!record || record.status !== 'thinking') return;
     const { sessionKey } = record;
-    const found = datedTasks(now).find((t) => t.task.id === record!.taskId);
+    // A check already started finishes even if the task has since come to wait only on a reply.
+    const found = datedTasks(now, new Set()).find((t) => t.task.id === record!.taskId);
     if (!found) {
       settle(recordId, sessionKey, { status: 'failed', error: 'That task is no longer on your lists.' }, clock());
       return;

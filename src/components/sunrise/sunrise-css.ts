@@ -28,6 +28,8 @@ const rules = String.raw`
 .mote.far i{box-shadow:0 0 6px 1px rgba(190,160,255,.6)}
 .mote.want{color:rgba(240,214,178,.82)}
 .mote.want i{box-shadow:0 0 5px rgba(255,190,120,.5)}
+.mote.waiting{color:rgba(196,214,236,.6)}
+.mote.waiting i{background:transparent;box-shadow:inset 0 0 0 1.5px rgba(186,206,236,.7)}
 .mote.late{color:#ff8a66}
 .mote.late i{box-shadow:0 0 7px 2px rgba(255,90,50,.7)}
 .mote.late.recent i{left:-4px;top:-4px;width:8px;height:8px;background:#ff5a36;box-shadow:0 0 10px 3px rgba(255,80,40,.85)}
