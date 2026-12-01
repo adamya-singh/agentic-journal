@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { isOpenClawCliAvailable } from '@/lib/openclaw-cron';
-import { listOpenClawModels, runOpenClawAgentTurn, setOpenClawSessionPicks } from '@/lib/openclaw-agent';
+import { listOpenClawModels, OpenClawTurnTimeout, runOpenClawAgentTurn, setOpenClawSessionPicks } from '@/lib/openclaw-agent';
 import { canThinkAt, hasModel, isModelKey, isThinkingLevel, modelInUse } from '@/lib/openclaw-models';
 import {
   buildChatTurnMessage,
@@ -15,6 +15,7 @@ import {
   parseSurfaceRef,
   recordChatReply,
   settleStalePending,
+  CHAT_TIMED_OUT,
   CHAT_TURN_TIMEOUT_MS,
   MAX_CHAT_MESSAGE,
   type TaskChatThread,
@@ -272,7 +273,11 @@ async function answer(taskId: string, threadId: string, sessionKey: string, sent
     reply = await runOpenClawAgentTurn({ message, sessionKey, timeoutMs: CHAT_TURN_TIMEOUT_MS, ...(picks.model ? { model: picks.model } : {}), ...(picks.thinking ? { thinking: picks.thinking } : {}) });
   } catch (err) {
     if (stopped.has(sessionKey)) error = 'You stopped this turn.';
-    else {
+    else if (err instanceof OpenClawTurnTimeout) {
+      // Not a failure: the turn was still working when its time ran out, and its session keeps what it found.
+      console.warn(`brief chat ${taskId}: OpenClaw turn ran out of time (${sessionKey})`);
+      error = CHAT_TIMED_OUT;
+    } else {
       console.error(`brief chat ${taskId}: OpenClaw turn failed:`, err);
       error = 'OpenClaw couldn’t answer. Try again, or continue in OpenClaw.';
     }

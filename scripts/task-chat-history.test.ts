@@ -5,9 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { NextRequest } from 'next/server';
 import {
-  buildChatTurnMessage, chatState, chatSummary, mergeChatHistory, newChatThread, readChatHistory, recordChatReply, typedTextOf,
+  buildChatTurnMessage, chatState, chatSummary, chatView, mergeChatHistory, newChatThread, readChatHistory, recordChatReply, typedTextOf,
+  CHAT_CONTINUE_TEXT, CHAT_TIMED_OUT,
   type ChatSurfaceRef, type TaskChatThread,
 } from '../src/lib/task-chat';
+import { OpenClawTurnTimeout, turnRanOutOfTime } from '../src/lib/openclaw-agent';
 
 const T0 = Date.UTC(2026, 10, 12, 15, 0, 0);
 const ms = (seconds: number) => T0 + seconds * 1000;
@@ -64,6 +66,37 @@ test('what he typed is found inside what the Journal sent', () => {
   assert.equal(typedTextOf(buildChatTurnMessage({ brief: null, text: 'On this page', first: true, about: page })), 'On this page');
   assert.equal(typedTextOf(buildChatTurnMessage({ brief: null, text: 'Later, from a page [x]', first: false, about: page })), 'Later, from a page [x]');
   assert.equal(typedTextOf('Typed in the app'), 'Typed in the app');
+});
+
+test('the first turn and every workspace turn are told how long they have, and his words are still found', () => {
+  const told = /This turn is stopped 10 minutes after it starts/;
+  const first = buildChatTurnMessage({ brief: null, text: 'Which company is this?', first: true });
+  const inWorkspace = buildChatTurnMessage({ brief: null, text: CHAT_CONTINUE_TEXT, first: false, workspace: '[Workspace of this task: he is on the Work tab.]' });
+  for (const sent of [first, inWorkspace]) assert.match(sent, told);
+  assert.equal(typedTextOf(first), 'Which company is this?');
+  assert.equal(typedTextOf(inWorkspace), CHAT_CONTINUE_TEXT);
+  // A later message with no workspace goes as typed.
+  assert.equal(buildChatTurnMessage({ brief: null, text: CHAT_CONTINUE_TEXT, first: false }), CHAT_CONTINUE_TEXT);
+});
+
+test('a turn stopped at its time limit is told apart from one that failed', () => {
+  // What `openclaw agent --json` printed for the turn of Dec 1 2026, 07:43 (exit 1, not killed).
+  const stdout = JSON.stringify({ status: 'timeout', summary: 'aborted', timeoutPhase: 'provider', result: { payloads: [{ text: 'Request timed out before a response was generated.', isError: true }] } }, null, 2);
+  assert.equal(turnRanOutOfTime(Object.assign(new Error('Command failed'), { code: 1, killed: false, stdout })), true);
+  assert.equal(turnRanOutOfTime(Object.assign(new Error('Command failed'), { code: null, killed: true, stdout: '' })), true);
+  const failed = JSON.stringify({ status: 'error', summary: 'failed', stopReason: 'error' });
+  assert.equal(turnRanOutOfTime(Object.assign(new Error('Command failed'), { code: 1, killed: false, stdout: failed })), false);
+  assert.equal(turnRanOutOfTime(new Error('spawn ENOENT')), false);
+  assert.match(new OpenClawTurnTimeout(600_000).message, /ran out of time \(600 s\)/);
+
+  const thread = newChatThread('task-1', new Date(T0));
+  thread.error = CHAT_TIMED_OUT;
+  assert.equal(chatView(thread).timedOut, true);
+  thread.pendingSince = iso(5);
+  assert.equal(chatView(thread).timedOut, undefined);
+  thread.pendingSince = null;
+  thread.error = 'OpenClaw couldn’t answer. Try again, or continue in OpenClaw.';
+  assert.equal(chatView(thread).timedOut, undefined);
 });
 
 test('a Journal turn is paired with its history and nothing is added twice', () => {

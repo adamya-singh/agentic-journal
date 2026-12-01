@@ -7,7 +7,7 @@ import React from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { openClawChatUrl } from '@/lib/openclaw-ui';
-import { MAX_CHAT_MESSAGE, type ChatMessageView } from '@/lib/task-chat';
+import { CHAT_CONTINUE_TEXT, MAX_CHAT_MESSAGE, type ChatMessageView } from '@/lib/task-chat';
 import type { ChatLive } from '@/lib/chat-steps';
 import { chatWorkCss, DoneWork, LiveWork } from '../chat-work/ChatWork';
 
@@ -39,6 +39,8 @@ export const CHAT_CSS = `
 .hzc-dots i:nth-child(2){animation-delay:.15s} .hzc-dots i:nth-child(3){animation-delay:.3s}
 @keyframes hzc-b{0%,60%,100%{opacity:.25}30%{opacity:1}}
 .hzc-err{font-size:12px;color:#ff8a5c}
+.hzc-err button{font:600 12px var(--sans, inherit);color:inherit;background:transparent;border:1px solid currentColor;border-radius:999px;padding:2px 10px;margin-left:8px;cursor:pointer}
+.hzc-err button:disabled{opacity:.5;cursor:default}
 .hzc-empty{margin-top:auto;display:grid;gap:10px;font-size:12.5px;color:var(--hz-dim)}
 .hzc-empty p{margin:0}
 .hzc-sugg{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
@@ -61,7 +63,7 @@ export const CHAT_CSS = `
 ${chatWorkCss('.hzc', { ink: '#f3efe7', mid: '#c9d1dd', dim: '#a9b4c4', line: 'rgba(255,255,255,.16)', accent: '#ffd2a8', fail: '#ff8a5c', term: 'rgba(0,0,0,.42)', termInk: '#dfe6f0', mono: 'var(--hz-mono)' })}
 `;
 
-interface ChatView { sessionKey: string; messages: ChatMessageView[]; pending: boolean; error: string | null; live?: ChatLive }
+interface ChatView { sessionKey: string; messages: ChatMessageView[]; pending: boolean; error: string | null; timedOut?: true; live?: ChatLive }
 
 const POLL_MS = 2500;
 const SUGGESTIONS = ['What should I do first?', 'How long will this take?', 'What am I missing?'];
@@ -209,7 +211,12 @@ export function BriefChat({ taskId, title, onClose }: { taskId: string; title: s
         {live && <LiveWork live={live} tail={2} tight />}
         {live?.said && <div className="hzc-m openclaw"><ReactMarkdown remarkPlugins={[remarkGfm]}>{live.said}</ReactMarkdown></div>}
         {pending && !live && <div className="hzc-dots" role="status" aria-label="OpenClaw is answering"><i /><i /><i /></div>}
-        {error && <div className="hzc-err" role="alert">{error}</div>}
+        {error && (
+          <div className="hzc-err" role="alert">
+            {error}
+            {!sendError && chat?.timedOut && <button type="button" disabled={sending} onClick={() => void send(CHAT_CONTINUE_TEXT)}>Continue</button>}
+          </div>
+        )}
       </div>
       <div className="hzc-bottom">
         <div className="hzc-in">

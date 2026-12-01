@@ -2,6 +2,31 @@ import { isOpenClawCliAvailable, parseJsonObjectOutput, runOpenClawCli } from '.
 import { readModelList, type OpenClawModels } from './openclaw-models';
 
 /**
+ * A turn that was stopped at its time limit, not one that failed. What the turn found stays in its session, so
+ * the same session can be told to carry on.
+ */
+export class OpenClawTurnTimeout extends Error {
+  readonly timeoutMs: number;
+  constructor(timeoutMs: number, options?: { cause?: unknown }) {
+    super(`OpenClaw agent turn ran out of time (${Math.round(timeoutMs / 1000)} s)`, options);
+    this.name = 'OpenClawTurnTimeout';
+    this.timeoutMs = timeoutMs;
+  }
+}
+
+/**
+ * Whether a failed `openclaw agent` call was the time limit. OpenClaw's own limit is ten seconds inside the
+ * Journal's: it stops the run, prints `{ "status": "timeout", ... }` and exits 1. Past the Journal's limit Node
+ * kills the CLI (`killed`), which leaves nothing printed.
+ */
+export function turnRanOutOfTime(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const { stdout, killed } = err as { stdout?: unknown; killed?: unknown };
+  if (killed === true) return true;
+  return typeof stdout === 'string' && parseJsonObjectOutput(stdout)?.status === 'timeout';
+}
+
+/**
  * Runs one turn of OpenClaw's main agent through the gateway and returns its reply text.
  * Reusing a session key continues the same conversation. Nothing is delivered to a chat channel.
  * With no `model` or `thinking` the turn runs on what OpenClaw would use by itself: the session's own model and
@@ -19,18 +44,24 @@ export async function runOpenClawAgentTurn(input: {
   thinking?: string;
 }): Promise<string> {
   const timeoutMs = input.timeoutMs ?? 120_000;
-  const stdout = await runOpenClawCli(
-    [
-      'agent', '--agent', 'main',
-      '--session-key', input.sessionKey,
-      '--message', input.message,
-      ...(input.model ? ['--model', input.model] : []),
-      ...(input.thinking ? ['--thinking', input.thinking] : []),
-      '--timeout', String(Math.floor(timeoutMs / 1000) - 10),
-      '--json',
-    ],
-    timeoutMs
-  );
+  let stdout: string;
+  try {
+    stdout = await runOpenClawCli(
+      [
+        'agent', '--agent', 'main',
+        '--session-key', input.sessionKey,
+        '--message', input.message,
+        ...(input.model ? ['--model', input.model] : []),
+        ...(input.thinking ? ['--thinking', input.thinking] : []),
+        '--timeout', String(Math.floor(timeoutMs / 1000) - 10),
+        '--json',
+      ],
+      timeoutMs
+    );
+  } catch (err) {
+    if (turnRanOutOfTime(err)) throw new OpenClawTurnTimeout(timeoutMs, { cause: err });
+    throw err;
+  }
   const envelope = parseJsonObjectOutput(stdout);
   if (!envelope || envelope.status !== 'ok') {
     throw new Error(`OpenClaw agent turn failed: ${String(envelope?.summary ?? envelope?.status ?? 'no JSON output')}`);

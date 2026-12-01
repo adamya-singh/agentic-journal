@@ -9,7 +9,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { canThinkAt, hasModel, modelInUse, modelName, thinkingName, type OpenClawModel, type OpenClawModels } from '@/lib/openclaw-models';
 import { openClawChatUrl } from '@/lib/openclaw-ui';
-import { MAX_CHAT_MESSAGE, type ChatState, type ChatSurfaceRef, type ChatThreadSummary, type ChatThreadView, type ChatMessageView } from '@/lib/task-chat';
+import { CHAT_CONTINUE_TEXT, MAX_CHAT_MESSAGE, type ChatState, type ChatSurfaceRef, type ChatThreadSummary, type ChatThreadView, type ChatMessageView } from '@/lib/task-chat';
 import { AGENT_LABEL } from '@/lib/code-agents/protocol';
 import { askingWords, isInternalHref, mergeChatRows, sessionActivityAt, type ChatRow } from '@/lib/code-sessions-ui';
 import { AgentMark, CodeMiniChat, CodeSessionRow } from './code-sessions/CodeRows';
@@ -75,6 +75,9 @@ button.srk-about:hover{border-color:var(--a)}
 .srk-dots i:nth-child(2){animation-delay:.15s} .srk-dots i:nth-child(3){animation-delay:.3s}
 @keyframes srk-b{0%,60%,100%{opacity:.25}30%{opacity:1}}
 .srk-err{margin:0;font-size:12.5px;color:#a3361a}
+.srk-err button{font:600 12.5px var(--sans);color:#4a2a14;background:rgba(255,255,255,.75);border:1px solid color-mix(in srgb,var(--a) 30%,transparent);border-radius:999px;padding:3px 11px;margin-left:8px;cursor:pointer}
+.srk-err button:hover{border-color:var(--a);background:#fff}
+.srk-err button:disabled{opacity:.5;cursor:default}
 .srk-empty{margin-top:auto;display:grid;grid-template-columns:minmax(0,1fr);gap:10px;color:#6a4a32;font-size:13px}
 .srk-empty p{margin:0}
 .srk-sugg{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
@@ -596,7 +599,12 @@ export function ChatsPanel({ chats, code, about, autoFocus, phone, onShowSurface
         {live && <><span className="srk-who openclaw">OpenClaw</span><LiveWork live={live} /></>}
         {live?.said && <div className="srk-m openclaw"><ReactMarkdown remarkPlugins={[remarkGfm]} components={mdLink}>{live.said}</ReactMarkdown></div>}
         {pending && !live && <div className="srk-dots" role="status" aria-label="OpenClaw is answering"><i /><i /><i /></div>}
-        {thread?.error && <p className="srk-err" role="alert">{thread.error}</p>}
+        {thread?.error && (
+          <p className="srk-err" role="alert">
+            {thread.error}
+            {thread.timedOut && <button type="button" disabled={chats.sending} onClick={() => void chats.send(CHAT_CONTINUE_TEXT, about)}>Continue</button>}
+          </p>
+        )}
         {thread?.outside === 'unreachable' && <p className="srk-note" role="status">Couldn’t reach OpenClaw for what was said in this chat outside the Journal.</p>}
       </div>
       <ChatComposer chats={chats} about={about} autoFocus={autoFocus} touch={phone} onShowSurface={onShowSurface} />

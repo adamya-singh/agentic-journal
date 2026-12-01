@@ -75,6 +75,7 @@ export interface ChatThreadView extends Omit<ChatThreadSummary, 'last' | 'lastRo
   live?: ChatLive;               // the turn that is out: its steps so far
   pending: boolean;              // a Journal turn is out: he cannot send another yet
   error: string | null;
+  timedOut?: true;               // the last turn was stopped at the time limit: its work is kept, and it can be continued
   outside?: 'unreachable';       // what was said in the session outside the Journal could not be read just now
 }
 
@@ -92,6 +93,11 @@ const TALK_THREADS_MAX = 8;
 export const CHAT_SCHEMA_VERSION = 2;
 export const MAX_CHAT_MESSAGE = 4000;
 export const CHAT_TURN_TIMEOUT_MS = 10 * 60_000;
+const TURN_MINUTES = Math.round(CHAT_TURN_TIMEOUT_MS / 60_000);
+/** What a thread says when its last turn was stopped at the time limit. The page offers Continue beside it. */
+export const CHAT_TIMED_OUT = `OpenClaw ran out of time on this turn (${TURN_MINUTES} minutes). What it found is kept in this chat: Continue picks it up from there.`;
+/** What Continue sends. */
+export const CHAT_CONTINUE_TEXT = 'Continue';
 const NOTES_MAX = 1500;
 const TITLE_MAX = 60;
 const LAST_MAX = 140;
@@ -170,7 +176,10 @@ export function chatSummary(thread: TaskChatThread): ChatThreadSummary {
 
 export function chatView(thread: TaskChatThread): ChatThreadView {
   const { id, title, sessionKey, messages, about, createdAt, updatedAt } = thread;
-  return { id, title, sessionKey, messages, about, createdAt, updatedAt, state: chatState(thread), pending: !!thread.pendingSince, error: thread.error };
+  return {
+    id, title, sessionKey, messages, about, createdAt, updatedAt, state: chatState(thread), pending: !!thread.pendingSince, error: thread.error,
+    ...(thread.error === CHAT_TIMED_OUT && !thread.pendingSince ? { timedOut: true as const } : {}),
+  };
 }
 
 /** A task's chats that have something in them, most recent first. */
@@ -373,6 +382,14 @@ function progressRule(taskId: string): string[] {
 const TYPED_MARK = '\nAdamya’s message:\n';
 
 /**
+ * How long a turn has and what to do when that is not enough. A turn that reaches the limit is stopped with
+ * nothing said (the long ones seen were 40 to 60 lookups, one after another), so the turn is told to answer early
+ * with what it has. OpenClaw has no clock in front of it, hence the count. It goes with the first turn and with
+ * every turn that carries the workspace; a later message with no workspace still goes exactly as he typed it.
+ */
+const TURN_BUDGET = `[This turn is stopped ${TURN_MINUTES} minutes after it starts, and a stopped turn says nothing to him. A turn of more than about 25 tool calls usually does not finish in time. Well before that, answer with what you have found and what is left to look at: he can say “${CHAT_CONTINUE_TEXT}”, and everything you found stays in this chat. When a search is not getting closer, say so and ask him, instead of trying more variations.]`;
+
+/**
  * What goes to OpenClaw for one turn. Only the first turn of a thread carries the brief. `workspace` is what the
  * turn says about the task's workspace (lib/task-workspace.ts workspaceBrief): how it works and how it stands the
  * first time, how it stands when it has changed, the page he is on otherwise; it says which tab he is on, so the
@@ -383,7 +400,7 @@ export function buildChatTurnMessage(input: { brief: TaskBrief | null; text: str
   const workspace = input.workspace?.trim() ?? '';
   const page = workspace ? '' : surfaceContext(input.about);
   if (!input.first) {
-    if (workspace) return `${workspace}\n${TYPED_MARK}${input.text}`;
+    if (workspace) return `${workspace}\n${TURN_BUDGET}\n${TYPED_MARK}${input.text}`;
     return page ? `${page}\n\n${input.text}` : input.text;
   }
   const context = input.brief ? briefContext(input.brief) : 'The task could not be loaded.';
@@ -394,6 +411,7 @@ export function buildChatTurnMessage(input: { brief: TaskBrief | null; text: str
       ? 'Do not change the task, the journal or anything else unless Adamya asks you to. The two exceptions are below: the task’s Progress, and the task’s workspace when he asks you for work.'
       : 'Do not change the task, the journal or anything else unless Adamya asks you to.',
     ...(input.brief ? progressRule(input.brief.id) : []),
+    TURN_BUDGET,
     '',
     '--- The task, as the Journal knows it ---',
     context,
