@@ -29,6 +29,9 @@ export interface NeedsYouItem {
   consumedAt?: string;              // an approved act was tried: it is never tried again
   notifiedAt?: string;              // told about in the day's Telegram message
   standing?: boolean;               // a follow-up sent under his standing permission, not approved one by one
+  // A `done` item on a job's thread: one of its steps took place. His yes marks that step's task done at the time
+  // it ended (not the time he pressed), and never the thread itself.
+  step?: { taskId: string; completedAt: string };
 }
 
 /**
@@ -55,7 +58,8 @@ export interface TaskWork {
   grant: TaskWorkGrant;
   lease?: TaskWorkLease;
   attempted?: { what: string; at: string; itemId?: string };   // set before an outward act, cleared after
-  waiting?: { on: string; since: string; checkAfter: string; checks: number };
+  // partDone: his part of the task is finished and only this wait is left, so its date no longer counts as overdue.
+  waiting?: { on: string; since: string; checkAfter: string; checks: number; partDone?: boolean };
   items: NeedsYouItem[];
   failures: number;                 // runs in a row that ended without an outcome
   lastError?: string;
@@ -386,7 +390,7 @@ export function nextWaiting(record: TaskWork, said: string, now: Date, checkAfte
   const since = same ? record.waiting!.since : now.toISOString();
   const checks = same ? record.waiting!.checks : 0;
   const at = Math.max(Date.parse(checkAfter ?? replyCheckAfter(since, checks)), now.getTime() + 3600_000);
-  return { on, since, checks, checkAfter: new Date(at).toISOString() };
+  return { on, since, checks, checkAfter: new Date(at).toISOString(), ...(same && record.waiting!.partDone ? { partDone: true } : {}) };
 }
 
 // ───────────── which task is next ─────────────
