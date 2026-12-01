@@ -467,6 +467,11 @@ button{touch-action:manipulation}
 .sr-ctl button.on{background:#ffd2a8;border-color:#ffd2a8;color:#1b0d05}
 .sr-ctl .sr-view{background:rgba(10,14,24,.88);border-color:rgba(255,255,255,.35);color:#f3efe7}
 .sr-ctl [hidden]{display:none}
+.sr-ctl .sr-zoom{width:26px;padding:4px 0;text-align:center;font-size:13px;line-height:1.1}
+.narrow .sr-ctl .sr-zoom{display:none}
+/* A mouse holds the open sky and moves it. */
+@media (hover:hover) and (pointer:fine){.sr-sky:not(.working):not(.hz-live):not(.hz-on3d) .sr-flat{cursor:grab}}
+.sr-sky.panning,.sr-sky.panning .sr-flat,.sr-sky.panning .thing,.sr-sky.panning .mote{cursor:grabbing;user-select:none;-webkit-user-select:none}
 .hz-on3d .sr-ctl,.working .sr-ctl,.narrow .sr-lock{display:none}
 /* Under the sun: what is behind today, in the ground's own light. Late tasks have a hot rim, undated ones a dashed
    one, and what was cleared this week is dim and struck through. */

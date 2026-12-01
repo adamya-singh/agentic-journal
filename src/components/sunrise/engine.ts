@@ -20,6 +20,7 @@ import {createDawnLayout} from '@/lib/sunrise/layout'
 import {type MoteItem, type MoteKind, placeMotes} from '@/lib/sunrise/motes'
 import {salienceOf} from '@/lib/sunrise/salience'
 import {type Point, type Tap, type TouchGesture, isDoubleTap, isTap, needsRestart, touchGesture, touchView} from '@/lib/sunrise/touch-camera'
+import {createWheelReader, notchStep, notchZoom} from '@/lib/sunrise/wheel'
 import {type FormThing, formHeight, formSize, fullForm, smallForm} from './forms'
 import {glanceWidth} from './glance'
 
@@ -199,6 +200,8 @@ export class SunriseEngine {
   private readonly safeEl: HTMLElement // as tall as the window's bottom safe area (sunrise-css)
   private readonly world: HTMLElement
   private readonly viewButton: HTMLButtonElement
+  private readonly zoomOutButton: HTMLButtonElement
+  private readonly zoomInButton: HTMLButtonElement
   private readonly lockButton: HTMLButtonElement
   private readonly fullButton: HTMLButtonElement
   private locked = false // scrolling stays in the sky: the page under it does not move
@@ -210,6 +213,9 @@ export class SunriseEngine {
   private minZoom = 0.4
   private lastPointer = '' // the kind of pointer that last pressed the sky: a tap on a faint bubble first shows its name
   private pinch: {z: number} | null = null // a Mac trackpad's pinch, in Safari
+  private readonly readWheel = createWheelReader() // a mouse wheel zooms, a trackpad's scroll moves (lib/sunrise/wheel.ts)
+  private pan: {id: number, start: Point, view: {z: number, x: number, y: number}, moved: boolean} | null = null // the open sky, held by a mouse
+  private pointerOver = false // a mouse is over the sky: the arrow keys and + − 0 are the camera's
   // Fingers on the sky (client px): the gesture they make once one has gone further than a tap, where the stage was
   // then, and what the page took of a pull, for its fling. `off` is a touch that belongs to a tray, the workspace or a form.
   private touch: {fingers: Map<number, Point>, start: Point, gesture: TouchGesture | null, box: Point, off: boolean, paged: {at: number, dy: number}[]} | null = null
@@ -341,8 +347,17 @@ export class SunriseEngine {
     this.fullButton = control('sr-full')
     this.allButton = control('sr-all')
     this.allButton.hidden = true
+    // For a mouse, which cannot pinch: a step out and a step in, about the sun while it is in view.
+    this.zoomOutButton = control('sr-zoom')
+    this.zoomOutButton.textContent = '−'
+    this.zoomOutButton.title = 'Pull back (−)'
+    this.zoomOutButton.setAttribute('aria-label', 'Pull back')
+    this.zoomInButton = control('sr-zoom')
+    this.zoomInButton.textContent = '+'
+    this.zoomInButton.title = 'Come closer (+)'
+    this.zoomInButton.setAttribute('aria-label', 'Come closer')
     const controls = div('sr-ctl')
-    controls.append(this.viewButton, this.allButton, this.lockButton, this.fullButton)
+    controls.append(this.viewButton, this.allButton, this.zoomOutButton, this.zoomInButton, this.lockButton, this.fullButton)
     this.safeEl = div('sr-safe')
     root.append(this.flat, div('sr-day'), this.world, this.pane, this.say, cap, controls, this.tray, this.toastEl, this.safeEl)
     this.lockButton.addEventListener('click', event => { event.stopPropagation(); this.setLocked(!this.locked) }, {signal})
@@ -359,6 +374,8 @@ export class SunriseEngine {
     this.slots = {pane: paneIn, tray: this.tray, cap}
     this.viewButton.addEventListener('click', event => { event.stopPropagation(); this.resetView() }, {signal})
     this.allButton.addEventListener('click', event => { event.stopPropagation(); this.showAll() }, {signal})
+    this.zoomOutButton.addEventListener('click', event => { event.stopPropagation(); this.zoomStep(-1) }, {signal})
+    this.zoomInButton.addEventListener('click', event => { event.stopPropagation(); this.zoomStep(1) }, {signal})
     // Press a mote to open its task where it is.
     this.motesEl.addEventListener('click', event => {
       const el = event.target instanceof Element ? event.target.closest<HTMLElement>('.mote') : null
@@ -568,10 +585,26 @@ export class SunriseEngine {
     root.addEventListener('wheel', event => {
       if (this.open !== null || this.root.classList.contains('hz-live') || !overSky(event.target)) return
       const unit = event.deltaMode === 1 ? 16 : 1
-      if (event.ctrlKey || event.metaKey) {
+      const kind = this.readWheel(event as WheelEvent & {wheelDeltaY?: number})
+      if (kind === 'pinch') {
         event.preventDefault()
         const at = pointIn(event)
         this.zoomAt(at.x, at.y, this.view.z * Math.exp(-event.deltaY * unit * 0.012))
+        return
+      }
+      if (kind === 'notch') {
+        // A mouse wheel zooms about the pointer, as on a map. It is the page's instead over the ground's strip,
+        // while the sky is mostly scrolled out of the window, and once the whole sky is already in view (turning
+        // further back then scrolls on down the page). Locked in or full page, it never reaches the page.
+        const held = this.locked || this.full
+        const out = event.deltaY > 0
+        const floor = Math.min(1, this.allView().z)
+        if (!held && (this.skyMostlyAway() || (event.target instanceof Element && event.target.closest('.sr-ground') !== null))) return
+        if (out && this.view.z <= floor + 1e-3) { if (held) event.preventDefault(); return }
+        event.preventDefault()
+        const at = pointIn(event)
+        const to = notchZoom(this.view.z, event as WheelEvent & {wheelDeltaY?: number})
+        this.zoomAt(at.x, at.y, out ? Math.max(floor, to) : to, true)
         return
       }
       const before = this.view
@@ -579,6 +612,64 @@ export class SunriseEngine {
       // Locked in, a scroll never reaches the page, even when the camera has nowhere further to go.
       if (this.locked || this.full || this.view.x !== before.x || this.view.y !== before.y) event.preventDefault()
     }, {signal, passive: false})
+    // A mouse holds the open sky and moves it (the left button, or the middle one). A press that starts on a task,
+    // a light, a chip or a button is that thing's own, and one that does not move is still a click.
+    root.addEventListener('pointerdown', event => {
+      if (event.pointerType !== 'mouse' || (event.button !== 0 && event.button !== 1)) return
+      const target = event.target instanceof Element ? event.target : null
+      if (this.open !== null || this.root.classList.contains('hz-live') || target === null || !overSky(target)) return
+      if (target.closest('.thing, .mote, button, a, input, textarea, select, label, [contenteditable], .sr-ground, .sr-ctl, .tk-msg, .tk-more, .tk-act') !== null) return
+      // The middle button would start the browser's own scrolling.
+      if (event.button === 1) event.preventDefault()
+      this.pan = {id: event.pointerId, start: {x: event.clientX, y: event.clientY}, view: {...this.view}, moved: false}
+    }, {signal})
+    window.addEventListener('pointermove', event => {
+      const pan = this.pan
+      if (pan === null || event.pointerId !== pan.id) return
+      const dx = event.clientX - pan.start.x, dy = event.clientY - pan.start.y
+      if (!pan.moved) {
+        if (Math.hypot(dx, dy) < 4) return
+        pan.moved = true
+        window.clearTimeout(this.hotTimer)
+        this.setHot(null)
+        window.getSelection()?.removeAllRanges()
+        this.root.classList.add('panning')
+      }
+      this.setView(pan.view.z, pan.view.x + dx, pan.view.y + dy)
+    }, {signal})
+    const endPan = (event: PointerEvent) => {
+      const pan = this.pan
+      if (pan === null || event.pointerId !== pan.id) return
+      this.pan = null
+      if (!pan.moved) return
+      this.root.classList.remove('panning')
+      // The click the drag ends with is not a press on the sky.
+      if (event.type === 'pointerup' && event.button === 0) this.swallowUntil = performance.now() + 400
+    }
+    window.addEventListener('pointerup', endPan, {signal})
+    window.addEventListener('pointercancel', endPan, {signal})
+    root.addEventListener('pointerenter', event => { if (event.pointerType === 'mouse') this.pointerOver = true }, {signal})
+    root.addEventListener('pointerleave', () => { this.pointerOver = false }, {signal})
+    // With a mouse over the sky (or a press last made in it), the arrows move the camera, + and − zoom and 0 comes
+    // home. A key the camera cannot follow is left to the page, as a scroll is.
+    window.addEventListener('keydown', event => {
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || this.narrow) return
+      if (this.open !== null || this.trayKind !== null || this.root.classList.contains('hz-live')) return
+      const target = event.target
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || (target instanceof HTMLElement && target.isContentEditable)) return
+      if (!this.pointerOver && !(document.activeElement instanceof Node && document.activeElement !== document.body && root.contains(document.activeElement))) return
+      const before = this.view
+      const step = 96
+      if (event.key === 'ArrowLeft') this.setView(before.z, before.x + step, before.y, true)
+      else if (event.key === 'ArrowRight') this.setView(before.z, before.x - step, before.y, true)
+      else if (event.key === 'ArrowUp') this.setView(before.z, before.x, before.y + step, true)
+      else if (event.key === 'ArrowDown') this.setView(before.z, before.x, before.y - step, true)
+      else if (event.key === '+' || event.key === '=') this.zoomStep(1)
+      else if (event.key === '-' || event.key === '_') this.zoomStep(-1)
+      else if (event.key === '0') { if (!this.isHome()) this.resetView() }
+      else return
+      if (this.view.z !== before.z || this.view.x !== before.x || this.view.y !== before.y) event.preventDefault()
+    }, {signal})
     // On a touch screen one finger moves the camera and two pinch it, about the point between them (the sky has
     // touch-action none, sunrise-css.ts, so the browser leaves both to us). Nothing moves until a finger has gone
     // further than a tap, so a tap on a form, a chip, an arc or the sun is still a press. A touch that starts in a
@@ -827,6 +918,11 @@ export class SunriseEngine {
 
   /** Moves the camera back until every task is in view: the rings, the stars past them and what is under the sun. */
   showAll() {
+    const all = this.allView()
+    this.setView(all.z, all.x, all.y, true)
+  }
+  /** The camera that fits every task in the sky. A mouse wheel pulls back no further than this. */
+  private allView() {
     const {width: W, height: H, horizonY: Y} = this.stage
     const all = {left: 0, top: 0, right: W, bottom: Y + 60}
     const take = (box: Box | null) => {
@@ -841,7 +937,7 @@ export class SunriseEngine {
     if (this.outerR > 0) take({left: W / 2 - this.outerR, top: Y - this.outerR, width: 2 * this.outerR, height: this.outerR})
     const pad = 28
     const z = this.zoomLimit(Math.min(1, (W - 2 * pad) / (all.right - all.left), (H - 2 * pad) / (all.bottom - all.top)))
-    this.setView(z, W / 2 - (all.left + all.right) / 2 * z, H / 2 - (all.top + all.bottom) / 2 * z, true)
+    return {z, x: W / 2 - (all.left + all.right) / 2 * z, y: H / 2 - (all.top + all.bottom) / 2 * z}
   }
 
   // ---- Motes: every open task that has no form (lib/sunrise/motes.ts says where each goes).
@@ -1286,10 +1382,23 @@ export class SunriseEngine {
     const z = Math.max(this.narrow ? this.minZoom : 0.3, Math.min(3, to))
     return Math.abs(z - 1) < 0.04 ? 1 : z
   }
-  private zoomAt(px: number, py: number, to: number) {
+  private zoomAt(px: number, py: number, to: number, glide = false) {
     const z = this.zoomLimit(to)
     const k = z / this.view.z
-    this.setView(z, px - (px - this.view.x) * k, py - (py - this.view.y) * k)
+    this.setView(z, px - (px - this.view.x) * k, py - (py - this.view.y) * k, glide)
+  }
+  /** One step closer (1) or further (-1), for the + and − buttons and keys: about the sun while it is in view, else the middle. */
+  private zoomStep(direction: 1 | -1) {
+    const {width: W, height: H, horizonY: Y} = this.stage
+    const sun = {x: this.view.x + W / 2 * this.view.z, y: this.view.y + Y * this.view.z}
+    const at = sun.x >= 0 && sun.x <= W && sun.y >= 0 && sun.y <= H ? sun : {x: W / 2, y: H / 2}
+    this.zoomAt(at.x, at.y, this.view.z * notchStep ** direction, true)
+  }
+  /** Whether less than three fifths of the sky is in the window: scrolled that far, the wheel is the page's. */
+  private skyMostlyAway() {
+    const box = this.root.getBoundingClientRect()
+    const seen = Math.min(box.bottom, window.innerHeight) - Math.max(box.top, 0)
+    return box.height <= 0 || seen < box.height * 0.6
   }
   // The camera stays inside what is drawn: one and a half stages to each side, a stage and a half up, and a
   // stage and a quarter down under the sun.
