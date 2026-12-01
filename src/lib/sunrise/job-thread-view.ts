@@ -45,8 +45,18 @@ export function railStops(thread: Pick<JobThreadView, 'rounds' | 'steps' | 'stag
     });
     if (!done) here = true;
   }
-  if (!here && waiting) stops.push({ key: 'waiting', label: thread.stageLabel, note: `waiting on ${waiting.on}`, state: 'now' });
+  if (!here && waiting) stops.push({ key: 'waiting', label: thread.stageLabel, note: `waiting on ${partyName(waiting.on)}`, state: 'now' });
   return stops;
+}
+
+/**
+ * Who a wait is on, short enough to sit under a stop of the rail: the first party named, without an address or
+ * what is expected of them ("Francesca Tommolini (francesca@…) and HUD engineering team review of …" is
+ * "Francesca Tommolini"). The strip above the chats says the whole of it.
+ */
+export function partyName(on: string): string {
+  const first = on.split(/\s*[(,;:]|\s+and\s+|\s+for\s+|\s+to\s+/i)[0].trim() || on.trim();
+  return first.length <= 30 ? first : `${first.slice(0, 29).trimEnd()}…`;
 }
 
 /** The stage chip in the bar, and what goes beside it: the stage, and while the job waits, since when and the next look. */

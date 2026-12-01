@@ -24,6 +24,8 @@ export const JOB_THREAD_CSS = `
 .srw-rail::-webkit-scrollbar{display:none}
 .srw-rail .srp-path{padding-top:2px;min-width:max-content}
 .srw-rail .srp-path li{min-width:110px}
+/* A stop's second line is a date or a name: one line, cut short rather than pushing the rail wider than its room. */
+.srw-rail .srp-path li small{max-width:190px;margin-inline:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cols-1 .srw-rail{padding:0 4px 8px}
 /* The head of a step's tab: when it is, what it is, and (open) its own Done and Let go. */
 .srw-step{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;font:13.5px/1.4 var(--sans);color:#5b4230}

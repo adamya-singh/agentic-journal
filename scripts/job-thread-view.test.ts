@@ -90,3 +90,12 @@ test('when a step is, in the head of its tab', () => {
   assert.equal(stepWhen(step('s', false, { completedAt: '2026-12-01T13:50:00Z' }), NOW), 'Done · today 8:50 AM');
   assert.equal(dayWords(undefined, NOW), '');
 });
+
+test('the rail names who a wait is on, not everything said about it', async () => {
+  const { partyName } = await import('../src/lib/sunrise/job-thread-view.ts');
+  assert.equal(partyName('Francesca Tommolini (francesca@pragmatike.com) and HUD engineering team review of resume and recruiter screen notes'), 'Francesca Tommolini');
+  assert.equal(partyName('Francesca'), 'Francesca');
+  assert.equal(partyName('the registrar, for the transcript'), 'the registrar');
+  assert.equal(partyName('SoCam and the landlord'), 'SoCam');
+  assert.match(partyName('The Office of the University Registrar at Rutgers New Brunswick'), /^The Office of the University.{0,2}…$/);
+});
