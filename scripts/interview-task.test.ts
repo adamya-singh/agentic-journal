@@ -53,3 +53,45 @@ test('an interview invite becomes one open task at the top of Current', async ()
   assert.equal(ensureInterviewTask(application, listing, next, '2026-10-24T15:05:00Z'), true);
   assert.equal(read()!.text, 'Schedule Roadrunner technical interview (Forward Deployed Engineer (New Grad))');
 });
+
+test('an email after a booked round was held starts the next step, and a job joins its thread only when nothing is kept under an open step', async () => {
+  const { ensureInterviewTask } = await import('../src/app/api/jobs/interview-task-utils');
+  const { readGeneralTasks, writeGeneralTasks } = await import('../src/app/api/tasks/today/today-store-utils');
+  const { readThreads } = await import('../src/app/api/jobs/thread/store');
+  const listing = { id: 'hud', company: 'HUD', positionTitle: 'Research Engineer', link: 'https://example.com/hud' } as JobListing;
+  const first = invite('hud-1', '2026-11-27T05:05:00Z', { interviewRound: 'Intro chat' });
+  const application = { listingId: 'hud', employerStage: 'interview', employerUpdates: [first] } as JobApplicationRecord;
+  assert.equal(ensureInterviewTask(application, listing, first, '2026-11-27T05:15:00Z'), true);
+  const screen = application.interviewTask!.taskId;
+  // Its first step: nothing is kept under an older step's id, so the thread starts here.
+  assert.deepEqual(readThreads().hud.steps, [screen]);
+  assert.ok(readThreads().hud.adoptedAt);
+
+  // He booked it for Dec 1, 8:30 to 8:50. A reminder before that time is still this round's.
+  const general = readGeneralTasks('have-to-do');
+  Object.assign(general.tasks.find((t) => t.id === screen)!, { dueDate: '2026-12-01', dueTimeStart: '08:30', dueTimeEnd: '08:50' });
+  writeGeneralTasks(general, 'have-to-do');
+  const reminder = invite('hud-2', '2026-11-30T13:31:00Z', { subject: 'Reminder' });
+  application.employerUpdates!.push(reminder);
+  assert.equal(ensureInterviewTask(application, listing, reminder, '2026-11-30T13:40:00Z'), false);
+
+  // The next round's invite comes after the call, before he has marked the screen done: it gets its own step.
+  const round1 = invite('hud-3', '2026-12-03T15:00:00Z', { interviewRound: 'Round 1 meet & greet' });
+  application.employerUpdates!.push(round1);
+  assert.equal(ensureInterviewTask(application, listing, round1, '2026-12-03T15:05:00Z'), true);
+  const next = application.interviewTask!.taskId;
+  assert.notEqual(next, screen);
+  assert.deepEqual(application.stepTasks!.map((step) => step.taskId), [screen, next]);
+  assert.deepEqual(readThreads().hud.steps, [screen, next]);
+  assert.equal(readGeneralTasks('have-to-do').tasks.find((t) => t.id === next)!.text, 'Schedule HUD round 1 meet & greet (Research Engineer)');
+
+  // A job from before threads, with a step still open under its own id: it is left for an adopt by hand.
+  const old = { id: 'old', company: 'Oldco', positionTitle: 'Engineer', link: 'https://example.com/old' } as JobListing;
+  const before = readGeneralTasks('have-to-do');
+  before.tasks.push({ id: 'old-step', text: 'Oldco phone screen', dueDate: '2026-11-20', dueTimeStart: '10:00' });
+  writeGeneralTasks(before, 'have-to-do');
+  const later = invite('old-2', '2026-11-25T15:00:00Z', { interviewRound: 'Onsite' });
+  const legacy = { listingId: 'old', employerStage: 'interview', employerUpdates: [later], interviewTask: { taskId: 'old-step', createdAt: '2026-11-10T00:00:00Z', gmailMessageId: 'old-1' } } as JobApplicationRecord;
+  assert.equal(ensureInterviewTask(legacy, old, later, '2026-11-25T15:05:00Z'), true);
+  assert.equal(readThreads().old, undefined);
+});

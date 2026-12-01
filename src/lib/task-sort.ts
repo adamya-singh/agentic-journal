@@ -27,7 +27,7 @@ const VERDICTS: readonly TaskSortVerdict[] = ['nothing', 'prepare', 'ask'];
 
 /** Open tasks the sort is about: not daily, no work record (a run or Adamya already decided those), parent not off. */
 export function sortDomain<T extends TaskWorkRef>(records: Record<string, TaskWork>, refs: T[]): T[] {
-  return refs.filter((r) => !r.isDaily && !records[r.taskId] && !(r.parentTaskId && records[r.parentTaskId]?.status === 'off'));
+  return refs.filter((r) => !r.isDaily && !r.thread && !records[r.taskId] && !(r.parentTaskId && records[r.parentTaskId]?.status === 'off'));
 }
 
 /** The tasks that need a verdict now, in the sweep's order (so what the sweep would claim first is sorted first). */

@@ -34,6 +34,11 @@ export function mutateThreads<T>(run: (threads: Record<string, ThreadRecord>) =>
   return result;
 }
 
+/** Every task id that is a step of an adopted thread. */
+export function adoptedStepIds(threads = readThreads()): Set<string> {
+  return new Set(Object.values(threads).flatMap((record) => (record.adoptedAt ? record.steps ?? [] : [])));
+}
+
 /** The adopted thread a task is a step of, as its listing id; null for every other task. */
 export function adoptedListingOf(taskId: string, threads = readThreads()): string | null {
   for (const [listingId, record] of Object.entries(threads)) {

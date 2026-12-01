@@ -404,6 +404,8 @@ export interface TaskWorkRef {
   isDaily?: boolean;
   parentTaskId?: string;
   fingerprint: string;
+  /** A job's thread, not a task on a list: worked when handed or waiting, never swept or sorted. */
+  thread?: boolean;
 }
 
 export interface TaskWorkPick { taskId: string; reason: TaskWorkReason; sweep: boolean }
@@ -487,7 +489,7 @@ export function pickNextTaskWork(
 
   if (!meta.sweepEnabled || quietHours(now) || sweepRoom(meta, now) <= 0) return null;
   const sweep = sweepOrder(refs.filter((ref) => {
-    if (ref.isDaily) return false;
+    if (ref.isDaily || ref.thread) return false;
     if (ref.parentTaskId && records[ref.parentTaskId]?.status === 'off') return false;
     const r = records[ref.taskId];
     // Never looked at by a run: only what the batched sort said can be prepared.

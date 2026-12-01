@@ -4,7 +4,9 @@ import { authorized } from '@/app/api/bugs-features/route-utils';
 import type { JobStepTask } from '@/lib/types';
 import { stepKindOf, storedSteps } from '@/lib/interviews/thread';
 import { mutateJobApplicationsStore } from '../application-store-utils';
+import { adoptable, adoptThread, AdoptError } from './adopt';
 import { allSteps, journalTasks, loadThread } from './load';
+import { readTaskWorkFile } from '../../tasks/work/store';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -13,7 +15,10 @@ export const dynamic = 'force-dynamic';
 export async function GET(request: NextRequest) {
   const id = request.nextUrl.searchParams.get('id') ?? '';
   try {
-    const thread = loadThread(id);
+    // What OpenClaw's work record says the job waits on, when it waits.
+    const record = readTaskWorkFile().records[id];
+    const waiting = record?.status === 'waiting' && record.waiting ? { on: record.waiting.on, since: record.waiting.since, checkAfter: record.waiting.checkAfter } : undefined;
+    const thread = loadThread(id, waiting ? { waiting } : {});
     if (!thread) return NextResponse.json({ success: false, error: 'No job goes by that id' }, { status: 404 });
     return NextResponse.json({ success: true, data: thread });
   } catch (error) {
@@ -25,6 +30,8 @@ export async function GET(request: NextRequest) {
 const ActionSchema = z.discriminatedUnion('action', [
   // Writes every tie that is only a link in a task's notes onto its application, so it no longer depends on the notes.
   z.object({ action: z.literal('backfill'), dryRun: z.boolean().default(true) }),
+  // A job takes over its steps' chats, tabs and waiting state (adopt.ts). With no listingId: what each job not yet adopted would move.
+  z.object({ action: z.literal('adopt'), listingId: z.string().min(1).max(200).optional(), dryRun: z.boolean().default(true) }),
 ]);
 
 export async function POST(request: NextRequest) {
@@ -37,8 +44,12 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, error: message }, { status: 400 });
   }
   try {
+    if (input.action === 'adopt') {
+      return NextResponse.json({ success: true, data: input.listingId ? adoptThread(input.listingId, input.dryRun) : { dryRun: true, jobs: adoptable() } });
+    }
     return NextResponse.json({ success: true, data: await backfill(input.dryRun) });
   } catch (error) {
+    if (error instanceof AdoptError) return NextResponse.json({ success: false, error: error.message }, { status: error.status });
     return NextResponse.json({ success: false, error: error instanceof Error ? error.message : 'That did not run' }, { status: 500 });
   }
 }

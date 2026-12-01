@@ -48,6 +48,9 @@ import { loadTaskBrief, openTaskRefs } from '../brief/build';
 import { readCurrentTaskIds } from '../current/current-store-utils';
 import { jobBrowserBusy } from '../../jobs/application-store-utils';
 import { recordTaskProgress } from '../progress/record';
+import { liveJobRefs } from '../../jobs/thread/brief';
+import { adoptedThreadOf } from '../../jobs/thread/load';
+import { adoptedStepIds } from '../../jobs/thread/store';
 import { mutateTaskWork, readTaskWorkFile, type TaskWorkFile } from './store';
 
 const RELEASE_RETRY_MS = 30 * 60_000;
@@ -57,19 +60,42 @@ export const sweepDisabled = () => process.env.TASK_WORKER_SWEEP_DISABLED === '1
 
 interface OpenTask { task: Task; listType: ListType }
 
-/** Open tasks as the claim order sees them, plus a lookup by id. */
+/**
+ * The id OpenClaw's work on a task is kept under: its own, or its job's thread when the task is a step of an
+ * adopted one. A step never has a record beside its job's.
+ */
+export function workId(taskId: string): string {
+  const threadId = adoptedThreadOf(taskId);
+  // A job with an outcome is no longer worked on: a step left open on it is an ordinary task again.
+  return threadId && liveJobRefs().some((r) => r.task.id === threadId) ? threadId : taskId;
+}
+
+/** The open task, or the job thread still going, that work on this id is about. */
+function workTask(taskId: string): Task | undefined {
+  return openTaskRefs().find((r) => r.task.id === taskId)?.task ?? liveJobRefs().find((r) => r.task.id === taskId)?.task;
+}
+
+/**
+ * What the claim order sees, plus a lookup by id: open tasks, and after them the job threads still going. The
+ * open steps of an adopted thread are left out of the order (their work is the thread's), but stay in the lookup.
+ */
 export function openTasks(): { refs: TaskWorkRef[]; byId: Map<string, OpenTask> } {
   const list = openTaskRefs();
+  const jobs = liveJobRefs();
+  const steps = jobs.length ? adoptedStepIds() : new Set<string>();
   const current = new Map<string, number>();
   for (const listType of ['have-to-do', 'want-to-do'] as const) {
     for (const id of readCurrentTaskIds(listType)) if (!current.has(id)) current.set(id, current.size);
   }
   const index = { 'have-to-do': 0, 'want-to-do': 0 };
-  const refs = list.map(({ task, listType }) => ({
+  const refs: TaskWorkRef[] = list.map(({ task, listType }) => ({
     taskId: task.id, listType, listIndex: index[listType]++, currentRank: current.get(task.id) ?? null,
     dueDate: task.dueDate, isDaily: task.isDaily, parentTaskId: task.parentTaskId, fingerprint: taskFingerprint(task),
-  }));
-  return { refs, byId: new Map(list.map((r) => [r.task.id, r])) };
+  })).filter((ref) => !steps.has(ref.taskId));
+  for (const { task, listType } of jobs) {
+    refs.push({ taskId: task.id, listType, listIndex: index[listType]++, currentRank: null, fingerprint: taskFingerprint(task), thread: true });
+  }
+  return { refs, byId: new Map([...list, ...jobs].map((r) => [r.task.id, r])) };
 }
 
 /**
@@ -261,7 +287,7 @@ function close(record: TaskWork, now: Date, task: Task | undefined, outcome: boo
 }
 
 export function updateTaskWork(body: TaskWorkUpdate, now = new Date()) {
-  const task = openTaskRefs().find((r) => r.task.id === body.taskId)?.task;
+  const task = workTask(body.taskId);
   return mutateTaskWork((data) => {
     const record = requireTaskWorkLease(data.records[body.taskId], body.token, now);
     const closing = body.action !== 'attempted' && body.action !== 'progress';
@@ -356,8 +382,9 @@ export function updateTaskWork(body: TaskWorkUpdate, now = new Date()) {
 
 // ───────────── Adamya's switch and answers ─────────────
 
-export function handTaskWork(taskId: string, on: boolean, now = new Date(), from?: { text: string; cardId?: string }) {
-  const task = openTaskRefs().find((r) => r.task.id === taskId)?.task;
+export function handTaskWork(asked: string, on: boolean, now = new Date(), from?: { text: string; cardId?: string }) {
+  const taskId = workId(asked);
+  const task = workTask(taskId);
   if (!task) throw new TaskWorkError(`No open task has the id ${taskId}`, 404);
   return mutateTaskWork((data) => {
     let record = data.records[taskId];
@@ -411,7 +438,8 @@ export function unhandFromCard(taskId: string, cardId: string): boolean {
 }
 
 /** Adamya takes his standing permission for follow-ups back. */
-export function revokeStanding(taskId: string, now = new Date()) {
+export function revokeStanding(asked: string, now = new Date()) {
+  const taskId = workId(asked);
   return mutateTaskWork((data) => {
     const record = data.records[taskId];
     if (!record) throw new TaskWorkError('OpenClaw has no record of that task', 404);
@@ -434,8 +462,9 @@ export type TaskWorkAnswer = z.infer<typeof AnswerSchema>;
 const DECIDED: Record<TaskWorkAnswer['decision'], NeedsYouItem['status']> = { approve: 'approved', decline: 'declined', answer: 'answered' };
 
 export function answerTaskWork(body: TaskWorkAnswer, now = new Date()) {
+  const taskId = workId(body.taskId);
   return mutateTaskWork((data) => {
-    const record = data.records[body.taskId];
+    const record = data.records[taskId];
     const item = record?.items.find((i) => i.id === body.itemId);
     if (!record || !item) throw new TaskWorkError('No such item on that task', 404);
     if (item.status !== 'pending') throw new TaskWorkError('That item was already answered');
@@ -454,7 +483,10 @@ export function answerTaskWork(body: TaskWorkAnswer, now = new Date()) {
     }
     record.updatedAt = at;
     // His yes to "Looks done" goes through the existing complete flow (the UI stage); here it is only recorded.
-    const completeRequested = item.kind === 'done' && body.decision === 'approve';
+    // A step of a job's thread is different: the answer route has already marked that step done at the time it
+    // ended, and the thread itself is never completed.
+    const completeRequested = item.kind === 'done' && !item.step && body.decision === 'approve';
+    const stepDone = item.kind === 'done' && !!item.step && body.decision === 'approve';
 
     if (pendingItems(record).length === 0 && (['needs-you', 'waiting', 'resting'] as TaskWorkStatus[]).includes(record.status)) {
       // The round: items raised since the task last went to needs-you.
@@ -465,9 +497,13 @@ export function answerTaskWork(body: TaskWorkAnswer, now = new Date()) {
       if (actionable) {
         record.reason = 'answered';
         setTaskWorkStatus(record, 'queued', 'Adamya answered', now, 'adamya');
+      } else if (record.status === 'needs-you' && record.waiting) {
+        // What it waited on before the question still stands: the reply checks carry on.
+        setTaskWorkStatus(record, 'waiting', stepDone ? 'Adamya confirmed the step took place' : `still waiting on ${record.waiting.on}`, now, 'adamya');
       } else if (record.status === 'needs-you') {
         record.lookAgainAfter = new Date(now.getTime() + TASK_WORK_REST_MS).toISOString();
-        setTaskWorkStatus(record, 'resting', completeRequested ? 'Adamya confirmed it is done' : 'Adamya declined everything', now, 'adamya');
+        const why = stepDone ? 'Adamya confirmed the step took place' : completeRequested ? 'Adamya confirmed it is done' : 'Adamya declined everything';
+        setTaskWorkStatus(record, 'resting', why, now, 'adamya');
       }
     }
     return { record: structuredClone(record), item: structuredClone(item), completeRequested };
@@ -476,7 +512,8 @@ export function answerTaskWork(body: TaskWorkAnswer, now = new Date()) {
 
 // ───────────── views ─────────────
 
-export function taskWorkView(taskId: string, now = new Date()) {
+export function taskWorkView(asked: string, now = new Date()) {
+  const taskId = workId(asked);
   const record = readTaskWorkFile().records[taskId] ?? null;
   return { taskId, record, summary: taskWorkSummary(record ?? undefined, now) };
 }
@@ -561,9 +598,10 @@ export function setSweepEnabled(enabled: boolean, now = new Date()): SweepView {
  * empty waitingOn stops the wait. Left alone while a run is working on it (the run reports through its update)
  * and when Adamya said hands off.
  */
-export function noteChatProgress(taskId: string, waitingOn: string | undefined, now = new Date()): void {
+export function noteChatProgress(asked: string, waitingOn: string | undefined, now = new Date(), partDone = false): void {
   if (waitingOn === undefined) return;
-  const task = openTaskRefs().find((r) => r.task.id === taskId)?.task;
+  const taskId = workId(asked);
+  const task = workTask(taskId);
   if (!task) return;
   const on = waitingOn.trim();
   const at = now.toISOString();
@@ -597,9 +635,48 @@ export function noteChatProgress(taskId: string, waitingOn: string | undefined, 
       setTaskWorkStatus(record, 'waiting', `a chat said it waits on ${on}`, now);
     }
     // A chat records this right after sending: the clock starts now.
-    record.waiting = { on, since: at, checks: 0, checkAfter: replyCheckAfter(at, 0) };
+    // partDone: the chat said his part is finished, so only this wait is left and the task's date stops counting.
+    record.waiting = { on, since: at, checks: 0, checkAfter: replyCheckAfter(at, 0), ...(partDone ? { partDone: true } : {}) };
     record.fingerprint = taskFingerprint(task);
     record.updatedAt = at;
+  });
+}
+
+/**
+ * A chat said one step of a job took place. Nothing is completed: the thread asks Adamya, and his yes marks that
+ * step's task done at the time it ended (the answer route). One question per step; said again, its time is updated.
+ */
+export function proposeStepDone(threadId: string, step: { taskId: string; text: string; completedAt: string }, now = new Date()): NeedsYouItem | null {
+  if (!workTask(threadId)) return null;
+  return mutateTaskWork((data) => {
+    let record = data.records[threadId];
+    if (record?.status === 'off') return null;
+    if (!record) {
+      record = data.records[threadId] = createTaskWork('needs-you', { reason: 'handed', grant: 'act-with-approval', why: 'a chat said a step took place', now });
+      record.handedAt = now.toISOString();
+    }
+    const said = record.items.find((item) => item.status === 'pending' && item.step?.taskId === step.taskId);
+    const item = said ?? addItem(record, 'done', step.text, now);
+    item.text = step.text;
+    item.step = { taskId: step.taskId, completedAt: step.completedAt };
+    // A run in progress keeps its lease; the question waits beside it.
+    if (record.status !== 'needs-you' && record.status !== 'working') setTaskWorkStatus(record, 'needs-you', 'a chat said a step took place', now);
+    record.updatedAt = now.toISOString();
+    return structuredClone(item);
+  });
+}
+
+/** The employer wrote to a job that was waiting on them: the wait is over. True when one was cleared. */
+export function clearThreadWait(threadId: string, why: string, now = new Date()): boolean {
+  if (readTaskWorkFile().records[threadId]?.status !== 'waiting') return false;
+  return mutateTaskWork((data) => {
+    const record = data.records[threadId];
+    if (record?.status !== 'waiting') return false;
+    delete record.waiting;
+    record.lookAgainAfter = new Date(now.getTime() + TASK_WORK_REST_MS).toISOString();
+    setTaskWorkStatus(record, 'resting', why, now);
+    record.updatedAt = now.toISOString();
+    return true;
   });
 }
 
@@ -608,7 +685,7 @@ export function noteChatProgress(taskId: string, waitingOn: string | undefined, 
  * tasks that are no longer open (their records and sort verdicts).
  */
 export function reconcileTaskWork(now = new Date()): { changed: boolean; pruned: string[] } {
-  const open = new Set(openTaskRefs().map((r) => r.task.id));
+  const open = new Set([...openTaskRefs(), ...liveJobRefs()].map((r) => r.task.id));
   // A record with a live lease stays until its run reports, so the browser stays marked as taken.
   const gone = (records: Record<string, TaskWork>) => Object.keys(records).filter((id) => !open.has(id) && !leaseLive(records[id], now));
   const goneSorts = (d: Pick<TaskWorkFile, 'sort' | 'sortFailures'>) =>

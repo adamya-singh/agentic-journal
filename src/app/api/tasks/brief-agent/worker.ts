@@ -18,6 +18,10 @@ import { taskWorkLeaseLive } from '../work/store';
 import { runOpenClawAgentTurn } from '@/lib/openclaw-agent';
 import { loadHorizon } from '../horizon/load';
 import { loadRuleBrief, openTaskRefs } from '../brief/build';
+import { nextWorkRecord, workHash } from '@/lib/hook-work';
+import type { WorkBlock } from '@/lib/shapes/work';
+import { mutateHookWorkRecords } from '../hook-work/store';
+import { adoptedListingOf } from '../../jobs/thread/store';
 import { mutateAgentRecords, readAgentRecord, type StoredAgentRecord } from './store';
 import { readHookWorkRecord } from '../hook-work/store';
 
@@ -62,7 +66,11 @@ export function scheduleBriefFills(opts: { force?: string } = {}): void {
     const open = new Map(openTaskRefs().map((r) => [r.task.id, r.task]));
     const ids = candidateTaskIds();
     mutateAgentRecords((records) => {
-      for (const id of Object.keys(records)) if (!open.has(id)) delete records[id];
+      for (const id of Object.keys(records)) {
+        if (open.has(id)) continue;
+        keepStepWork(id, records[id]);
+        delete records[id];
+      }
       ids.forEach((id, rank) => {
         const task = open.get(id);
         if (!task) return;
@@ -138,13 +146,31 @@ async function runWorker(): Promise<void> {
   }
 }
 
+/**
+ * A step of a job's thread stays a tab of that thread after it is done, but its brief (which held the work
+ * OpenClaw wrote for it) goes with the task. So before the brief is dropped, that work is written to the step's
+ * own work record, unless he already has a version of his own there.
+ */
+function keepStepWork(taskId: string, record: { layer?: { hook?: { work?: { blocks: WorkBlock[] } | null } | null } | null } | undefined): void {
+  const blocks = record?.layer?.hook?.work?.blocks;
+  if (!blocks?.length || !adoptedListingOf(taskId)) return;
+  try {
+    mutateHookWorkRecords((works) => {
+      if (works[taskId]?.body) return;
+      works[taskId] = nextWorkRecord(works[taskId], { taskId, blocks, baseHash: workHash(blocks), by: 'openclaw' }, new Date());
+    });
+  } catch (error) {
+    console.error('Brief agent: a finished step’s work could not be kept:', error);
+  }
+}
+
 async function fillOne(taskId: string): Promise<void> {
   const now = new Date();
   const refs = openTaskRefs();
   const ref = refs.find((r) => r.task.id === taskId);
   const brief = ref ? loadRuleBrief(taskId, now, refs) : null;
   if (!ref || !brief) {
-    mutateAgentRecords((records) => { delete records[taskId]; });
+    mutateAgentRecords((records) => { keepStepWork(taskId, records[taskId]); delete records[taskId]; });
     return;
   }
   const runId = randomUUID();

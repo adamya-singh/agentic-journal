@@ -1,8 +1,9 @@
 import type { BriefTaskRef, TaskBrief } from '@/lib/task-brief';
 import { GROUP_JOBS } from '@/lib/horizon';
 import { processDir, readInterviews } from '@/lib/interviews/store';
-import { listingIdOf, type JobThreadView } from '@/lib/interviews/thread';
+import { jobThreadId, listingIdOf, type JobThreadView } from '@/lib/interviews/thread';
 import { cachedThread } from './load';
+import { readThreads } from './store';
 
 // A job's thread as the task workspace reads it: the workspace's services are told a job is there under the id
 // "job-<listingId>" and given its brief from the casebook, the way an experiment is (lib/experiments/brief.ts).
@@ -52,6 +53,19 @@ export function jobRef(id: string): BriefTaskRef | null {
   if (!listingIdOf(id)) return null;
   const thread = cachedThread(id);
   return thread ? { task: { id, text: title(thread), notesMarkdown: told(thread) }, listType: 'have-to-do' } : null;
+}
+
+/**
+ * The adopted threads that are still going, as the refs OpenClaw's work is kept by: a job waits on the employer
+ * and is looked at for a reply the way a handed task is. A job with an outcome is left alone.
+ */
+export function liveJobRefs(): BriefTaskRef[] {
+  return Object.entries(readThreads()).flatMap(([listingId, record]) => {
+    if (!record.adoptedAt) return [];
+    const id = jobThreadId(listingId);
+    const thread = cachedThread(id);
+    return thread?.open ? [{ task: { id, text: title(thread), notesMarkdown: told(thread) }, listType: 'have-to-do' as const }] : [];
+  });
 }
 
 /** The brief of a job: its stage, what comes next, its rounds and steps, and what OpenClaw recorded for it. */

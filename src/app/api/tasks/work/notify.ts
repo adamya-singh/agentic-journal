@@ -9,6 +9,7 @@ import { telegramAvailable, telegramSend, telegramSendArgs, telegramTarget } fro
 import { taskLink } from '@/lib/task-link';
 import { localDay, pendingItems, quietHours, type NeedsYouItem, type TaskWork, type TaskWorkMeta } from '@/lib/task-work';
 import { openTaskRefs } from '../brief/build';
+import { liveJobRefs } from '../../jobs/thread/brief';
 import { taskWorkDisabled } from './actions';
 import { mutateTaskWork, readTaskWorkFile } from './store';
 
@@ -110,7 +111,7 @@ export async function notifyNeedsYou(now = new Date(), deps: NotifyDeps = cliDep
     // The time and the day's count first: the task lists are read only when a message could go.
     const early = decideNotify({ now, disabled: notifyDisabled(), meta: data.meta, untold: 1 });
     if (early !== 'send') return { decision: early };
-    const openText = new Map(openTaskRefs().map((r) => [r.task.id, r.task.text]));
+    const openText = new Map([...openTaskRefs(), ...liveJobRefs()].map((r) => [r.task.id, r.task.text]));
     const untold = untoldItems(data.records, openText, data.meta);
     const decision = decideNotify({ now, disabled: notifyDisabled(), meta: data.meta, untold: untold.length });
     if (decision !== 'send') return { decision };

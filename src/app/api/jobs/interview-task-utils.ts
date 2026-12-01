@@ -1,3 +1,5 @@
+import { storedSteps } from '@/lib/interviews/thread';
+import { mutateThreads } from './thread/store';
 import { randomUUID } from 'crypto';
 import { emailMessageIds } from './email-duplicate-utils';
 import type { JobApplicationRecord, JobEmployerUpdate, JobListing, Task } from '@/lib/types';
@@ -76,6 +78,34 @@ export function buildInterviewNotes(listing: InterviewListing, application: JobA
   ].join('\n');
 }
 
+/** The task is for a meeting with a booked time, and that time was over before `at`. */
+function heldBefore(task: Task, at: string): boolean {
+  const time = task.dueTimeEnd ?? task.dueTimeStart;
+  if (!task.dueDate || !time) return false;
+  const ended = new Date(`${task.dueDate}T${time}:00`).getTime();
+  return Number.isFinite(ended) && ended < Date.parse(at);
+}
+
+/**
+ * The new step joins its job's thread (lib/interviews/thread.ts). A job whose earlier steps are all finished has
+ * nothing kept under a step's own id, so its thread starts here; one with a step still open keeps opening the old
+ * way until it is adopted by hand (POST /api/jobs/thread), which moves that step's chats over.
+ */
+function joinThread(listingId: string, taskId: string, earlier: string[], openTasks: Task[], now: string): void {
+  try {
+    mutateThreads((threads) => {
+      const thread = threads[listingId] ?? {};
+      if (!thread.adoptedAt && earlier.some((id) => openTasks.some((task) => task.id === id))) return;
+      if (!thread.adoptedAt) thread.adoptedAt = now;
+      thread.steps = [...new Set([...(thread.steps ?? []), ...earlier, taskId])];
+      threads[listingId] = thread;
+    });
+  } catch (error) {
+    // The task is made either way; it opens as a task of its own until the thread is adopted.
+    console.error('Interview task: could not join its job thread:', error);
+  }
+}
+
 function openInterviewTask(application: JobApplicationRecord, tasks: Task[]): Task | undefined {
   const taskId = application.interviewTask?.taskId;
   return taskId ? tasks.find((task) => task.id === taskId) : undefined;
@@ -87,7 +117,10 @@ function openInterviewTask(application: JobApplicationRecord, tasks: Task[]): Ta
  * auto-applied stage change alone tells him nothing. One open task per
  * application; a later email (a reschedule, the next round's details) while
  * it is open refreshes its notes, and the next invite after it is done gets a
- * new one. Returns true when a task was created.
+ * new one. An open task whose booked time passed before this email came is
+ * that round's, already held: the email is about the next round and gets its
+ * own task, whether or not he has marked the last one done yet.
+ * Returns true when a task was created.
  */
 export function ensureInterviewTask(
   application: JobApplicationRecord,
@@ -98,7 +131,7 @@ export function ensureInterviewTask(
   ensureCurrentSystemThroughToday();
   const general = readGeneralTasks(LIST_TYPE);
   const open = openInterviewTask(application, general.tasks);
-  if (open) {
+  if (open && !heldBefore(open, invitation.receivedAt)) {
     const notes = mergeNotes(buildInterviewNotes(listing, application), open.notesMarkdown);
     if (notes === open.notesMarkdown) return false;
     open.notesMarkdown = notes;
@@ -114,12 +147,15 @@ export function ensureInterviewTask(
   if (inviteId && application.interviewTask?.gmailMessageId === inviteId) return false;
   const round = roundOf(interviewEmails(application).filter((email) =>
     Date.parse(email.receivedAt) >= Date.parse(invitation.receivedAt)));
+  // Read before the pointer moves on: an application from before steps were kept holds its last task only there.
+  const earlier = storedSteps(application);
   application.interviewTask = {
     taskId: randomUUID(),
     createdAt: now,
     ...(inviteId ? { gmailMessageId: inviteId } : {}),
   };
-  application.stepTasks = [...(application.stepTasks ?? []), { ...application.interviewTask, kind: 'interview' }];
+  application.stepTasks = [...earlier, { ...application.interviewTask, kind: 'interview' }];
+  joinThread(application.listingId, application.interviewTask.taskId, earlier.map((step) => step.taskId), general.tasks, now);
   const received = new Date(invitation.receivedAt);
   const task: Task = {
     id: application.interviewTask.taskId,
