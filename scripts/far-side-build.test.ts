@@ -20,7 +20,7 @@ const build = (haveToDo: Task[], wantToDo: Task[], file = fresh(), currentRanks:
 const OA_NOTES = '**Deadline:** not stated\n**Invited:** Mon, Nov 24, 2026, 3:15 PM';
 
 describe('the domain', () => {
-  test('open, non-daily, no due date and no implied OA date; children flattened', () => {
+  test('open, non-daily, no due date and no implied OA date; a task under an open parent is carried by it', () => {
     const have = [
       t('a', 'Email the landlord'),
       t('due', 'Pay rent', { dueDate: '2026-12-01' }),
@@ -28,15 +28,24 @@ describe('the domain', () => {
       t('daily', 'Read', { isDaily: true }),
       t('oa', 'Complete Acme OA', { notesMarkdown: OA_NOTES }),
       t('parent', 'Move out', { childTasks: [t('kid', 'Pack books'), t('kid-due', 'Return keys', { dueDate: '2026-12-20' })] }),
+      // The lists as they are stored: flat, a child naming its parent.
+      t('list', 'grocery list'),
+      t('item', 'buy apples', { parentTaskId: 'list' }),
+      t('orphan', 'buy tape', { parentTaskId: 'done' }),
+      t('lost', 'buy string', { parentTaskId: 'nobody' }),
+      t('dated', 'Final project', { dueDate: '2026-12-11' }),
+      t('part', 'Write the report', { parentTaskId: 'dated' }),
     ];
     const want = [t('w1', '[Recharge] Climb'), t('w-oa', 'Some OA', { notesMarkdown: OA_NOTES })];
     const domain = farDomain(have, want);
     assert.deepEqual(domain.map((e) => [e.task.id, e.listType, e.index]), [
-      ['a', 'have-to-do', 0], ['parent', 'have-to-do', 1], ['kid', 'have-to-do', 2],
+      ['a', 'have-to-do', 0], ['parent', 'have-to-do', 1], ['list', 'have-to-do', 2],
+      // A parent that is finished or gone carries nothing: its tasks stand on their own again.
+      ['orphan', 'have-to-do', 3], ['lost', 'have-to-do', 4],
       ['w1', 'want-to-do', 0], ['w-oa', 'want-to-do', 1],
     ]);
     // A want-to-do's OA notes do not give it a date (today's side reads implied dates on have-to-do only).
-    assert.deepEqual(build(have, want).tasks.map((x) => x.id).sort(), ['a', 'kid', 'parent', 'w-oa', 'w1']);
+    assert.deepEqual(build(have, want).tasks.map((x) => x.id).sort(), ['a', 'list', 'lost', 'orphan', 'parent', 'w-oa', 'w1']);
   });
 });
 

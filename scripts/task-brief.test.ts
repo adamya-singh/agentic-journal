@@ -118,3 +118,13 @@ test('a homework synced with only its title falls back to the course page; with 
   assert.equal(s?.next?.href, href);
   assert.deepEqual(s?.links.map((l) => l.href), [href, 'https://rutgers.instructure.com/courses/408904']);
 });
+
+test('tasks kept under a task are its steps, each opening as its own task', () => {
+  const refs: BriefTaskRef[] = [
+    { task: { id: 'list', text: 'grocery list' }, listType: 'have-to-do' },
+    { task: { id: 'apples', text: 'buy apples', parentTaskId: 'list' }, listType: 'have-to-do' },
+    { task: { id: 'tape', text: 'buy tape', parentTaskId: 'other' }, listType: 'have-to-do' },
+  ];
+  const brief = buildTaskBrief({ taskId: 'list', tasks: refs, completed: [], journal: [], job: null, now: new Date(2026, 11, 1, 12, 0) });
+  assert.deepEqual(brief?.steps, [{ text: 'buy apples', done: false, href: '/?task=apples', src: 'task' }]);
+});

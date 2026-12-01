@@ -12,7 +12,7 @@ export type FarListType = FarTask['listType'];
 export interface FarDomainEntry {
   task: Task;
   listType: FarListType;
-  index: number;   // position in its own list, children counted where they sit (depth first)
+  index: number;   // position in its own list among the far side's tasks
 }
 
 function flatten(tasks: Task[]): Task[] {
@@ -28,16 +28,38 @@ export function hasDeadline(task: Task, listType: FarListType): boolean {
 }
 
 /**
- * The tasks the far side is about: open, not daily, no due date and no implied OA date; children of nested tasks
- * count on their own, as on the Horizon. Have-to-do first, then want-to-do, each in list order.
+ * The ids of open tasks that sit under another open task, by `parentTaskId` or nested as `childTasks`: the parent
+ * stands for them, and they are its steps (lib/task-brief.ts).
+ */
+function carriedIds(lists: Task[][]): Set<string> {
+  const parentOf = new Map<string, string>();
+  const open = new Set<string>();
+  const walk = (list: Task[], parent: string | null) => list.forEach((t) => {
+    if (!t.completed) open.add(t.id);
+    const above = t.parentTaskId || parent;
+    if (above) parentOf.set(t.id, above);
+    if (t.childTasks?.length) walk(t.childTasks, t.id);
+  });
+  lists.forEach((list) => walk(list, null));
+  const out = new Set<string>();
+  for (const [id, parent] of parentOf) if (open.has(parent)) out.add(id);
+  return out;
+}
+
+/**
+ * The tasks the far side is about: open, not daily, no due date and no implied OA date. A task kept under another
+ * open task (a grocery item under the grocery list, a course's steps under the course) is not one: its parent is,
+ * and carries it. Have-to-do first, then want-to-do, each in list order.
  */
 export function farDomain(haveToDo: Task[], wantToDo: Task[]): FarDomainEntry[] {
   const out: FarDomainEntry[] = [];
+  const carried = carriedIds([haveToDo, wantToDo]);
   for (const [listType, list] of [['have-to-do', haveToDo], ['want-to-do', wantToDo]] as const) {
     let index = 0;
     for (const task of flatten(list)) {
       if (task.completed || task.isDaily) continue;
       if (hasDeadline(task, listType)) continue;
+      if (carried.has(task.id)) continue;
       out.push({ task, listType, index: index++ });
     }
   }

@@ -376,6 +376,10 @@ export function buildTaskBrief(input: BriefInputs): TaskBrief | null {
   // Steps: checklist lines, then subtasks.
   const steps: BriefStep[] = [...parsed.steps];
   (task.childTasks || []).forEach((c) => steps.push({ text: c.text, done: !!c.completed, src: 'task' }));
+  // Tasks kept under this one (`parentTaskId`) are its steps too; each opens as its own task.
+  for (const r of input.tasks) {
+    if (r.task.parentTaskId === task.id && !r.task.completed) steps.push({ text: r.task.text, done: false, href: `/?task=${encodeURIComponent(r.task.id)}`, src: 'task' });
+  }
 
   // Exams: what the course's other notes say about this exam (Canvas announcements copied in by triage).
   const courseNotes: string[] = [];
