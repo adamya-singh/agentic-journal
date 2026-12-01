@@ -180,6 +180,8 @@ test('the judge is asked about each posting and its reply is read item by item',
   assert.match(prompt, /Do not use the browser/);
   assert.match(buildJudgePrompt(buildJudgeBatches([{ ...items[0], source: 'Jobright' }])[0]), /"found":"Jobright"/);
   assert.doesNotMatch(buildJudgePrompt(batches[0]), /guidance for agents/);
+  assert.match(buildJudgePrompt(batches[0]), /Web fetch is the only tool this needs/);
+  assert.match(buildJudgePrompt(batches[0]), /do not run shell commands/);
 
   const check = validateJudgeReply(
     {

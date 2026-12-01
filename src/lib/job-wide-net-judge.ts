@@ -103,6 +103,8 @@ Recruiting agencies: some postings come from an agency that is hiring for a clie
 Graduation dates: he finishes his degree in January 2027, one semester before the class of 2027. A posting that asks for graduation in spring or summer 2027 (May or June 2027, "class of 2027", "2027 graduates", any window that ends in 2027) is open to him: he will have the degree before its start date, and these programmes take winter graduates. Never skip a posting for that. Skip on graduation only when the window starts after his: graduating in December 2027 or later, or the class of 2028. A posting for people who have already graduated is a skip only when the job starts before January 2027.
 
 How to judge: open the posting link with web fetch and read what the job is. Do not use the browser: the application worker is using it. If a page cannot be read, judge from the company, title and place and set "read" to false. Change nothing anywhere and message no one. Your reply is the only thing you produce.
+
+Web fetch is the only tool this needs: one fetch per posting, and a second only when the first page names the employer but not the job. Everything else you need is on this page. Do not search or read earlier sessions, do not read the Journal's files or source code, and do not run shell commands (no find, cat, jq or curl). This turn is stopped ten minutes after it starts and a stopped turn loses every verdict, so do not look further into a posting you can already place: judge it and move on.
 ${guidance ? `
 Adamya's guidance for agents in this period of his life (it sharpens the North Star search; the wide net is deliberately broader, so do not skip a good software role for not being AI):
 ${guidance}
