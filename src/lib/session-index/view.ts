@@ -38,7 +38,7 @@ function readJson<T>(file: string): T | null {
   }
 }
 
-/** Every task and card id the Journal knows, and which task each agreed card became. */
+/** Every task and card id the Journal knows, and which task each agreed (or converted) card became. */
 export function journalIds() {
   const dir = backendDataDir();
   const ids = new Set<string>();
@@ -48,9 +48,12 @@ export function journalIds() {
     } catch { /* no such list */ }
   }
   const cardTask = new Map<string, string>();
-  for (const c of readJson<{ cards?: { id: string; decision?: { taskId?: string; undone?: string } }[] }>(path.join(dir, 'action-cards', 'cards.json'))?.cards ?? []) {
+  type CardRow = { id: string; decision?: { taskId?: string; undone?: string }; converted?: { taskId?: string } };
+  for (const c of readJson<{ cards?: CardRow[] }>(path.join(dir, 'action-cards', 'cards.json'))?.cards ?? []) {
     ids.add(c.id);
-    if (c.decision?.taskId && !c.decision.undone) cardTask.set(c.id, c.decision.taskId);
+    // A card converted to a far-side task (scripts/far-side.ts migrate-cards) is that task now.
+    if (c.converted?.taskId) cardTask.set(c.id, c.converted.taskId);
+    else if (c.decision?.taskId && !c.decision.undone) cardTask.set(c.id, c.decision.taskId);
   }
   return { ids, cardTask };
 }

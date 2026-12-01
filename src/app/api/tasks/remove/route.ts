@@ -1,13 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { TasksData, ListType } from '@/lib/types';
-import { getDescendantTaskIds, buildChildrenByParentId } from '@/lib/tasks';
-import { handleDueDateSetup } from '../due-date-utils';
-import {
-  readGeneralTasks,
-  removeTaskIdsFromTodayOverrides,
-  writeGeneralTasks,
-} from '../today/today-store-utils';
-import { ensureCurrentSystemThroughToday, removeTaskIdsFromCurrent, refreshActiveDailySnapshots } from '../current/current-store-utils';
+import type { ListType } from '@/lib/types';
+import { removeTask } from './remove';
 
 /**
  * POST /api/tasks/remove
@@ -44,60 +37,35 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    ensureCurrentSystemThroughToday();
-    // Read current tasks
-    const data = readGeneralTasks(listType) as TasksData;
-
-    const removedTask = data.tasks.find(task => task.id === taskId) ?? null;
-    if (!removedTask) {
+    const result = removeTask(taskId, listType as ListType, { recursive: recursive === true });
+    if (!result.removed && result.reason === 'not-found') {
       return NextResponse.json({
         success: true,
         removed: false,
         message: 'Task not found in list',
       });
     }
-
-    const childrenByParentId = buildChildrenByParentId(data.tasks);
-    const descendantTaskIds = getDescendantTaskIds(taskId, childrenByParentId);
-
-    if (descendantTaskIds.length > 0 && recursive !== true) {
+    if (!result.removed) {
       return NextResponse.json(
         {
           success: false,
           removed: false,
           error: 'Task has subtasks and requires recursive deletion',
           requiresRecursiveDelete: true,
-          descendantCount: descendantTaskIds.length,
+          descendantCount: result.descendantCount,
         },
         { status: 400 }
       );
     }
 
-    const removedIds = [taskId, ...descendantTaskIds];
-    const removedIdSet = new Set(removedIds);
-    const removedTasks = data.tasks.filter((task) => removedIdSet.has(task.id));
-    data.tasks = data.tasks.filter((task) => !removedIdSet.has(task.id));
-
-    for (const task of removedTasks) {
-      if (task.dueDate) {
-        handleDueDateSetup(task.dueDate, listType as ListType, { id: task.id, text: task.text }, task);
-      }
-    }
-
-    // Write updated tasks
-    writeGeneralTasks(data, listType as ListType);
-    removeTaskIdsFromTodayOverrides(removedIds, listType as ListType);
-    removeTaskIdsFromCurrent(listType as ListType, removedIds);
-    refreshActiveDailySnapshots();
-
     return NextResponse.json({
       success: true,
       removed: true,
-      message: removedIds.length > 1 ? 'Task and subtasks removed successfully' : 'Task removed successfully',
-      removedTask,
-      removedTaskIds: removedIds,
-      descendantCount: descendantTaskIds.length,
-      taskCount: data.tasks.length,
+      message: result.removedIds.length > 1 ? 'Task and subtasks removed successfully' : 'Task removed successfully',
+      removedTask: result.removedTask,
+      removedTaskIds: result.removedIds,
+      descendantCount: result.descendantCount,
+      taskCount: result.taskCount,
     });
   } catch (error) {
     console.error('Error removing task:', error);

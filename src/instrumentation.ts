@@ -65,6 +65,11 @@ export async function register(): Promise<void> {
   // claim one; and once a day, from 09:00, one Telegram message says what is waiting on Adamya. Neither throws.
   const { runTaskSortIfDue } = await import('./app/api/tasks/work/sort');
   const { notifyNeedsYou } = await import('./app/api/tasks/work/notify');
+  // The far side of Sunrise: OpenClaw ranks the tasks with no deadline (one turn at a time, paced), its request to
+  // repurpose a slice goes to Telegram once, and overdue tasks get OpenClaw's check after a few days. None throws.
+  const { runFarRankIfDue } = await import('./app/api/tasks/far/rank');
+  const { notifySliceRequest } = await import('./lib/far-side/writer');
+  const { runLateChecksIfDue } = await import('./app/api/tasks/late-check/run');
   ensureTaskWorkerCron().catch((error) => console.error('Task worker cron:', error));
   const reconcileTasks = () => {
     try {
@@ -75,6 +80,9 @@ export async function register(): Promise<void> {
     void wakeTaskWorker();
     void runTaskSortIfDue().then((result) => { if (result.decision === 'sorted') void wakeTaskWorker(); });
     void notifyNeedsYou();
+    void runFarRankIfDue().catch((error) => console.error('Far rank failed:', error));
+    void notifySliceRequest().catch((error) => console.error('Far slice request notify failed:', error));
+    void runLateChecksIfDue().catch((error) => console.error('Late checks failed:', error));
   };
   // The wide net: every few hours, top the queue of unjudged SWE/MLE postings up from the public feed.
   const { runWideNetImportIfDue } = await import('./app/api/jobs/wide-net/store');

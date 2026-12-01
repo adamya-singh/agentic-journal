@@ -162,8 +162,9 @@ export function upsertCard(value: unknown, now = new Date()): ActionCard {
     card = { ...cards[i], ...input, id: cards[i].id, createdAt: cards[i].createdAt, updatedAt: at };
     // A withdrawn card whose signal came back is open again; anything Adamya answered stays answered.
     // It comes back without the answer it had before it was withdrawn (a hand-off): that answer
-    // is in its history, and was about the card as it stood then.
-    if (card.status === 'withdrawn') { card.status = 'open'; delete card.withdrawn; delete card.decision; }
+    // is in its history, and was about the card as it stood then. A converted card is a task now and stays closed.
+    if (card.status === 'converted') { /* stays converted */ }
+    else if (card.status === 'withdrawn') { card.status = 'open'; delete card.withdrawn; delete card.decision; }
     // A snooze that has run out is shown as open; store it that way too, so it is updated like one.
     else if (isDue(card, now)) { card.status = 'open'; delete card.decision; }
     cards[i] = card;
@@ -282,6 +283,7 @@ export function undo(id: string, now = new Date()): { card: ActionCard; removeTa
   const cards = readCards();
   const i = findIndex(cards, id);
   const card = cards[i];
+  if (card.status === 'converted') throw new ActionCardError('This card became a task on the far side; there is nothing to undo.', 409);
   if (!card.decision) throw new ActionCardError('There is nothing to undo on this card.', 409);
   const at = now.toISOString();
   const history = card.history.map((h, j) => (j === card.history.length - 1 ? { ...h, undone: at } : h));
@@ -293,6 +295,31 @@ export function undo(id: string, now = new Date()): { card: ActionCard; removeTa
     ...(decision.taskId ? { removeTask: { id: decision.taskId, listType: decision.taskListType ?? 'want-to-do' } } : {}),
     ...(decision.handedTaskId ? { handedTaskId: decision.handedTaskId } : {}),
   };
+  });
+}
+
+/**
+ * Closes a card for the move to far-side tasks: it became the task `taskId`, or stays where `note` says (a posting
+ * stays on the Jobs board). Only an open or snoozed card is converted; converting one again changes nothing.
+ */
+export function convert(cardId: string, input: { taskId?: string; note?: string }, now = new Date()): ActionCard {
+  return locked(() => {
+  const cards = readCards();
+  const i = findIndex(cards, cardId);
+  const card = cards[i];
+  if (card.status === 'converted') return card;
+  if (card.status !== 'open' && card.status !== 'snoozed') {
+    throw new ActionCardError(`Only an open or snoozed card is converted; this one is ${card.status}.`, 409);
+  }
+  const at = now.toISOString();
+  const converted = {
+    at,
+    ...(input.taskId ? { taskId: input.taskId } : {}),
+    ...(input.note?.trim() ? { note: input.note.trim().slice(0, 300) } : {}),
+  };
+  cards[i] = { ...card, status: 'converted', converted, updatedAt: at };
+  writeCards(cards);
+  return cards[i];
   });
 }
 
@@ -312,6 +339,7 @@ export function farSideView(now = new Date()): FarSideView {
 export function answers(cards = readCards(), limit = ANSWERS_MAX): CardAnswer[] {
   const out: CardAnswer[] = [];
   for (const c of cards) {
+    if (c.status === 'converted') continue;
     for (const h of c.history) {
       if (h.undone) continue;
       out.push({ id: c.id, short: c.short, verdict: h.verdict, reason: h.reason, outcome: h.outcome, at: h.at, source: c.source, bet: c.bet });

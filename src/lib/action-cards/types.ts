@@ -10,7 +10,9 @@ export const CARD_WHENS = ['now', 'period', 'after', 'someday'] as const;
 export type CardWhen = (typeof CARD_WHENS)[number];
 
 // 'withdrawn' is OpenClaw taking a card back because its signal went away; it is never one of Adamya's answers.
-export type CardStatus = 'open' | 'handed' | 'agreed' | 'snoozed' | 'dismissed' | 'withdrawn';
+// 'converted' is a card the one-time move to far-side tasks closed (scripts/far-side.ts migrate-cards): it became a
+// task, or named one that already existed, or stays on the Jobs board. Nothing reopens it.
+export type CardStatus = 'open' | 'handed' | 'agreed' | 'snoozed' | 'dismissed' | 'withdrawn' | 'converted';
 export type OutcomeKind = 'task' | 'hand' | 'move';
 
 export interface CardOutcome {
@@ -78,6 +80,7 @@ export interface ActionCard {
   decision?: CardDecision;
   history: CardDecision[];
   withdrawn?: { at: string; why: string };
+  converted?: { at: string; taskId?: string; note?: string };
 }
 
 export interface CardAnswer {
