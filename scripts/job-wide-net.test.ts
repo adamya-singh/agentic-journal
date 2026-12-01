@@ -485,3 +485,16 @@ test('a run judges YC postings with the feed, and a dead SimplifyJobs feed does 
       link: 'https://www.ycombinator.com/companies/yc-startup/jobs/1-engineer' },
   );
 });
+
+test('a handed-in role with a country code after the state is read as where it is', () => {
+  const offer = (location: string, n: number): WideNetOffer => ({
+    company: `Co ${n}`, title: 'Software Engineer', location, link: `https://www.workatastartup.com/jobs/${n}`,
+    source: 'Y Combinator',
+  });
+  const { outcomes, candidates } = selectOfferedCandidates([
+    offer('San Francisco, CA, US', 1), offer('New York, NY, US / Remote (US)', 2), offer('San Francisco', 3),
+    offer('Vancouver, BC, CA', 4), offer('Bengaluru, KA, IN', 5), offer('Remote (GB)', 6), offer('Austin, TX; Remote', 7),
+  ], []);
+  assert.deepEqual(outcomes, ['accepted', 'accepted', 'accepted', 'outside-us', 'outside-us', 'outside-us', 'accepted']);
+  assert.deepEqual(candidates.map((c) => c.location), ['San Francisco, CA', 'New York, NY; Remote', 'San Francisco, CA', 'Austin, TX; Remote']);
+});

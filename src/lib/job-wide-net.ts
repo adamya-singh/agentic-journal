@@ -97,6 +97,33 @@ export function isUsLocation(location: string): boolean {
   return US_STATES.has(last);
 }
 
+/**
+ * The US places in a location as a board or a search writes it: "San Francisco, CA, US / Remote (US)",
+ * "New York City", "London, England, GB", "Austin, TX; Remote". Returned in the form the place rules read.
+ */
+export function usLocationsIn(location: string): string[] {
+  const places: string[] = [];
+  for (const raw of location.split(/\s+\/\s+|\s*[;|]\s*/)) {
+    let place = raw.trim();
+    if (!place) continue;
+    const remote = /^remote\b\s*(?:\(([^)]*)\))?$/i.exec(place);
+    if (remote) {
+      if ((!remote[1] || /\b(?:us|usa|united states)\b/i.test(remote[1])) && !places.includes('Remote')) places.push('Remote');
+      continue;
+    }
+    // "City, Region, CC": a country code that is not US is abroad, even when it reads like a state (CA, IN, DE).
+    const parts = place.split(',').map((part) => part.trim());
+    if (parts.length >= 3 && /^[A-Z]{2}$/.test(parts[parts.length - 1])) {
+      if (parts[parts.length - 1] !== 'US') continue;
+      place = parts.slice(0, -1).join(', ');
+    }
+    if (/^(?:new york city|new york|nyc)$/i.test(place)) place = 'New York, NY';
+    else if (/^(?:san francisco|sf|san francisco bay area|bay area)$/i.test(place)) place = 'San Francisco, CA';
+    if (isUsLocation(place) && !places.includes(place)) places.push(place);
+  }
+  return places;
+}
+
 /** New York or the Bay Area if any of the US locations is there, then remote, then the rest of the country. */
 export function placeOf(usLocations: string[]): WideNetPlace {
   if (usLocations.some((location) => HUB.test(location))) return 'hub';
@@ -168,7 +195,7 @@ export function selectOfferedCandidates(
     const company = offer.company.trim();
     const title = offer.title.trim();
     if (notEntryLevel(title)) return 'level';
-    const usLocations = offer.location.split(/\s*[;|]\s*/).map((place) => place.trim()).filter(isUsLocation);
+    const usLocations = usLocationsIn(offer.location);
     if (usLocations.length === 0) return 'outside-us';
     const candidate: WideNetCandidate = {
       company,
