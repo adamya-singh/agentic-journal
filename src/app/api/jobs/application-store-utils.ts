@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'crypto';
 import { makeSnapshot } from '@/lib/job-overview';
 import { isAwaitingSubmissionConfirmation } from '@/lib/job-email-updates';
 import { DateSourceSchema } from '@/lib/employment-dates';
+import { normalizeResumeMatch } from '@/lib/job-resume-match';
 import { describeCandidateFacts, normalizeCandidateFacts, type CandidateFacts } from '@/lib/candidate-facts';
 import { defaultAnswerScope, normalizeCompanyName } from '@/lib/job-answer-scope';
 import {
@@ -1892,6 +1893,8 @@ function normalizeApplicationRecord(
   if (isRecord(value.submissionSnapshot) && isRecord(value.submissionSnapshot.listing) && Array.isArray(value.submissionSnapshot.answers) && typeof value.submissionSnapshot.capturedAt === 'string') {
     record.submissionSnapshot = value.submissionSnapshot as unknown as JobApplicationRecord['submissionSnapshot'];
   }
+  const resumeMatch = normalizeResumeMatch(value.resumeMatch);
+  if (resumeMatch) record.resumeMatch = resumeMatch;
   if (normalizeString(value.canonicalApplicationUrl))
     record.canonicalApplicationUrl = normalizeString(value.canonicalApplicationUrl);
   if (normalizeString(value.nextRetryAt)) record.nextRetryAt = normalizeString(value.nextRetryAt);

@@ -402,6 +402,8 @@ export interface JobApplicationRecord {
   status: JobApplicationStatus;
   resumeVariant: JobApplicationResumeVariant;
   resumeOverride?: JobApplicationResumeVariant;
+  /** Simplify's resume match score for this posting, as last read by the worker. */
+  resumeMatch?: import('./job-resume-match').JobApplicationResumeMatch;
   canonicalApplicationUrl?: string;
   attemptCount: number;
   statusHistory: JobApplicationStatusHistoryEntry[];

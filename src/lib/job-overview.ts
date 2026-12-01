@@ -28,6 +28,8 @@ export type SubmissionSnapshot = {
   listing: JobListing;
   resumeVariant: string;
   resumeHash?: string;
+  /** Simplify's resume match score as it stood when the application was sent. */
+  resumeMatch?: import('./job-resume-match').JobApplicationResumeMatch;
   answers: { prompt: string; answer: string | string[] | undefined; provenance: string }[];
   evidence: JobApplicationRecord['submissionEvidence'];
   screenshots: JobApplicationRecord['screenshotCapture'];
@@ -111,6 +113,7 @@ export function makeSnapshot(
         : undefined,
     listing: structuredClone(listing),
     resumeVariant: a.resumeOverride ?? a.resumeVariant,
+    ...(a.resumeMatch ? { resumeMatch: structuredClone(a.resumeMatch) } : {}),
     answers: a.questions.map((q) => ({
       prompt: q.prompt,
       answer: q.answer === undefined ? undefined : structuredClone(q.answer),

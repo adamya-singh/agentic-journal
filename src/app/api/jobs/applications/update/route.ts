@@ -5,6 +5,7 @@ import { captureSubmissionSnapshot } from '../../application-store-utils';
 import { DateSourceSchema, EmploymentDateError, validateEmploymentDate } from '@/lib/employment-dates';
 import type { JobApplicationQuestion, JobApplicationRecord } from '@/lib/types';
 import { SUBMISSION_CONFIRM_PROMPT } from '@/lib/job-application-cancellation';
+import { normalizeResumeMatch } from '@/lib/job-resume-match';
 import { readJobListings } from '../../job-store-utils';
 import {
   recordApplicationFailure,
@@ -147,6 +148,17 @@ const UpdateSchema = z.discriminatedUnion('action', [
     step: z.string().min(1),
     label: z.string().min(1),
     detail: z.string().optional(),
+  }),
+  BaseSchema.extend({
+    // Simplify's resume match score, read off its popup on the application page.
+    action: z.literal('record-resume-match'),
+    score: z.number().min(0).max(100),
+    label: z.string().optional(),
+    keywordsMatched: z.number().int().min(0).optional(),
+    keywordsTotal: z.number().int().min(0).optional(),
+    matchedKeywords: z.array(z.string()).optional(),
+    missingKeywords: z.array(z.string()).optional(),
+    resumeName: z.string().optional(),
   }),
   BaseSchema.extend({ action: z.literal('release') }),
 ]);
@@ -461,6 +473,13 @@ export async function POST(request: NextRequest) {
         };
         // Deliberately no status change and no history entry — progress is a
         // cheap heartbeat, not a lifecycle transition.
+      }
+
+      if (parsed.data.action === 'record-resume-match') {
+        // A data point about the posting, not a step of the run: no status change, no history, and
+        // the latest reading replaces the last one.
+        const match = normalizeResumeMatch(parsed.data, { recordedAt: now, attemptCount: application.attemptCount });
+        if (match) application.resumeMatch = match;
       }
 
       if (parsed.data.action === 'release') {

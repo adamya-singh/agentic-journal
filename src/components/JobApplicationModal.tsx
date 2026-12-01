@@ -26,6 +26,7 @@ import type {
 import { JOB_EMPLOYER_STAGE_LABELS, type JobEmailUpdateRequest } from '@/lib/job-email-updates';
 import { EmployerStageBadge } from './EmployerStageBadge';
 import { SUBMISSION_CONFIRM_PROMPT } from '@/lib/job-application-cancellation';
+import { describeResumeMatch } from '@/lib/job-resume-match';
 import { OpenClawBrowserViewer } from './OpenClawBrowserViewer';
 
 export interface JobApplicationResponseInput {
@@ -413,6 +414,22 @@ export function JobApplicationModal({
                 <dd className="font-medium text-slate-800 dark:text-slate-100">{application.attemptCount}</dd>
                 <dt className="text-slate-500 dark:text-slate-400">Updated</dt>
                 <dd className="font-medium text-slate-800 dark:text-slate-100">{formatDateTime(application.updatedAt)}</dd>
+                {application.resumeMatch && (
+                  <>
+                    <dt className="text-slate-500 dark:text-slate-400">Simplify match</dt>
+                    <dd
+                      className="font-medium text-slate-800 dark:text-slate-100"
+                      title={`Simplify's resume match score for this posting${application.resumeMatch.resumeName ? `, scored on ${application.resumeMatch.resumeName}` : ''}, read ${formatDateTime(application.resumeMatch.recordedAt)}`}
+                    >
+                      {describeResumeMatch(application.resumeMatch)}
+                      {application.resumeMatch.missingKeywords?.length ? (
+                        <span className="block text-xs font-normal text-slate-500 dark:text-slate-400">
+                          Missing: {application.resumeMatch.missingKeywords.join(', ')}
+                        </span>
+                      ) : null}
+                    </dd>
+                  </>
+                )}
               </dl>
               {(application.canonicalApplicationUrl || listing.link) && (
                 <a
