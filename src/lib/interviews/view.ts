@@ -1,10 +1,28 @@
 import type { Milestone } from '@/lib/job-overview';
 import type { JobApplicationRecord, JobEmployerUpdate, JobListing } from '@/lib/types';
 import { seasonFor } from './store';
+import { relatedTasks, type TaskLike } from './tasks';
 import type {
-  CasebookView, InterviewProcess, InterviewsIndex, NoteView, ProcessView, RoundKind, RoundView,
-  StoredRound, TimelineKind,
+  CasebookView, InterviewProcess, InterviewsIndex, NoteView, ProcessApplication, ProcessView, RoundKind, RoundView,
+  StoredRound, TimelineEvent, TimelineKind,
 } from './types';
+
+/** The Journal's tasks, for tying them to jobs: every open one, and the finished ones by id. */
+export interface CasebookTasks { open: TaskLike[]; done: Record<string, TaskLike> }
+/** Where an employer email opens. The route passes the one that knows which inbox the agent reads. */
+export type MailLink = (update: Pick<JobEmployerUpdate, 'gmailMessageId' | 'gmailThreadId'>) => string | undefined;
+const defaultMail: MailLink = (u) => {
+  const id = u.gmailThreadId ?? u.gmailMessageId;
+  return id ? `https://mail.google.com/mail/u/0/#all/${id}` : undefined;
+};
+const NO_TASKS: CasebookTasks = { open: [], done: {} };
+/** Milestones recorded by hand that the timeline names; a booked interview is its own event. */
+const MILESTONE_EVENT: Partial<Record<Milestone['kind'], string>> = {
+  'assessment-completed': 'Assessment completed', 'assessment-passed': 'Assessment passed', 'assessment-failed': 'Assessment failed',
+  'interview-completed': 'Interview completed', withdrawn: 'Withdrawn',
+};
+const dueDay = (iso: string) =>
+  new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' });
 
 // Pure: builds what the Interviews page shows from the casebook index plus live
 // Jobs data. Rounds for a Jobs process are derived from employer emails and
@@ -43,8 +61,19 @@ export function senderPerson(from?: string): { name: string; email?: string } | 
   return { name, email };
 }
 
-function timelineEvent(update: JobEmployerUpdate): ProcessView['events'][number] {
-  const base = { at: update.receivedAt, summary: update.summary, from: update.from };
+function timelineEvent(update: JobEmployerUpdate, mail: MailLink): TimelineEvent {
+  const detail = [update.provider, update.deadline && Number.isFinite(Date.parse(update.deadline)) ? `due ${dueDay(update.deadline)}` : ''].filter(Boolean).join(' · ');
+  const mailUrl = update.source === 'email' ? mail(update) : undefined;
+  const emails = update.emailMessageIds?.length ?? 0;
+  const base: Omit<TimelineEvent, 'kind' | 'label'> = {
+    at: update.receivedAt, summary: update.summary, from: update.from,
+    ...(update.subject ? { subject: update.subject } : {}),
+    ...(detail ? { detail } : {}),
+    ...(update.supportingParaphrase ? { quote: update.supportingParaphrase } : {}),
+    ...(mailUrl ? { mailUrl } : {}),
+    ...(emails > 1 ? { emails } : {}),
+    ...(update.source === 'manual' ? { byYou: true } : {}),
+  };
   if (update.eventKind === 'assessment-reminder') return { ...base, kind: 'note', label: 'Assessment reminder' };
   if (update.eventKind === 'still-reviewing') return { ...base, kind: 'note', label: 'Still reviewing' };
   switch (update.stage) {
@@ -53,7 +82,7 @@ function timelineEvent(update: JobEmployerUpdate): ProcessView['events'][number]
     case 'interview': return { ...base, kind: 'invite', label: update.interviewRound || 'Interview invite' };
     case 'offer': return { ...base, kind: 'offer', label: 'Offer' };
     case 'rejected': return { ...base, kind: 'rejected', label: update.outcomeReason ? `Rejected · ${update.outcomeReason}` : 'Rejected' };
-    default: return { ...base, kind: 'note', label: update.subject || 'Email' };
+    default: return { ...base, kind: 'note', label: update.source === 'manual' ? 'Set back to applied' : update.subject || 'Email' };
   }
 }
 
@@ -170,13 +199,18 @@ export function jobsProcess(
   stored: InterviewProcess | undefined,
   index: InterviewsIndex,
   now: number,
+  tasks: CasebookTasks = NO_TASKS,
+  mail: MailLink = defaultMail,
 ): ProcessView {
   const updates = [...(app?.employerUpdates ?? [])].sort((a, b) => epoch(a.receivedAt) - epoch(b.receivedAt));
   const appliedAt = app?.submittedAt ?? app?.submissionAttemptedAt;
   const events: ProcessView['events'] = [
     ...(appliedAt ? [{ at: appliedAt, kind: 'applied' as TimelineKind, label: 'Applied' }] : []),
-    ...updates.map(timelineEvent),
+    ...updates.map((u) => timelineEvent(u, mail)),
     ...milestones.filter((m) => m.kind === 'interview-scheduled').map((m) => ({ at: m.occurredAt, kind: 'screen' as TimelineKind, label: m.note || 'Interview' })),
+    ...milestones.filter((m) => MILESTONE_EVENT[m.kind]).map((m) => ({
+      at: m.occurredAt, kind: 'note' as TimelineKind, label: MILESTONE_EVENT[m.kind]!, byYou: true, ...(m.note ? { summary: m.note } : {}),
+    })),
   ].sort((a, b) => epoch(a.at) - epoch(b.at));
   const notes = noteViews(stored);
   const rounds = settleStates(overlay(deriveRounds(updates, milestones), stored?.rounds ?? []), notes, now);
@@ -210,12 +244,37 @@ export function jobsProcess(
     flags: stored?.flags ?? [],
     reach: 0,
     postingUrl: listing.link,
+    ...(app ? { application: applicationOf(listing, app) } : {}),
+    tasks: [],
   };
+  view.tasks = relatedTasks({
+    company: view.company, listingId: listing.id, processKey: view.key, application: app,
+    from: appliedAt ?? updates[0]?.receivedAt, ...(outcome.kind !== 'open' ? { until: outcome.at } : {}), now, ...tasks,
+  });
   view.reach = reachOf(view);
   return view;
 }
 
-export function importedProcess(p: InterviewProcess, index: InterviewsIndex, now: number): ProcessView {
+/** What was sent: the submission snapshot where there is one, the live record otherwise. */
+function applicationOf(listing: JobListing, app: JobApplicationRecord): ProcessApplication {
+  const snap = app.submissionSnapshot;
+  const resumeMatch = snap?.resumeMatch ?? app.resumeMatch;
+  const evidence = app.submissionEvidence;
+  return {
+    status: app.status,
+    ...(app.submittedAt ? { submittedAt: app.submittedAt } : {}),
+    ...(snap ? { timestampSource: snap.timestampSource } : {}),
+    resume: snap?.resumeVariant ?? app.resumeOverride ?? app.resumeVariant ?? 'Unknown',
+    ...(resumeMatch ? { resumeMatch } : {}),
+    ...(listing.source?.name ? { source: listing.source.name } : {}),
+    ...(app.canonicalApplicationUrl ?? listing.link ? { url: app.canonicalApplicationUrl ?? listing.link } : {}),
+    ...(evidence?.message || evidence?.url ? { evidence } : {}),
+    answers: (snap?.answers ?? app.questions ?? []).length,
+    screenshots: (snap?.screenshots ?? app.screenshotCapture)?.screenshots.length ?? 0,
+  };
+}
+
+export function importedProcess(p: InterviewProcess, index: InterviewsIndex, now: number, tasks: CasebookTasks = NO_TASKS): ProcessView {
   const notes = noteViews(p);
   const resolved = new Map<string, string>();
   for (const f of p.flags ?? []) {
@@ -236,10 +295,10 @@ export function importedProcess(p: InterviewProcess, index: InterviewsIndex, now
     domain: index.domains[p.company.toLowerCase()],
     appliedAt: p.events?.find((e) => e.kind === 'applied')?.at,
     outcome, events: [...(p.events ?? [])].sort((a, b) => epoch(a.at) - epoch(b.at)), rounds, notes,
-    people: p.people, flags: p.flags ?? [], reach: 0,
+    people: p.people, flags: p.flags ?? [], reach: 0, tasks: [],
   };
+  view.tasks = relatedTasks({ company: p.company, processKey: p.id, from: view.appliedAt ?? view.events[0]?.at, ...(p.outcome ? { until: p.outcome.at } : {}), now, ...tasks });
   view.reach = reachOf(view);
-  void now;
   return view;
 }
 
@@ -252,17 +311,20 @@ export function buildCasebook(input: {
   applications: Record<string, JobApplicationRecord>;
   milestones: Record<string, Milestone[]>;
   now?: number;
+  tasks?: CasebookTasks;
+  mail?: MailLink;
 }): CasebookView {
   const now = input.now ?? Date.now();
   const { index, listings, applications, milestones } = input;
   const byListing = new Map(index.processes.filter((p) => p.listingId).map((p) => [p.listingId!, p]));
-  const processes: ProcessView[] = index.processes.filter((p) => !p.listingId).map((p) => importedProcess(p, index, now));
+  const tasks = input.tasks ?? NO_TASKS;
+  const processes: ProcessView[] = index.processes.filter((p) => !p.listingId).map((p) => importedProcess(p, index, now, tasks));
   for (const listing of listings) {
     const app = applications[listing.id];
     const stored = byListing.get(listing.id);
     if (!stored && !(app?.employerStage && HEARD_BACK.has(app.employerStage))) continue;
     const ms = (milestones[listing.id] ?? []).filter((m, _, all) => !all.some((n) => n.supersedes === m.id));
-    processes.push(jobsProcess(listing, app, ms, stored, index, now));
+    processes.push(jobsProcess(listing, app, ms, stored, index, now, tasks, input.mail));
   }
   const current = seasonFor(new Date(now).toISOString(), new Date(now));
   const submitted = (season: string) =>

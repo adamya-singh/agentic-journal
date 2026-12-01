@@ -4,6 +4,8 @@ import { authorized } from '@/app/api/bugs-features/route-utils';
 import { readJobListings } from '../job-store-utils';
 import { readJobApplicationsStore } from '../application-store-utils';
 import { readExtras } from '../overview/store';
+import { gmailLink } from '../assessment-task-utils';
+import { readCompletedTaskIndex, readGeneralTasks } from '../../tasks/today/today-store-utils';
 import { mutateInterviews, readInterviews } from '@/lib/interviews/store';
 import { buildCasebook } from '@/lib/interviews/view';
 import { addPerson, NOTE_KINDS, resolveFlag, saveNote, setDomain, setRound } from '@/lib/interviews/actions';
@@ -14,12 +16,22 @@ export const dynamic = 'force-dynamic';
 
 const source = () => ({ listings: readJobListings().listings, applications: readJobApplicationsStore().applications });
 
+/** Every open task and the finished ones, for the casebook to tie to jobs. A list that will not read is left out. */
+function journalTasks() {
+  const open = (['have-to-do', 'want-to-do'] as const).flatMap((list) => {
+    try { return readGeneralTasks(list).tasks ?? []; } catch { return []; }
+  });
+  let done = {};
+  try { done = readCompletedTaskIndex().tasks ?? {}; } catch { /* no finished tasks shown */ }
+  return { open, done };
+}
+
 export async function GET() {
   try {
     const { listings, applications } = source();
     return NextResponse.json({
       success: true,
-      data: buildCasebook({ index: readInterviews(), listings, applications, milestones: readExtras().milestones }),
+      data: buildCasebook({ index: readInterviews(), listings, applications, milestones: readExtras().milestones, tasks: journalTasks(), mail: gmailLink }),
     });
   } catch (error) {
     console.error('Unable to read the interviews casebook:', error);

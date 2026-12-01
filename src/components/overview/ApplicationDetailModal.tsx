@@ -16,6 +16,7 @@ import {
   sinceSubmission,
   timeline,
 } from '@/lib/job-overview-view';
+import { describeResumeMatch } from '@/lib/job-resume-match';
 import type { MilestoneInput } from '@/lib/useOverviewData';
 import { MilestoneForm } from './MilestoneForm';
 import { Button, Pill } from './primitives';
@@ -146,6 +147,15 @@ export function ApplicationDetailModal({
               >
                 Open on Board
               </a>
+              {row.substantive && (
+                // An application the employer answered has a page on Interviews: its rounds, notes and tasks.
+                <a
+                  href={`/jobs/interviews?process=${encodeURIComponent(`listing:${row.id}`)}`}
+                  className="inline-flex items-center gap-1 font-medium text-indigo-600 hover:underline dark:text-indigo-300"
+                >
+                  Open in Interviews
+                </a>
+              )}
             </p>
           </div>
           <button
@@ -184,6 +194,20 @@ export function ApplicationDetailModal({
                   ? 'reconstructed snapshot; exact file version not recorded'
                   : `file hash ${row.resumeHash.slice(0, 12)}`}
               </span>
+            </Fact>
+            <Fact label="Simplify match">
+              {row.resumeMatch ? (
+                <>
+                  {describeResumeMatch(row.resumeMatch)}
+                  {row.resumeMatch.missingKeywords?.length ? (
+                    <span className="block text-xs text-slate-500 dark:text-slate-400">
+                      Missing: {row.resumeMatch.missingKeywords.join(', ')}
+                    </span>
+                  ) : null}
+                </>
+              ) : (
+                <span className="text-slate-500 dark:text-slate-400">Not recorded</span>
+              )}
             </Fact>
             <Fact label="Assessment timing">
               {row.first.assessment ? (

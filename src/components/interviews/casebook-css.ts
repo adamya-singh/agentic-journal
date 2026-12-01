@@ -136,6 +136,42 @@ export const CASEBOOK_CSS = missionBase('cb') + `
 .cb .tl .l{font-size:13.5px;color:var(--ink)}
 .cb .tl .w{font:11.5px var(--mono);color:var(--dim)}
 .cb .tl .s{font-size:12.5px;color:var(--dim);margin-top:2px}
+.cb .tl .sj{font-size:13px;color:var(--ink2);font-weight:600;margin-top:4px;overflow-wrap:anywhere}
+.cb .tl .dt{font:11.5px var(--mono);color:var(--ink2)}
+.cb .tl .qt{font-style:italic}
+.cb .tl .fr{display:flex;flex-wrap:wrap;gap:3px 12px;align-items:center;font:11.5px var(--mono);color:var(--faint);overflow-wrap:anywhere}
+.cb .tl .fr a{display:inline-flex;gap:5px;align-items:center;color:var(--em)}
+/* tasks about this job */
+.cb .tasks{display:grid;gap:8px}
+.cb .task{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 12px;align-items:center;border-radius:14px;padding:11px 14px;text-align:left;transition:border-color .15s,background .15s}
+.cb a.task:hover{border-color:var(--em);background:var(--hover)}
+.cb .task .ck{grid-row:span 2;width:20px;height:20px;border-radius:6px;display:grid;place-items:center;box-shadow:inset 0 0 0 1.5px var(--line2);color:var(--c-offer)}
+.cb .task .tt{font-weight:600;color:var(--ink);overflow-wrap:anywhere}
+.cb .task .tm{grid-column:2;font:11.5px var(--mono);color:var(--dim)}
+.cb .task .tm .late{color:var(--c-reject)}
+.cb .task .go{grid-column:3;grid-row:1/3;display:inline-flex;gap:6px;align-items:center;font:600 12px var(--sans);color:var(--em);white-space:nowrap}
+.cb .task.done .tt{color:var(--dim);font-weight:500;text-decoration:line-through;text-decoration-color:var(--line2)}
+.cb .task.done .ck{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--c-offer) 50%,transparent)}
+@media(max-width:560px){.cb .task{grid-template-columns:auto minmax(0,1fr)}.cb .task .go{grid-column:2;grid-row:auto;margin-top:4px}}
+/* the application record */
+.cb .appl{display:grid;gap:18px}
+.cb .appl dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 16px;margin:0}
+.cb .appl dt{font:600 10.5px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--dim);padding-top:3px}
+.cb .appl dd{margin:0;font-size:13.5px;color:var(--ink);overflow-wrap:anywhere}
+.cb .appl dd small{display:block;font:11.5px var(--mono);color:var(--dim);margin-top:2px}
+.cb .appl dd small a{color:var(--em)}
+.cb .appl .none{color:var(--dim)}
+.cb .appl .lk{display:flex;flex-wrap:wrap;gap:8px}
+.cb .appl summary{cursor:pointer}
+.cb .appl .ans{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:12px}
+.cb .appl .ans li{display:grid;gap:2px;font-size:13px}
+.cb .appl .ans b{color:var(--ink);font-weight:600}
+.cb .appl .ans span{color:var(--ink2);white-space:pre-wrap;overflow-wrap:anywhere}
+.cb .appl .ans small{font:11px var(--mono);color:var(--faint)}
+.cb .appl .shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px}
+.cb .appl .shots a{display:grid;gap:4px;font:11px var(--mono);color:var(--dim)}
+.cb .appl .shots img{width:100%;height:96px;object-fit:cover;object-position:top;border-radius:8px;border:1px solid var(--line);background:#fff}
+.cb .appl .shots span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cb .ppl{display:grid;gap:12px}
 .cb .pc{display:grid;grid-template-columns:auto minmax(0,1fr);gap:3px 12px;align-items:center}
 .cb .pc .av{grid-row:span 3;width:44px;height:44px;font-size:13px}

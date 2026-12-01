@@ -145,7 +145,7 @@ export interface ProcessView {
   domain?: string;
   appliedAt?: string;
   outcome: { kind: 'open' | OutcomeKind; label: string; at?: string; note?: string };
-  events: { at: string; kind: TimelineKind; label: string; summary?: string; from?: string }[];
+  events: TimelineEvent[];
   rounds: RoundView[];
   notes: NoteView[];
   people: { name: string; role?: string; email?: string }[];
@@ -153,6 +153,61 @@ export interface ProcessView {
   /** How far it got, 0 (applied) to 1 (offer). */
   reach: number;
   postingUrl?: string;
+  /** What was sent for this job (Jobs processes only). */
+  application?: ProcessApplication;
+  /** Journal tasks about this job, open ones first. */
+  tasks: ProcessTask[];
+}
+
+export interface TimelineEvent {
+  at: string;
+  kind: TimelineKind;
+  label: string;
+  summary?: string;
+  from?: string;
+  /** The email's subject line. */
+  subject?: string;
+  /** Platform, round, deadline and reason, as the email gave them. */
+  detail?: string;
+  /** A paraphrase of the sentence the stage was read from. */
+  quote?: string;
+  /** Opens the email in Gmail. */
+  mailUrl?: string;
+  /** How many emails were folded into this one event, when more than one. */
+  emails?: number;
+  /** Set or recorded by hand rather than read from an email. */
+  byYou?: boolean;
+}
+
+/** The application as it was sent: what the Overview record shows, without the long parts. */
+export interface ProcessApplication {
+  status: import('@/lib/types').JobApplicationStatus;
+  submittedAt?: string;
+  /** How the submission time is known. */
+  timestampSource?: 'automated' | 'manual-confirmation' | 'historical';
+  resume: string;
+  resumeMatch?: import('@/lib/job-resume-match').JobApplicationResumeMatch;
+  source?: string;
+  /** The employer's application page, or the posting. */
+  url?: string;
+  evidence?: { url?: string; message?: string };
+  /** Counts only; the answers and screenshots are fetched when the tab opens. */
+  answers: number;
+  screenshots: number;
+}
+
+export interface ProcessTask {
+  id: string;
+  text: string;
+  done: boolean;
+  dueDate?: string;
+  /** "13:00" or "13:00–13:15". */
+  dueTime?: string;
+  completedAt?: string;
+  /** How it was tied to this job: the Journal made it for the OA or the interview, its notes link here, or it names the company. */
+  via: 'assessment' | 'interview' | 'link' | 'name';
+  /** Opens the task's workspace on the home page; open tasks only. */
+  href?: string;
 }
 
 export interface CasebookView {

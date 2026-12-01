@@ -60,6 +60,57 @@ test('a finished call with no notes asks to be written up, and stops asking once
   assert.equal(buildCasebook({ index, listings: [listing], applications: { rr: app }, milestones: {}, now: Date.parse('2026-10-21T09:00:00-04:00') }).processes[0].rounds[0].state, 'upcoming');
 });
 
+test('a job page carries its application, a timeline with the emails, and the tasks about it', async () => {
+  const { buildCasebook } = await import('../src/lib/interviews/view.ts');
+  const { relatedTasks } = await import('../src/lib/interviews/tasks.ts');
+  const index = { version: 1 as const, processes: [], questions: [], lessons: [], domains: {} };
+  const oa = update('u9', '2026-10-24T15:00:00Z', {
+    stage: 'assessment', assessmentType: 'Take-home', provider: 'Ashby', deadline: '2026-10-27T21:00:00Z', subject: 'Your Roadrunner assessment',
+    supportingParaphrase: 'Please complete it within three business days', gmailMessageId: 'm9', emailMessageIds: ['m9', 'm10'],
+  });
+  const sent = {
+    ...app, status: 'submitted', resumeVariant: 'mle', questions: [{ prompt: 'Why Roadrunner?', answer: 'Routing', resolution: 'answered' }],
+    employerUpdates: [...updates, oa], assessmentTask: { taskId: 't-oa', createdAt: '2026-10-24T15:01:00Z' },
+    resumeMatch: { score: 80, label: 'Strong Resume Match', keywordsMatched: 4, keywordsTotal: 5, recordedAt: '2026-10-14T00:00:00Z', attemptCount: 1 },
+    submissionEvidence: { message: 'Thanks for applying' },
+  } as unknown as JobApplicationRecord;
+  const tasks = {
+    open: [
+      { id: 't-int', text: 'Roadrunner intro chat (recruiter)', dueDate: '2026-10-22', dueTimeStart: '13:00', dueTimeEnd: '13:15' },
+      { id: 't-link', text: 'Read the routing paper', notesMarkdown: '[application](</jobs?application=rr>)' },
+      { id: 't-shop', text: 'Buy a Roadrunner sticker' },
+      { id: 't-other', text: 'Prep for the Acme interview' },
+    ],
+    done: { 't-oa': { id: 't-oa', text: 'Complete Roadrunner OA', completed: true, completedAt: '2026-10-26T20:00:00Z', dueDate: '2026-10-27' } },
+  };
+  const milestones = { rr: [{ id: 'm1', kind: 'assessment-completed' as const, occurredAt: '2026-10-26T20:00:00Z', createdAt: '2026-10-26T20:00:00Z', source: 'manual' as const, note: 'two hours' }] };
+  const p = buildCasebook({ index, listings: [listing], applications: { rr: sent }, milestones, now: Date.parse('2026-10-28T12:00:00Z'), tasks }).processes[0];
+
+  assert.deepEqual(
+    { status: p.application?.status, resume: p.application?.resume, score: p.application?.resumeMatch?.score, answers: p.application?.answers, said: p.application?.evidence?.message },
+    { status: 'submitted', resume: 'mle', score: 80, answers: 1, said: 'Thanks for applying' },
+  );
+  const invite = p.events.find((e) => e.kind === 'oa')!;
+  assert.equal(invite.subject, 'Your Roadrunner assessment');
+  assert.match(invite.detail ?? '', /^Ashby · due Oct 27/);
+  assert.equal(invite.mailUrl, 'https://mail.google.com/mail/u/0/#all/m9');
+  assert.equal(invite.emails, 2);
+  assert.ok(p.events.some((e) => e.label === 'Assessment completed' && e.byYou && e.summary === 'two hours'));
+  // Open tasks first, soonest due first; a task that only names the company's product is not this job's.
+  assert.deepEqual(p.tasks.map((t) => [t.id, t.via, t.done]), [['t-int', 'name', false], ['t-link', 'link', false], ['t-oa', 'assessment', true]]);
+  assert.equal(p.tasks[0].href, '/?task=t-int');
+  assert.equal(p.tasks[0].dueTime, '13:00–13:15');
+  assert.equal(p.tasks[2].href, undefined);
+  assert.equal(relatedTasks({ company: 'AI', processKey: 'x', open: [{ id: 'a', text: 'AI interview prep' }], done: {} }).length, 0);
+  // A finished task that only names the company belongs to the season it was done in, and a task that
+  // links to another posting at the same company is that posting's.
+  const old = { id: 'o', text: 'Roadrunner interview, day 1', completed: true, completedAt: '2025-11-02T15:00:00Z' };
+  const other = { id: 'x', text: 'Review and submit Roadrunner application', notesMarkdown: '[it](</jobs?application=rr-2>)' };
+  const span = { company: 'Roadrunner', listingId: 'rr', processKey: 'listing:rr', from: '2026-10-15T00:00:00Z' };
+  assert.deepEqual(relatedTasks({ ...span, open: [other], done: { o: old } }), []);
+  assert.equal(relatedTasks({ ...span, open: [], done: { o: { ...old, completedAt: '2026-10-20T15:00:00Z' } } }).length, 1);
+});
+
 test('recruiting seasons start May 1 in New York time', async () => {
   const { seasonFor } = await import('../src/lib/interviews/store.ts');
   assert.equal(seasonFor('2025-10-27'), '2025-26');

@@ -2,7 +2,8 @@
 
 import React from 'react';
 import Link from 'next/link';
-import type { CasebookView, InterviewQuestion, NoteKind, NoteView, ProcessView, RoundView } from '@/lib/interviews/types';
+import type { CasebookView, InterviewQuestion, NoteKind, NoteView, ProcessTask, ProcessView, RoundView } from '@/lib/interviews/types';
+import { describeResumeMatch } from '@/lib/job-resume-match';
 import { CASEBOOK_CSS } from './casebook-css';
 import {
   AUTHOR, DayRuler, DocChip, Icon, KC, Logo, Markdown, NOTE_KIND, Pips, ROUND_TAG, RingLogo, TalkStrip,
@@ -10,7 +11,8 @@ import {
 } from './parts';
 
 type View = 'processes' | 'questions' | 'people';
-type Side = 'reader' | 'timeline' | 'people';
+type Side = 'reader' | 'timeline' | 'people' | 'application';
+const SIDE_LABEL: Record<Side, string> = { reader: 'Reader', timeline: 'Timeline', people: 'People', application: 'Application' };
 const QT: Record<InterviewQuestion['type'], [string, string]> = {
   behavioral: ['Behavioral', 'behav'], coding: ['Coding', 'tech'], system: ['Systems', 'tech'], ml: ['ML breadth', 'ml'], recruiter: ['Recruiter', 'screen'], fit: ['Fit and motivation', 'fit'],
 };
@@ -50,7 +52,8 @@ export function Casebook() {
   const [season, setSeason] = React.useState<string | null>(null);
   const [sel, setSel] = React.useState<string | null>(null);
   const [doc, setDoc] = React.useState<string | null>(null);
-  const [side, setSide] = React.useState<Side>('reader');
+  // null: not chosen for this job yet, so it opens on what the job has (notes if any, else its timeline).
+  const [side, setSide] = React.useState<Side | null>(null);
   const [q, setQ] = React.useState('');
   const [showEarly, setShowEarly] = React.useState(false);
   const [bodies, setBodies] = React.useState<Record<string, string> | null>(null);
@@ -111,7 +114,7 @@ export function Casebook() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const select = (p: ProcessView) => { setSel(sid(p)); setDoc(null); setSide('reader'); setComposing(false); };
+  const select = (p: ProcessView) => { setSel(sid(p)); setDoc(null); setSide(null); setComposing(false); };
   const openDoc = (id: string) => {
     setDoc(id); setSide('reader');
     if (window.innerWidth < 1380) document.getElementById('cb-side')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -120,6 +123,7 @@ export function Casebook() {
   if (error && !data) return <div className="cb"><style>{CASEBOOK_CSS}</style><div className="cb-body empty">{error} <button className="btn sm" onClick={() => void load()}>Try again</button></div></div>;
   if (!data) return <div className="cb"><style>{CASEBOOK_CSS}</style><div className="cb-body empty">Loading the casebook…</div></div>;
 
+  const shownSide: Side = side && (side !== 'application' || current?.application) ? side : current?.notes.length ? 'reader' : 'timeline';
   const counts = { processes: data.processes.length, questions: data.questions.length, people: data.processes.reduce((n, p) => n + p.people.length, 0) };
   return (
     <div className="cb">
@@ -147,14 +151,15 @@ export function Casebook() {
                     <aside className="side" id="cb-side">
                       <div className="sbox glass">
                         <div className="stabs" role="group" aria-label="Side panel">
-                          {(['reader', 'timeline', 'people'] as Side[]).map((k) => (
-                            <button key={k} type="button" aria-pressed={side === k} onClick={() => setSide(k)}>{k === 'reader' ? 'Reader' : k === 'timeline' ? 'Timeline' : 'People'}</button>
+                          {(['reader', 'timeline', 'people', 'application'] as Side[]).filter((k) => k !== 'application' || current.application).map((k) => (
+                            <button key={k} type="button" aria-pressed={shownSide === k} onClick={() => setSide(k)}>{SIDE_LABEL[k]}</button>
                           ))}
                         </div>
                         <div className="sbody">
-                          {side === 'reader' ? <Reader key={`${current.key}|${doc}`} p={current} note={current.notes.find((n) => n.id === doc)} reload={load} />
-                            : side === 'timeline' ? <Timeline p={current} />
-                              : <People p={current} />}
+                          {shownSide === 'reader' ? <Reader key={`${current.key}|${doc}`} p={current} note={current.notes.find((n) => n.id === doc)} reload={load} />
+                            : shownSide === 'timeline' ? <Timeline p={current} />
+                              : shownSide === 'application' && current.application ? <Application key={sid(current)} p={current} />
+                                : <People p={current} />}
                         </div>
                       </div>
                     </aside>
@@ -254,7 +259,6 @@ function CaseFile({ p, data, now, doc, openDoc, reload, composing, setComposing 
           <div className="eb">{data.seasons.find((s) => s.id === p.season)?.label}<span style={{ color: 'var(--dim)' }}>·</span><OutcomeChip p={p} now={now} />{p.source === 'imported' && <span style={{ color: 'var(--dim)' }}>imported</span>}</div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             {p.postingUrl && <a className="btn" href={p.postingUrl} target="_blank" rel="noreferrer"><Icon name="ext" small />Posting</a>}
-            {p.listingId && <Link className="btn" href={`/jobs/overview?application=${encodeURIComponent(p.listingId)}`}>Overview</Link>}
             <button type="button" className="btn pri" onClick={() => setComposing(!composing)}><Icon name="plus" small />Note</button>
           </div>
         </div>
@@ -297,6 +301,8 @@ function CaseFile({ p, data, now, doc, openDoc, reload, composing, setComposing 
           {flagError && <span className="err">{flagError}</span>}
         </div>
       ))}
+
+      {p.tasks.length > 0 && <Tasks tasks={p.tasks} now={now} />}
 
       <section>
         <div className="sech"><h3>Rounds</h3><span className="lab">{p.rounds.length} {p.rounds.length === 1 ? 'step' : 'steps'}</span></div>
@@ -347,6 +353,7 @@ function RoundCard({ p, r, now, questions, doc, openDoc, reload }: {
   const notes = p.notes.filter((n) => n.round === r.id);
   const talk = notes.find((n) => n.talk);
   const [setting, setSetting] = React.useState(false);
+  const [recording, setRecording] = React.useState(false);
   return (
     <div className="rbox glass">
       <div className="rtop">
@@ -362,8 +369,11 @@ function RoundCard({ p, r, now, questions, doc, openDoc, reload }: {
       {r.state === 'cancelled' && <div className="rnote" style={{ color: 'var(--c-reject)' }}>Cancelled before it happened.</div>}
       {r.state === 'upcoming' && <div className="rnote" style={{ color: 'var(--now)' }}>Booked for {fmtLong(r.at)} {fmtTime(r.at)}</div>}
       {r.state === 'unrecorded' && (
-        <div className="rnote" style={{ color: 'var(--c-oa)' }}>
-          Invited {fmt(r.at, now)} · completion not recorded. {p.listingId && <Link href={`/jobs/overview?application=${encodeURIComponent(p.listingId)}`} style={{ color: 'var(--em)' }}>Record it on Overview</Link>}
+        <div style={{ display: 'grid', gap: 10 }}>
+          <div className="rnote" style={{ color: 'var(--c-oa)' }}>Invited {fmt(r.at, now)} · completion not recorded.</div>
+          {p.listingId && (recording
+            ? <RecordAssessment listingId={p.listingId} onDone={async (saved) => { setRecording(false); if (saved) await reload(); }} />
+            : <div><button type="button" className="btn sm" onClick={() => setRecording(true)}><Icon name="check" small />Record it</button></div>)}
         </div>
       )}
       {r.state === 'unscheduled' && (
@@ -403,6 +413,83 @@ function SetTime({ p, r, onDone }: { p: ProcessView; r: RoundView; onDone: (save
       <button className="btn sm" type="button" onClick={() => onDone(false)}>Cancel</button>
       {err && <span className="err">{err}</span>}
     </form>
+  );
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+/** Now, as a datetime-local value in this browser's time zone. */
+const localNow = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+
+/** Says an online assessment was done (or how it went): the same record Overview keeps, written from here. */
+function RecordAssessment({ listingId, onDone }: { listingId: string; onDone: (saved: boolean) => void }) {
+  const [kind, setKind] = React.useState('assessment-completed');
+  const [at, setAt] = React.useState(localNow);
+  const [note, setNote] = React.useState('');
+  const [err, setErr] = React.useState<string | null>(null);
+  return (
+    <form style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'flex-end' }} onSubmit={async (e) => {
+      e.preventDefault();
+      if (!at) return;
+      try {
+        const res = await fetch('/api/jobs/overview', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ action: 'milestone', listingId, kind, occurredAt: new Date(at).toISOString(), note: note.trim() }),
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || json.error) throw new Error(json.error || `That did not save (${res.status})`);
+        onDone(true);
+      } catch (x) { setErr(x instanceof Error ? x.message : 'That did not save'); }
+    }}>
+      <label className="field" htmlFor={`oa-kind-${listingId}`}>What happened
+        <select id={`oa-kind-${listingId}`} value={kind} onChange={(e) => setKind(e.target.value)}>
+          <option value="assessment-completed">Completed it</option>
+          <option value="assessment-passed">Passed</option>
+          <option value="assessment-failed">Failed</option>
+        </select>
+      </label>
+      <label className="field" htmlFor={`oa-at-${listingId}`}>When<input id={`oa-at-${listingId}`} type="datetime-local" value={at} max={localNow()} onChange={(e) => setAt(e.target.value)} required /></label>
+      <label className="field" htmlFor={`oa-note-${listingId}`} style={{ flex: '1 1 160px' }}>Note<input id={`oa-note-${listingId}`} value={note} maxLength={500} placeholder="Optional" onChange={(e) => setNote(e.target.value)} /></label>
+      <button className="btn sm pri" type="submit">Save</button>
+      <button className="btn sm" type="button" onClick={() => onDone(false)}>Cancel</button>
+      {err && <span className="err">{err}</span>}
+    </form>
+  );
+}
+
+const TASK_VIA: Record<ProcessTask['via'], string> = {
+  assessment: 'made for the assessment', interview: 'made for the interview', link: 'links to this job', name: 'names the company',
+};
+
+/** The Journal's tasks about this job. An open one opens in its workspace on the home page. */
+function Tasks({ tasks, now }: { tasks: ProcessTask[]; now: Date }) {
+  const open = tasks.filter((t) => !t.done).length;
+  const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  return (
+    <section>
+      <div className="sech"><h3>Tasks</h3><span className="lab">{open ? `${open} open` : 'all done'}</span></div>
+      <div className="tasks">
+        {tasks.map((t) => {
+          const late = !t.done && !!t.dueDate && t.dueDate < today;
+          const body = (
+            <>
+              <span className="ck" aria-hidden="true">{t.done && <Icon name="check" small />}</span>
+              <span className="tt">{t.text}</span>
+              <span className="tm">
+                {t.done ? `done ${fmt(t.completedAt, now)}` : t.dueDate ? <span className={late ? 'late' : ''}>due {fmt(t.dueDate, now)}{t.dueTime ? ` · ${t.dueTime}` : ''}</span> : 'no date'}
+                <span> · {TASK_VIA[t.via]}</span>
+              </span>
+              {t.href && <span className="go">Open workspace<Icon name="ext" small /></span>}
+            </>
+          );
+          return t.href
+            ? <Link key={t.id} href={t.href} className="task glass">{body}</Link>
+            : <div key={t.id} className="task glass done" title="Finished tasks have no workspace to open">{body}</div>;
+        })}
+      </div>
+    </section>
   );
 }
 
@@ -567,11 +654,106 @@ function Timeline({ p }: { p: ProcessView }) {
       {[...p.events].reverse().map((e, i) => (
         <li key={`${e.at}-${i}`}>
           <span className={`d${['screen', 'interview', 'offer', 'rejected'].includes(e.kind) ? ' f' : ''}`} style={{ ['--k' as string]: KC(k[e.kind]) }} />
-          <span><span className="l">{e.label}</span><br /><span className="w">{fmtLong(e.at)}{fmtTime(e.at) && ` · ${fmtTime(e.at)}`}</span>{e.summary && <div className="s">{e.summary}</div>}</span>
+          <span>
+            <span className="l">{e.label}</span><br />
+            <span className="w">{fmtLong(e.at)}{fmtTime(e.at) && ` · ${fmtTime(e.at)}`}{e.byYou && ' · set by you'}</span>
+            {e.subject && <div className="sj">{e.subject}</div>}
+            {e.summary && <div className="s">{e.summary}</div>}
+            {e.detail && <div className="s dt">{e.detail}</div>}
+            {e.quote && <div className="s qt">“{e.quote}”</div>}
+            {(e.from || e.mailUrl) && (
+              <div className="s fr">
+                {e.from && <span>{e.from}</span>}
+                {e.emails && <span>{e.emails} emails, folded into one</span>}
+                {e.mailUrl && <a href={e.mailUrl} target="_blank" rel="noreferrer"><Icon name="mail" small />Open email</a>}
+              </div>
+            )}
+          </span>
         </li>
       ))}
       {!p.events.length && <li><span className="d" style={{ ['--k' as string]: 'var(--line2)' }} /><span className="w">No dated events</span></li>}
     </ol>
+  );
+}
+
+const RESUME_LABEL: Record<string, string> = { mle: 'Machine learning', swe: 'Software engineering' };
+const SENT_HOW = { automated: 'captured when it was sent', 'manual-confirmation': 'confirmed by hand', historical: 'from the stored record' } as const;
+const APP_STATUS = { unstarted: 'Not started', 'in-progress': 'In progress', 'awaiting-user-input': 'Waiting on you', submitted: 'Sent', closed: 'Closed' } as const;
+interface ApplicationDetail {
+  answers: { prompt: string; answer?: string | string[]; provenance: string }[];
+  screenshots: { id: string; label: string; pageNumber: number; capturedAt: string }[];
+}
+
+/** What was sent for this job: the record Overview keeps, read here. */
+function Application({ p }: { p: ProcessView }) {
+  const a = p.application!;
+  const [detail, setDetail] = React.useState<ApplicationDetail | null>(null);
+  const [err, setErr] = React.useState<string | null>(null);
+  const long = a.answers + a.screenshots > 0;
+  React.useEffect(() => {
+    if (!long || !p.listingId) return;
+    let live = true;
+    api<ApplicationDetail>(`/api/jobs/interviews/application?listing=${encodeURIComponent(p.listingId)}`)
+      .then((d) => { if (live) setDetail(d); }).catch((e) => { if (live) setErr(e instanceof Error ? e.message : 'Could not open the application'); });
+    return () => { live = false; };
+  }, [long, p.listingId]);
+  const id = encodeURIComponent(p.listingId ?? '');
+  const match = a.resumeMatch;
+  return (
+    <div className="appl">
+      <dl>
+        <dt>{APP_STATUS[a.status]}</dt>
+        <dd>{a.submittedAt ? `${fmtLong(a.submittedAt)} · ${fmtTime(a.submittedAt)}` : 'Not sent yet'}{a.timestampSource && <small>{SENT_HOW[a.timestampSource]}</small>}</dd>
+        <dt>Resume</dt>
+        <dd>{RESUME_LABEL[a.resume] ?? a.resume}</dd>
+        <dt>Simplify match</dt>
+        <dd>
+          {match ? describeResumeMatch(match) : <span className="none">Not recorded</span>}
+          {match?.missingKeywords?.length ? <small>Missing: {match.missingKeywords.join(', ')}</small> : null}
+          {match?.resumeName && <small>scored on {match.resumeName}</small>}
+        </dd>
+        {a.source && <><dt>Found through</dt><dd>{a.source}</dd></>}
+        {a.evidence && (
+          <>
+            <dt>Confirmation</dt>
+            <dd>{a.evidence.message ?? 'Confirmation page'}{a.evidence.url && <small><a href={a.evidence.url} target="_blank" rel="noreferrer">Open the confirmation page</a></small>}</dd>
+          </>
+        )}
+      </dl>
+      <div className="lk">
+        {a.url && <a className="btn sm" href={a.url} target="_blank" rel="noreferrer"><Icon name="ext" small />Application page</a>}
+        <Link className="btn sm" href={`/jobs?application=${id}`}>On the Board</Link>
+        <Link className="btn sm" href={`/jobs/overview?application=${id}`}>In Overview</Link>
+      </div>
+      {err && <div className="err">{err}</div>}
+      {a.answers > 0 && (
+        <details>
+          <summary className="lab">Answers sent · {a.answers}</summary>
+          {detail ? (
+            <ul className="ans">{detail.answers.map((q, i) => (
+              <li key={i}><b>{q.prompt}</b><span>{Array.isArray(q.answer) ? q.answer.join(', ') : q.answer ?? 'Not recorded'}</span><small>{q.provenance}</small></li>
+            ))}</ul>
+          ) : !err && <div className="empty">Opening…</div>}
+        </details>
+      )}
+      {a.screenshots > 0 && (
+        <div>
+          <div className="lab" style={{ marginBottom: 8 }}>Form screenshots · {a.screenshots}</div>
+          <div className="shots">
+            {detail?.screenshots.map((shot) => {
+              const src = `/api/jobs/applications/screenshots/${id}/${shot.id}`;
+              return (
+                <a key={shot.id} href={src} target="_blank" rel="noreferrer" title={`${shot.label} · page ${shot.pageNumber}`}>
+                  {/* eslint-disable-next-line @next/next/no-img-element -- a private screenshot served by this app */}
+                  <img src={src} alt={`${shot.label} · page ${shot.pageNumber}`} loading="lazy" decoding="async" />
+                  <span>{shot.label}</span>
+                </a>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
