@@ -6,6 +6,7 @@
 // "Did this go out?". His yes to "Looks done" closes the task through the brief's own Done.
 import React from 'react';
 import { STANDING_FOLLOW_UP_LIMIT, type NeedsYouDetail, type NeedsYouItem, type TaskWork, type TaskWorkStatus } from '@/lib/task-work';
+import type { DoneReceipt } from '@/app/api/tasks/done-at/apply';
 
 export const TASK_WORK_CSS = `
 /* OpenClaw's own work on the task: a line under who speaks, the switch, and what waits on him. */
@@ -154,8 +155,11 @@ type Answer = TaskWorkAnswer;
 type Send = TaskWorkSend;
 
 const WHO: Record<NeedsYouItem['kind'], string> = { approval: 'To approve', question: 'A question', done: 'Looks done', 'sent-check': 'Did it go out?' };
+/** The card's label: a step of a job that took place "happened"; it does not only look done. */
+const whoOf = (item: NeedsYouItem) => (item.kind === 'done' && item.step ? 'Happened' : WHO[item.kind]);
 /** The item's words without the lead-in its label already says ("Looks done:", "Did this go out?"). */
 function said(item: NeedsYouItem): string {
+  if (item.step) return item.text;   // the sentence to show, as OpenClaw's record says it
   const lead = item.kind === 'done' ? /^looks done:?\s*/i : item.kind === 'sent-check' ? /^did this go out\?\s*/i : null;
   const rest = lead ? item.text.replace(lead, '') : item.text;
   return rest ? rest.charAt(0).toUpperCase() + rest.slice(1) : item.text;
@@ -187,9 +191,11 @@ function MailEdit({ value, onChange }: { value: NeedsYouDetail; onChange: (next:
 /**
  * One thing OpenClaw waits on him for, and the ways to answer it: the brief's strip and the home page's OpenClaw
  * tray draw the same card. `openToMarkDone`, where the brief's own Done is not at hand (the tray), takes his yes to
- * "Looks done" to the task's brief instead of answering it, so only that task's Done can close it.
+ * "Looks done" to the task's brief instead of answering it, so only that task's Done can close it. A step of a job
+ * that happened is answered in place: the Journal marks that step done at the time it ended.
  */
-export function TaskWorkItem({ item, send, openToMarkDone }: { item: NeedsYouItem; send: Send; openToMarkDone?: () => void }) {
+export function TaskWorkItem({ item, send, openToMarkDone: open }: { item: NeedsYouItem; send: Send; openToMarkDone?: () => void }) {
+  const openToMarkDone = item.step ? undefined : open;
   const [phase, setPhase] = React.useState<'idle' | 'edit' | 'no'>('idle');
   const [sending, setSending] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -221,8 +227,8 @@ export function TaskWorkItem({ item, send, openToMarkDone }: { item: NeedsYouIte
 
   const mail = item.detail && (item.detail.to || item.detail.subject || item.detail.body) ? item.detail : null;
   return (
-    <div className="srx-item" role="group" aria-label={WHO[item.kind]}>
-      <div className="srx-who">{WHO[item.kind]}<em>{day(item.createdAt)}</em></div>
+    <div className="srx-item" role="group" aria-label={whoOf(item)}>
+      <div className="srx-who">{whoOf(item)}<em>{day(item.createdAt)}</em></div>
       <p className="srx-text">{said(item)}</p>
 
       {item.kind === 'approval' && (
@@ -274,7 +280,7 @@ export function TaskWorkItem({ item, send, openToMarkDone }: { item: NeedsYouIte
 
       {item.kind === 'done' && (
         <div className="srx-acts">
-          <button type="button" className="srp-btn" disabled={sending} onClick={openToMarkDone ?? (() => void go({ decision: 'approve' }, 'Marking it done…'))}>{sending ? 'Marking it done…' : 'Yes, mark done'}</button>
+          <button type="button" className="srp-btn" disabled={sending} onClick={openToMarkDone ?? (() => void go({ decision: 'approve' }, item.step ? 'Marked done' : 'Marking it done…'))}>{sending ? 'Marking it done…' : item.step ? 'Mark it done' : 'Yes, mark done'}</button>
           <button type="button" className="srp-btn quiet" disabled={sending} onClick={() => void go({ decision: 'decline' }, 'Noted · it stays open')}>Not yet</button>
           {openToMarkDone && <span>Opens the task: you close it there.</span>}
         </div>
@@ -326,9 +332,11 @@ function Earlier({ items }: { items: NeedsYouItem[] }) {
 /**
  * The strip at the top of the brief. With no record it is only the switch and a line on what handing over means.
  * `onMarkDone` is the brief's own Done (it journals, closes the pane and offers the undo); true when it saved.
+ * `onStepDone` hears of a step of a job that his yes marked done (the Journal did it), with what undoes it.
  */
-export function TaskWorkStrip({ taskId, work, onMarkDone, folded, extra }: {
+export function TaskWorkStrip({ taskId, work, onMarkDone, onStepDone, folded, extra }: {
   taskId: string; work: TaskWorkState; onMarkDone: () => Promise<boolean>;
+  onStepDone?: (receipt: DoneReceipt) => void;
   /** Only its first line: what waits on him is put away until he asks for it (OpenClaw's pane on a wide screen). */
   folded?: boolean;
   /** What else sits at the end of its first line (the button that folds it). */
@@ -384,7 +392,11 @@ export function TaskWorkStrip({ taskId, work, onMarkDone, folded, extra }: {
       return json?.error || 'That did not save. Try again.';
     }
     setSaid(words);
-    if (json.data?.completeRequested) {
+    // A step that happened is marked done by the answer itself: only its undo is offered here.
+    if (item.step) {
+      const receipt = json.data?.receipt as DoneReceipt | undefined;
+      if (receipt && onStepDone) onStepDone(receipt);
+    } else if (json.data?.completeRequested) {
       // The same Done as the brief's foot: the pane closes when it saves.
       const ok = await onMarkDone();
       if (!ok) setSaid('Recorded, but the task did not close. Press Done below.');

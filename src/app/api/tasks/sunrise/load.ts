@@ -14,6 +14,9 @@ import { chatsGlance, chatsTalk } from '@/lib/task-chat';
 import { readAllCodeSessions } from '@/lib/code-agents/store';
 import { skyChats, skyTalk } from '@/lib/code-sessions-ui';
 import { loadFarSide } from '../far/rank';
+import { jobThreadId } from '@/lib/interviews/thread';
+import { readThreads } from '../../jobs/thread/store';
+import { cachedThread } from '../../jobs/thread/load';
 
 export type { SunriseData };
 
@@ -30,18 +33,39 @@ export function loadSunrise(now = new Date()): SunriseData {
     ...seats, ...far.tasks.slice(0, 40).map((task) => task.id),
   ])];
   const forms: Record<string, FormSpec> = {};
+  // The steps of adopted job threads: their chats and coding sessions are kept under the job's workspace id.
+  const adopted = Object.entries(readThreads()).filter(([, record]) => !!record.adoptedAt);
+  const threads: Record<string, string> = {};
+  for (const [listingId, record] of adopted) for (const step of record.steps ?? []) threads[step] = jobThreadId(listingId);
+  const chatsOf = (taskId: string) => threads[taskId] ?? taskId;
   // A task's form also says how many chats it has, and whether OpenClaw (or a coding agent) is waiting on him in one.
   settleStaleChatTurns(now);
   const chats = readAllChatThreads();
   // What was said in those sessions outside the Journal is fetched behind this read, each thread at most once a
   // minute, so the next read counts an answer that is waiting on him.
-  for (const taskId of ids) if (chats[taskId]) syncChatThreadsSoon(chats[taskId]);
+  for (const id of new Set(ids.map(chatsOf))) if (chats[id]) syncChatThreadsSoon(chats[id]);
   // Its coding sessions (Codex, Claude Code) count too, from what the links store keeps of them (no agent is asked).
   const code = readAllCodeSessions();
+  // A job's chats are shown under one of its open steps only, the first on the sky, not under every step.
+  const bubbled = new Set<string>();
   for (const [taskId, brief] of loadTaskBriefs(ids, now)) {
-    const glance = skyChats(chatsGlance(chats[taskId]), code[taskId], now.getTime());
-    const talk = skyTalk(chatsTalk(chats[taskId]), code[taskId], now.getTime());
+    const id = chatsOf(taskId);
+    const shows = id === taskId || !bubbled.has(id);
+    if (id !== taskId) bubbled.add(id);
+    const glance = skyChats(chatsGlance(shows ? chats[id] : undefined), shows ? code[id] : undefined, now.getTime());
+    const talk = shows ? skyTalk(chatsTalk(chats[id]), code[id], now.getTime()) : null;
     forms[taskId] = { ...formSpecFor(brief), ...(glance.count > 0 ? { chats: glance } : {}), ...(talk ? { talk } : {}) };
+  }
+  // A job with no open step on the sky has no form to carry its chats: one waiting on him is listed in OpenClaw's tray.
+  const threadChats: NonNullable<SunriseData['threadChats']> = [];
+  for (const [listingId, record] of adopted) {
+    const id = jobThreadId(listingId);
+    if ((record.steps ?? []).some((step) => forms[step])) continue;
+    const glance = skyChats(chatsGlance(chats[id]), code[id], now.getTime());
+    if (glance.waiting === 0) continue;
+    let title = '';
+    try { const thread = cachedThread(id); if (thread) title = `${thread.company}: ${thread.role}`; } catch { /* named by its id */ }
+    threadChats.push({ id, title: title || 'A job', waiting: glance.asks === true, unread: glance.waiting });
   }
 
   const todayByList = computeTodayTasksByList(localDateIso(now));
@@ -54,5 +78,5 @@ export function loadSunrise(now = new Date()): SunriseData {
   }
   const started: Record<string, string> = {};
   for (const record of Object.values(readHookWorkRecords())) started[record.taskId] = record.startedAt;
-  return { horizon, forms, today, current, started, far };
+  return { horizon, forms, today, current, started, far, threads, ...(threadChats.length > 0 ? { threadChats } : {}) };
 }

@@ -15,6 +15,7 @@ export interface ChatSurfaceRef {
   url?: string;                  // a web surface's address
   block?: string;                // a file surface's block of the work
   page?: number;                 // the page of that file he was on, from 1
+  step?: string;                 // a work surface of one step of a job's thread: that step's task id
 }
 
 export interface TaskChatMessage {
@@ -125,10 +126,11 @@ export function chatTitle(firstMessage: string): string {
 /** A surface reference as it came over the wire, or null when it is not one. */
 export function parseSurfaceRef(raw: unknown): ChatSurfaceRef | null {
   if (!raw || typeof raw !== 'object') return null;
-  const { kind, label, url, block, page } = raw as Record<string, unknown>;
+  const { kind, label, url, block, page, step } = raw as Record<string, unknown>;
   if ((kind !== 'work' && kind !== 'web' && kind !== 'file') || typeof label !== 'string') return null;
   const name = clip(label, 120);
-  if (kind === 'work') return { kind, label: name || 'Work' };
+  // A step's work, in the workspace of the job it is a step of.
+  if (kind === 'work') return { kind, label: name || 'Work', ...(typeof step === 'string' && /^[\w:.-]{1,80}$/.test(step) ? { step } : {}) };
   if (kind === 'file') {
     if (typeof block !== 'string' || block === '' || block.length > 60) return null;
     return { kind, label: name || 'File', block, ...(typeof page === 'number' && Number.isInteger(page) && page >= 1 && page <= 9999 ? { page } : {}) };
@@ -198,8 +200,9 @@ export function latestChat(threads: TaskChatThread[] | undefined): TaskChatThrea
 /** What OpenClaw is doing about one surface of the workspace, as far as the chats say. */
 export interface SurfaceActivity { state: 'working' | 'answered'; threadId: string; ask: string }
 
-const sameSurface = (a: ChatSurfaceRef, b: ChatSurfaceRef) =>
-  a.kind === b.kind && (a.kind === 'work' || (a.kind === 'file' ? !!a.block && a.block === b.block : !!a.url && !!b.url && pageKey(a.url) === pageKey(b.url)));
+/** Two references name the same surface. The work of one step of a job is not the job's work, nor another step's. */
+export const sameSurface = (a: ChatSurfaceRef, b: ChatSurfaceRef) =>
+  a.kind === b.kind && (a.kind === 'work' ? (a.step ?? '') === (b.step ?? '') : a.kind === 'file' ? !!a.block && a.block === b.block : !!a.url && !!b.url && pageKey(a.url) === pageKey(b.url));
 
 /**
  * The one thing known about OpenClaw and a surface: a chat whose last request was sent from that surface has a turn
@@ -376,6 +379,8 @@ function progressRule(taskId: string): string[] {
     '"did" names the specifics (who, which address, the subject, the amount; for a file you made, its full path). "next" and "waitingOn" are optional and replace the last ones; send "" to clear one. This only adds to the task’s notes under "## Progress".',
     'You are not running between his messages, so never say you will watch, monitor or check back later. When the next step is waiting for someone outside (a person, an office, a company: a reply, their decision, a date), say so in "waitingOn" and tell him the task now records it; the Journal then looks for their reply.',
     '"waitingOn" is only for someone outside. When it is Adamya you are waiting on (his approval, answer or decision), say so in "next" instead ("Next: Adamya confirms the 3 lenses") and leave "waitingOn" out.',
+    // A job's thread names which of its steps it was; a task is its own step.
+    `When he tells you a dated thing took place (the interview was held, the exam was sat, the form went in), add "happened": ${taskId.startsWith('job-') ? '{"taskId": "<the id of the step that took place, from the steps listed below>", "at": "<when it ended, ISO time with offset>"}' : '{"at": "<when it ended, ISO time with offset>"}'} to that same call. You never mark a task done yourself: the Journal asks him to confirm it, and once only a wait is left it stops counting the date as overdue.`,
   ];
 }
 

@@ -173,7 +173,8 @@ export function SunriseHero() {
   const [proposals, setProposals] = React.useState<DoneProposalRecord[]>([]);
   const [undo, setUndo] = React.useState<{ text: string; run: () => Promise<unknown> } | null>(null);
   const undoTimer = React.useRef<number | null>(null);
-  const [letGoAsk, setLetGoAsk] = React.useState<{ id: string; listType: string; short: string; title: string } | null>(null);
+  // `stay`: a step of a job let go from its tab in the job's workspace, which stays open.
+  const [letGoAsk, setLetGoAsk] = React.useState<{ id: string; listType: string; short: string; title: string; stay?: boolean } | null>(null);
   // One task was dropped on another in the sky: he is asked whether to merge them.
   const [mergeAsk, setMergeAsk] = React.useState<{ from: MergeSide; into: MergeSide } | null>(null);
   const [tick, setTick] = React.useState(0);
@@ -231,7 +232,7 @@ export function SunriseHero() {
       return;
     }
     const listed = !!d && (id in d.forms || d.today.some((t) => t.id === id && !t.completed)
-      || [d.horizon.items, d.horizon.further, d.horizon.holds, d.horizon.stale, d.far?.tasks ?? []].some((list) => list.some((t) => t.id === id)));
+      || [d.horizon.items, d.horizon.further, d.horizon.holds, d.horizon.stale, d.horizon.waiting ?? [], d.far?.tasks ?? []].some((list) => list.some((t) => t.id === id)));
     // A task further down a list than the sky shows: the brief knows every open task (and 404s the rest).
     const ok = listed || await fetch(`/api/tasks/brief?id=${encodeURIComponent(id)}`)
       .then((r) => r.json()).then((json) => !!json?.success, () => false);
@@ -474,12 +475,12 @@ export function SunriseHero() {
   // Let go: no longer worth doing. Not a completion. Asks why first; the reason is required.
   const letGo = React.useCallback(async (reason: string): Promise<string | void> => {
     if (!letGoAsk) return;
-    const { id: taskId, listType, short } = letGoAsk;
+    const { id: taskId, listType, short, stay } = letGoAsk;
     const json = await post('/api/tasks/let-go', { taskId, listType, reason }).catch(() => null);
     if (!json?.success) return json?.error || 'Could not let the task go.';
     setLetGoAsk(null);
     engineRef.current?.closeTray();
-    engineRef.current?.closeTask();
+    if (!stay) engineRef.current?.closeTask();
     offerUndo(`Let go of ${short.replace(/[.…]+$/, '')}.`, () => post('/api/tasks/let-go/restore', { taskId }));
     refreshTasks();
   }, [letGoAsk, offerUndo, refreshTasks]);
@@ -489,7 +490,7 @@ export function SunriseHero() {
   mergeRef.current = (fromId, intoId) => {
     const h = dataRef.current?.horizon;
     if (!h) return;
-    const named = [...h.items, ...h.holds, ...h.further, ...h.stale, ...dataRef.current?.far?.tasks ?? []];
+    const named = [...h.items, ...h.holds, ...h.further, ...h.stale, ...h.waiting ?? [], ...dataRef.current?.far?.tasks ?? []];
     const side = (id: string): MergeSide | null => {
       const found = named.find((item) => item.id === id);
       return found ? { id, title: found.title || found.short } : null;
@@ -554,7 +555,8 @@ export function SunriseHero() {
     if (act === 'check') void askCheck(taskId);
   };
   const markUnread = async (taskId: string, threadId: string) => {
-    const json = await post('/api/tasks/brief-chat', { action: 'unread', taskId, threadId }).catch(() => null);
+    // A step of a job keeps its chats in the job's workspace.
+    const json = await post('/api/tasks/brief-chat', { action: 'unread', taskId: data?.threads?.[taskId] ?? taskId, threadId }).catch(() => null);
     if (!json?.success) { setTaskMenu((was) => (was ? { ...was, error: json?.error || 'That did not save. Try again.' } : was)); return; }
     setTaskMenu(null);
     refreshTasks();
@@ -611,7 +613,10 @@ export function SunriseHero() {
   const sliceName = (key: string) => data?.far?.slices.find((slice) => slice.key === key)?.name || 'Not placed yet';
   const theirsTasks = data?.far?.tasks.filter((t) => t.theirs) ?? [];
   const trayBody = !horizon || !data || !tray ? null : tray === 'openclaw' ? (
-    <OpenClawTray worker={worker} onOpenTask={(id) => openTaskOn(id, 'brief')} />
+    // A job's thread opens as the job's workspace, on its Overview.
+    <OpenClawTray worker={worker} onOpenTask={(id) => (id.startsWith('job-') ? openTask(id) : openTaskOn(id, 'brief'))}
+      onStepDone={(receipt) => { offerUndo('Done: the step.', () => post('/api/tasks/done-at/undo', receipt)); refreshTasks(); }}
+      threadChats={data.threadChats} onOpenChats={(id) => openTaskOn(id, 'chat')} />
   ) : tray === 'holds' ? (
     <>
       <p className="sr-t">Overdue</p>
@@ -728,6 +733,14 @@ export function SunriseHero() {
     </>
   );
 
+  // The workspace an opened task shows, settled when it opens: a step of an adopted job's thread opens as the job's
+  // workspace, on that step's tab. It is the pane's key, so finishing that step does not draw the pane again; the
+  // engine keeps the step's own id (its form grows into the pane, and the address and "started" name the step).
+  const paneOf = React.useRef<{ open: string; id: string } | null>(null);
+  if (open === null) paneOf.current = null;
+  else if (data && paneOf.current?.open !== open) paneOf.current = { open, id: data.threads?.[open] ?? open };
+  const paneId = paneOf.current?.id ?? open;
+
   // A "done, but when?" conversation whose task is no longer overdue on the ground still needs an answer.
   const waiting = horizon ? proposals.filter((p) => !horizon.holds.some((h) => h.id === p.taskId)) : [];
 
@@ -788,8 +801,9 @@ export function SunriseHero() {
       )}
       {engine && open && data && createPortal(
         <TaskPane
-          key={open}
-          taskId={open}
+          key={paneId ?? open}
+          taskId={paneId ?? open}
+          step={paneId && paneId !== open ? open : undefined}
           data={data}
           onClose={() => engineRef.current?.closeTask()}
           onGoto={openTask}

@@ -6,6 +6,9 @@ import { readJobApplicationsStore } from '../application-store-utils';
 import { readExtras } from '../overview/store';
 import { gmailLink } from '../assessment-task-utils';
 import { journalTasks } from '../thread/load';
+import { readThreads } from '../thread/store';
+import { jobThreadId } from '@/lib/interviews/thread';
+import { taskLink } from '@/lib/task-link';
 import { mutateInterviews, readInterviews } from '@/lib/interviews/store';
 import { buildCasebook } from '@/lib/interviews/view';
 import { addPerson, NOTE_KINDS, resolveFlag, saveNote, setDomain, setRound } from '@/lib/interviews/actions';
@@ -19,10 +22,11 @@ const source = () => ({ listings: readJobListings().listings, applications: read
 export async function GET() {
   try {
     const { listings, applications } = source();
-    return NextResponse.json({
-      success: true,
-      data: buildCasebook({ index: readInterviews(), listings, applications, milestones: readExtras().milestones, tasks: journalTasks(), mail: gmailLink }),
-    });
+    const data = buildCasebook({ index: readInterviews(), listings, applications, milestones: readExtras().milestones, tasks: journalTasks(), mail: gmailLink });
+    // A job whose thread is adopted opens as one workspace on the home page.
+    const threads = readThreads();
+    for (const p of data.processes) if (p.listingId && threads[p.listingId]?.adoptedAt) p.threadHref = taskLink(jobThreadId(p.listingId));
+    return NextResponse.json({ success: true, data });
   } catch (error) {
     console.error('Unable to read the interviews casebook:', error);
     return NextResponse.json({ success: false, error: 'Unable to read the casebook' }, { status: 500 });

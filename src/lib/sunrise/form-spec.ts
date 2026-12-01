@@ -80,7 +80,7 @@ export function glanceFor(brief: TaskBrief): FormGlance {
     : pairs?.kind === 'pairs' ? pairs.items.map(pair => ({key: pair.key, value: pair.value})) : []
   return {
     when: dated ? clip([when.day, when.where].filter(Boolean).join(' · '), 64) : '',
-    left: !dated || when.left === null ? '' : when.left.endsWith('over') ? when.left : `in ${when.left}`,
+    left: !dated ? '' : when.waiting ? 'waiting' : when.left === null ? '' : when.left.endsWith('over') ? when.left : `in ${when.left}`,
     zone: when.zone === 'hold' ? 'hold' : when.zone === 'ignition' ? 'ignition' : 'later',
     flag: flag === null ? null : {text: clip(withoutIds(flag.text), 150), warn: flag.level === 'warn'},
     facts: facts.slice(0, 3).map(fact => ({key: clip(fact.key, 22), value: clip(fact.value, 70)})),
@@ -117,7 +117,9 @@ export function formSpecFor(brief: TaskBrief): FormSpec {
   }
   if (brief.facts.length > 0) parts.push({kind: 'pairs', items: brief.facts.slice(0, 4).map(fact => ({key: clip(fact.k, 24), value: clip(fact.v, 80)}))})
   if (filling) parts.push({kind: 'line', text: 'OpenClaw is getting this ready.'})
-  const when = brief.when.due === null ? '' : brief.when.left?.endsWith('over') ? `It was due ${brief.when.day}.` : `It is due ${brief.when.day}.`
+  // His part is done and only a wait is left: its date is past, and no longer what matters.
+  const when = brief.when.due === null ? '' : brief.when.waiting ? 'Your part is done; it is waiting on a reply.'
+    : brief.when.left?.endsWith('over') ? `It was due ${brief.when.day}.` : `It is due ${brief.when.day}.`
   const what = clip(brief.stakes ?? [capital(plainTitle(brief.title)).replace(/[.!?]*$/, '.'), when].filter(Boolean).join(' '), 240)
   return {
     ...base, shape: counted ? 'orb' : runway.length >= 2 ? 'band' : brief.steps.length >= 2 ? 'list' : 'pill', icon: iconForKind(brief.kind),

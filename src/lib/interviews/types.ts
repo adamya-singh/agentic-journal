@@ -159,6 +159,8 @@ export interface ProcessView {
   application?: ProcessApplication;
   /** Journal tasks about this job, open ones first. */
   tasks: ProcessTask[];
+  /** The job's workspace on the home page, once its thread is adopted (its steps open there). */
+  threadHref?: string;
 }
 
 export interface TimelineEvent {

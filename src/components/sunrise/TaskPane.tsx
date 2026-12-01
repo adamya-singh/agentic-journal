@@ -42,6 +42,10 @@ import { CODE_SESSIONS_CSS } from './code-sessions/styles';
 import { useCodeSessions } from './code-sessions/useCodeSessions';
 import { codeLinkOf } from '@/lib/code-sessions-ui';
 import { TASK_WORK_CSS, TaskWorkStrip, useTaskWork } from './TaskWorkStrip';
+import type { ThreadStep } from '@/lib/interviews/thread';
+import type { DoneReceipt } from '@/app/api/tasks/done-at/apply';
+import { stageChip, stepLabel, stepSheetId, type ThreadWait } from '@/lib/sunrise/job-thread-view';
+import { JOB_THREAD_CSS, StepHead, ThreadOverview, ThreadRail, useJobThread } from './JobThread';
 
 const BRIEF_AND_WORK_CSS = `
 /* Daylight, tinted by what the task is: a low sun in its colour, sky above it, and the work on top. */
@@ -570,7 +574,7 @@ const WORKSPACE_CSS = `
 .cols-1 .srw-mid>.srk-mini{margin:8px -8px 0}
 `;
 
-const DAYLIGHT_CSS = BRIEF_AND_WORK_CSS + WORKSPACE_CSS + TASK_WORK_CSS + BROWSER_SURFACE_CSS + FILE_SURFACE_CSS + CHATS_CSS + SESSIONS_PANEL_CSS + CODE_SESSIONS_CSS;
+const DAYLIGHT_CSS = BRIEF_AND_WORK_CSS + WORKSPACE_CSS + TASK_WORK_CSS + BROWSER_SURFACE_CSS + FILE_SURFACE_CSS + CHATS_CSS + SESSIONS_PANEL_CSS + CODE_SESSIONS_CSS + JOB_THREAD_CSS;
 // The pane was drawn in daylight. Under the site's dark theme it is the same pane with every colour turned over
 // (lib/dark-css.ts), and so are the brief and the chat inside it, whose styles the cards on the sky also use.
 export const PANE_CSS = DAYLIGHT_CSS
@@ -1175,6 +1179,71 @@ function FileTab({ taskId, work, blockId, sync, onWork, page, onPage, onAsk, hea
   return <FileSurface taskId={taskId} block={block} page={page} onPage={onPage} onNote={note} saving={state} onAsk={onAsk} head={head} zoom={zoom} />;
 }
 
+/**
+ * One step of a job's thread, in its own tab of the job's workspace: its head (when it is; an open step's own Done
+ * and Let go), then its work. An open step's work is his to change and saves to the step itself; a finished step's
+ * is kept as it was, to read.
+ */
+function StepSheet({ step, narrow, focusJump, busy, onDone, onLetGo }: {
+  step: ThreadStep; narrow: boolean; focusJump: boolean; busy: boolean; onDone: () => void; onLetGo: () => void;
+}) {
+  const id = step.taskId, open = step.open;
+  const [work, setWork] = React.useState<ResolvedWork | null | undefined>(undefined);
+  const sync = React.useRef<WorkSync>({ rev: 0, busy: false });
+  React.useEffect(() => {
+    let cancelled = false;
+    // Opening an open step's tab marks the step started, as opening it on the sky does; a finished one is only read.
+    const read = open ? post('/api/tasks/hook-work', { taskId: id, action: 'open' }) : fetch(`/api/tasks/hook-work?id=${encodeURIComponent(id)}`).then((r) => r.json());
+    read.then((json) => { if (!cancelled) setWork(json?.success ? (json.data as ResolvedWork | null) : null); }).catch(() => { if (!cancelled) setWork(null); });
+    return () => { cancelled = true; };
+  }, [id, open]);
+  React.useEffect(() => { if (work) sync.current.rev = work.rev; }, [work]);
+  // OpenClaw writes an open step's work from a chat sent from this tab: it is checked every few seconds, as the
+  // pane checks its own, and never over his unsaved typing.
+  const loaded = work !== undefined;
+  React.useEffect(() => {
+    if (!open || !loaded) return;
+    let cancelled = false;
+    const timer = window.setInterval(() => void (async () => {
+      if (document.visibilityState !== 'visible' || sync.current.busy) return;
+      try {
+        const peek = (await (await fetch(`/api/tasks/workspace?id=${encodeURIComponent(id)}&peek=1`)).json())?.data as { rev?: unknown } | undefined;
+        if (cancelled || typeof peek?.rev !== 'number' || peek.rev === sync.current.rev || sync.current.busy) return;
+        const json = await (await fetch(`/api/tasks/hook-work?id=${encodeURIComponent(id)}`)).json();
+        if (!cancelled && json?.success && !sync.current.busy) setWork(json.data as ResolvedWork | null);
+      } catch { /* the next check tries again */ }
+    })(), 4000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [id, open, loaded]);
+  // A later version (OpenClaw wrote it) is shown in place: it does not rise in again or take the caret.
+  const firstRev = React.useRef<number | null>(null);
+  if (work && firstRev.current === null) firstRev.current = work.rev;
+  const again = !!work && firstRev.current !== work.rev;
+  const blocks = (work?.blocks ?? []).filter((block) => block.kind !== 'file').length;
+  const startOwn = async () => {
+    const made: WorkBlock[] = [{ kind: 'doc', id: 'notes', label: 'Your notes', body: '' }];
+    const json = await post('/api/tasks/hook-work', { taskId: id, action: 'save', blocks: made }).catch(() => null);
+    if (json?.success) setWork((json.data as ResolvedWork | null) ?? null);
+  };
+  return (
+    <div className="srp-col">
+      <StepHead step={step} busy={busy} onDone={onDone} onLetGo={onLetGo} />
+      {work && blocks > 0 ? (open
+        ? <WorkCard key={workKey(work)} taskId={id} work={work} next="" focusJump={focusJump && !again} narrow={narrow} quiet={false} again={again} sync={sync} onWork={setWork} />
+        : (
+          <fieldset className="srw-frozen" disabled aria-label="This step’s work, as it was when it was done">
+            <WorkCard key={workKey(work)} taskId={id} work={work} next="" focusJump={false} narrow={narrow} quiet again={false} sync={sync} onWork={() => {}} />
+          </fieldset>
+        )) : (
+        <section className="srp-work srp-empty" aria-label="This step’s work">
+          <p>{work === undefined ? 'Opening…' : open ? 'Nothing is written in this step yet. Ask OpenClaw from this tab and what it prepares lands here, or start it yourself.' : 'Nothing was written in this step.'}</p>
+          {open && work !== undefined && <div className="acts"><button type="button" className="srp-btn quiet" onClick={() => void startOwn()}>Start it yourself here</button></div>}
+        </section>
+      )}
+    </div>
+  );
+}
+
 // ───────────── the side ─────────────
 
 function Oc({ item }: { item: { oc?: true; src: string } }) {
@@ -1400,16 +1469,23 @@ function opensFor(sky: number, prefs: LayoutPrefs): { brief: boolean; chats: boo
   const brief = (prefs.brief ?? pane >= 2000) && (colsFor(sky) === 3 || !chats);
   return { brief, chats };
 }
+/**
+ * A tab of the page's own, beside the work's: an experiment's write-up, a job's Overview and its steps. `late`
+ * tabs come after the work's own tab; `ok` badges it done; `about` is what a chat sent from it is about.
+ */
+interface PaneSheet { id: string; label: string; tag?: string; node: React.ReactNode; ok?: boolean; late?: boolean; title?: string; about?: ChatSurfaceRef }
 // A phone shows one part of the workspace at a time; these are the tabs at its foot.
 const PHONE_TABS = [['brief', 'Brief'], ['work', 'Work'], ['chat', 'Chat']] as const;
 
-export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, onUndo, startTab, startThread, onTab, briefHead, record = false, sheets, asker }: {
+export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, onUndo, startTab, startThread, onTab, briefHead, record = false, sheets, asker, step }: {
+  /** A task's id, or a job's thread ("job-<listingId>", lib/interviews/thread.ts): its steps are tabs of it. */
   taskId: string;
   data: SunriseData;
   onClose: () => void;
   onGoto: (taskId: string) => void;
   onChanged: () => void;
-  onLetGo: (target: { id: string; listType: string; short: string; title: string }) => void;
+  /** `stay`: a step of a job was let go from its tab; the job's workspace stays open. */
+  onLetGo: (target: { id: string; listType: string; short: string; title: string; stay?: boolean }) => void;
   onUndo: (text: string, run: () => Promise<unknown>) => void;
   /** The part a link asked for (?tab=): a phone opens on that tab, a wide screen opens its column. */
   startTab?: 'brief' | 'work' | 'chat';
@@ -1422,10 +1498,16 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
   /** The workspace is on a record, not a task (an experiment): it is never done, let go or given a date, and its brief stays open. */
   record?: boolean;
   /** Tabs of the page's own, before the work's: what an experiment's write-up says and how it ran. The workspace opens on the first. */
-  sheets?: { id: string; label: string; tag?: string; node: React.ReactNode }[];
+  sheets?: PaneSheet[];
   /** Filled with a way to put a question to OpenClaw in a new chat of this workspace, for buttons inside `sheets`. */
   asker?: React.MutableRefObject<((text: string) => void) | null>;
+  /** A job's workspace opened from one of its steps: that step's tab shows first. */
+  step?: string;
 }) {
+  // A job's thread: the job owns the workspace, its steps are tabs of it, and it is never done or let go itself.
+  const jobMode = taskId.startsWith('job-');
+  const job = useJobThread(jobMode ? taskId : null, data);
+  const thread = job.thread ?? null;
   const [brief, setBrief] = React.useState<TaskBrief | null | undefined>(undefined);   // undefined while loading
   const [work, setWork] = React.useState<ResolvedWork | null | undefined>(undefined);
   const [allDid, setAllDid] = React.useState(false);
@@ -1562,14 +1644,21 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
       .catch(() => setBrief((b) => b ?? null));
   }, [taskId]);
   React.useEffect(() => { loadBrief(); }, [loadBrief]);
-  // Opening a task marks it started, and brings back its work as it stands: his text, or OpenClaw's.
+  // Opening a task marks it started, and brings back its work as it stands: his text, or OpenClaw's. A job is never
+  // started (its steps are): its own work is only read.
   React.useEffect(() => {
     let cancelled = false;
-    post('/api/tasks/hook-work', { taskId, action: 'open' })
+    (jobMode ? fetch(`/api/tasks/hook-work?id=${encodeURIComponent(taskId)}`).then((r) => r.json()) : post('/api/tasks/hook-work', { taskId, action: 'open' }))
       .then((json) => { if (!cancelled) setWork(json?.success ? (json.data as ResolvedWork | null) : null); })
       .catch(() => { if (!cancelled) setWork(null); });
     return () => { cancelled = true; };
-  }, [taskId]);
+  }, [taskId, jobMode]);
+
+  // OpenClaw's own work on the task: its state, the switch, and what it waits on him for. A job's says what the
+  // job waits on.
+  const taskWork = useTaskWork(taskId, !taskId.startsWith('card:'));
+  const waitsOnYou = taskWork.pending.length;
+  const waiting: ThreadWait | null = jobMode ? taskWork.view?.record?.waiting ?? thread?.waiting ?? null : null;
 
   // While OpenClaw is still on it, check back; when it lands, the work it started arrives with it.
   const filling = brief?.agent?.status === 'queued' || brief?.agent?.status === 'running';
@@ -1628,7 +1717,7 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
   }, [taskId, workLoaded]);
 
   const form = data.forms[taskId];
-  const item = [...data.horizon.items, ...data.horizon.holds, ...data.horizon.further, ...data.horizon.stale].find((i) => i.id === taskId);
+  const item = [...data.horizon.items, ...data.horizon.holds, ...data.horizon.further, ...data.horizon.stale, ...data.horizon.waiting ?? []].find((i) => i.id === taskId);
   // On the far side (no deadline): why it sits where it does, and whether OpenClaw added it and waits for his approval.
   const farTask = data.far?.tasks.find((t) => t.id === taskId);
   const theirs = farTask?.theirs === true && !approved;
@@ -1637,11 +1726,11 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
   const short = (brief?.short ?? item?.short ?? form?.name ?? farTask?.short ?? 'the task').replace(/[.…]+$/, '');
   const undated = brief ? brief.when.zone === 'undated' : !item;
   const when = brief?.when;
-  const due = undated ? '' : when ? [when.day, when.left].filter(Boolean).join(' · ') : item ? [item.day, item.left].filter(Boolean).join(' · ') : '';
+  const due = undated ? '' : when ? [when.day, when.waiting ? 'waiting' : when.left].filter(Boolean).join(' · ') : item ? [item.day, item.left].filter(Boolean).join(' · ') : '';
   const zone = when?.zone ?? item?.zone;
   const next = form?.next || brief?.next?.label || '';
   const parts = React.useMemo(() => form?.parts ?? [], [form]);
-  const icon = form?.icon;
+  const icon: IconName | undefined = jobMode ? 'jobs' : form?.icon;
   React.useEffect(() => {
     const host = eyebrow.current;
     if (!host || !icon) return;
@@ -1711,9 +1800,33 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
   }, [zoomKey]);
   // He has not chosen a tab until he presses one: until then the task shows where it would open by itself.
   const [picked, setPicked] = React.useState<string | null>(null);
-  // One of the page's own tabs is showing (null: one of the work's).
-  const [sheetId, setSheetId] = React.useState<string | null>(sheets?.[0]?.id ?? null);
-  const sheet = sheets?.find((one) => one.id === sheetId) ?? null;
+  // One of the page's own tabs is showing (null: one of the work's). A job opens on the step it was opened from,
+  // else on its Overview.
+  const [sheetId, setSheetId] = React.useState<string | null>(jobMode ? (step ? stepSheetId(step) : 'overview') : sheets?.[0]?.id ?? null);
+  // Another step of the same job opened while its workspace is open (a related step in the brief): its tab shows.
+  const openedStep = React.useRef(step);
+  React.useEffect(() => {
+    if (!jobMode || !step || openedStep.current === step) return;
+    openedStep.current = step;
+    setSheetId(stepSheetId(step));
+  }, [jobMode, step]);
+  // A job's tabs of its own: the Overview first, then (after its Work tab) one per step, each badged "task", green when done.
+  const [stepBusy, setStepBusy] = React.useState<string | null>(null);
+  const jobSheets: PaneSheet[] | undefined = !jobMode ? undefined : [
+    { id: 'overview', label: 'Overview', tag: 'job', node: <ThreadOverview thread={job.thread} waiting={waiting} onAsk={() => askAbout()} onStep={(id) => setSheetId(stepSheetId(id))} /> },
+    ...(thread?.steps ?? []).map((one): PaneSheet => {
+      const label = stepLabel(one, thread?.rounds ?? []);
+      return {
+        id: stepSheetId(one.taskId), label, tag: 'task', ok: !one.open, late: true, title: one.text,
+        about: { kind: 'work', label, step: one.taskId },
+        node: <StepSheet key={`${one.taskId}|${one.open}`} step={one} narrow={surfaceWidth < 820} focusJump={cols > 1} busy={stepBusy === one.taskId}
+          onDone={() => void stepDone(one, label)} onLetGo={() => onLetGo({ id: one.taskId, listType: one.listType ?? 'have-to-do', short: label, title: one.text, stay: true })} />,
+      };
+    }),
+  ];
+  const allSheets: PaneSheet[] | undefined = jobSheets ?? sheets;
+  // A step that is no longer a tab (let go elsewhere) leaves the job on its Overview.
+  const sheet = allSheets?.find((one) => one.id === sheetId) ?? (jobMode && sheetId !== null ? allSheets?.[0] ?? null : null);
   const settled = brief !== undefined && work !== undefined;
   const selectedId = picked !== null && surfaces.some((surface) => surface.id === picked) ? picked : settled ? defaultSurfaceId(surfaces, hasWork) : 'work';
   const selected = surfaces.find((surface) => surface.id === selectedId) ?? surfaces[0];
@@ -1818,12 +1931,19 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
   }, [surfaces, pages, choose, taskId, closed, keepClosed]);
   // ---- The chats. What he is on goes with every message.
   const about = React.useMemo<ChatSurfaceRef | null>(() => {
-    if (!selected || sheet) return null;
+    // A tab of the page's own says what it is about, if anything (a step of a job: that step's work).
+    if (sheet) return sheet.about ?? null;
+    if (!selected) return null;
     if (selected.kind === 'work') return hasWork ? { kind: 'work', label: selected.label } : null;
     if (selected.kind === 'file') return { kind: 'file', label: selected.label, block: selected.block, ...(fileKind(selected.path) === 'pdf' ? { page: filePage[selected.id] ?? 1 } : {}) };
     const page = pages[selected.id];
     return { kind: 'web', label: page?.title || selected.label, url: page?.url || selected.url };
   }, [selected, sheet, pages, hasWork, filePage]);
+  // A question from a button in the page's own tabs (the job's next step): the chats open, the composer takes it.
+  const askAbout = () => {
+    showChats(true);
+    window.setTimeout(() => root.current?.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message OpenClaw about this task"]')?.focus(), 60);
+  };
   const chats = useTaskChats(taskId, phone ? tab === 'chat' : chatsOpen);
   // A button in one of the page's own tabs asks OpenClaw something: a new chat opens with the question written, for him to send.
   React.useEffect(() => {
@@ -1906,7 +2026,8 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
   };
 
   const showSurface = React.useCallback((ref: ChatSurfaceRef) => {
-    if (ref.kind === 'work') choose('work');
+    if (ref.kind === 'work' && ref.step) setSheetId(stepSheetId(ref.step));
+    else if (ref.kind === 'work') choose('work');
     else if (ref.kind === 'file') {
       if (!ref.block) return;
       const id = fileSurfaceId(ref.block);
@@ -1928,6 +2049,7 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
 
   // The one Done: the brief's foot, the verdict's button and a yes to OpenClaw's "Looks done" all come here.
   const done = async (): Promise<boolean> => {
+    if (jobMode) return false;   // a job is never done here: its stage ends it, in Jobs
     setBusy(true);
     setError(null);
     const body = { taskId, listType, date: getCurrentDateISO() };
@@ -1939,9 +2061,30 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
     onChanged();
     return true;
   };
-  // OpenClaw's own work on the task: its state, the switch, and what it waits on him for.
-  const taskWork = useTaskWork(taskId, !taskId.startsWith('card:'));
-  const waitsOnYou = taskWork.pending.length;
+  // A step's own Done, in its tab of the job's workspace: the step is done, the workspace stays open on the job.
+  const stepDone = async (one: ThreadStep, label: string) => {
+    setStepBusy(one.taskId);
+    setError(null);
+    const body = { taskId: one.taskId, listType: one.listType ?? 'have-to-do', date: getCurrentDateISO() };
+    const json = await post('/api/tasks/today/complete', { ...body, completed: true }).catch(() => null);
+    setStepBusy(null);
+    if (!json?.success) { setError(json?.error || 'That did not save. Try again.'); return; }
+    onUndo(`Done: ${label}.`, () => post('/api/tasks/today/complete', { ...body, completed: false }));
+    onChanged();
+    void job.reload();
+  };
+  // His yes to "it happened" marked a step done at the time it ended (the Journal did it): the usual undo is offered.
+  const stepUndo = (receipt: DoneReceipt) => {
+    const one = thread?.steps.find((each) => each.taskId === receipt.taskId);
+    onUndo(`Done: ${one && thread ? stepLabel(one, thread.rounds) : 'the step'}.`, () => post('/api/tasks/done-at/undo', receipt));
+    onChanged();
+    void job.reload();
+  };
+  // A related task in the brief that is a step of this job shows as its tab here.
+  const gotoTask = (id: string) => {
+    if (jobMode && thread?.steps.some((one) => one.taskId === id)) { setSheetId(stepSheetId(id)); if (phone) setTab('work'); return; }
+    onGoto(id);
+  };
   // A task OpenClaw added on its own: approved, it is his like any other and stops being drawn as OpenClaw's.
   const approve = async () => {
     setBusy(true);
@@ -1993,16 +2136,25 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
   const checks = rest.find((block) => block.kind === 'checklist');
   const checked = checks?.kind === 'checklist' ? tallyOf(checks.body) : null;
   // A task whose list has one box left, or none, is a verdict, not a workspace: the statement, and one button.
-  const verdict = tally !== null && tally.all - tally.ticked <= 1;
+  const verdict = !jobMode && tally !== null && tally.all - tally.ticked <= 1;
   const scene = verdict ? 'verdict' : lead ? SCENES[lead.kind] : 'empty';
-  const hue = HUES[ICON_HUE[icon ?? ''] ?? 'warm'];
+  // A job's workspace is in the blue of the mockup he approved.
+  const hue = jobMode ? HUES.mail : HUES[ICON_HUE[icon ?? ''] ?? 'warm'];
   const a = brief?.agent;
   const says = form?.ready ? form.say : null;
-  const headline = says?.[0] || form?.name || title;
+  const headline = jobMode ? thread?.role || title : says?.[0] || form?.name || title;
+  // A job's bar: "Jobs · <company>", and the stage it is at, waiting since when and when OpenClaw looks again.
+  const kind = jobMode ? `Jobs${thread ? ` · ${thread.company}` : ''}` : form?.kind;
+  const stage = jobMode && thread ? stageChip(thread.stageLabel, waiting) : null;
+  const stageNode = stage && (
+    <span className={`srp-due${stage.waits ? ' srw-wait' : ''}`}>{stage.waits && <i className="srw-ring" aria-hidden="true" />}{stage.text}</span>
+  );
+  const jobActs = jobMode && thread && <a className="srw-out" href={thread.casebookHref} title="The job in the Interviews casebook: its stage is set there">Open in Jobs ↗</a>;
   const why = says ? says[1] : form?.what ?? '';
   const links = (brief?.links ?? []).filter((l) => l.href !== n?.href);
   const webCount = surfaces.filter((surface) => surface.kind === 'web').length;
-  const doing = selected ? activity[selected.id] : undefined;
+  // On a tab of the page's own that is about something (a step of a job), what OpenClaw is doing about that.
+  const doing = sheet?.about ? surfaceActivity(chats.threads, [sheet.about]) ?? undefined : selected ? activity[selected.id] : undefined;
   const chatKeys = React.useMemo(() => chats.threads.map((t) => t.sessionKey), [chats.threads]);
   // What OpenClaw is doing about the surface that is showing, as far as the chats say. It opens that chat.
   const live = doing && (
@@ -2014,6 +2166,37 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
       <em>Open the chat</em>
     </button>
   );
+  // One tab of the page's own, and one of the work's surfaces.
+  const sheetTab = (one: PaneSheet) => {
+    const state = one.about ? surfaceActivity(chats.threads, [one.about])?.state : undefined;
+    return (
+      <span key={one.id} role="presentation" className="srw-tabwrap">
+        <button type="button" role="tab" className="srw-tab" aria-selected={one.id === sheet?.id} title={one.title} onClick={() => setSheetId(one.id)}>
+          {one.tag && <small className={one.ok ? 'srw-ok' : undefined}>{one.tag}</small>}
+          <span>{one.label}</span>
+          {state && <i className={`srw-dot ${state}`} role="img" aria-label={state === 'working' ? 'OpenClaw is working on this' : 'OpenClaw answered'} />}
+        </button>
+      </span>
+    );
+  };
+  const surfaceTab = (surface: Surface) => {
+    const name = surface.kind === 'web' ? pages[surface.id]?.title || surface.label : surface.kind === 'file' || hasWork ? surface.label : 'Work';
+    const state = activity[surface.id]?.state;
+    const web = surface.kind === 'web' ? surface : null;
+    return (
+      <span key={surface.id} role="presentation" className={`srw-tabwrap${web ? ' closes' : ''}`}>
+        <button type="button" role="tab" className="srw-tab" aria-selected={!sheet && surface.id === selectedId} title={surface.kind === 'web' ? surface.url : surface.kind === 'file' ? `~/.openclaw/workspace/${surface.path}` : surface.label} onClick={() => choose(surface.id)}
+          onAuxClick={web ? (event) => { if (event.button === 1) { event.preventDefault(); closeTab(web); } } : undefined}
+          onKeyDown={web ? (event) => { if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); closeTab(web); } } : undefined}>
+          <small>{surface.kind === 'web' ? 'web' : surface.kind === 'file' ? surface.tag : lead ? WORK_TAGS[lead.kind] : 'work'}</small>
+          <span>{name}</span>
+          {state && <i className={`srw-dot ${state}`} role="img" aria-label={state === 'working' ? 'OpenClaw is working on this' : 'OpenClaw answered'} />}
+        </button>
+        {web && <button type="button" className="srw-tabx" onClick={() => closeTab(web)} aria-label={`Close ${name}`} title="Close this tab (or middle-click it)">×</button>}
+      </span>
+    );
+  };
+
   // The Chat tab says when a chat waits on him (OpenClaw answered and he has not looked) or has a turn out.
   const chatBusy = chats.working > 0 || !!chats.thread?.pending || code.working > 0;
   const chatWaits = chats.waiting + code.waiting;
@@ -2032,14 +2215,17 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
             <i className="pane" aria-hidden="true" /><span className="lbl">Brief</span>
           </button>
           <div className="srw-name">
-            <span className="srp-eyebrow" ref={eyebrow}><span>{form?.kind}</span></span>
+            <span className="srp-eyebrow" ref={eyebrow}><span>{kind}</span></span>
             <h1 title={headline}>{headline}</h1>
           </div>
-          {due && <span className={`srp-due${zone === 'hold' ? ' over' : zone === 'ignition' ? ' soon' : ''}`}>{due}</span>}
+          {due && <span className={`srp-due${when?.waiting ? ' srw-wait' : zone === 'hold' ? ' over' : zone === 'ignition' ? ' soon' : ''}`}>{when?.waiting && <i className="srw-ring" aria-hidden="true" />}{due}</span>}
+          {stageNode}
           {when?.where && <span className="srp-where">{when.where}</span>}
+          {stage?.where && <span className="srp-where">{stage.where}</span>}
           <span className="sp" />
           {error && <p className="srp-err" role="alert">{error}</p>}
-          {!record && (
+          {jobMode && <span className="srp-acts">{jobActs}</span>}
+          {!record && !jobMode && (
             <span className="srp-acts">
               {theirs && <span className="srp-theirs" title="OpenClaw added this task on its own. Approve it to keep it as yours, or let it go.">OpenClaw added this</span>}
               {theirs && <button type="button" className="approveb" onClick={() => void approve()} disabled={busy}>Approve</button>}
@@ -2065,9 +2251,11 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
           {phone && (
             <header className="srp-bar">
               <span className="srp-eyebrow" ref={eyebrow}>
-                <span>{form?.kind}</span>
-                {due && <span className={`srp-due${zone === 'hold' ? ' over' : zone === 'ignition' ? ' soon' : ''}`}>{due}</span>}
+                <span>{kind}</span>
+                {due && <span className={`srp-due${when?.waiting ? ' srw-wait' : zone === 'hold' ? ' over' : zone === 'ignition' ? ' soon' : ''}`}>{when?.waiting && <i className="srw-ring" aria-hidden="true" />}{due}</span>}
+                {stageNode}
                 {when?.where && <span className="srp-where">{when.where}</span>}
+                {stage?.where && <span className="srp-where">{stage.where}</span>}
               </span>
             </header>
           )}
@@ -2084,7 +2272,7 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
                     {a?.status === 'failed' && <em>couldn’t look at this{a.error ? `: ${a.error}` : ''}</em>}
                     {a && !filling && <button type="button" onClick={() => void refresh()}>{a.status === 'failed' ? 'Retry' : 'Look again'}</button>}
                   </span>
-                  {phone && !taskId.startsWith('card:') && <TaskWorkStrip taskId={taskId} work={taskWork} onMarkDone={done} />}
+                  {phone && !taskId.startsWith('card:') && <TaskWorkStrip taskId={taskId} work={taskWork} onMarkDone={done} onStepDone={stepUndo} />}
                   {phone && <h2>{headline}</h2>}
                   {says && form && form.name !== headline && <p className="srp-note">{form.name}</p>}
                   {why && !record && <p className="why">{why}</p>}
@@ -2105,7 +2293,7 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
                       </span>
                     </div>
                   )}
-                  {undated && !record && (
+                  {undated && !record && !jobMode && (
                     <div className="srp-when">
                       No date yet. When?
                       <button type="button" className="srp-chip" onClick={() => void setWhen(dayFrom(0))}>Today</button>
@@ -2120,11 +2308,12 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
               {briefHead}
               {shown.length > 0 && <Facts parts={shown} />}
               {brief && <Asides brief={brief} warnings onActionDone={actionDone} />}
-              {brief ? <More brief={brief} what={says ? form?.what ?? '' : ''} onGoto={onGoto} onActionDone={actionDone} />
+              {brief ? <More brief={brief} what={says ? form?.what ?? '' : ''} onGoto={gotoTask} onActionDone={actionDone} />
                 : <p className="srp-note">{brief === undefined ? 'Gathering what the Journal knows…' : 'Could not load what the Journal knows about this task.'}</p>}
             </div>
           </div>
-          {phone && !record && (
+          {phone && jobMode && thread && <footer className="srw-foot srp-acts">{jobActs}</footer>}
+          {phone && !record && !jobMode && (
             <footer className="srw-foot srp-acts">
               {error && <p className="srp-err" role="alert" style={{ margin: '0 auto 0 0' }}>{error}</p>}
               {theirs && <span className="srp-theirs">OpenClaw added this</span>}
@@ -2142,34 +2331,15 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
           onPointerDown={drag('brief')} onDoubleClick={() => keep({ briefW: undefined })} />
       )}
       <div className="srw-mid">
+        {thread && <ThreadRail thread={thread} waiting={waiting} />}
         <div className="srw-tabs">
           <div ref={tablist} className="srw-tablist" role="tablist" aria-label="What is open for this task">
-            {sheets?.map((one) => (
-              <span key={one.id} role="presentation" className="srw-tabwrap">
-                <button type="button" role="tab" className="srw-tab" aria-selected={one.id === sheet?.id} onClick={() => setSheetId(one.id)}>
-                  {one.tag && <small>{one.tag}</small>}
-                  <span>{one.label}</span>
-                </button>
-              </span>
-            ))}
-            {/* Beside the page's own tabs, the work's tab waits until there is work in it. */}
-            {surfaces.filter((surface) => !(sheets?.length && surface.kind === 'work' && !hasWork)).map((surface) => {
-              const name = surface.kind === 'web' ? pages[surface.id]?.title || surface.label : surface.kind === 'file' || hasWork ? surface.label : 'Work';
-              const state = activity[surface.id]?.state;
-              const web = surface.kind === 'web' ? surface : null;
-              return (
-                <span key={surface.id} role="presentation" className={`srw-tabwrap${web ? ' closes' : ''}`}>
-                  <button type="button" role="tab" className="srw-tab" aria-selected={!sheet && surface.id === selectedId} title={surface.kind === 'web' ? surface.url : surface.kind === 'file' ? `~/.openclaw/workspace/${surface.path}` : surface.label} onClick={() => choose(surface.id)}
-                    onAuxClick={web ? (event) => { if (event.button === 1) { event.preventDefault(); closeTab(web); } } : undefined}
-                    onKeyDown={web ? (event) => { if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); closeTab(web); } } : undefined}>
-                    <small>{surface.kind === 'web' ? 'web' : surface.kind === 'file' ? surface.tag : lead ? WORK_TAGS[lead.kind] : 'work'}</small>
-                    <span>{name}</span>
-                    {state && <i className={`srw-dot ${state}`} role="img" aria-label={state === 'working' ? 'OpenClaw is working on this' : 'OpenClaw answered'} />}
-                  </button>
-                  {web && <button type="button" className="srw-tabx" onClick={() => closeTab(web)} aria-label={`Close ${name}`} title="Close this tab (or middle-click it)">×</button>}
-                </span>
-              );
-            })}
+            {allSheets?.filter((one) => !one.late).map(sheetTab)}
+            {/* Beside the page's own tabs, the work's tab waits until there is work in it. The page's later tabs
+                (a job's steps) come after the work's own, and the web pages after them. */}
+            {surfaces.filter((surface) => surface.kind !== 'web' && !(allSheets?.length && surface.kind === 'work' && !hasWork)).map(surfaceTab)}
+            {allSheets?.filter((one) => one.late).map(sheetTab)}
+            {surfaces.filter((surface) => surface.kind === 'web').map(surfaceTab)}
           </div>
           {!phone && selected && !sheet && (
             <span className={`srw-zoom${zoom !== 1 ? ' on' : ''}`} role="group" aria-label="Zoom of this tab">
@@ -2191,7 +2361,7 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
         </div>
         <div ref={surfaceBox} className="srw-surface" role="tabpanel" aria-label={sheet?.label ?? selected?.label}>
           {sheet ? (
-            <div className="srw-work">{sheet.node}</div>
+            <div className="srw-work">{sheet.node}{phone && tab === 'work' && error && <p className="srp-err" role="alert">{error}</p>}</div>
           ) : selected?.kind === 'web' ? (
             <BrowserSurface
               key={selected.id}
@@ -2292,7 +2462,7 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
             {/* A record is not a task: it can't be handed to OpenClaw's task work. */}
             {!phone && !record && !taskId.startsWith('card:') && (
               <div className="srw-needs">
-                <TaskWorkStrip taskId={taskId} work={taskWork} onMarkDone={done} folded={needsFolded}
+                <TaskWorkStrip taskId={taskId} work={taskWork} onMarkDone={done} onStepDone={stepUndo} folded={needsFolded}
                   extra={waitsOnYou > 0 && (
                     <button type="button" className="srp-chip" aria-expanded={!needsFolded} onClick={() => setNeedsFolded(!needsFolded)}>
                       {needsFolded ? `Show ${waitsOnYou}` : 'Fold'}
@@ -2301,7 +2471,10 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
               </div>
             )}
             <ChatsPanel chats={chats} code={code} about={about} autoFocus={cols > 1} phone={phone} onShowSurface={showSurface} onClose={phone ? undefined : () => showChats(false)}
-              below={<TaskSessions taskId={taskId} chatKeys={chatKeys} ready={chats.loaded && code.loaded} codeSessions={code.sessions} onContinue={code.enabled ? (app, sessionId, host) => code.adopt(app, sessionId, host) : undefined} />} />
+              below={jobMode
+                // A job's sessions are its steps': each step is a task the session index knows.
+                ? (thread?.steps ?? []).map((one) => <TaskSessions key={one.taskId} taskId={one.taskId} chatKeys={chatKeys} ready={chats.loaded && code.loaded} codeSessions={code.sessions} onContinue={code.enabled ? (app, sessionId, host) => code.adopt(app, sessionId, host) : undefined} />)
+                : <TaskSessions taskId={taskId} chatKeys={chatKeys} ready={chats.loaded && code.loaded} codeSessions={code.sessions} onContinue={code.enabled ? (app, sessionId, host) => code.adopt(app, sessionId, host) : undefined} />} />
           </div>
         </aside>
       )}

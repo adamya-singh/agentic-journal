@@ -258,6 +258,7 @@ function CaseFile({ p, data, now, doc, openDoc, reload, composing, setComposing 
         <div style={{ position: 'relative', display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'space-between', alignItems: 'center' }}>
           <div className="eb">{data.seasons.find((s) => s.id === p.season)?.label}<span style={{ color: 'var(--dim)' }}>·</span><OutcomeChip p={p} now={now} />{p.source === 'imported' && <span style={{ color: 'var(--dim)' }}>imported</span>}</div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {p.threadHref && <Link className="btn" href={p.threadHref} title="The job's workspace on the home page: its rounds, its steps and the chats about it">Open workspace</Link>}
             {p.postingUrl && <a className="btn" href={p.postingUrl} target="_blank" rel="noreferrer"><Icon name="ext" small />Posting</a>}
             <button type="button" className="btn pri" onClick={() => setComposing(!composing)}><Icon name="plus" small />Note</button>
           </div>

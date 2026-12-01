@@ -20,8 +20,9 @@ import {
   MAX_CHAT_MESSAGE,
   type TaskChatThread,
 } from '@/lib/task-chat';
-import { workspaceBrief, workspaceSignature } from '@/lib/task-workspace';
-import { loadTaskBrief } from '../brief/build';
+import { workspaceApiHelp, workspaceBrief, workspaceSignature } from '@/lib/task-workspace';
+import { loadTaskBrief, workspaceRef } from '../brief/build';
+import { adoptedThreadOf } from '../../jobs/thread/load';
 import { loadWorkspace } from '../workspace/load';
 import { readTaskPicks, setTaskPicks, type TaskChatPicks } from './models';
 import { mutateChatThreads, readChatThreads, settleStaleChatTurns } from './store';
@@ -84,8 +85,10 @@ async function pickOnSession(taskId: string, threadId: string, sessionKey: strin
  */
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
-  const taskId = params.get('id');
-  if (!taskId) return NextResponse.json({ success: false, error: 'Missing id' }, { status: 400 });
+  const asked = params.get('id');
+  if (!asked) return NextResponse.json({ success: false, error: 'Missing id' }, { status: 400 });
+  // A step of a job's thread keeps its chats in the thread's workspace (one small file is read to know).
+  const taskId = adoptedThreadOf(asked) ?? asked;
   settleStaleChatTurns(new Date(), taskId);
   const threads = readChatThreads(taskId);
   if (!params.has('list')) {
@@ -132,7 +135,8 @@ export async function POST(request: NextRequest) {
   try {
     const parsed = BodySchema.safeParse(await request.json());
     if (!parsed.success) return NextResponse.json({ success: false, error: 'Invalid message' }, { status: 400 });
-    const body = parsed.data;
+    // A step of a job's thread keeps its chats in the thread's workspace.
+    const body = { ...parsed.data, taskId: adoptedThreadOf(parsed.data.taskId) ?? parsed.data.taskId };
     const now = new Date();
 
     if (body.action === 'seen' || body.action === 'unread') {
@@ -246,19 +250,36 @@ export async function POST(request: NextRequest) {
     // The workspace as it stands goes with the turn: in full the first time this chat hears of it (a chat begun
     // before chats knew the workspace is told on its next turn), and again whenever it changed since.
     let workspace: string | null = null;
+    // Sent from the tab of an open step of a job's thread: for this turn OpenClaw is told that step's workspace, so
+    // the prep it writes lands in the step. What the chat was told of the job's own workspace is left as it was.
+    const step = about?.step && about.step !== body.taskId && workspaceRef(about.step) ? about.step : null;
     try {
-      const loaded = loadWorkspace(body.taskId);
-      if (loaded) {
+      const loaded = loadWorkspace(step ?? body.taskId);
+      if (loaded && step) workspace = stepWorkspace(step, about?.label ?? 'this step', loaded.view, turn.thread.workSeen === undefined, about);
+      else if (loaded) {
         const told = turn.thread.workSeen;
         workspace = workspaceBrief(loaded.view, told === undefined ? 'rules' : told !== workspaceSignature(loaded.view) ? 'state' : 'where', about);
       }
     } catch (error) { console.error('brief chat: could not load the workspace:', error); }
-    void answer(body.taskId, turn.thread.id, turn.thread.sessionKey, turn.thread.pendingSince, buildChatTurnMessage({ brief, text: body.text, first: turn.first, about, workspace }), workspace !== null);
+    void answer(body.taskId, turn.thread.id, turn.thread.sessionKey, turn.thread.pendingSince, buildChatTurnMessage({ brief, text: body.text, first: turn.first, about, workspace }), workspace !== null && step === null);
     return NextResponse.json({ success: true, data: viewOf(turn.thread) });
   } catch (error) {
     console.error('Error handling brief-chat request:', error);
     return NextResponse.json({ success: false, error: 'Internal server error' }, { status: 500 });
   }
+}
+
+/**
+ * What a turn sent from a step's tab says about the workspace: that the message is about that step, which has a
+ * workspace of its own, how it stands, and how to read and change it. `rules` when the chat has not been told how
+ * a workspace works yet.
+ */
+function stepWorkspace(stepId: string, label: string, view: Parameters<typeof workspaceBrief>[0], rules: boolean, about: ReturnType<typeof parseSurfaceRef>): string {
+  return [
+    `[He wrote this from the tab of one step of the job: "${label}", a journal task with a workspace of its own. For this turn the workspace below is that step's, not the job's: prep or work for the step goes into it. Its progress is still the job's.]`,
+    workspaceBrief(view, rules ? 'rules' : 'state', about),
+    ...(rules ? [] : [`[Read and change the step's workspace with these, not the job's:\n${workspaceApiHelp(stepId).join('\n')}]`]),
+  ].join('\n');
 }
 
 /** Runs the turn after the response is sent; the reply (or the failure) lands in the thread. */

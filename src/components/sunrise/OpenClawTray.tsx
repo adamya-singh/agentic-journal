@@ -6,6 +6,8 @@
 // its own. The chip that opens it (engine.ts) counts what waits on him.
 import React from 'react';
 import type { NeedsYouItem, TaskWorkStatus } from '@/lib/task-work';
+import type { DoneReceipt } from '@/app/api/tasks/done-at/apply';
+import type { SunriseData } from '@/lib/sunrise/data';
 import { TaskWorkItem, type TaskWorkSend } from './TaskWorkStrip';
 import type { WorkerChip } from './engine';
 
@@ -169,10 +171,17 @@ function when(iso: string | undefined, now = new Date()): string {
 const ASK_SHOWN = 8;
 
 /**
- * The tray's body. `onOpenTask` opens a task on its brief, where its own strip and Done are. An item is answered
- * in place; the list is read again after every answer.
+ * The tray's body. `onOpenTask` opens a task on its brief, where its own strip and Done are (a job's thread opens
+ * as the job's workspace). An item is answered in place; the list is read again after every answer. A step of a
+ * job that happened is marked done by the answer itself, and `onStepDone` offers its undo. `threadChats` are the
+ * jobs with a chat waiting on him and no open step on the sky to show it; `onOpenChats` opens one on its chats.
  */
-export function OpenClawTray({ worker, onOpenTask }: { worker: WorkerOverviewState; onOpenTask: (taskId: string) => void }) {
+export function OpenClawTray({ worker, onOpenTask, onStepDone, threadChats = [], onOpenChats }: {
+  worker: WorkerOverviewState; onOpenTask: (taskId: string) => void;
+  onStepDone?: (receipt: DoneReceipt) => void;
+  threadChats?: NonNullable<SunriseData['threadChats']>;
+  onOpenChats?: (taskId: string) => void;
+}) {
   const { view, failed, load, setView } = worker;
   const root = React.useRef<HTMLDivElement>(null);
   const [said, setSaid] = React.useState<{ taskId: string; text: string } | null>(null);
@@ -222,6 +231,8 @@ export function OpenClawTray({ worker, onOpenTask }: { worker: WorkerOverviewSta
       counts: was.counts && { ...was.counts, pendingItems: Math.max(0, (was.counts.pendingItems ?? 1) - 1) },
     });
     setSaid({ taskId, text: words });
+    const receipt = json.data?.receipt as DoneReceipt | undefined;
+    if (item.step && receipt) onStepDone?.(receipt);
     await load();
     return null;
   };
@@ -255,7 +266,7 @@ export function OpenClawTray({ worker, onOpenTask }: { worker: WorkerOverviewSta
   const waiting = view.waiting ?? [];
   const asks = view.couldAsk ?? [];
   const sweep = view.sweep;
-  const nothing = needsYou.length === 0 && !view.working && waiting.length === 0 && asks.length === 0;
+  const nothing = needsYou.length === 0 && !view.working && waiting.length === 0 && asks.length === 0 && threadChats.length === 0;
   const looked = sweep?.sort ? sweep.sort.sorted + sweep.sort.unsorted : 0;
 
   return (
@@ -279,6 +290,20 @@ export function OpenClawTray({ worker, onOpenTask }: { worker: WorkerOverviewSta
         </section>
       )}
       {said && !needsYou.some((g) => g.taskId === said.taskId) && <p className="sro-said" role="status">{said.text}</p>}
+
+      {threadChats.length > 0 && (
+        <section className="sro-sec" aria-label="Job chats waiting on you">
+          <h4>Job chats</h4>
+          <div className="sro-rows">
+            {threadChats.map((t) => (
+              <button key={t.id} type="button" className="sro-row" title={t.title} onClick={() => (onOpenChats ?? onOpenTask)(t.id)}>
+                <b>{t.title}</b>
+                <span>{t.unread === 1 ? 'A chat waits on you' : `${t.unread} chats wait on you`}{t.waiting ? ' · one asks you something' : ''} · no step is open</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       {view.working && (
         <section className="sro-sec" aria-label="Working now">
