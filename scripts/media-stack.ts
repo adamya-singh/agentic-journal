@@ -63,9 +63,9 @@ function docker(args: string[], capture = false) {
     ? shell('docker', args, capture)
     : shell('sudo', ['-n', 'docker', ...args], capture);
 }
-function compose(args: string[]) {
+function compose(args: string[], needsStorage = true) {
   const c = stackConfig();
-  assertStorage(c);
+  if (needsStorage) assertStorage(c);
   const env = path.join(base, 'compose.env');
   const renderGid = fs.existsSync('/dev/dri/renderD128')
     ? fs.statSync('/dev/dri/renderD128').gid
@@ -640,7 +640,9 @@ async function main() {
     );
     return;
   }
-  if (cmd === 'down') return compose(['--profile', 'vpn', 'down']);
+  // Stopping must work with the drive gone: systemd runs this when the mount disappears, and
+  // containers left running keep the dead filesystem mounted and keep reading from it.
+  if (cmd === 'down') return compose(['--profile', 'vpn', 'down'], false);
   if (cmd === 'provision') return provision();
   if (cmd === 'verify-vpn') {
     if (c.networkMode !== 'vpn')

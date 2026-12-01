@@ -93,6 +93,14 @@ The WD20EARS HDD (partition UUID `317D75F1159CD40F`) is mounted by `/etc/fstab` 
 
 The mount uses `uid=1000,gid=1000,force,acl,nosuid,nodev,noexec,nofail` and a ten-second device timeout. The `force` option enables NTFS3 to automatically mount the volume on boot or reconnect even if an unexpected power loss or USB disconnect marked the journal dirty (preventing manual `ntfsfix` intervention). Host drop-ins named `hdd-mount.conf` for `journal-media-stack`, `agentic-journal-acquisition-worker`, and `agentic-journal-acquisition-guard` require this mount and bind their lifetime to it. Do not unplug the drive while these services are using it. The earlier hub connection failed with USB resets; use the tested direct connection.
 
+#### Recovery after a USB disconnect
+
+When the drive drops, the `hdd-mount.conf` drop-ins make systemd stop the stack and the acquisition services. `media-stack.ts down` therefore must not touch the drive: it skips the storage check, because containers left running keep the dead filesystem mounted and keep reading from it.
+
+When the partition reappears, the udev rule `/etc/udev/rules.d/99-journal-media-recover.rules` starts `journal-media-recover.service`, which runs `/usr/local/sbin/journal-media-recover`. That script waits 30 seconds for the link to hold (set `JOURNAL_MEDIA_SETTLE` to change it), then starts the mount, `journal-media-stack`, and the acquisition guard and worker. The guard re-admits downloads on its own. These three host files are not installed by `install-media-stack.sh`.
+
+To exercise it without unplugging anything: `sudo systemctl stop 'mnt-journal\x2dmedia.mount'`, then write `1` and, a few seconds later, `0` to `/sys/bus/usb/devices/usb2/2-0:1.0/usb2-port3/disable`.
+
 #### USB enclosure driver quirk (JMicron JMS578 / AMD xHCI)
 
 The external SATA-to-USB enclosure uses a JMicron JMS578 bridge (`152d:0578`). Under heavy concurrent write bursts (e.g. multi-torrent downloading), the kernel's default `uas` (USB Attached SCSI) driver can experience endpoint queue timeouts that cause the laptop's motherboard AMD Raven xHCI USB 3.1 host controller to hang and crash (`xHCI host controller not responding, assume dead`).
