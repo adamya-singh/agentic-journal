@@ -129,3 +129,86 @@ test('a want carries the project it is filed under, which is what a group is mad
   assert.equal(all.find((w) => w.id === 'a')?.project, 'stanford-cs336-summer');
   assert.equal('project' in all.find((w) => w.id === 'b')!, false);
 });
+
+// ---- The far side's lights (kind `ranked`): distance from the sun is the ranking.
+const farStage: MoteStage = {
+  cx: 700, cy: 800, kx: 1.1, ky: 1.1, core: 80,
+  outerR: 470 * 1.1 + 30, outerRy: 470 * 1.1 + 30, underK: 0, underKy: 0, underPush: 64,
+  sectors: [
+    { name: 'career', a0: 174, a1: 150 }, { name: 'build', a0: 148, a1: 110 }, { name: 'level-up', a0: 108, a1: 40 },
+    { name: 'life', a0: 38, a1: 6 },
+  ],
+  tracks: [],
+};
+const farSlices = ['career', 'build', 'level-up', 'life'];
+const ranked = (id: string, group: string, rank: number, more: Partial<MoteItem> = {}): MoteItem => ({ id, kind: 'ranked', name: id, title: id, group, hours: 0, rank, ...more });
+const farRadius = (p: { x: number; y: number }) => Math.hypot(p.x - farStage.cx, farStage.cy - p.y);
+const noTwoTouch = (points: { x: number; y: number }[]) => {
+  for (let i = 0; i < points.length; i++) for (let j = i + 1; j < points.length; j++) {
+    const dx = Math.abs(points[i].x - points[j].x), dy = Math.abs(points[i].y - points[j].y);
+    assert.ok(dy >= moteCell.row - 1e-6 || dx >= moteCell.width - 1e-6, `lights ${i} and ${j} touch`);
+  }
+};
+
+test('400 ranked lights all get a place past the fourth ring, no two names touch, and none is nearer than its rank allows', () => {
+  // A skewed ranking: Level Up holds much of the head, the others are spread.
+  const items = Array.from({ length: 400 }, (_, rank) => ranked(`t${rank}`, rank % 3 === 0 ? 'level-up' : farSlices[rank % 4], rank));
+  const at = placeMotes(items, farStage);
+  assert.equal(at.size, 400);
+  for (const [id, p] of at) {
+    assert.ok(p.y < farStage.cy, `${id} is above the horizon`);
+    assert.ok(farRadius(p) >= farStage.outerR, `${id} is past the fourth ring`);
+    assert.ok(p.floor !== undefined && farRadius(p) >= p.floor - 1e-6, `${id} is no nearer than its rank allows`);
+  }
+  noTwoTouch([...at.values()]);
+  // Across slices too, a lower rank is further out: each hundred of the ranking lies further than the one before.
+  const median = (from: number) => { const r = items.slice(from, from + 100).map((item) => farRadius(at.get(item.id)!)).sort((x, y) => x - y); return r[50]; };
+  for (let from = 100; from < 400; from += 100) assert.ok(median(from) > median(from - 100) + 40, `ranks ${from}… lie further out`);
+  assert.ok(farRadius(at.get('t399')!) > farRadius(at.get('t0')!) + 200);
+  // Within one slice the order holds, give or take a few px of filling from the left.
+  for (const slice of farSlices) {
+    const mine = items.filter((item) => item.group === slice).map((item) => farRadius(at.get(item.id)!));
+    for (let i = 0; i < mine.length; i++) for (let j = i + 1; j < mine.length; j++) {
+      assert.ok(mine[i] <= mine[j] + 8, `${slice}: rank ${i} (${mine[i].toFixed(0)}) is beyond rank ${j} (${mine[j].toFixed(0)})`);
+    }
+  }
+  assert.deepEqual([...placeMotes(items, farStage)], [...at], 'the same ranking lands in the same places');
+});
+
+test('the tasks OpenClaw has not placed yet are all beyond the last placed one', () => {
+  const items = [
+    ...Array.from({ length: 60 }, (_, rank) => ranked(`p${rank}`, farSlices[rank % 4], rank)),
+    ...Array.from({ length: 30 }, (_, i) => ranked(`u${i}`, farSlices[i % 4], 60 + i, { unplaced: true })),
+  ];
+  const at = placeMotes(items, farStage);
+  assert.equal(at.size, 90);
+  const lastPlaced = Math.max(...items.filter((item) => !item.unplaced).map((item) => farRadius(at.get(item.id)!)));
+  for (const item of items.filter((each) => each.unplaced)) assert.ok(farRadius(at.get(item.id)!) > lastPlaced, `${item.id} is past the placed ones`);
+});
+
+test('a ranked group keeps its run of cells, and its opened tasks follow it', () => {
+  const items = [
+    ranked('t0', 'level-up', 0),
+    { ...ranked('bundle:far:level-up:cs336', 'level-up', 1), wide: true },
+    ...Array.from({ length: 80 }, (_, i) => ranked(`t${i + 2}`, 'level-up', i + 2)),
+  ];
+  const at = placeMotes(items, farStage);
+  assert.equal(at.size, items.length);
+  const group = at.get('bundle:far:level-up:cs336')!;
+  for (const [id, p] of at) {
+    if (id.startsWith('bundle:') || Math.abs(p.y - group.y) > 1e-6) continue;
+    assert.ok(p.x < group.x - moteCell.width + 1e-6 || p.x >= group.x + wideCells * moteCell.width - 1e-6, `${id} sits in the group's name`);
+  }
+  // Opened, its tasks come right after it, ahead of the rest of the ranking.
+  const open = placeMotes([
+    { ...ranked('g', 'level-up', 1), wide: true },
+    ...Array.from({ length: 5 }, (_, i) => ranked(`m${i}`, 'level-up', 1, { member: true })),
+    ...Array.from({ length: 40 }, (_, i) => ranked(`r${i}`, 'level-up', i + 2)),
+  ], farStage);
+  assert.ok(farRadius(open.get('m0')!) <= farRadius(open.get('r20')!));
+});
+
+test('with nothing drawn past the rings (outerR 0) the far side has no lights', () => {
+  const items = Array.from({ length: 10 }, (_, rank) => ranked(`t${rank}`, 'build', rank));
+  assert.equal(placeMotes(items, { ...farStage, outerR: 0, outerRy: 0 }).size, 0);
+});

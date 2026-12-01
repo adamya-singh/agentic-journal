@@ -159,6 +159,7 @@ input.need{border-color:#e0572a!important;box-shadow:0 0 0 3px rgba(224,87,42,.2
 .chip.hold{background:#2a1408;color:#ffe2c4;border-color:#2a1408}
 .chip:hover{background:#fff6ec}
 .chip.hold:hover{background:#3a1d0b}
+.chip.hold .checked{color:#ffd2a8}
 /* OpenClaw's chip: what it waits on him for, across tasks. With nothing waiting it stays, quiet, while it works. */
 .chip.claw{display:inline-flex;align-items:center;gap:6px;background:rgba(232,255,250,.62);border-color:rgba(20,110,98,.45)}
 .chip.claw::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:#14806f;box-shadow:0 0 0 3px rgba(20,128,111,.18)}
@@ -428,9 +429,10 @@ input.need{border-color:#e0572a!important;box-shadow:0 0 0 3px rgba(224,87,42,.2
 .narrow>.sr-pane.full.risen .sr-pane-in{transition:opacity .25s ease .08s}
 .sr-b{border:1px solid rgba(60,30,10,.2);background:#fff;border-radius:999px;padding:5px 11px;font:500 12.5px var(--sans);cursor:pointer;color:#24140a}
 .sr-b:hover{border-color:#e07a3a}
-/* The far side: press the sun and the sky rolls over about the horizon to where the action cards are. */
-.turn-out .sr-labels,.turn-out .sr-threads{transform-origin:50% var(--hy,90%);animation:sr-turn-out .3s ease-in forwards}
-.turn-in .sr-labels,.turn-in .sr-threads{transform-origin:50% var(--hy,90%);animation:sr-turn-in .44s cubic-bezier(.2,.8,.2,1) both}
+/* The far side: press the sun and the sky rolls over about the horizon to where the tasks with no deadline are. The
+   lights roll over with the rings. */
+.turn-out .sr-labels,.turn-out .sr-threads,.turn-out .sr-motes{transform-origin:50% var(--hy,90%);animation:sr-turn-out .3s ease-in forwards}
+.turn-in .sr-labels,.turn-in .sr-threads,.turn-in .sr-motes{transform-origin:50% var(--hy,90%);animation:sr-turn-in .44s cubic-bezier(.2,.8,.2,1) both}
 .turn-out .sr-flat{opacity:.55;transition:opacity .3s ease}
 .sr-flat{transition:opacity .3s ease}
 .sr-sunbtn{clip-path:inset(-40px -120px 50% -120px)}
@@ -439,8 +441,37 @@ input.need{border-color:#e0572a!important;box-shadow:0 0 0 3px rgba(224,87,42,.2
 .sr-sunbtn:focus-visible{outline:none;box-shadow:0 0 0 1.5px rgba(255,246,232,.6),0 0 36px 12px rgba(255,186,110,.3)}
 .farside .zl{color:#f6e6ee}
 .farside .chip{background:rgba(255,236,244,.7)}
-.thing.is-card.noticed .shape.sm{--line:rgba(134,230,216,.8)}
-.thing.is-card.handed .shape.sm .nm::after{content:" · OpenClaw on it";font-weight:500;color:#2bb8a3}
+/* A task OpenClaw added that he has not approved: fainter, with a dashed teal edge, as a form, a bubble or a light.
+   The fading is on the shape inside, so it never fights a folded (.ghost), veiled or stepped-back (.hovering) thing. */
+.thing.theirs .shape.sm{opacity:.74;--line:rgba(134,230,216,.9)}
+.thing.theirs .shape.sm,.thing.theirs .shape.sm .core,.thing.theirs .shape.sm .tail,.thing.theirs .shape.sm .top,.thing.theirs .shape.sm .row{border-style:dashed;border-width:1.5px}
+.thing.theirs .shape.sm .tail{border-left:0}
+.narrow .thing.theirs:not(.hook){border:1.5px dashed rgba(134,230,216,.9)}
+.narrow .thing.theirs:not(.hook) .face{opacity:.74}
+/* The far side's lights: a task past the rings at its rank. Pale until OpenClaw has placed it; dashed and teal when
+   OpenClaw added it and he has not approved it. */
+.mote.ranked{color:rgba(248,232,240,.86)}
+/* A light under the headline, the capture box, the controls, the lifted lead or a slice's name steps back while the camera is home. */
+.sr-sky:not(.zoomed) .mote.veil{opacity:0;pointer-events:none}
+.mote{transition:transform .5s cubic-bezier(.2,.8,.2,1),color .15s ease,opacity .25s ease}
+/* The far side's slices: their names read over the lights, and a faint ray parts one from the next. */
+.farside .sl-subject:not(.off){font-size:11px;opacity:.96;color:#f6eef2;background:rgba(14,12,26,.55);padding:4px 9px}
+.farside .sl-subject:not(.off):hover{background:rgba(40,30,60,.8)}
+.sr-threads{overflow:visible}
+.sr-threads line.slice{stroke:rgba(255,226,240,.16);stroke-width:1;stroke-dasharray:2 7}
+.mote.ranked i{box-shadow:0 0 6px 1px rgba(255,214,232,.6)}
+.mote.ranked.unplaced{color:rgba(248,232,240,.5)}
+.mote.ranked.unplaced i{box-shadow:none;opacity:.7}
+.mote.theirs{color:rgba(170,236,226,.72)}
+.mote.theirs i{left:-4px;top:-4px;width:8px;height:8px;box-sizing:border-box;background:transparent;border:1.5px dashed rgba(134,230,216,.95);box-shadow:none}
+.mote.ranked.bundle{color:#ffe6f0}
+/* The far side's chips: what OpenClaw added for his approval, and its request to repurpose a slice. */
+.chip.theirs{border:1px dashed rgba(20,110,98,.6);background:rgba(232,255,250,.62)}
+.chip.theirs b{color:#0d5c50}
+.chip.ask{display:inline-flex;align-items:center;gap:6px;background:rgba(232,255,250,.62);border-color:rgba(20,110,98,.45)}
+.chip.ask::before{content:"✦";color:#14806f;font-size:11px}
+.chip.ask b{color:#0d5c50}
+.sl-subject.fluid{color:#bfeee6}
 /* The camera: a pinch zooms the world and a two-finger scroll moves it. The flat drawing moves with it. */
 .sr-world{position:absolute;inset:0;z-index:3;pointer-events:none;transform-origin:0 0}
 .sr-flat{transform-origin:0 0;overflow:visible}

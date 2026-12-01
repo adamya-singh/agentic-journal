@@ -102,6 +102,9 @@ const BRIEF_AND_WORK_CSS = `
 .srp .srp-chip{border:1px solid rgba(60,30,10,.18);background:rgba(255,255,255,.7);border-radius:999px;padding:4px 12px;font:500 12.5px var(--sans);cursor:pointer;color:#22130a}
 .srp-chip:hover{border-color:var(--a);background:#fff}
 .srp-chip:disabled{opacity:.5;cursor:default}
+.srp-placed{margin:10px 0 0;font:12.5px/1.4 var(--sans);color:#8a6a52}
+.srp-theirs{flex:none;padding:3px 10px;border-radius:999px;border:1px dashed rgba(20,110,98,.6);background:rgba(232,255,250,.7);color:#0d5c50;font:500 11.5px var(--sans);white-space:nowrap}
+.srp-acts .approveb{border-color:rgba(20,110,98,.55);color:#0d5c50}
 .srp-when input{border:1px solid rgba(60,30,10,.18);border-radius:999px;background:rgba(255,255,255,.8);color:#22130a;height:28px;padding:0 10px;font:12px var(--sans)}
 .srp-err{margin:8px 0 0;color:#a3361a;font-size:12.5px}
 
@@ -1428,6 +1431,7 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
   const [allDid, setAllDid] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [approved, setApproved] = React.useState(false);   // Approve went through; the sky's next read agrees
   const eyebrow = React.useRef<HTMLSpanElement>(null);
   const root = React.useRef<HTMLDivElement>(null);
   const surfaceBox = React.useRef<HTMLDivElement>(null);
@@ -1625,9 +1629,12 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
 
   const form = data.forms[taskId];
   const item = [...data.horizon.items, ...data.horizon.holds, ...data.horizon.further, ...data.horizon.stale].find((i) => i.id === taskId);
-  const listType = brief?.listType ?? form?.listType ?? item?.listType ?? 'have-to-do';
-  const title = brief?.title ?? item?.title ?? form?.name ?? '';
-  const short = (brief?.short ?? item?.short ?? form?.name ?? 'the task').replace(/[.…]+$/, '');
+  // On the far side (no deadline): why it sits where it does, and whether OpenClaw added it and waits for his approval.
+  const farTask = data.far?.tasks.find((t) => t.id === taskId);
+  const theirs = farTask?.theirs === true && !approved;
+  const listType = brief?.listType ?? form?.listType ?? item?.listType ?? farTask?.listType ?? 'have-to-do';
+  const title = brief?.title ?? item?.title ?? form?.name ?? farTask?.title ?? '';
+  const short = (brief?.short ?? item?.short ?? form?.name ?? farTask?.short ?? 'the task').replace(/[.…]+$/, '');
   const undated = brief ? brief.when.zone === 'undated' : !item;
   const when = brief?.when;
   const due = undated ? '' : when ? [when.day, when.left].filter(Boolean).join(' · ') : item ? [item.day, item.left].filter(Boolean).join(' · ') : '';
@@ -1935,6 +1942,16 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
   // OpenClaw's own work on the task: its state, the switch, and what it waits on him for.
   const taskWork = useTaskWork(taskId, !taskId.startsWith('card:'));
   const waitsOnYou = taskWork.pending.length;
+  // A task OpenClaw added on its own: approved, it is his like any other and stops being drawn as OpenClaw's.
+  const approve = async () => {
+    setBusy(true);
+    setError(null);
+    const json = await post('/api/tasks/far/approve', { taskId }).catch(() => null);
+    setBusy(false);
+    if (!json?.success) { setError(json?.error || 'That did not save. Try again.'); return; }
+    setApproved(true);
+    onChanged();
+  };
   const setWhen = async (dueDate: string) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) return;
     setError(null);
@@ -2024,6 +2041,8 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
           {error && <p className="srp-err" role="alert">{error}</p>}
           {!record && (
             <span className="srp-acts">
+              {theirs && <span className="srp-theirs" title="OpenClaw added this task on its own. Approve it to keep it as yours, or let it go.">OpenClaw added this</span>}
+              {theirs && <button type="button" className="approveb" onClick={() => void approve()} disabled={busy}>Approve</button>}
               <button type="button" onClick={() => onLetGo({ id: taskId, listType, short, title })} disabled={busy}
                 title="No longer worth doing. Takes it off your lists without counting it as done.">Let go</button>
               <button type="button" className="doneb" onClick={() => void done()} disabled={busy}>{busy ? 'Saving…' : 'Done'}</button>
@@ -2095,6 +2114,7 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
                       <input type="date" aria-label="A date for this task" min={dayFrom(0)} onChange={(e) => void setWhen(e.target.value)} />
                     </div>
                   )}
+                  {farTask && farTask.why.trim() !== '' && !record && <p className="srp-placed">Placed here: {farTask.why}</p>}
                 </div>
               </section>
               {briefHead}
@@ -2107,6 +2127,8 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
           {phone && !record && (
             <footer className="srw-foot srp-acts">
               {error && <p className="srp-err" role="alert" style={{ margin: '0 auto 0 0' }}>{error}</p>}
+              {theirs && <span className="srp-theirs">OpenClaw added this</span>}
+              {theirs && <button type="button" className="approveb" onClick={() => void approve()} disabled={busy}>Approve</button>}
               <button type="button" onClick={() => onLetGo({ id: taskId, listType, short, title })} disabled={busy}
                 title="No longer worth doing. Takes it off your lists without counting it as done.">Let go</button>
               <button type="button" className="doneb" onClick={() => void done()} disabled={busy}>{busy ? 'Saving…' : 'Done'}</button>

@@ -13,12 +13,8 @@ import { MergeTasksModal, type MergeSide } from '@/components/MergeTasksModal';
 import { DONE_CSS, DoneTray } from '@/components/horizon/DoneTray';
 import { BRIEF_CSS } from '@/components/horizon/TaskBriefCard';
 import { CHAT_CSS } from '@/components/horizon/BriefChat';
-import { ActionCardView, CARD_CSS, type CardDecisionInput } from '@/components/horizon/ActionCardView';
-import { decideCard, undoCard } from '@/components/horizon/card-actions';
 import type { DawnSpace } from '@/components/horizon/dawn-space';
 import { SPACE_CSS } from '@/components/horizon/space-css';
-import { CARD_WHENS, type ActionCard, type CardAnswer, type FarSideView } from '@/lib/action-cards/types';
-import { cardFormSpec, cardSalience } from '@/lib/sunrise/form-spec';
 import { getCurrentDateISO } from '@/lib/current-date';
 import { useRefresh } from '@/lib/RefreshContext';
 import type { HorizonDaily } from '@/lib/horizon';
@@ -26,7 +22,10 @@ import type { SunriseData } from '@/lib/sunrise/data';
 import { engineTaskId, parseTaskSearch, taskSearch, urlTaskId, type TaskTab } from '@/lib/task-link';
 import type { DoneProposalRecord } from '@/app/api/tasks/done-proposals/store';
 import type { DoneReceipt } from '@/app/api/tasks/done-at/apply';
-import type { CardThing, SunriseEngine, TrayKind } from './engine';
+import type { LateCheckRecord } from '@/app/api/tasks/late-check/store';
+import { lateAnyThinking, lateCheckFor, lateCheckedIds, proposedFirst } from '@/lib/sunrise/late-check-view';
+import type { LateAct, SunriseEngine, TrayKind } from './engine';
+import { LATE_CHECK_CSS, LateCheck, startLateCheck } from './LateCheck';
 import { SUNRISE_CSS } from './sunrise-css';
 import { GLANCE_CSS } from './glance-css';
 import { PANE_CSS, TaskPane } from './TaskPane';
@@ -66,8 +65,18 @@ html[data-sr-workspace] [aria-label="Open Cedar chat (collapsed)"]{display:none!
 .sr-tray label.daily{display:flex;gap:8px;align-items:center;padding:5px 0;cursor:pointer}
 .sr-tray label.daily.did span{color:#9a8676}
 .sr-tray .sr-err{margin:8px 0 0;color:#a3361a}
-.sr-tray[data-kind=holds],.sr-tray[data-kind=nodate]{max-height:min(660px,var(--room,560px));overflow:auto;overscroll-behavior:contain;touch-action:pan-y}
-.sr-tray[data-kind=nodate]{width:min(580px,calc(100% - 20px))}
+.sr-tray[data-kind=holds],.sr-tray[data-kind=theirs]{max-height:min(660px,var(--room,560px));overflow:auto;overscroll-behavior:contain;touch-action:pan-y}
+.sr-tray[data-kind=theirs]{width:min(440px,calc(100% - 20px))}
+.sr-tray[data-kind=theirs] .sr-cards{max-height:none}
+.sr-tray[data-kind=theirs] .sr-card small{color:#14806f}
+/* OpenClaw asks to repurpose a slice: its proposed name, what would belong there, and why. */
+.sr-tray[data-kind=slice]{width:min(420px,calc(100% - 20px))}
+.sr-tray .sr-ask{margin:0 0 6px;font-size:13.5px;line-height:1.4}
+.sr-tray .sr-ask b{font-weight:600}
+.sr-tray .sr-about{margin:0 0 8px;color:#7a6656;font-size:12.5px}
+.sr-tray .sr-why{margin:0 0 12px;padding:8px 10px;border-left:2px solid #14806f;background:rgba(20,128,111,.07);border-radius:0 10px 10px 0;font-size:12.5px;line-height:1.4}
+.sr-tray .sr-row{display:flex;gap:8px}
+.sr-tray .sr-yes{background:#22130a;border-color:#22130a;color:#fff6ec}
 .sr-tray .sr-sub{margin:14px 0 2px;font:600 11px/1.2 var(--sans);letter-spacing:.06em;text-transform:uppercase;color:#9a8676}
 .sr-tray .sr-old{display:flex;align-items:center;gap:8px;padding:5px 0;border-top:1px solid rgba(255,255,255,.12)}
 .sr-tray .sr-old .sr-oldt{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;border:0;background:none;color:inherit;cursor:pointer;padding:0;font:inherit}
@@ -95,13 +104,7 @@ html[data-sr-workspace] [aria-label="Open Cedar chat (collapsed)"]{display:none!
 .sr-tray .sr-want{display:flex;gap:8px;align-items:baseline}
 .sr-tray .sr-want b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sr-tray .sr-s code{font:11.5px var(--mono);color:#9a5a24}
-.sr-tray .sr-answers li{line-height:1.35}
-.sr-tray .sr-answers b.y{color:#b0521c}
-.sr-tray .sr-answers b.n{color:#9a8676}
-.sr-tray .sr-answers q{display:block;color:#7a6656;font-size:12px}
 .sr-hero:has(.sr-sky.farside) .sr-enter3d{display:none}
-.src{position:absolute;inset:0;overflow:auto;background:linear-gradient(180deg,#161b30,#090c18)}
-.src .ac{position:static;width:100%;max-height:none;border:0;border-radius:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;background:none}
 /* Stepping inside: Dawn's 3D world takes the sky over, and Sunrise's own layers step back until you leave. */
 .sr-sky.hz-live{cursor:crosshair}
 .sr-sky .sr-flat{transition:opacity .28s ease}
@@ -129,7 +132,7 @@ html.sr-held{overflow:hidden}
 .sr-hero.sr-fullpage .sr-sky.narrow .sr-say{top:calc(14px + env(safe-area-inset-top,0px))}
 .sr-hero.sr-fullpage .sr-sky.narrow .sr-ctl{top:calc(6px + env(safe-area-inset-top,0px))}
 /* A tray is a sheet at the foot of the window (sunrise-css): its rows and buttons are a finger wide, and nothing in
-   it is under 16px, so focusing a field does not zoom the page. The chat button steps aside while it, or a card, is up. */
+   it is under 16px, so focusing a field does not zoom the page. The chat button steps aside while it is up. */
 @media (max-width:699px){html[data-sr-sheet] [aria-label="Open Cedar chat (collapsed)"]{display:none!important}}
 .sr-sky.narrow .sr-tray .sr-u{gap:8px;padding:10px 0}
 .sr-sky.narrow .sr-tray .sr-u>span{flex-basis:100%}
@@ -141,23 +144,11 @@ html.sr-held{overflow:hidden}
 .sr-sky.narrow .sr-tray label.daily input{width:20px;height:20px}
 .sr-sky.narrow .sr-tray .sr-hold .sr-open{min-height:36px}
 .sr-sky.narrow .sr-tray .hz-ask input{min-width:0;flex-basis:100%;height:40px;font-size:16px}
-/* A card on a phone: its close and its reasons are a finger wide, and its reason field is 16px (no zoom on focus). */
-.sr-sky.narrow .src .ac-x{position:relative;width:36px;height:36px}
-.sr-sky.narrow .src .ac-x::after{content:'';position:absolute;inset:-4px}
-.sr-sky.narrow .src .ac-rs button{min-height:36px;padding:7px 13px}
-.sr-sky.narrow .src .ac-why input[type=text]{font-size:16px;padding:11px 12px}
-.sr-sky.narrow .src .ac-outs label{min-height:44px}
-.sr-sky.narrow .src .ac-ok{height:46px}
+.sr-sky.narrow .sr-tray .sr-row .sr-b{min-height:40px;flex:1}
 `;
 
-const CARD_WHEN: Record<ActionCard['when'], string> = { now: 'Fits a Focus bet right now', period: 'Fine on a build day this period', after: 'Parked until after finals', someday: 'No date yet' };
 const post = (url: string, body: unknown) =>
   fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
-const dayFrom = (days: number) => {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
 
 export function SunriseHero() {
   const { taskRefreshCounter, refreshTasks } = useRefresh();
@@ -172,8 +163,12 @@ export function SunriseHero() {
   const [trayTrack, setTrayTrack] = React.useState<string | null>(null);
   // The small menu a task's ⋯ opens: its chats, to mark one unread.
   const [taskMenu, setTaskMenu] = React.useState<{ taskId: string; x: number; y: number; error?: string } | null>(null);
-  // Done was pressed on an overdue task's form in the sky: "Finished when?" opens beside it.
-  const [lateMenu, setLateMenu] = React.useState<{ taskId: string; x: number; y: number } | null>(null);
+  // Done was pressed on an overdue task's form in the sky: "Finished when?" opens beside it. Check: OpenClaw's
+  // check on it opens there instead.
+  const [lateMenu, setLateMenu] = React.useState<{ taskId: string; x: number; y: number; mode: 'done' | 'check' } | null>(null);
+  // OpenClaw's checks on overdue tasks (does it still matter?), and the ones he just asked for that are on their way.
+  const [checks, setChecks] = React.useState<LateCheckRecord[]>([]);
+  const [checkAsk, setCheckAsk] = React.useState<Record<string, { starting: boolean; error: string | null }>>({});
   const startThread = React.useRef<string | null>(null);   // the chat the opening task was asked to show
   const [proposals, setProposals] = React.useState<DoneProposalRecord[]>([]);
   const [undo, setUndo] = React.useState<{ text: string; run: () => Promise<unknown> } | null>(null);
@@ -182,11 +177,7 @@ export function SunriseHero() {
   // One task was dropped on another in the sky: he is asked whether to merge them.
   const [mergeAsk, setMergeAsk] = React.useState<{ from: MergeSide; into: MergeSide } | null>(null);
   const [tick, setTick] = React.useState(0);
-  const [cards, setCards] = React.useState<ActionCard[]>([]);
-  const [answers, setAnswers] = React.useState<CardAnswer[]>([]);
-  const [cardsReady, setCardsReady] = React.useState(false);   // the first load of the cards has answered
-  const cardsRef = React.useRef<ActionCard[]>([]);
-  cardsRef.current = cards;
+  const [sliceBusy, setSliceBusy] = React.useState(false);   // an answer to OpenClaw's slice request is on its way
   // Dawn's 3D world, loaded (with three.js) the first time you step inside.
   const spaceRef = React.useRef<DawnSpace | null>(null);
   const [space, setSpace] = React.useState<'off' | 'loading' | 'on'>('off');
@@ -225,23 +216,25 @@ export function SunriseHero() {
   }, [writeUrl]);
   const followTab = React.useCallback((tab: TaskTab) => {
     const id = engineOpen.current;
-    if (id === null || id.startsWith('card:') || urlState.current.backing) return;
+    if (id === null || urlState.current.backing) return;
     const shown = parseTaskSearch(window.location.search);
     const next = tab === 'work' ? null : tab;
     if (shown.task === urlTaskId(id) && shown.tab !== next) writeUrl(id, next, false);   // tabs add no entries
   }, [writeUrl]);
-  // Opens what the address names, if it is still open in the journal; otherwise the address drops it.
+  // Opens what the address names, if it is still open in the journal; otherwise the address drops it. An old link
+  // to an action card (/?task=ac_…) opens nothing: the cards are gone from the sky.
   const openFromUrl = React.useCallback(async (task: string, tab: TaskTab | null, pushed: boolean) => {
     const id = engineTaskId(task);
     const d = dataRef.current;
-    const listed = id.startsWith('card:')
-      ? cardsRef.current.some((card) => `card:${card.id}` === id)
-      : !!d && (id in d.forms || d.today.some((t) => t.id === id && !t.completed)
-        || [d.horizon.items, d.horizon.further, d.horizon.holds, d.horizon.stale, d.horizon.undated, d.horizon.undatedRest, d.horizon.wants, ...Object.values(d.horizon.wantsBySection)]
-          .some((list) => list.some((t) => t.id === id)));
+    if (id.startsWith('card:')) {
+      if (parseTaskSearch(window.location.search).task === task) writeUrl(null, null, false);
+      return;
+    }
+    const listed = !!d && (id in d.forms || d.today.some((t) => t.id === id && !t.completed)
+      || [d.horizon.items, d.horizon.further, d.horizon.holds, d.horizon.stale, d.far?.tasks ?? []].some((list) => list.some((t) => t.id === id)));
     // A task further down a list than the sky shows: the brief knows every open task (and 404s the rest).
-    const ok = listed || (!id.startsWith('card:') && await fetch(`/api/tasks/brief?id=${encodeURIComponent(id)}`)
-      .then((r) => r.json()).then((json) => !!json?.success, () => false));
+    const ok = listed || await fetch(`/api/tasks/brief?id=${encodeURIComponent(id)}`)
+      .then((r) => r.json()).then((json) => !!json?.success, () => false);
     const made = engineRef.current;
     // Only if the address still names it and nothing else was opened meanwhile.
     if (!made || parseTaskSearch(window.location.search).task !== task || engineOpen.current === id) return;
@@ -280,14 +273,14 @@ export function SunriseHero() {
   // A task's workspace has its own chat composer in the bottom right corner, where the page's floating "Chat with
   // Cedar" button sits on top of everything. While a workspace is open the page is told, and that button steps
   // aside (HERO_CSS).
-  const workspaceOpen = open !== null && !open.startsWith('card:');
+  const workspaceOpen = open !== null;
   React.useEffect(() => {
     if (!workspaceOpen) return;
     document.documentElement.setAttribute('data-sr-workspace', '');
     return () => document.documentElement.removeAttribute('data-sr-workspace');
   }, [workspaceOpen]);
-  // So is a phone's tray, a sheet at the foot of the window where that button sits, and a card, which fills its sky.
-  const sheetOpen = tray !== null || !!open?.startsWith('card:');
+  // So is a phone's tray, a sheet at the foot of the window where that button sits.
+  const sheetOpen = tray !== null;
   React.useEffect(() => {
     if (!sheetOpen) return;
     document.documentElement.setAttribute('data-sr-sheet', '');
@@ -319,28 +312,6 @@ export function SunriseHero() {
   const chipCount = chip?.count ?? null;
   React.useEffect(() => { engine?.setWorker(chipCount === null ? null : { count: chipCount }); }, [engine, chipCount]);
 
-  // The action cards: things OpenClaw noticed and posts he saved. They live on the far side of the sky (press
-  // the sun), on rings by when they fit and in one slice per bet, as on Dawn.
-  const loadCards = React.useCallback(() => {
-    fetch('/api/action-cards')
-      .then((r) => r.json())
-      .then((json) => {
-        if (!json.success) return;
-        const view = json.data as FarSideView;
-        setCards(view.cards);
-        setAnswers(view.answers);
-      })
-      .catch(() => {})
-      .finally(() => setCardsReady(true));
-  }, []);
-  React.useEffect(() => { loadCards(); }, [loadCards, taskRefreshCounter, tick]);
-  const cardThings = React.useMemo<CardThing[]>(() => cards
-    .map((card) => ({
-      id: `card:${card.id}`, salience: cardSalience(card), form: { spec: cardFormSpec(card), when: card.estimate },
-      ring: CARD_WHENS.indexOf(card.when), slice: card.betLabel, noticed: card.source !== 'x', handed: card.status === 'handed',
-    }))
-    .sort((a, b) => b.salience - a.salience), [cards]);
-
   const loadProposals = React.useCallback(() => {
     fetch('/api/tasks/done-proposals')
       .then((r) => r.json())
@@ -355,6 +326,38 @@ export function SunriseHero() {
     const timer = window.setInterval(loadProposals, 3000);
     return () => window.clearInterval(timer);
   }, [thinking, loadProposals]);
+
+  // OpenClaw's checks on overdue tasks: with the page's data, and every 3 s while one is being answered.
+  const loadChecks = React.useCallback(() => {
+    fetch('/api/tasks/late-check')
+      .then((r) => r.json())
+      .then((json) => { if (json.success) setChecks(json.data.records as LateCheckRecord[]); })
+      .catch(() => {});
+  }, []);
+  React.useEffect(() => { loadChecks(); }, [loadChecks, taskRefreshCounter, tick]);
+  const checking = lateAnyThinking(checks);
+  React.useEffect(() => {
+    if (!checking) return;
+    const timer = window.setInterval(loadChecks, 3000);
+    return () => window.clearInterval(timer);
+  }, [checking, loadChecks]);
+  // Check: ask OpenClaw whether an overdue task still matters. A check it already has (being answered, waiting on
+  // him, or failed) is shown instead of starting another. Nothing changes the task until he presses Accept.
+  const askCheck = React.useCallback(async (taskId: string) => {
+    const had = lateCheckFor(checks, taskId);
+    if (had && had.status !== 'accepted') return;
+    setCheckAsk((was) => ({ ...was, [taskId]: { starting: true, error: null } }));
+    const error = await startLateCheck(taskId);
+    setCheckAsk((was) => ({ ...was, [taskId]: { starting: false, error } }));
+    loadChecks();
+  }, [checks, loadChecks]);
+  // Accepted: the receipt shows for a moment, then the sky reloads (the task is done, let go, moved or kept).
+  const checkTimer = React.useRef<number | null>(null);
+  const onCheckAccepted = React.useCallback(() => {
+    if (checkTimer.current) window.clearTimeout(checkTimer.current);
+    checkTimer.current = window.setTimeout(() => { checkTimer.current = null; refreshTasks(); }, 2500);
+  }, [refreshTasks]);
+  React.useEffect(() => () => { if (checkTimer.current) window.clearTimeout(checkTimer.current); }, []);
 
   const toggleDaily = React.useCallback(async (daily: HorizonDaily) => {
     try {
@@ -378,7 +381,7 @@ export function SunriseHero() {
   const hostRef = React.useRef({ toggleDaily, feedSpace });
   hostRef.current = { toggleDaily, feedSpace };
   const chatRef = React.useRef<(taskId: string, threadId: string) => void>(() => {});
-  const lateRef = React.useRef<(taskId: string, act: 'done' | 'letgo', at: { left: number; bottom: number }) => void>(() => {});
+  const lateRef = React.useRef<(taskId: string, act: LateAct, at: { left: number; bottom: number }) => void>(() => {});
   const mergeRef = React.useRef<(fromId: string, intoId: string) => void>(() => {});
 
   const stepInside = React.useCallback(async () => {
@@ -438,16 +441,16 @@ export function SunriseHero() {
       setEngine(null);
     };
   }, []);
-  React.useEffect(() => { if (engine && data) engine.update(data, cardThings, answers.length); }, [engine, data, cardThings, answers.length]);
-  // A page loaded on /?task=<id> (a reload, or a link) opens it once the sky has its tasks and cards, and its fonts.
+  React.useEffect(() => { if (engine && data) engine.update(data); }, [engine, data]);
+  // A page loaded on /?task=<id> (a reload, or a link) opens it once the sky has its tasks, and its fonts.
   const urlLoaded = React.useRef(false);
   React.useEffect(() => {
-    if (urlLoaded.current || !engine || !data || !cardsReady) return;
+    if (urlLoaded.current || !engine || !data) return;
     urlLoaded.current = true;
     const { task, tab } = parseTaskSearch(window.location.search);
     if (task === null || engineOpen.current !== null) return;
     void (document.fonts?.ready ?? Promise.resolve()).then(() => openFromUrl(task, tab, false));
-  }, [engine, data, cardsReady, openFromUrl]);
+  }, [engine, data, openFromUrl]);
 
   const offerUndo = React.useCallback((text: string, run: () => Promise<unknown>) => {
     setUndo({ text, run });
@@ -486,7 +489,7 @@ export function SunriseHero() {
   mergeRef.current = (fromId, intoId) => {
     const h = dataRef.current?.horizon;
     if (!h) return;
-    const named = [...h.items, ...h.holds, ...h.further, ...h.stale, ...h.undated, ...h.undatedRest, ...h.wants];
+    const named = [...h.items, ...h.holds, ...h.further, ...h.stale, ...dataRef.current?.far?.tasks ?? []];
     const side = (id: string): MergeSide | null => {
       const found = named.find((item) => item.id === id);
       return found ? { id, title: found.title || found.short } : null;
@@ -505,32 +508,18 @@ export function SunriseHero() {
     refreshTasks();
   }, [mergeAsk, offerUndo, refreshTasks]);
 
-  // Giving an undated task a When: it launches from the ground onto its ring.
-  const setWhen = React.useCallback(async (taskId: string, short: string, dueDate: string) => {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) return;
+  // OpenClaw's request to repurpose a slice, answered from its chip on the far side's ground.
+  const request = data?.far?.request?.status === 'open' ? data.far.request : null;
+  const answerSlice = React.useCallback(async (id: string, name: string, accept: boolean) => {
+    setSliceBusy(true);
     setTrayError(null);
-    const json = await post('/api/tasks/update', { taskId, listType: 'have-to-do', dueDate }).catch(() => null);
+    const json = await post('/api/tasks/far/slice-request', { id, accept }).catch(() => null);
+    setSliceBusy(false);
     if (!json?.success) { setTrayError(json?.error || 'That did not save. Try again.'); return; }
     engineRef.current?.closeTray();
-    engineRef.current?.toast(`${short} → ${dueDate === dayFrom(0) ? 'today' : dueDate === dayFrom(1) ? 'tomorrow' : dueDate}`);
+    engineRef.current?.toast(accept ? `Accepted: the slice is ${name} now.` : 'Declined: the slice stays as it is.');
     refreshTasks();
   }, [refreshTasks]);
-
-  // Answering a card always takes a reason. Agreeing can make it a task, which then rises on the rings.
-  const decide = React.useCallback(async (card: ActionCard, d: CardDecisionInput): Promise<string | void> => {
-    const decided = await decideCard(card, d);
-    if (!decided.ok) return decided.error;
-    engineRef.current?.closeTask();
-    loadCards();
-    refreshTasks();
-    // A card that became a task rises on today's rings: the sky turns back to show it.
-    if (d.verdict === 'agree' && d.outcome === 'task') engineRef.current?.turn(false);
-    const said = d.verdict === 'agree'
-      ? d.outcome === 'task' ? `Agreed. ${card.short} is a task now.` : d.outcome === 'hand' ? 'Agreed. OpenClaw works on it as a task.' : `Agreed. ${decided.outcome?.label ?? ''}`
-      : d.snooze ? 'Dismissed for now; it comes back later.' : 'Dismissed. OpenClaw keeps your reason.';
-    offerUndo(said, async () => { await undoCard(card.id); loadCards(); refreshTasks(); });
-  }, [loadCards, offerUndo, refreshTasks]);
-  const openCard = open?.startsWith('card:') ? cards.find((card) => `card:${card.id}` === open) ?? null : null;
 
   const horizon = data?.horizon ?? null;
   const openTask = (id: string) => engineRef.current?.openTask(id);
@@ -554,13 +543,15 @@ export function SunriseHero() {
     if (engineOpen.current !== id) startThread.current = null;
   };
   chatRef.current = openChat;
-  // An overdue task's form in the sky: Let go asks why, Done asks when (the same two the Overdue list offers).
+  // An overdue task's form in the sky: Let go asks why, Done asks when, Check asks OpenClaw whether it still matters
+  // (the same three the Overdue list offers).
   lateRef.current = (taskId, act, at) => {
     const hold = horizon?.holds.find((h) => h.id === taskId);
     if (!hold) return;
     setTaskMenu(null);
     if (act === 'letgo') { setLateMenu(null); setLetGoAsk({ id: hold.id, listType: hold.listType, short: hold.short, title: hold.title }); return; }
-    setLateMenu({ taskId, x: at.left, y: at.bottom });
+    setLateMenu({ taskId, x: at.left, y: at.bottom, mode: act });
+    if (act === 'check') void askCheck(taskId);
   };
   const markUnread = async (taskId: string, threadId: string) => {
     const json = await post('/api/tasks/brief-chat', { action: 'unread', taskId, threadId }).catch(() => null);
@@ -594,28 +585,39 @@ export function SunriseHero() {
     };
   }, [lateMenu]);
   const lateHold = lateMenu && horizon ? horizon.holds.find((h) => h.id === lateMenu.taskId) ?? null : null;
+  // A task's check as LateCheck draws it, and whether Check is offered (not while one is open).
+  const checkOf = (taskId: string) => lateCheckFor(checks, taskId);
+  const lateCheckView = (taskId: string) => {
+    const record = checkOf(taskId), ask = checkAsk[taskId];
+    if (!record && !ask?.starting && !ask?.error) return null;
+    return (
+      <LateCheck record={record} starting={ask?.starting} startError={record ? null : ask?.error ?? null}
+        onChanged={loadChecks} onAccepted={onCheckAccepted} />
+    );
+  };
+  const canCheck = (taskId: string) => {
+    const record = checkOf(taskId);
+    return !checkAsk[taskId]?.starting && (!record || record.status === 'accepted');
+  };
+  // Overdue tasks whose check waits on him: counted on the Overdue chip and listed first. They stay red.
+  const checkedIds = horizon ? lateCheckedIds(checks, [...horizon.holds, ...horizon.stale].map((h) => h.id)) : new Set<string>();
+  const checkedCount = checkedIds.size;
+  React.useEffect(() => { engine?.setLateChecked(checkedCount); }, [engine, checkedCount]);
   const menuTalk = taskMenu && data ? data.forms[taskMenu.taskId]?.talk ?? null : null;
   const section = tray === 'track' ? horizon?.wantTracks.find((t) => t.name === trayTrack) : undefined;
   const sectionWants = section ? horizon?.wantsBySection[section.name] ?? [] : [];
 
-  const undatedRow = (u: { id: string; short: string; title: string }) => (
-    <div key={u.id} className="sr-u">
-      <span title={u.title}>{u.short}</span>
-      <button type="button" className="sr-b" onClick={() => void setWhen(u.id, u.short, dayFrom(0))}>Today</button>
-      <button type="button" className="sr-b" onClick={() => void setWhen(u.id, u.short, dayFrom(1))}>Tomorrow</button>
-      <button type="button" className="sr-b" onClick={() => void setWhen(u.id, u.short, dayFrom(7))}>Next week</button>
-      <input type="date" aria-label={`A date for ${u.short}`} min={dayFrom(0)} onChange={(e) => void setWhen(u.id, u.short, e.target.value)} />
-      <button type="button" className="sr-b" onClick={() => openTask(u.id)}>Open</button>
-    </div>
-  );
+  // The far side's slices by key, and the tasks OpenClaw added that he has not approved, best first.
+  const sliceName = (key: string) => data?.far?.slices.find((slice) => slice.key === key)?.name || 'Not placed yet';
+  const theirsTasks = data?.far?.tasks.filter((t) => t.theirs) ?? [];
   const trayBody = !horizon || !data || !tray ? null : tray === 'openclaw' ? (
     <OpenClawTray worker={worker} onOpenTask={(id) => openTaskOn(id, 'brief')} />
   ) : tray === 'holds' ? (
     <>
       <p className="sr-t">Overdue</p>
-      <p className="sr-s">Done, but when? Or let it go.</p>
-      {horizon.holds.map((h) => (
-        <div key={h.id} className="sr-hold hz-row-b">
+      <p className="sr-s">Done, but when? Or let it go. Check asks OpenClaw whether it still matters.</p>
+      {proposedFirst(horizon.holds, checkedIds).map((h) => (
+        <div key={h.id} className="sr-hold hz-row-b" data-checked={checkedIds.has(h.id) ? '' : undefined}>
           <DoneTray
             target={{ id: h.id, listType: h.listType, short: h.short, title: h.title, due: h.due, implied: h.implied, left: h.left }}
             record={proposals.find((p) => p.taskId === h.id) ?? null}
@@ -623,35 +625,69 @@ export function SunriseHero() {
             onDone={onDone(h.short)}
             onChanged={loadProposals}
           />
-          <button type="button" className="sr-b sr-open" onClick={() => openTask(h.id)}>Open it</button>
+          {lateCheckView(h.id)}
+          <div className="sr-lc-row">
+            <button type="button" className="sr-b sr-open" onClick={() => openTask(h.id)}>Open it</button>
+            {canCheck(h.id) && (
+              <button type="button" className="sr-b sr-open sr-lc-check" title="Ask OpenClaw whether this still matters" onClick={() => void askCheck(h.id)}>Check</button>
+            )}
+          </div>
         </div>
       ))}
       {horizon.stale.length > 0 && (
         <>
           <p className="sr-sub">Overdue longer{horizon.holds.length > 0 ? '' : ', nothing recent'} · {horizon.stale.length}</p>
-          {horizon.stale.map((h) => (
-            <div key={h.id} className="sr-old">
-              <button type="button" className="sr-oldt" title={h.title} onClick={() => openTask(h.id)}>{h.short}</button>
-              <small>{h.left}</small>
-              <button type="button" className="sr-b" onClick={() => setLetGoAsk({ id: h.id, listType: h.listType, short: h.short, title: h.title })}>Let go</button>
-            </div>
+          {proposedFirst(horizon.stale, checkedIds).map((h) => (
+            <React.Fragment key={h.id}>
+              <div className="sr-old" data-checked={checkedIds.has(h.id) ? '' : undefined}>
+                <button type="button" className="sr-oldt" title={h.title} onClick={() => openTask(h.id)}>{h.short}</button>
+                <small>{h.left}</small>
+                {canCheck(h.id) && (
+                  <button type="button" className="sr-b sr-lc-check" title="Ask OpenClaw whether this still matters" onClick={() => void askCheck(h.id)}>Check</button>
+                )}
+                <button type="button" className="sr-b" onClick={() => setLetGoAsk({ id: h.id, listType: h.listType, short: h.short, title: h.title })}>Let go</button>
+              </div>
+              {lateCheckView(h.id)}
+            </React.Fragment>
           ))}
         </>
       )}
     </>
-  ) : tray === 'nodate' ? (
+  ) : tray === 'theirs' ? (
+    // What OpenClaw added on its own and he has not approved: open one to approve it, or let it go.
     <>
-      <p className="sr-t">No date yet</p>
-      <p className="sr-s">Give one a When and it launches onto its ring.</p>
-      {horizon.undated.map(undatedRow)}
-      {horizon.undatedRest.length > 0 && (
-        <>
-          <p className="sr-sub">Not in your Current queue · {horizon.undatedRest.length}</p>
-          {horizon.undatedRest.map(undatedRow)}
-        </>
-      )}
-      {trayError && <p className="sr-err" role="alert">{trayError}</p>}
+      <p className="sr-t">From OpenClaw</p>
+      <p className="sr-s">{theirsTasks.length === 0 ? 'Nothing waits for your approval.' : 'Tasks OpenClaw added that you have not approved. Open one to approve it or let it go.'}</p>
+      <div className="sr-cards">
+        {theirsTasks.map((t) => (
+          <button key={t.id} type="button" className="sr-card" title={t.title} onClick={() => openTask(t.id)}>
+            <small>{sliceName(t.slice)}{t.placed ? '' : ' · not placed yet'}</small>
+            <b>{t.title || t.short}</b>
+            {t.why && <span>{t.why}</span>}
+          </button>
+        ))}
+      </div>
     </>
+  ) : tray === 'slice' ? (
+    // OpenClaw asks to repurpose one of the slices: what it would be called, what would go there, and why.
+    request ? (
+      <>
+        <p className="sr-t">A new slice?</p>
+        <p className="sr-ask">
+          OpenClaw asks to turn {data.far?.slices.some((slice) => slice.key === request.sliceKey && slice.name.trim() !== '')
+            ? <b>{sliceName(request.sliceKey)}</b> : 'an empty slice'} into <b>{request.name}</b>.
+        </p>
+        {request.about && <p className="sr-about">{request.about}</p>}
+        {request.why && <p className="sr-why">{request.why}</p>}
+        <div className="sr-row">
+          <button type="button" className="sr-b sr-yes" disabled={sliceBusy} onClick={() => void answerSlice(request.id, request.name, true)}>Accept</button>
+          <button type="button" className="sr-b" disabled={sliceBusy} onClick={() => void answerSlice(request.id, request.name, false)}>Decline</button>
+        </div>
+        {trayError && <p className="sr-err" role="alert">{trayError}</p>}
+      </>
+    ) : (
+      <p className="sr-s">OpenClaw&apos;s request was answered.</p>
+    )
   ) : tray === 'track' ? (
     // A section under the sun: every open task in it, in his queue's order. Press one to open it.
     <>
@@ -673,30 +709,6 @@ export function SunriseHero() {
           </div>
         </>
       )}
-    </>
-  ) : tray === 'answers' ? (
-    <>
-      <p className="sr-t">Your answers</p>
-      <p className="sr-s">OpenClaw reads your reasons before it writes new cards.</p>
-      <ul className="sr-list sr-answers">
-        {answers.slice(0, 8).map((a) => (
-          <li key={`${a.id}${a.at}`}><b className={a.verdict === 'agree' ? 'y' : 'n'}>{a.verdict === 'agree' ? '✓' : '✕'}</b> {a.short}<q>{a.reason}</q></li>
-        ))}
-      </ul>
-    </>
-  ) : tray === 'cards' ? (
-    <>
-      <p className="sr-t">To decide</p>
-      <p className="sr-s">Things OpenClaw noticed and posts you saved. Agree or dismiss, with a reason.</p>
-      <div className="sr-cards">
-        {cards.slice().sort((a, b) => cardSalience(b) - cardSalience(a)).map((card) => (
-          <button key={card.id} type="button" className="sr-card" onClick={() => openTask(`card:${card.id}`)}>
-            <small>{card.kind} · {card.estimate}</small>
-            <b>{card.short || card.title}</b>
-            <span>{card.next}</span>
-          </button>
-        ))}
-      </div>
     </>
   ) : tray === 'today' ? (
     <>
@@ -721,7 +733,7 @@ export function SunriseHero() {
 
   return (
     <section className={`sr-hero ${serif.variable}`} aria-label="Sunrise: your tasks by how soon they are due">
-      <style dangerouslySetInnerHTML={{ __html: SUNRISE_CSS + GLANCE_CSS + SPACE_CSS + DONE_CSS + BRIEF_CSS + CHAT_CSS + CARD_CSS + PANE_CSS + OPENCLAW_TRAY_CSS + HERO_CSS }} />
+      <style dangerouslySetInnerHTML={{ __html: SUNRISE_CSS + GLANCE_CSS + SPACE_CSS + DONE_CSS + BRIEF_CSS + CHAT_CSS + PANE_CSS + OPENCLAW_TRAY_CSS + HERO_CSS + LATE_CHECK_CSS }} />
       <div
         ref={skyRef}
         className="sr-sky"
@@ -742,7 +754,14 @@ export function SunriseHero() {
           <button type="button" role="menuitem" className="open" onClick={() => { const id = taskMenu.taskId; setTaskMenu(null); openTaskOn(id, 'chat'); }}>Open its chats ›</button>
         </div>
       )}
-      {lateMenu && lateHold && (
+      {lateMenu && lateHold && lateMenu.mode === 'check' && (
+        <div className="sr-late" role="dialog" aria-label={`OpenClaw’s check: ${lateHold.short}`}
+          style={{ left: Math.max(8, Math.min(lateMenu.x - 14, (typeof window === 'undefined' ? 0 : window.innerWidth) - 468)), top: lateMenu.y + 8 }}>
+          <p className="sr-lc-t" title={lateHold.title}>Check · {lateHold.short}{lateHold.left ? ` · ${lateHold.left}` : ''}</p>
+          {lateCheckView(lateHold.id) ?? <div className="sr-lc"><span className="sr-lc-done" role="status">No check open: the task stays as it is.</span></div>}
+        </div>
+      )}
+      {lateMenu && lateHold && lateMenu.mode === 'done' && (
         <div className="sr-late" role="dialog" aria-label={`Done: ${lateHold.short}`}
           style={{ left: Math.max(8, Math.min(lateMenu.x - 14, (typeof window === 'undefined' ? 0 : window.innerWidth) - 468)), top: lateMenu.y + 8 }}>
           <DoneTray
@@ -767,20 +786,7 @@ export function SunriseHero() {
         </>,
         engine.slots.tray,
       )}
-      {engine && openCard && createPortal(
-        <div className="src">
-          <ActionCardView
-            key={openCard.id}
-            card={openCard}
-            where={`${CARD_WHEN[openCard.when]}. ${openCard.betLabel}.`}
-            side="r"
-            onClose={() => engineRef.current?.closeTask()}
-            onDecide={(d) => decide(openCard, d)}
-          />
-        </div>,
-        engine.slots.pane,
-      )}
-      {engine && open && !open.startsWith('card:') && data && createPortal(
+      {engine && open && data && createPortal(
         <TaskPane
           key={open}
           taskId={open}

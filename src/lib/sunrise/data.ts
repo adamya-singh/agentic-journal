@@ -1,5 +1,6 @@
 // What GET /api/tasks/sunrise returns, shared by the route and the page.
 import type {HorizonData} from '@/lib/horizon'
+import type {FarSideView, FarSliceRequest} from '@/lib/far-side/types'
 import type {FormSpec} from './form-spec'
 
 export interface SunriseData {
@@ -8,4 +9,7 @@ export interface SunriseData {
   today: {id: string, short: string, completed: boolean}[] // Today's list, both lists, without the dailies
   current: Record<string, number> // rank in the Current queues, 0 first
   started: Record<string, string> // tasks he has opened in Sunrise, and when
+  // The far side (press the sun): every open task with no deadline, best payoff first, and the slices it is cut
+  // into, with OpenClaw's open request to repurpose a slice, if any. A page with one side only has none.
+  far?: FarSideView & {request?: FarSliceRequest | null}
 }

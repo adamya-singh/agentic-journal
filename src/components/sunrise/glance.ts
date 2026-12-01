@@ -35,11 +35,15 @@ export function chatsLine(chats: FormSpec['chats']): {count: string, state: stri
   return {count, state: chatsState(chats), waiting: chats.waiting > 0}
 }
 
-/** Done and Let go for an overdue task's opened form. The engine reads the press from `data-act`. */
+/** Done, Let go and Check for an overdue task's opened form. The engine reads the press from `data-act`. */
 export function lateActions(name: string): HTMLElement {
   const row = document.createElement('div')
   row.className = 'late-acts'
-  for (const [act, label, title] of [['done', 'Done', 'It is done: say when'], ['letgo', 'Let go', 'No longer worth doing. Takes it off your lists without counting it as done']] as const) {
+  for (const [act, label, title] of [
+    ['done', 'Done', 'It is done: say when'],
+    ['letgo', 'Let go', 'No longer worth doing. Takes it off your lists without counting it as done'],
+    ['check', 'Check', 'Ask OpenClaw whether this still matters'],
+  ] as const) {
     const button = document.createElement('button')
     button.type = 'button'
     button.className = `tk-act ${act}`
