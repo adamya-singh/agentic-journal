@@ -755,6 +755,27 @@ export function hasPendingReviewItems(store: JobApplicationsStoreData, listingId
   return store.reviewItems.some((item) => item.listingId === listingId && item.status === 'pending');
 }
 
+/** A posting from Y Combinator's board (its own pages or Work at a Startup). */
+export const isYcListing = (listing: { link?: string; source?: { name?: string } }) =>
+  /(?:^|[/.])(?:ycombinator\.com|workatastartup\.com)(?:[/:]|$)/i.test(listing.link ?? '') || listing.source?.name === 'Y Combinator';
+
+/**
+ * A longer review hold Adamya asked for, read from review-holds.json in the jobs data folder on
+ * every draft, so it is changed or removed without a deploy: `{ "yc": "2026-12-07T02:00:00.000Z" }`
+ * holds every Y Combinator draft finished before then until then. Drafting is untouched; only the
+ * time a new draft may send itself moves. A time already past, or no file, is the usual one day.
+ */
+export function reviewHoldNotBefore(listingId: string): string | null {
+  try {
+    const holds = JSON.parse(fs.readFileSync(path.join(JOBS_DIR, 'review-holds.json'), 'utf-8')) as { yc?: unknown };
+    if (typeof holds.yc !== 'string' || Number.isNaN(Date.parse(holds.yc))) return null;
+    const listing = readJobListings().listings.find((entry) => entry.id === listingId);
+    return listing && isYcListing(listing) ? holds.yc : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Park a fully drafted application until its auto-answers are reviewed or the
  * review deadline passes. Returns the deadline when the hold was placed.
@@ -763,6 +784,7 @@ export function holdApplicationForReview(
   store: JobApplicationsStoreData,
   application: JobApplicationRecord,
   now: string,
+  notBefore: string | null = null,
 ): string | null {
   if (
     application.questions.some((question) => question.resolution === 'pending') ||
@@ -772,7 +794,7 @@ export function holdApplicationForReview(
   }
   if (!application.autoSubmitEligibleAt) {
     application.autoSubmitEligibleAt = new Date(
-      Date.parse(now) + JOB_APPLICATION_REVIEW_WINDOW_MS,
+      Math.max(Date.parse(now) + JOB_APPLICATION_REVIEW_WINDOW_MS, (notBefore && Date.parse(notBefore)) || 0),
     ).toISOString();
   }
   if (Date.parse(application.autoSubmitEligibleAt) <= Date.parse(now)

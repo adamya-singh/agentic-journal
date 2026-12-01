@@ -21,6 +21,7 @@ import {
   failApplicationScreenshotCapture,
   hasCurrentCompleteScreenshotCapture,
   holdApplicationForReview,
+  reviewHoldNotBefore,
   isAwaitingSubmissionConfirmation,
   isSubmissionBlockedByReview,
   retryOrAskForHelp,
@@ -278,7 +279,7 @@ export async function POST(request: NextRequest) {
           setApplicationStatus(application, 'awaiting-user-input', now);
           releaseApplicationLease(application);
         } else {
-          const until = holdApplicationForReview(store, application, now);
+          const until = holdApplicationForReview(store, application, now, reviewHoldNotBefore(application.listingId));
           if (until) reviewHold = { until };
         }
       }
