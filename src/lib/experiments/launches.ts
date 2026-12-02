@@ -57,8 +57,9 @@ export type LaunchView = LaunchState & { plan: LaunchPlan; planSha: string };
 
 /** What the training machine's tools/journal_launch.sh prints, as one `@@launch {json}` line. */
 export type Receipt =
-  | { ok: true; experiment: string; launchId: string; queued: { first: number; last: number; analysis: number }; jobs: number; at: string; already: boolean }
-  | { ok: false; experiment: string; launchId: string; error: string; retry: boolean };
+  | { ok: true; experiment: string; launchId: string; position?: Position; queued: { first: number; last: number; analysis: number }; jobs: number; at: string; already: boolean }
+  // inProgress: the queue script is still running there (a send whose wait was cut short, or a check meanwhile).
+  | { ok: false; experiment: string; launchId: string; error: string; retry: boolean; inProgress?: boolean };
 
 export interface MonitorRun { name: string; state: 'waiting' | 'running' | 'finished' | 'failed'; step: number; steps: number; wandbUrl: string; updatedAt: number }
 export interface MonitorSeries { run: string; metric: string; points: [number, number][] }
@@ -155,7 +156,7 @@ const planSchema = z.object({
   rehearsal: z.object({
     at: text(40), ok: z.boolean().default(false),
     sha256: z.string().trim().regex(/^([0-9a-f]{64})?$/, 'Use a sha256 in hex, or leave it empty.').default(''),
-    checks: z.array(z.object({ text: named(300), ok: z.boolean() }).strict()).max(16).default([]),
+    checks: z.array(z.object({ text: named(300), ok: z.boolean() }).strict()).max(64).default([]),
   }).strict().default({}),
   wandb: z.object({ entity: text(80), project: text(120), group: text(120) }).strict().default({}),
   charts: z.array(chart).max(6).default([]),
@@ -238,6 +239,8 @@ export function beginSend(id: string, action: 'send' | 'check', sha: string, pos
 /** What came back: the training machine's receipt, or silence (`started`: the command had begun when it went quiet). */
 export type SendOutcome = { receipt: Receipt } | { silent: true; started: boolean; why: string };
 
+/** A failure receipt that only says the queue script is still running there (journal_launch.py's words, or its inProgress). */
+const stillRunning = (r: Extract<Receipt, { ok: false }>) => r.inProgress === true || /\bstill running\b/i.test(r.error);
 const localDay = (at: Date) => `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
 
 /**
@@ -266,11 +269,18 @@ export function finishSend(id: string, launchId: string, action: 'send' | 'check
     entry.state = 'queued';
     entry.jobs = r.queued;
     entry.sentAt = r.at;
+    if (r.position) entry.position = r.position;
     entry.error = '';
     entry.retry = false;
     note(entry, `Queued as jobs ${range(r.queued)}, analysis ${r.queued.analysis}${r.already ? ' (it was in the queue already)' : ''}.`, now);
     const sent = new Date(r.at);
     running = localDay(Number.isFinite(sent.getTime()) ? sent : now);
+  } else if (stillRunning(outcome.receipt)) {
+    // Its queue script is still running there: it may yet queue everything, so nothing can be said but "check again".
+    entry.state = 'unknown';
+    entry.error = outcome.receipt.error === 'no receipt' ? 'The PC is still queueing it; check again in a minute.' : outcome.receipt.error;
+    entry.retry = true;
+    note(entry, 'The training machine is still running the queue script.', now);
   } else if (action === 'check' && outcome.receipt.error === 'no receipt') {
     entry.state = 'ready';
     entry.error = 'The PC has no record of it: nothing was queued.';
@@ -293,9 +303,12 @@ const receiptSchema = z.union([
   z.object({
     ok: z.literal(true), experiment: z.string(), launchId: z.string(),
     queued: z.object({ first: count, last: count, analysis: count }).refine((q) => q.first <= q.last, 'first is after last'),
-    jobs: count, at: z.string(), already: z.boolean().default(false),
+    jobs: count, at: z.string(), already: z.boolean().default(false), position: z.enum(POSITIONS).optional().catch(undefined),
   }),
-  z.object({ ok: z.literal(false), experiment: z.string().default(''), launchId: z.string().default(''), error: z.string().max(2000).default(''), retry: z.boolean().default(false) }),
+  z.object({
+    ok: z.literal(false), experiment: z.string().default(''), launchId: z.string().default(''), error: z.string().max(2000).default(''),
+    retry: z.boolean().default(false), inProgress: z.boolean().optional().catch(undefined),
+  }),
 ]);
 
 /** The last `@@<word> {json}` line of what a command printed, parsed, or undefined when there is none. */

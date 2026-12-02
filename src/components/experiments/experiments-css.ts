@@ -115,6 +115,7 @@ const DAYLIGHT_CSS = `
 .xw-status{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;background:#eef5ef;border-radius:12px;padding:11px 15px}
 .xw-status b{font:600 11px var(--mono);letter-spacing:.09em;text-transform:uppercase}
 .xw-status.live{background:#fdf1dc}
+.xw-status.bad{background:#fbe9e5}
 .xw-stale{border:1px dashed #b7860b;color:#8a6508;border-radius:10px;padding:8px 12px;font-size:13px}
 .xw-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
 .xw-tile{display:grid;gap:3px;align-content:end;min-height:92px;border-radius:10px;padding:10px 12px;background:radial-gradient(120% 100% at 50% 35%,#161c2c,#06080d 75%);color:#f3efe7;text-decoration:none}
@@ -137,6 +138,8 @@ a.xw-tile:hover,a.xw-tile:focus-visible{outline:2px solid var(--xa);outline-offs
 .xw-launch.fold>summary b{font:600 11px var(--mono);letter-spacing:.09em;text-transform:uppercase;color:#22130a}
 .xw-launch.fold[open]>summary{margin-bottom:10px}
 .xw-no{color:#9a6a08}
+.xw-launch .xw-check{font-size:13px}
+.xw-launch .xw-check span{min-width:0;overflow-wrap:anywhere}
 .xw-b:disabled{opacity:.45;cursor:default}
 .xw-confirm{border:1px solid rgba(34,19,10,.2);border-radius:12px;padding:12px 14px;display:grid;gap:10px}
 .xw-confirm code{font:.86em var(--mono);background:#f6f1ea;padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}

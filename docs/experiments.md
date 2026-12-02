@@ -138,7 +138,7 @@ sits at the top of the Write-up tab (`LaunchPanel.tsx`); an experiment with no l
 - **Ready.** Whoever rehearsed the queue script on the training machine saves its plan: `PUT /api/experiments/launch`
   with `{id, plan}` (`LaunchPlan` in `lib/experiments/launches.ts`; `plan: null` removes it). The plan is the script
   and its arguments, the number of jobs and GPU hours, the stages, the rehearsal (when, whether it passed, the hash
-  of what was rehearsed, its checks), the W&B project and up to 6 live charts. A planned experiment becomes
+  of what was rehearsed, up to 64 checks), the W&B project and up to 6 live charts. A planned experiment becomes
   `ready` ("Ready to queue"). Saving the plan again starts over from ready; while it is being sent, is in the queue,
   or its answer was lost, the plan can't change (409). The panel shows the jobs and hours, the rehearsal's checks,
   the stages (folded) and **Send all N jobs to the queue**, which is off with a reason when the rehearsal did not
@@ -164,7 +164,10 @@ sits at the top of the Write-up tab (`LaunchPanel.tsx`); an experiment with no l
   did not answer: nothing was sent", ready again. Silence after the command started (the Journal prints a marker
   line first) is "Sent, but the PC's answer was lost." with **Check again**, which runs
   `tools/journal_launch.sh check <NN> <launchId>`: the receipt if it was queued, `"no receipt"` (back to ready) if
-  not. A send that never finished here (the server stopped) reads as lost after 10 minutes. Every step is in the
+  not. A failure receipt that says the queue script is still running there (`"inProgress": true`, or an error with
+  "still running" in it: the PC waits 100 s and then lets the script finish on its own) is unknown too, never ready,
+  so Send is not offered while the first send is finishing. A failure with `retry: false` may have queued something;
+  the panel shows it as "Stopped" with the PC's own words and no Try again. A send that never finished here (the server stopped) reads as lost after 10 minutes. Every step is in the
   launch's `audit`.
 - **Live charts.** Once queued, the panel reads the runs' metrics while a page has it open: every 45 seconds while
   the tab is in view ("Updated 40 s ago · Pause"), the server keeping a read 30 seconds. They come through the

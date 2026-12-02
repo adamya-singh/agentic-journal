@@ -84,6 +84,8 @@ case "$(cat ${dir}/mode)" in
   hang) printf 'AJ-PIPE-1\\n'; exec sleep 30 ;;
   error) printf 'AJ-PIPE-1\\n@@launch {"ok":false,"experiment":"54","launchId":"x","error":"tsp is not running","retry":true}\\n'; exit 1 ;;
   final) printf 'AJ-PIPE-1\\n@@launch {"ok":false,"experiment":"54","launchId":"x","error":"the script changed since its rehearsal","retry":false}\\n'; exit 1 ;;
+  slow) printf 'AJ-PIPE-1\n@@launch {"ok":false,"experiment":"54","launchId":"x","retry":true,"error":"The queue script is still running after 100 s. It will finish on its own and write its receipt; check again in a minute."}\n'; exit 1 ;;
+  busy) printf 'AJ-PIPE-1\n@@launch {"ok":false,"experiment":"54","launchId":"x","error":"no receipt","retry":true,"inProgress":true}\n'; exit 1 ;;
   norec) printf 'AJ-PIPE-1\\n@@launch {"ok":false,"experiment":"54","launchId":"x","error":"no receipt","retry":true}\\n'; exit 1 ;;
   already) printf 'AJ-PIPE-1\\n@@launch %s\\n' '${JSON.stringify({ ...RECEIPT, already: true })}' ;;
   ok) sleep 0.3; printf 'Welcome to the PC\\nAJ-PIPE-1\\nqueued 3 jobs\\n@@launch %s\\n' '${JSON.stringify(RECEIPT)}' ;;
@@ -355,4 +357,46 @@ test('its place in line is the node of its analysis job, else the one over its r
   const job = (id: number, state: QueueJob['state'], exit: number | null = null): QueueJob => ({ id, state, exit, seconds: null, label: `j${id}`, command: '' });
   assert.deepEqual(launchJobs([job(60, 'finished', 0), job(61, 'skipped'), job(62, 'running'), job(63, 'queued')], ids), { total: 3, done: 1, failed: 1, failedLabels: ['j61'], analysis: 'waiting' });
   assert.equal(launchJobs([], ids).analysis, 'gone');
+});
+
+// ---- What the training machine's real tools print (SO-ARM-101 tools/journal_metrics.py, journal_launch.py, journal_writeup.py, 2026-12-01)
+
+const FIXTURES = path.join(import.meta.dirname, 'fixtures', 'experiment-launch');
+
+test('the real chart answer for runs that have not started (nulls for step, steps, W&B and time) is read, not refused', () => {
+  const read = parseMetrics(fs.readFileSync(path.join(FIXTURES, 'metrics75.out'), 'utf8'));
+  assert.equal(read.ok, true);
+  if (!read.ok) return;
+  assert.deepEqual(read.runs.map((r) => [r.name, r.state, r.step, r.steps, r.wandbUrl, r.updatedAt]),
+    [['act_s202', 'waiting', 0, 0, '', 0], ['act_s101', 'waiting', 0, 0, '', 0], ['act_s303', 'waiting', 0, 0, '', 0]]);
+  assert.deepEqual(read.series, []);
+});
+
+test('the real plan of experiment 75 (35 rehearsal checks, 5 charts) is accepted as it will be PUT', async () => {
+  while (addExperiment({ question: 'Filler', status: 'planned' }, '2026-11-30').id !== '75') { /* the record grows to 75 */ }
+  const plan = JSON.parse(fs.readFileSync(path.join(FIXTURES, 'plan75.json'), 'utf8'));
+  const saved = await json(await put({ id: '75', plan }));
+  assert.equal(saved.status, 200, saved.body.error);
+  assert.equal(saved.body.data.plan.rehearsal.checks.length, 35);
+  assert.equal(saved.body.data.plan.charts.length, 5);
+  const view = (await get('75'))!;
+  assert.equal(view.blocked, '');
+  assert.equal(readStore().experiments.find((e) => e.id === '75')!.status, 'ready');
+});
+
+test('a send whose wait was cut short on the PC is unknown with Check again, never ready; a check while it runs stays unknown', async () => {
+  const l = await planned();
+  mode('slow');
+  const slow = (await json(await post({ id: '54', action: 'send', planSha: l.planSha }))).body.data;
+  assert.deepEqual([slow.state, slow.retry], ['unknown', true]);
+  assert.match(slow.error, /^The queue script is still running after 100 s/);
+  assert.equal((await json(await post({ id: '54', action: 'send', planSha: l.planSha }))).status, 409);
+  mode('busy');
+  const busy = (await json(await post({ id: '54', action: 'check' }))).body.data;
+  assert.deepEqual([busy.state, busy.error], ['unknown', 'The PC is still queueing it; check again in a minute.']);
+  mode('already');
+  assert.equal((await json(await post({ id: '54', action: 'check' }))).body.data.state, 'queued');
+  // The real check's answer when nothing was sent, extra fields and all.
+  assert.deepEqual(parseReceipt('@@launch {"ok":false,"experiment":"75","launchId":"b4a05739-93bc-4166-8d0c-c4d657648fc2","error":"no receipt","retry":true,"at":"2026-12-01T20:00:00Z"}', '75'),
+    { ok: false, experiment: '75', launchId: 'b4a05739-93bc-4166-8d0c-c4d657648fc2', error: 'no receipt', retry: true });
 });
