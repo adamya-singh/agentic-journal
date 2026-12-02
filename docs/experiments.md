@@ -86,8 +86,8 @@ readings are kept (`gpuBrief` in `brief.ts`).
 ## Write-ups
 
 An experiment's workspace opens on one tab of its own, **Write-up** (with its launch panel at the top when it has
-a launch plan: see Launch below) (`WriteupTab` in `ExperimentWork.tsx`, given
-to `TaskPane` as `sheets`).
+a launch plan: see Launch below; and the charts of its runs before the text: see Charts below) (`WriteupTab` in
+`ExperimentWork.tsx`, given to `TaskPane` as `sheets`).
 
 When the write-up has a post (`post`, drawn by `ExperimentPost.tsx`), the tab is the status line (`run.state`,
 `run.line`) and that post; no other field is shown. A post is the research-log entry with its charts: a title (the
@@ -148,7 +148,7 @@ sits at the top of the Write-up tab (`LaunchPanel.tsx`); an experiment with no l
 - **Ready.** Whoever rehearsed the queue script on the training machine saves its plan: `PUT /api/experiments/launch`
   with `{id, plan}` (`LaunchPlan` in `lib/experiments/launches.ts`; `plan: null` removes it). The plan is the script
   and its arguments, the number of jobs and GPU hours, the stages, the rehearsal (when, whether it passed, the hash
-  of what was rehearsed, up to 64 checks), the W&B project and up to 6 live charts. A planned experiment becomes
+  of what was rehearsed, up to 64 checks), the W&B project and up to 6 charts (shown by the charts band: see Charts). A planned experiment becomes
   `ready` ("Ready to queue"). Saving the plan again starts over from ready; while it is being sent, is in the queue,
   or its answer was lost, the plan can't change (409). The panel shows the jobs and hours, the rehearsal's checks,
   the stages (folded) and **Send all N jobs to the queue**, which is off with a reason when the rehearsal did not
@@ -179,21 +179,43 @@ sits at the top of the Write-up tab (`LaunchPanel.tsx`); an experiment with no l
   so Send is not offered while the first send is finishing. A failure with `retry: false` may have queued something;
   the panel shows it as "Stopped" with the PC's own words and no Try again. A send that never finished here (the server stopped) reads as lost after 10 minutes. Every step is in the
   launch's `audit`.
-- **Live charts.** Once queued, the panel reads the runs' metrics while a page has it open: every 45 seconds while
-  the tab is in view ("Updated 40 s ago · Pause"), the server keeping a read 30 seconds. They come through the
-  training machine's read-only sandbox: `cd <LAUNCH_ROOT> && tools/pc_read.sh 'tools/journal_metrics.py <NN>'`, with
-  `{"metrics": [...], "x": "03_training/step", "maxPoints": 300}` on its stdin, answering one line
-  `@@metrics {"ok": true, "runs": [{name, state, step, steps, wandbUrl, updatedAt}], "series": [{run, metric,
-  points: [[step, value], …]}], "readAt": …}` or `{"ok": false, "error": "…"}`. A chart takes the runs its `runs` glob
-  matches (`*`, `?`; empty is every run) and the metrics it names (exact, or one `*`), one line per run (or per
-  metric); up to 8 lines get their own colour, more are thin and grey. Each chart has its caption under it and its
-  runs' "W&B ↗" links (`wandbUrl`, https only; the Journal holds no W&B key). The last charts read are kept in
-  `experiments/monitor/<id>.json`, and shown with a stale note when the machine does not answer. Failed jobs show in
-  red with their labels. Once the analysis has run and the write-up has a post, the panel folds to one line.
+- **Finished.** Failed jobs show in red with their labels. Once the analysis has run and the write-up has a post,
+  the panel is one line.
 
-`GET /api/experiments/launch?id=NN` answers with `MonitorView` (the launch with its `planSha`, why it can't be sent,
-its place in line, its runs and charts), or null. The launches are kept in `experiments/launches.json` under the
+`GET /api/experiments/launch?id=NN` answers with `MonitorView` (the launch with its `planSha`, why it can't be sent
+and its place in line), or null. The launches are kept in `experiments/launches.json` under the
 backend data dir.
+
+## Charts
+
+Under the status line of the Write-up tab, before the text, is the charts band (`RunCharts.tsx`): the few metrics the
+experiment's runs logged that are worth looking at, each with its caption, and **Open in W&B**, which opens the
+experiment's group on W&B (the project when no group is named). The numbers are the ones W&B has: every run writes
+each scalar it logs there to `metrics.jsonl` in its own folder too, and the Journal draws from those files (it holds
+no W&B key).
+
+- **Which charts.** `PUT /api/experiments/charts` with `{id, charts}`, where `charts` is `{results, wandb: {entity,
+  project, group}, charts: [...]}` (`ChartsSpec` in `lib/experiments/charts.ts`; `null` removes them). Up to 8 charts,
+  each as a launch plan's (key, title, metrics with one `*` at most, x, a `runs` glob, `lineBy` run or metric, `log`,
+  `good`, `marks`), with a caption of up to 300 characters. They are kept in `experiments/charts.json`. Whoever queues
+  an experiment chooses them, so the band is there from the first logged step; whoever analyses it once it is over
+  chooses them again, from every metric the runs logged, with captions that say what each curve showed. An experiment
+  with none shows its launch plan's charts; one with neither has no band.
+- **When they are read.** Planned or ready: nothing has run, there is no band. Running: every 45 seconds while the
+  tab is in view ("Updated 40 s ago · Pause"), the server keeping a read 30 seconds. Over: read once and kept
+  (`experiments/monitor/<id>.json`); the kept ones are shown until other charts are chosen or he presses "Read
+  again" (`?fresh=1`). Over, the band shows the first three charts and "All N charts".
+- **How.** Through the training machine's read-only sandbox: `cd <LAUNCH_ROOT> && tools/pc_read.sh
+  'tools/journal_metrics.py <NN>'`, with `{"metrics": [...], "x": "03_training/step", "maxPoints": 300}` on its stdin,
+  answering one line `@@metrics {"ok": true, "runs": [{name, state, step, steps, wandbUrl, updatedAt}], "series":
+  [{run, metric, points: [[step, value], …]}], "readAt": …}` or `{"ok": false, "error": "…"}`. There the results
+  folder comes from `notes/journal-writeups/<NN>.charts.json`, or the launch file. A chart takes the runs its `runs`
+  glob matches (`*`, `?`; empty is every run) and the metrics it names (exact, or one `*`), one line per run (or per
+  metric); up to 8 lines get their own colour, more are thin and grey. Each chart has its runs' "W&B ↗" links
+  (`wandbUrl`, https only). When the machine does not answer, the last charts read are shown with a stale note.
+- `GET /api/experiments/charts?id=NN` answers with `ChartsView` (where they came from, the W&B address, whether it
+  has started and is running, its runs and charts), or null. A chat in the workspace is told the W&B address and
+  which metrics are drawn (`chartsSummary`).
 
 Settings: `LAUNCH_ROOT` (the SO-ARM-101 checkout on the training machine, `/home/win10ubuntu/projects/SO-ARM-101`
 unless set), `LAUNCH_DISABLED=1` (the button is off: "Sending to the queue is turned off here"; the route answers
@@ -201,7 +223,7 @@ unless set), `LAUNCH_DISABLED=1` (the button is off: "Sending to the queue is tu
 `GPU_QUEUE_FIXTURE` does the same for the queue). `scripts/experiment-launch.test.ts` plays the training machine with
 a stand-in ssh (`CODE_AGENTS_SSH`).
 
-To check it end to end: rehearse a small queue script on the training machine and `PUT` its plan with one chart;
+To check the launch end to end: rehearse a small queue script on the training machine and `PUT` its plan with one chart;
 open the experiment, press Send, choose "End of the queue" and **Queue them**; `tsp -l` on the machine shows the jobs
 and the panel says Queued with their ids; press Send again from another tab (409); once a run logs, its chart appears
 within a minute; stop ssh (or set `GPU_QUEUE_HOST` to a name that does not resolve) and the charts stay, marked stale.

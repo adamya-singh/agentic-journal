@@ -1,4 +1,5 @@
-// An experiment's launch (src/lib/experiments/launches.ts, launch-pc.ts and /api/experiments/launch), against a
+// An experiment's launch and its charts (src/lib/experiments/launches.ts, charts.ts, launch-pc.ts, /api/experiments/launch
+// and /api/experiments/charts), against a
 // stand-in `ssh` that plays the training machine: it answers a send with a receipt, an error receipt, ssh's own
 // failure (exit 255), or the start marker and then nothing; it answers a chart read with a file, and keeps what it
 // was given on stdin. The GPU's queue is read from a fixture (GPU_QUEUE_FIXTURE). Nothing reaches a real machine.
@@ -7,7 +8,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { addExperiment, readStore } from '../src/lib/experiments/store.ts';
+import { addExperiment, readStore, updateExperiment } from '../src/lib/experiments/store.ts';
+import { chartsSummary, wandbUrl, type ChartsView } from '../src/lib/experiments/charts.ts';
 import {
   beginSend, buildCharts, launchJobs, launchNode, metricMatches, parseMetrics, parseReceipt, planSha, readLaunch, runMatches, thin,
   type LiveChart, type MonitorView,
@@ -16,6 +18,7 @@ import type { QueueJob, QueueNode } from '../src/lib/experiments/queue.ts';
 
 let dir: string, data: string, launch: typeof import('../src/lib/experiments/launch-pc');
 let route: typeof import('../src/app/api/experiments/launch/route');
+let chartsRoute: typeof import('../src/app/api/experiments/charts/route');
 let queueRead: typeof import('../src/lib/experiments/queue-read');
 const saved = { ...process.env };
 const write = (file: string, text: string, mode = 0o644) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text, { mode }); };
@@ -26,6 +29,9 @@ const json = async (response: Response) => ({ status: response.status, body: awa
 const put = (body: unknown) => route.PUT(new Request(URL, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
 const post = (body: unknown) => route.POST(new Request(URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
 const get = async (id: string) => (await json(await route.GET(new Request(`${URL}?id=${id}`)))).body.data as MonitorView | null;
+const CHARTS_URL = 'http://127.0.0.1:3000/api/experiments/charts';
+const getCharts = async (id: string, fresh = false) => (await json(await chartsRoute.GET(new Request(`${CHARTS_URL}?id=${id}${fresh ? '&fresh=1' : ''}`)))).body.data as ChartsView | null;
+const putCharts = (body: unknown) => chartsRoute.PUT(new Request(CHARTS_URL, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
 
 const RECEIPT = { ok: true, experiment: '54', launchId: 'x', queued: { first: 60, last: 62, analysis: 63 }, jobs: 3, at: '2026-12-01T14:10:00Z', already: false };
 const CHARTS: LiveChart[] = [
@@ -101,6 +107,7 @@ esac
   delete process.env.MONITOR_METRICS_FIXTURE;
   launch = await import('../src/lib/experiments/launch-pc');
   route = await import('../src/app/api/experiments/launch/route');
+  chartsRoute = await import('../src/app/api/experiments/charts/route');
   queueRead = await import('../src/lib/experiments/queue-read');
 });
 after(() => { process.env = saved; fs.rmSync(dir, { recursive: true, force: true }); });
@@ -136,7 +143,10 @@ test('a plan is kept under the experiment and makes a planned one ready to queue
   assert.equal(view.blocked, '');
   // Before it is sent: everything in line is ahead of it, and nothing is read for charts.
   assert.equal(view.queue.ahead, 6);
-  assert.equal(view.charts.every((c) => c.series.length === 0), true);
+  const charts = (await getCharts('54'))!;
+  assert.deepEqual([charts.source, charts.started, charts.live, charts.readAt], ['launch', false, false, 0]);
+  assert.equal(charts.charts.every((c) => c.series.length === 0), true);
+  assert.equal(charts.wandbUrl, 'https://wandb.ai/me/so-arm101/groups/launch-test');
   assert.equal(sshCalls().length, 0);
 });
 
@@ -245,34 +255,38 @@ test('a stale page, a failed rehearsal or a machine with sending turned off send
   assert.equal(readLaunch('54')!.state, 'unknown');
 });
 
-test('once sent, the monitor finds its place in line, reads the charts over ssh with the request on stdin, and keeps the last ones', async () => {
+test('once sent, the monitor finds its place in line; its charts are read over ssh with the request on stdin, and the last ones kept', async () => {
   const l = await planned();
   await post({ id: '54', action: 'send', planSha: l.planSha });
   const view = (await get('54'))!;
+  const sent = sshCalls().length;
   // Its place: found by its analysis job, the experiment told by the queue script the plan names.
   assert.equal(view.queue.node?.analysis, 63);
   assert.equal(view.queue.node?.experiment, '54');
   assert.equal(view.queue.ahead, 2);
   assert.deepEqual(view.queue.jobs, { total: 3, done: 0, failed: 0, failedLabels: [], analysis: 'waiting' });
-  // The charts: read once through the sandbox, the request on stdin.
+  // The launch panel reads no charts; the band does: once through the sandbox, the request on stdin.
+  assert.equal(sshCalls().length, sent);
+  const band = (await getCharts('54'))!;
+  assert.deepEqual([band.source, band.started, band.live], ['launch', true, true]);
   const call = sshCalls().at(-1)!;
   assert.match(call, /tools\/pc_read\.sh '\\''tools\/journal_metrics\.py 54'\\''/);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'stdin'), 'utf8')), { metrics: ['03_training/loss', '02_generalisation/*'], x: '03_training/step', maxPoints: 300 });
-  assert.deepEqual(view.runs.map((r) => [r.name, r.wandbUrl]), [['train_s202', 'https://wandb.ai/me/so-arm101/runs/abc'], ['train_s303', '']]);
-  const [loss, gen] = view.charts;
+  assert.deepEqual(band.runs.map((r) => [r.name, r.wandbUrl]), [['train_s202', 'https://wandb.ai/me/so-arm101/runs/abc'], ['train_s303', '']]);
+  const [loss, gen] = band.charts;
   assert.deepEqual(loss!.series.map((s) => [s.name, s.points]), [['train_s202', [[100, 0.9], [200, 0.5]]]]);   // in step order, the 0 off a log chart
   assert.deepEqual(gen!.series.map((s) => s.name), ['held_out', 'nominal']);
-  assert.equal(view.stale, false);
+  assert.equal(band.stale, false);
   assert.ok(fs.existsSync(path.join(data, 'experiments', 'monitor', '54.json')));
   // Asked again within 30 s: no new read.
   const calls = sshCalls().length;
-  await get('54');
+  await getCharts('54');
   assert.equal(sshCalls().length, calls);
   // The machine stops answering: the last charts, marked stale.
   launch.forgetMetrics();
   mode('down');
   write(path.join(dir, 'metrics.out'), 'bwrap: no sandbox\n');
-  const stale = (await get('54'))!;
+  const stale = (await getCharts('54'))!;
   assert.equal(stale.stale, true);
   assert.equal(stale.error, 'The PC printed no charts.');
   assert.equal(stale.charts[0]!.series.length, 1);
@@ -287,10 +301,93 @@ test('the charts can come from a fixture, and a finished launch is its jobs with
   write(path.join(dir, 'queue.txt'), QUEUE(FINISHED));
   queueRead.forgetQueue();
   const view = (await get('54'))!;
-  assert.deepEqual([view.stale, view.error, view.runs.length], [false, 'no run has started', 0]);
+  const band = (await getCharts('54'))!;
+  assert.deepEqual([band.stale, band.error, band.runs.length], [false, 'no run has started', 0]);
   assert.equal(view.queue.node, null);
   assert.deepEqual(view.queue.jobs, { total: 3, done: 2, failed: 1, failedLabels: ['lt-train-s303'], analysis: 'done' });
   assert.equal(sshCalls().length, 1);   // the send; the charts came from the fixture
+});
+
+// ---- Charts chosen for an experiment itself (queued by hand: no launch plan)
+
+const SPEC = { results: 'artifacts/experiments/by_hand_20261128', wandb: { entity: 'me', project: 'so-arm101', group: 'by-hand' }, charts: CHARTS };
+
+test('an experiment queued by hand gets its charts from the first step: chosen with PUT, read while it runs, no launch plan needed', async () => {
+  assert.equal(await getCharts('54'), null);
+  assert.equal((await json(await putCharts({ id: '99', charts: SPEC }))).status, 404);
+  assert.equal((await json(await putCharts({ id: '54' }))).body.error, 'Send {id, charts}.');
+  const nine = await json(await putCharts({ id: '54', charts: { ...SPEC, charts: Array.from({ length: 9 }, (_, i) => ({ ...CHARTS[0], key: `c${i}` })) } }));
+  assert.equal(nine.status, 400);
+  const twice = await json(await putCharts({ id: '54', charts: { ...SPEC, charts: [CHARTS[0], CHARTS[0]] } }));
+  assert.equal(twice.body.error, 'Two charts are called "loss".');
+  // A caption may be longer than a launch plan's: once it is over it says what the curve showed.
+  const long = { ...CHARTS[0]!, caption: 'x'.repeat(300) };
+  assert.equal((await json(await putCharts({ id: '54', charts: { ...SPEC, charts: [long, CHARTS[1]] } }))).status, 200);
+  assert.equal((await json(await putCharts({ id: '54', charts: { ...SPEC, charts: [{ ...long, caption: 'x'.repeat(301) }] } }))).status, 400);
+  assert.equal((await json(await putCharts({ id: '54', charts: SPEC }))).status, 200);
+  assert.equal(await get('54'), null);                       // still no launch
+  assert.equal(readStore().experiments.find((e) => e.id === '54')!.status, 'planned');   // choosing charts changes nothing in the record
+
+  // Planned: the band knows them and reads nothing.
+  const waiting = (await getCharts('54'))!;
+  assert.deepEqual([waiting.source, waiting.started, waiting.wandbUrl], ['charts', false, 'https://wandb.ai/me/so-arm101/groups/by-hand']);
+  assert.equal(sshCalls().length, 0);
+
+  // Running: read through the sandbox, as a launched one is.
+  updateExperiment('54', { status: 'running' });
+  const live = (await getCharts('54'))!;
+  assert.deepEqual([live.started, live.live, live.runs.length], [true, true, 2]);
+  assert.deepEqual(live.charts[0]!.series.map((s) => [s.name, s.points]), [['train_s202', [[100, 0.9], [200, 0.5]]]]);
+  assert.match(sshCalls().at(-1)!, /tools\/journal_metrics\.py 54/);
+  assert.match(chartsSummary('54'), /Its runs on W&B: https:\/\/wandb\.ai\/me\/so-arm101\/groups\/by-hand\nCharts on its Write-up tab.*Training loss \(03_training\/loss\)/);
+});
+
+test('once it is over the charts are the ones kept: read again only when asked, or when other charts are chosen', async () => {
+  await putCharts({ id: '54', charts: SPEC });
+  updateExperiment('54', { status: 'running' });
+  await getCharts('54');
+  updateExperiment('54', { status: 'worked' });
+  launch.forgetMetrics();
+  const calls = sshCalls().length;
+  const over = (await getCharts('54'))!;
+  assert.deepEqual([over.live, over.started, over.charts[0]!.series.length], [false, true, 1]);
+  assert.equal(sshCalls().length, calls);                    // the kept reading; the machine is not asked
+  await getCharts('54', true);
+  assert.equal(sshCalls().length, calls + 1);                // "Read again"
+  // Whoever analysed it chooses other charts: they are read once, then kept.
+  await putCharts({ id: '54', charts: { ...SPEC, charts: [{ ...CHARTS[1], runs: '' }] } });
+  launch.forgetMetrics();
+  const chosen = (await getCharts('54'))!;
+  assert.equal(sshCalls().length, calls + 2);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'stdin'), 'utf8')).metrics, ['02_generalisation/*']);
+  assert.deepEqual(chosen.charts.map((c) => c.key), ['gen']);
+  launch.forgetMetrics();
+  await getCharts('54');
+  assert.equal(sshCalls().length, calls + 2);
+  // Other charts again while the machine is off: what the last reading has of them, marked stale.
+  mode('down');
+  write(path.join(dir, 'metrics.out'), '');
+  await putCharts({ id: '54', charts: { ...SPEC, charts: [CHARTS[0]] } });
+  launch.forgetMetrics();
+  const dark = (await getCharts('54'))!;
+  assert.deepEqual([dark.stale, dark.error], [true, 'The PC printed no charts.']);
+  write(path.join(dir, 'metrics.out'), `@@metrics ${JSON.stringify(METRICS)}\n`);
+});
+
+test('charts chosen for the experiment itself come before its launch plan\'s, and removing them goes back', async () => {
+  await planned();
+  assert.equal((await getCharts('54'))!.source, 'launch');
+  await putCharts({ id: '54', charts: { ...SPEC, charts: [CHARTS[1]] } });
+  const own = (await getCharts('54'))!;
+  assert.deepEqual([own.source, own.charts.length, own.wandb.group], ['charts', 1, 'by-hand']);
+  await putCharts({ id: '54', charts: null });
+  assert.deepEqual([(await getCharts('54'))!.source, (await getCharts('54'))!.charts.length], ['launch', 2]);
+});
+
+test('where an experiment is on W&B: its group, the project when no group is named, nowhere without a project', () => {
+  assert.equal(wandbUrl({ entity: 'me', project: 'so arm', group: 'a/b c' }), 'https://wandb.ai/me/so%20arm/groups/a%2Fb%20c');
+  assert.equal(wandbUrl({ entity: 'me', project: 'p', group: '' }), 'https://wandb.ai/me/p');
+  assert.equal(wandbUrl({ entity: '', project: 'p', group: 'g' }), '');
 });
 
 // ---- The pieces

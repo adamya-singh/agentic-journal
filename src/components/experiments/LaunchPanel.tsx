@@ -1,25 +1,21 @@
 'use client';
 
 // The top of an experiment's Write-up tab when it has a launch plan: ready to queue, with the one button that sends
-// all its jobs to the GPU's queue; once sent, where it is in line or how far it has run, and its key charts, live,
-// each with a line saying what it means. The plan, the sending and the charts are lib/experiments/launches.ts's and
-// launch-pc.ts's; this only shows them.
+// all its jobs to the GPU's queue; once sent, where it is in line or how far it has run. The plan and the sending are
+// lib/experiments/launches.ts's and launch-pc.ts's; this only shows them. Its charts are the band under it
+// (RunCharts.tsx), which every running experiment has.
 import React from 'react';
 import type { Experiment, Writeup } from '@/lib/experiments/types';
-import type { MonitorChart, MonitorView, Position } from '@/lib/experiments/launches';
-import { Lines, type LinesFigure } from './ExperimentPost';
+import type { MonitorView, Position } from '@/lib/experiments/launches';
 import { clock, span } from './GpuQueue';
 
 const EVERY_MS = 45_000;
-// Up to eight lines get a colour of their own; more are thin and grey.
-const COLOURS = ['#a8541c', '#3d6fa3', '#2f7d4f', '#c98a1a', '#8a5cc2', '#c2452d', '#1f8a8a', '#d9a57e'];
-const GREY = '#a3aec6';
 const LOST = "Sent, but the PC's answer was lost.";
 
 type Change = (body: Record<string, unknown>) => Promise<string | void>;
 
-/** The launch panel's view: undefined while it loads, null when the experiment has no plan. Read every 45 s while in view and not paused. */
-function useMonitor(id: string, live: boolean): [MonitorView | null | undefined, (view: MonitorView | null) => void, () => void] {
+/** The launch panel's view: undefined while it loads, null when the experiment has no plan. Read every 45 s while in view. */
+function useMonitor(id: string): [MonitorView | null | undefined, (view: MonitorView | null) => void, () => void] {
   const [view, setView] = React.useState<MonitorView | null | undefined>(undefined);
   const load = React.useCallback(() => {
     if (document.visibilityState !== 'visible') return;
@@ -32,7 +28,7 @@ function useMonitor(id: string, live: boolean): [MonitorView | null | undefined,
     document.addEventListener('visibilitychange', load);
     return () => document.removeEventListener('visibilitychange', load);
   }, [load]);
-  const polling = live && !!view;
+  const polling = !!view;
   React.useEffect(() => {
     if (!polling) return;
     const timer = window.setInterval(load, EVERY_MS);
@@ -75,55 +71,9 @@ function statusLine(m: MonitorView, now: number): { head: string; rest: string; 
   return { head: 'Queued', rest: `${range}${next} · not in the queue's list any more`, finished: false, live: false };
 }
 
-/** One live chart: its lines coloured by run (or metric), its caption under it, and its runs' W&B links. */
-function LiveChart({ chart, order, wandb }: { chart: MonitorChart; order: string[]; wandb: Map<string, string> }) {
-  const has = chart.series.length > 0;
-  const keyOf = (s: MonitorChart['series'][number]) => (chart.lineBy === 'run' ? s.run : s.metric);
-  const keys = [...new Set([...order, ...chart.series.map(keyOf)])].filter((key) => chart.series.some((s) => keyOf(s) === key));
-  const lines = chart.series.map((s) => {
-    const index = keys.indexOf(keyOf(s));
-    const coloured = keys.length <= COLOURS.length || index < COLOURS.length;
-    return { name: s.name, tone: 'grey' as const, colour: coloured ? COLOURS[index % COLOURS.length] : GREY, dashed: false, thin: !coloured, points: s.points, end: '' };
-  }).sort((a, b) => Number(b.thin) - Number(a.thin));   // the grey ones under the coloured ones
-  const figure: LinesFigure = { type: 'lines', x: chart.x.split('/').pop() || chart.x, log: chart.log, series: lines, marks: chart.marks, callouts: [] };
-  const links = [...new Set(chart.series.map((s) => s.run))].filter((run) => wandb.get(run)).slice(0, 6);
-  return (
-    <figure className="xo-fig xw-chart">
-      <div className="xw-chart-head"><b>{chart.title}</b>{chart.good && <small>{chart.good === 'down' ? 'lower is better' : 'higher is better'}</small>}</div>
-      {has ? <Lines f={figure} dense /> : <div className="xw-chart-none">No points yet.</div>}
-      <figcaption>
-        {chart.caption}
-        {links.length > 0 && <span className="xw-wb">{links.map((run) => <a key={run} href={wandb.get(run)} target="_blank" rel="noopener noreferrer">{links.length === 1 ? 'W&B' : run} ↗</a>)}</span>}
-      </figcaption>
-    </figure>
-  );
-}
-
-function Charts({ m, now, live, setLive }: { m: MonitorView; now: number; live: boolean; setLive: (on: boolean) => void }) {
-  if (m.charts.length === 0) return null;
-  const order = m.runs.map((run) => run.name);
-  const wandb = new Map(m.runs.map((run) => [run.name, run.wandbUrl]));
-  const logged = m.charts.some((c) => c.series.length > 0);
-  return (
-    <div className="xw-live">
-      {m.queue.jobs && m.queue.jobs.failed > 0 && <p className="xw-err">{plural(m.queue.jobs.failed, 'job')} failed: {m.queue.jobs.failedLabels.join(', ')}</p>}
-      {m.stale && <p className="xw-stale">The PC did not answer. These are the charts read {span((now - m.readAt) / 1000)} ago.</p>}
-      {!m.stale && m.error && <p className="xw-dim">The charts could not be read: {m.error}</p>}
-      {logged
-        ? <div className="xw-grid">{m.charts.map((chart) => <LiveChart key={chart.key} chart={chart} order={order} wandb={wandb} />)}</div>
-        : !m.error && <p className="xw-dim">No run has logged yet; charts appear with the first one.</p>}
-      <p className="xw-foot">
-        {m.readAt > 0 ? <>Updated {span((now - m.readAt) / 1000)} ago</> : 'Not read yet'}
-        {' · '}<button type="button" className="xw-link" onClick={() => setLive(!live)}>{live ? 'Pause' : 'Resume'}</button>
-      </p>
-    </div>
-  );
-}
-
 /** What the panel asks of the page around it: where it is in the confirm step, and the two presses that reach the PC. */
 export interface LaunchControls {
   now: number;
-  live: boolean; onLive: (on: boolean) => void;
   confirming: boolean; onConfirm: (on: boolean) => void;
   position: Position; onPosition: (position: Position) => void;
   busy: boolean; error: string;
@@ -135,15 +85,16 @@ export function LaunchCard({ m, writeup: w, c }: { m: MonitorView; writeup: Writ
   const l = m.launch, plan = l.plan, now = c.now;
   const line = statusLine(m, now);
   const sendable = l.state === 'ready' || (l.state === 'failed' && l.retry);
-  const charts = l.state === 'queued' ? <Charts m={m} now={now} live={c.live} setLive={c.onLive} /> : null;
+  const failed = l.state === 'queued' && m.queue.jobs && m.queue.jobs.failed > 0
+    ? <p className="xw-err">{plural(m.queue.jobs.failed, 'job')} failed: {m.queue.jobs.failedLabels.join(', ')}</p> : null;
 
-  // After the analysis ran and the write-up is written, the panel is one line; the charts stay a press away.
+  // After the analysis ran and the write-up is written, the panel is one line.
   if (line.finished && w?.post) {
     return (
-      <details className="xw-launch fold">
-        <summary><b>{line.head}</b> · {line.rest}</summary>
-        {charts}
-      </details>
+      <section className="xw-launch" aria-label="Launch">
+        <p className="xw-launch-done"><b>{line.head}</b> · {line.rest}</p>
+        {failed}
+      </section>
     );
   }
   const q = m.queue;
@@ -204,14 +155,13 @@ export function LaunchCard({ m, writeup: w, c }: { m: MonitorView; writeup: Writ
         </div>
       )}
       {c.error !== '' && <p className="xw-err" role="alert">{c.error}</p>}
-      {charts}
+      {failed}
     </section>
   );
 }
 
 export function LaunchPanel({ experiment: e, writeup: w, onChange }: { experiment: Experiment; writeup: Writeup | null | undefined; onChange: Change }) {
-  const [live, setLive] = React.useState(true);
-  const [m, setM, load] = useMonitor(e.id, live);
+  const [m, setM, load] = useMonitor(e.id);
   const [confirming, setConfirming] = React.useState(false);
   const [position, setPosition] = React.useState<Position>('end');
   const [busy, setBusy] = React.useState(false);
@@ -236,5 +186,5 @@ export function LaunchPanel({ experiment: e, writeup: w, onChange }: { experimen
     setBusy(false);
     load();
   };
-  return <LaunchCard m={m} writeup={w} c={{ now, live, onLive: setLive, confirming, onConfirm: setConfirming, position, onPosition: setPosition, busy, error, onAct: (action) => void act(action) }} />;
+  return <LaunchCard m={m} writeup={w} c={{ now, confirming, onConfirm: setConfirming, position, onPosition: setPosition, busy, error, onAct: (action) => void act(action) }} />;
 }

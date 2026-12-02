@@ -155,11 +155,10 @@ a.xw-tile:hover,a.xw-tile:focus-visible{outline:2px solid var(--xa);outline-offs
 .xw-files li{display:flex;flex-wrap:wrap;gap:2px 12px;align-items:baseline}
 .xw-files code{font:12px var(--mono);overflow-wrap:anywhere}
 .xw-files span{color:#7a6656}
-/* An experiment's launch, at the top of its write-up: ready to queue, then where it is and its live charts. */
+/* An experiment's launch, at the top of its write-up: ready to queue, then where it is. Under it, the charts of its runs (.xw-live). */
 .xw-launch{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin-top:0}
-.xw-launch.fold>summary{cursor:pointer;font-size:13.5px;color:#5b4230;background:#eef5ef;border-radius:12px;padding:9px 15px}
-.xw-launch.fold>summary b{font:600 11px var(--mono);letter-spacing:.09em;text-transform:uppercase;color:#22130a}
-.xw-launch.fold[open]>summary{margin-bottom:10px}
+.xw-launch-done{font-size:13.5px;color:#5b4230;background:#eef5ef;border-radius:12px;padding:9px 15px;margin:0;max-width:none}
+.xw-launch-done b{font:600 11px var(--mono);letter-spacing:.09em;text-transform:uppercase;color:#22130a}
 .xw-no{color:#9a6a08}
 .xw-launch .xw-check{font-size:13px}
 .xw-launch .xw-check span{min-width:0;overflow-wrap:anywhere}
@@ -171,6 +170,11 @@ a.xw-tile:hover,a.xw-tile:focus-visible{outline:2px solid var(--xa);outline-offs
 .xw-seg button[aria-checked="true"]{background:#22130a;color:#fff6ec}
 .xw-seg button:focus-visible{outline:2px solid var(--xa);outline-offset:2px}
 .xw-live{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;--rule:rgba(34,19,10,.14);--dim:#7a6656}
+.xw-live-head{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline}
+.xw-live-head h4{margin:0}
+.xw-live-head .xw-dim{flex:1 1 200px;min-width:0;font-size:12.5px}
+.xw-wandb{text-decoration:none;white-space:nowrap}
+.xw-link:disabled{opacity:.5;cursor:default}
 .xw-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px 20px}
 .xw-chart{align-content:start}
 .xw-chart-head{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline}

@@ -1,7 +1,7 @@
 // An experiment's launch: the plan its queue script was rehearsed with, kept under the experiment until he presses
 // "Send all jobs to the queue", and what came of sending it. experiments/launches.json under the backend data dir, by
 // experiment id; an experiment with no entry has no launch. Whoever rehearsed the script on the training machine
-// writes the plan (PUT /api/experiments/launch); launch-pc.ts does the sending and reads the charts.
+// writes the plan (PUT /api/experiments/launch); launch-pc.ts does the sending. Its charts are shown by charts.ts.
 //
 // Every function that changes the file is synchronous, as the record's store is: two presses of Send in this process
 // can't both see "ready", so only one of them reaches the training machine.
@@ -77,11 +77,6 @@ export interface MonitorView {
     nextAt: number | null;             // before it is sent: when it would start put next, after the job running now
     jobs: LaunchJobs | null;           // once sent
   };
-  runs: MonitorRun[];
-  charts: MonitorChart[];
-  readAt: number;                      // when the charts were read, ms; 0 when never
-  stale: boolean;                      // the charts are the last ones kept: the training machine did not answer
-  error: string;
 }
 
 // ---- The file
@@ -137,10 +132,11 @@ const named = (max: number) => z.string().trim().min(1).max(max);
 const num = z.number().finite();
 const count = z.number().int().nonnegative();
 const metric = named(120).refine((m) => m.split('*').length <= 2, 'A metric may have one * at most.');
-const chart = z.object({
+/** One chart as whoever chose it writes it. A launch plan's caption is 200 characters; the charts kept beside a write-up (charts.ts) get 300. */
+export const chartSchema = (caption: number) => z.object({
   key: named(40).regex(/^[\w-]+$/, 'Use letters, digits, _ and -.'),
   title: named(80),
-  caption: text(200),
+  caption: text(caption),
   metrics: z.array(metric).min(1).max(8),
   x: z.string().trim().min(1).max(120).default('03_training/step'),
   runs: text(120),
@@ -149,6 +145,7 @@ const chart = z.object({
   good: z.enum(['down', 'up', '']).default(''),
   marks: z.array(z.object({ y: num, label: text(60) }).strict()).max(4).default([]),
 }).strict();
+export const wandbSchema = z.object({ entity: text(80), project: text(120), group: text(120) }).strict().default({});
 const planSchema = z.object({
   project: text(80), machine: text(80),
   script: named(300),
@@ -163,8 +160,8 @@ const planSchema = z.object({
     sha256: z.string().trim().regex(/^([0-9a-f]{64})?$/, 'Use a sha256 in hex, or leave it empty.').default(''),
     checks: z.array(z.object({ text: named(300), ok: z.boolean() }).strict()).max(64).default([]),
   }).strict().default({}),
-  wandb: z.object({ entity: text(80), project: text(120), group: text(120) }).strict().default({}),
-  charts: z.array(chart).max(6).default([]),
+  wandb: wandbSchema,
+  charts: z.array(chartSchema(200)).max(6).default([]),
 }).strict();
 
 /**

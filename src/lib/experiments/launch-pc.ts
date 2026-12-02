@@ -7,17 +7,19 @@
 //   charts: cd <LAUNCH_ROOT> && tools/pc_read.sh 'tools/journal_metrics.py <NN>'          stdin a request, prints `@@metrics {json}`
 //
 // The charts go through the machine's read-only sandbox (pc_read.sh). They are read only while a page asks for them,
-// kept 30 seconds, and the last ones read are kept on disk (experiments/monitor/<id>.json) for when it does not answer.
+// kept 30 seconds, and the last ones read are kept on disk (experiments/monitor/<id>.json) for when it does not answer
+// and for an experiment that is over, whose charts no longer change.
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PIPE_MARKER, inLoginShell, sshArgs, sshBinary, sshEnv } from '@/lib/code-agents/ssh';
 import { writeJsonFileAtomic } from '../backend-data.ts';
-import { ExperimentError, experimentsDir } from './store.ts';
+import { ExperimentError, experimentsDir, readStore } from './store.ts';
+import { chartsFor, wandbUrl, type ChartsView } from './charts.ts';
 import { lastQueueJobs, queueHost, readGpuQueue } from './queue-read';
 import {
   POSITIONS, beginSend, buildCharts, finishSend, launchJobs, launchNode, parseMetrics, parseReceipt, readLaunch, sendBlocked,
-  type LaunchPlan, type LaunchView, type MonitorRun, type MonitorSeries, type MonitorView, type Position,
+  type LaunchView, type LiveChart, type MonitorRun, type MonitorSeries, type MonitorView, type Position,
 } from './launches.ts';
 
 const SEND_TIMEOUT_MS = 120_000;
@@ -90,23 +92,26 @@ export async function sendLaunch(id: string, action: 'send' | 'check', sha: stri
 
 // ---- The charts
 
-type Snapshot = { readAt: number; runs: MonitorRun[]; series: MonitorSeries[] };
+/** `asked`: the metrics and x axes the charts read were for, so charts chosen again are read again. */
+type Snapshot = { readAt: number; runs: MonitorRun[]; series: MonitorSeries[]; asked?: string };
 const snapshotFile = (id: string) => path.join(experimentsDir(), 'monitor', `${id}.json`);
 function readSnapshot(id: string): Snapshot | null {
   try { return JSON.parse(fs.readFileSync(snapshotFile(id), 'utf8')) as Snapshot; } catch { return null; }
 }
+const askedOf = (charts: LiveChart[]) => JSON.stringify(charts.map((c) => [c.x, [...c.metrics].sort()]).sort());
 
-const kept = new Map<string, { at: number; read: Promise<{ snapshot: Snapshot | null; error: string }> }>();
+type Read = { snapshot: Snapshot | null; error: string };
+const kept = new Map<string, { at: number; asked: string; read: Promise<Read> }>();
 /** For the tests: forget the charts read. */
 export function forgetMetrics(): void { kept.clear(); }
 
-async function readOnce(id: string, plan: LaunchPlan): Promise<{ snapshot: Snapshot | null; error: string }> {
-  const metrics = [...new Set(plan.charts.flatMap((c) => c.metrics))];
-  const xs = [...new Set(plan.charts.map((c) => c.x))];
+async function readOnce(id: string, charts: LiveChart[]): Promise<Read> {
+  const metrics = [...new Set(charts.flatMap((c) => c.metrics))];
+  const xs = [...new Set(charts.map((c) => c.x))];
   const runs = new Map<string, MonitorRun>(), series: MonitorSeries[] = [];
   let error = '';
   for (const x of xs) {
-    const request = JSON.stringify({ metrics: metrics.filter((m) => plan.charts.some((c) => c.x === x && c.metrics.includes(m))), x, maxPoints: MAX_POINTS });
+    const request = JSON.stringify({ metrics: metrics.filter((m) => charts.some((c) => c.x === x && c.metrics.includes(m))), x, maxPoints: MAX_POINTS });
     // MONITOR_METRICS_FIXTURE: a file holding what the machine would print, for a test instance.
     const fixture = process.env.MONITOR_METRICS_FIXTURE;
     const stdout = fixture ? await fs.promises.readFile(fixture, 'utf8').catch(() => '') : (await onPc(metricsCommand(id), request, METRICS_TIMEOUT_MS)).stdout;
@@ -116,19 +121,46 @@ async function readOnce(id: string, plan: LaunchPlan): Promise<{ snapshot: Snaps
     series.push(...read.series);
   }
   if (error) return { snapshot: readSnapshot(id), error };
-  const snapshot: Snapshot = { readAt: Date.now(), runs: [...runs.values()], series };
+  const snapshot: Snapshot = { readAt: Date.now(), runs: [...runs.values()], series, asked: askedOf(charts) };
   writeJsonFileAtomic(snapshotFile(id), snapshot);
   return { snapshot, error: '' };
 }
-function readMetrics(id: string, plan: LaunchPlan) {
-  const have = kept.get(id);
-  if (have && Date.now() - have.at < METRICS_KEEP_MS) return have.read;
-  const read = readOnce(id, plan);
-  kept.set(id, { at: Date.now(), read });
+function readMetrics(id: string, charts: LiveChart[], fresh = false): Promise<Read> {
+  const asked = askedOf(charts), have = kept.get(id);
+  if (have && have.asked === asked && Date.now() - have.at < (fresh ? 3_000 : METRICS_KEEP_MS)) return have.read;
+  const read = readOnce(id, charts);
+  kept.set(id, { at: Date.now(), asked, read });
   return read;
 }
 
-/** What the launch panel shows: the launch, its place in line, and once it is sent, its runs and charts. */
+/**
+ * What the charts band of an experiment's Write-up tab shows: where its runs are on W&B, and its charts with their
+ * lines. While it is running they are read from the training machine (kept 30 seconds). Once it is over they are
+ * read once and kept: the kept ones are shown until other charts are chosen or `fresh` asks to read again. Before
+ * it has run nothing is read. null when no charts were chosen for it and it has no launch plan.
+ */
+export async function chartsView(id: string, fresh = false): Promise<ChartsView | null> {
+  if (!ID.test(id)) return null;
+  const experiment = readStore().experiments.find((e) => e.id === id);
+  const found = experiment ? chartsFor(id) : null;
+  if (!experiment || !found) return null;
+  const { spec, source } = found;
+  const started = experiment.status !== 'planned' && experiment.status !== 'ready';
+  const live = experiment.status === 'running';
+  const base = { source, wandb: spec.wandb, wandbUrl: wandbUrl(spec.wandb), started, live };
+  const empty = { ...base, runs: [], charts: spec.charts.map((c) => ({ ...c, series: [] })), readAt: 0, stale: false, error: '' };
+  if (!started || spec.charts.length === 0) return empty;
+  const before = live || fresh ? null : readSnapshot(id);
+  const read: Read = before && before.asked === askedOf(spec.charts) ? { snapshot: before, error: '' } : await readMetrics(id, spec.charts, fresh);
+  const snapshot = read.snapshot;
+  if (!snapshot) return { ...empty, error: read.error };
+  return {
+    ...base, runs: snapshot.runs, charts: buildCharts(spec.charts, snapshot.series, MAX_POINTS),
+    readAt: snapshot.readAt, stale: read.error !== '', error: read.error,
+  };
+}
+
+/** What the launch panel shows: the launch, whether it can be sent, and its place in line. Its charts are chartsView's. */
 export async function monitorView(id: string): Promise<MonitorView | null> {
   const launch = readLaunch(id);
   if (!launch) return null;
@@ -141,9 +173,6 @@ export async function monitorView(id: string): Promise<MonitorView | null> {
   const ahead = ids ? before.reduce((n, other) => n + other.jobs.total - other.jobs.done - other.jobs.failed, 0) : queue.jobsLeft;
   const startsAt = ids ? node?.startsAt ?? null : queue.freeAt ?? (queue.ok && queue.jobsLeft === 0 ? queue.readAt : null);
   const nextAt = ids ? null : !queue.ok ? null : !running ? queue.readAt : running.current?.leftSeconds != null ? queue.readAt + running.current.leftSeconds * 1000 : null;
-  const sent = launch.state === 'queued';
-  const read = sent && launch.plan.charts.length > 0 ? await readMetrics(id, launch.plan) : { snapshot: null, error: '' };
-  const snapshot = read.snapshot;
   return {
     launch,
     blocked: launch.state === 'ready' || (launch.state === 'failed' && launch.retry) ? launchDisabled() || sendBlocked(launch) : '',
@@ -151,10 +180,5 @@ export async function monitorView(id: string): Promise<MonitorView | null> {
       ok: queue.ok, error: queue.error, readAt: queue.readAt, node, ahead, startsAt, nextAt,
       jobs: ids && queue.ok ? launchJobs(lastQueueJobs(), ids) : null,
     },
-    runs: snapshot?.runs ?? [],
-    charts: sent ? buildCharts(launch.plan.charts, snapshot?.series ?? [], MAX_POINTS) : launch.plan.charts.map((c) => ({ ...c, series: [] })),
-    readAt: snapshot?.readAt ?? 0,
-    stale: read.error !== '' && snapshot !== null,
-    error: read.error,
   };
 }
