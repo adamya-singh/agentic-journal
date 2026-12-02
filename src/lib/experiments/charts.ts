@@ -92,6 +92,14 @@ export function wandbUrl(wandb: Wandb): string {
   return wandb.group === '' ? project : `${project}/groups/${encodeURIComponent(wandb.group)}`;
 }
 
+/** Where an experiment is on W&B and whether it has run, from the Journal's own files: for the workspace's W&B tab. */
+export function wandbPlace(id: string): { wandbUrl: string; started: boolean } | null {
+  const experiment = readStore().experiments.find((e) => e.id === id);
+  const found = experiment ? chartsFor(id) : null;
+  if (!experiment || !found) return null;
+  return { wandbUrl: wandbUrl(found.spec.wandb), started: experiment.status !== 'planned' && experiment.status !== 'ready' };
+}
+
 /** What a chat about the experiment is told of its charts: where it is on W&B and which metrics are drawn. */
 export function chartsSummary(id: string): string {
   const found = chartsFor(id);

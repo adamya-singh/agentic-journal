@@ -174,6 +174,13 @@ a.xw-tile:hover,a.xw-tile:focus-visible{outline:2px solid var(--xa);outline-offs
 .xw-live-head h4{margin:0}
 .xw-live-head .xw-dim{flex:1 1 200px;min-width:0;font-size:12.5px}
 .xw-wandb{text-decoration:none;white-space:nowrap}
+/* The W&B tab: W&B's own page in a frame, as tall as the window leaves room for. */
+.xw-wandb-sheet{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;color:#22130a;font:14.5px/1.55 var(--sans);--xa:#a8541c}
+.xw-wandb-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.xw-wandb-bar select{font:500 12.5px var(--sans);color:#22130a;background:#fff;border:1px solid rgba(34,19,10,.25);border-radius:999px;padding:5px 10px;max-width:min(100%,420px);margin-right:auto}
+.xw-wandb-bar b{font:600 13px var(--sans);margin-right:auto}
+.xw-wandb-sheet .xw-dim{font-size:12.5px;margin:0}
+.xw-wandb-frame{width:100%;height:calc(100vh - 250px);min-height:460px;border:1px solid rgba(34,19,10,.2);border-radius:12px;background:#fff}
 .xw-link:disabled{opacity:.5;cursor:default}
 .xw-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px 20px}
 .xw-chart{align-content:start}

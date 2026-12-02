@@ -32,6 +32,10 @@ const panel = load('LaunchPanel.tsx', { './ExperimentPost': post, './GpuQueue': 
 const LaunchCard = panel.LaunchCard as React.ComponentType<Record<string, unknown>>;
 const ChartsBand = load('RunCharts.tsx', { './ExperimentPost': post, './GpuQueue': queue }).ChartsBand as React.ComponentType<Record<string, unknown>>;
 
+const wandbSheet = load('WandbSheet.tsx', {});
+const WandbFrame = wandbSheet.WandbFrame as React.ComponentType<Record<string, unknown>>;
+const frameUrl = wandbSheet.frameUrl as (url: string) => string;
+
 const NOW = Date.parse('2026-12-01T20:00:00Z');
 const plan = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'experiment-launch', 'plan75.json'), 'utf8')) as LaunchPlan;
 const node = (over: Record<string, unknown>) => ({
@@ -141,6 +145,20 @@ test('the charts band: there from the first step, live while it runs, the first 
   assert.equal((renderBand(STATES[12]![4]!, bandControls({ all: true })).match(/<figure /g) ?? []).length, 5);
   // No group known: the button goes to the project.
   assert.match(renderBand(STATES[13]![4]!), /href="https:\/\/wandb\.ai\/7adamyasingh-rutgers-university\/so-arm101-v2-scaling" [^>]*>Open in W&amp;B ↗/);
+});
+
+test('the W&B tab frames W&B\'s own page for the experiment or one of its runs, and never anything but https', () => {
+  const pages = [{ name: 'All of its runs', url: 'https://wandb.ai/me/p/groups/g' }, { name: 'Run act_s202', url: 'https://wandb.ai/me/p/runs/a1?x=1' }];
+  const frame = (picked: string, turn = 0) => renderToStaticMarkup(React.createElement(WandbFrame, { pages, picked, onPick: () => {}, turn, onReload: () => {} }));
+  const group = frame(pages[0]!.url);
+  assert.match(group, /<iframe [^>]*src="https:\/\/wandb\.ai\/me\/p\/groups\/g\?jupyter=true"/);
+  assert.match(group, /referrerPolicy="no-referrer"|referrerpolicy="no-referrer"/);
+  assert.match(group, /sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads"/);   // no allow-top-navigation
+  assert.match(group, /<a [^>]*href="https:\/\/wandb\.ai\/me\/p\/groups\/g"[^>]*>Open in W&amp;B ↗/);
+  assert.match(words(group), /Log in to W&B in a normal tab, then press Reload\./);
+  assert.match(frame(pages[1]!.url), /src="https:\/\/wandb\.ai\/me\/p\/runs\/a1\?x=1&amp;jupyter=true"/);
+  assert.equal(frameUrl('javascript:alert(1)'), '');
+  assert.match(words(renderToStaticMarkup(React.createElement(WandbFrame, { pages: [], picked: '', onPick: () => {}, turn: 0, onReload: () => {} }))), /It is not known where this experiment is on W&B\./);
 });
 
 test('a snapshot page of every state, light and dark, when asked for', { skip: !process.env.LAUNCH_UI_SNAPSHOT }, () => {

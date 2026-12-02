@@ -217,6 +217,16 @@ no W&B key).
   has started and is running, its runs and charts), or null. A chat in the workspace is told the W&B address and
   which metrics are drawn (`chartsSummary`).
 
+### The W&B tab
+
+Beside Write-up, an experiment that has run and whose place on W&B is known has a second tab, **W&B**
+(`WandbSheet.tsx`): W&B's own page in a frame, the experiment's group first ("All of its runs") and each run that has
+an address in a list beside it, with Reload and Open in W&B. The frame is his browser talking to W&B with his own
+login there (`?jupyter=true` asks for W&B's embedded layout); the Journal's `WANDB_API_KEY` has no part in it. A
+browser that keeps logins out of frames (Safari, an iPhone) shows W&B logged out; the charts band is the view that
+always works. The frame is sandboxed so the page cannot take over the window, and sends no referrer.
+`GET /api/experiments/charts?id=NN&brief=1` answers with only `{wandbUrl, started}` and reads nothing.
+
 Settings: `LAUNCH_ROOT` (the SO-ARM-101 checkout on the training machine, `/home/win10ubuntu/projects/SO-ARM-101`
 unless set), `LAUNCH_DISABLED=1` (the button is off: "Sending to the queue is turned off here"; the route answers
 403), `MONITOR_METRICS_FIXTURE=<file>` (read what `journal_metrics.py` would print from a file, for a test instance;
