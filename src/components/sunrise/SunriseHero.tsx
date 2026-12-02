@@ -233,8 +233,9 @@ export function SunriseHero() {
     }
     const listed = !!d && (id in d.forms || d.today.some((t) => t.id === id && !t.completed)
       || [d.horizon.items, d.horizon.further, d.horizon.holds, d.horizon.stale, d.horizon.waiting ?? [], d.far?.tasks ?? []].some((list) => list.some((t) => t.id === id)));
+    // A finished step of an adopted job's thread is on no list, and its address still opens the job, on its tab.
     // A task further down a list than the sky shows: the brief knows every open task (and 404s the rest).
-    const ok = listed || await fetch(`/api/tasks/brief?id=${encodeURIComponent(id)}`)
+    const ok = listed || !!d?.threads?.[id] || await fetch(`/api/tasks/brief?id=${encodeURIComponent(id)}`)
       .then((r) => r.json()).then((json) => !!json?.success, () => false);
     const made = engineRef.current;
     // Only if the address still names it and nothing else was opened meanwhile.
