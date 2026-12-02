@@ -807,8 +807,9 @@ export class SunriseEngine {
     this.theirsIds = new Set(data.far?.tasks.filter(task => task.theirs).map(task => task.id) ?? [])
     // The far side's seats, nearest the sun first: each matters as much as its place in the ranking says.
     const seats = this.farSide && far !== null ? far.ring.map(entry => {
-      const item = farsideItem(entry, entry.position, this.sliceInfo.get(entry.slice)?.name ?? entry.slice)
-      return {id: item.id, item, salience: farsideSalience(entry.position, entry.task.theirs) as number | null, outer: false, form: this.formOf(item)}
+      const slice = this.sliceInfo.get(entry.slice)?.name ?? entry.slice
+      const item = farsideItem(entry, entry.position, slice)
+      return {id: item.id, item, salience: farsideSalience(entry.position, entry.task.theirs) as number | null, outer: false, form: this.farForm(item, slice)}
     }) : []
     this.source = this.farSide ? seats.map(seat => seat.item) : data.horizon.items
     const wanted = [
@@ -827,9 +828,10 @@ export class SunriseEngine {
     this.underPlace.clear()
     if (this.farSide && farUnder !== null) {
       for (const entry of farUnder.ring) {
-        const item = farsideItem(entry, entry.position, this.sliceInfo.get(entry.slice)?.name ?? entry.slice)
+        const slice = this.sliceInfo.get(entry.slice)?.name ?? entry.slice
+        const item = farsideItem(entry, entry.position, slice)
         this.underPlace.set(item.id, {...underSeat(entry.position), look: `under want${entry.task.theirs ? ' theirs' : ''}`})
-        wanted.push({id: item.id, item, salience: 0, outer: false, form: this.formOf(item), under: true, inert: false})
+        wanted.push({id: item.id, item, salience: 0, outer: false, form: this.farForm(item, slice), under: true, inert: false})
       }
     }
     const keep = new Set(wanted.map(each => each.id))
@@ -1245,6 +1247,11 @@ export class SunriseEngine {
     const from = band === 0 ? 0 : farDays[band - 1]!
     const through = band === 3 ? Math.min(1, (days - from) / 365) : (days - from) / (farDays[band]! - from)
     return {...item, zone: ringZones[band]!, hours: ringHours(band, through)}
+  }
+  /** A far-side task's form names its slice where a want would say Life (or a task with no subject, Task). */
+  private farForm(item: HorizonItem, slice: string): FormThing {
+    const form = this.formOf(item)
+    return {...form, spec: {...form.spec, kind: form.spec.kind.replace(/^(Life|Other|Task)\b/i, slice)}}
   }
   private formOf(item: HorizonItem): FormThing {
     const spec = this.data?.forms[item.id] ?? {
