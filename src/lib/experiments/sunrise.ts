@@ -51,7 +51,8 @@ export function skyRings(store: ExperimentStore): Record<string, number> {
   const latest = Math.max(0, ...sorted.map((e) => dayMs(e.when)));
   const rings: Record<string, number> = {};
   const mine = sorted.filter((e) => active.has(e.direction));
-  for (const e of mine) if (e.status === 'running') rings[e.id] = 0; else if (e.flagged) rings[e.id] = 1;
+  // One ready to queue waits on his press, as a flagged one does.
+  for (const e of mine) if (e.status === 'running') rings[e.id] = 0; else if (e.flagged || e.status === 'ready') rings[e.id] = 1;
   for (const id of active) {
     const last = [...mine].reverse().find((e) => e.direction === id && rings[e.id] === undefined);
     if (last) rings[last.id] = 2;
@@ -66,17 +67,17 @@ export function skyRings(store: ExperimentStore): Record<string, number> {
 export function experimentForm(e: Experiment, direction: Direction | undefined, ring: number | undefined): FormSpec {
   // Its number leads the name, so a card can be told from its neighbours and matched to the record at a glance.
   const question = clip(e.question, 60), name = `${e.id} · ${clip(e.question, 60 - e.id.length - 3)}`;
-  const next = e.status === 'running' ? 'Running now' : e.status === 'planned' ? 'Planned' : ring === 1 ? 'Needs follow-up' : clip(e.answer, 60);
+  const next = e.status === 'running' ? 'Running now' : e.status === 'ready' ? 'Ready to queue' : e.status === 'planned' ? 'Planned' : ring === 1 ? 'Needs follow-up' : clip(e.answer, 60);
   // Its 3D picture comes first, and shows however small the form is: on the sky every experiment is its picture
   // with its name beside it, as a tile is.
   const parts: FormSpec['parts'] = [{ kind: 'media', look: `scene:${e.picture || 'stack'}`, from: 0 }];
   if (e.numbers.length > 0) parts.push({ kind: 'chips', items: e.numbers.slice(0, 4).map((n) => clip(n, 40)) });
   if (e.notes.trim() !== '') parts.push({ kind: 'quote', text: clip(e.notes, 160), by: 'your note' });
   return {
-    id: taskId(e.id), listType: 'want-to-do', shape: 'tile', icon: e.status === 'running' ? 'timer' : e.status === 'planned' ? 'clock' : e.status === 'worked' ? 'check' : e.status === 'finding' ? 'spark' : 'chart',
+    id: taskId(e.id), listType: 'want-to-do', shape: 'tile', icon: e.status === 'running' ? 'timer' : e.status === 'ready' ? 'flame' : e.status === 'planned' ? 'clock' : e.status === 'worked' ? 'check' : e.status === 'finding' ? 'spark' : 'chart',
     kind: `${direction?.name ?? 'No direction'} · ${STATUS_WORDS[e.status].toLowerCase()}`, name, next,
     what: clip(e.answer || e.details || 'No result yet.', 240), did: [],
-    say: [question.replace(/[.…]*$/, ''), e.status === 'running' ? 'Running now.' : e.status === 'planned' ? 'Planned, not started.' : clip(e.answer, 120)],
+    say: [question.replace(/[.…]*$/, ''), e.status === 'running' ? 'Running now.' : e.status === 'ready' ? 'Ready to queue: one press sends its jobs.' : e.status === 'planned' ? 'Planned, not started.' : clip(e.answer, 120)],
     // Not ready in Sunrise's sense: OpenClaw has started nothing here, so the workspace credits it with nothing.
     parts, ready: false, hasWork: false, filling: e.status === 'running',
   };

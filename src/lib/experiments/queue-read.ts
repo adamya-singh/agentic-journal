@@ -4,10 +4,11 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import { inLoginShell, sshArgs, sshBinary, sshEnv } from '@/lib/code-agents/ssh';
-import { buildQueue, noReading, type GpuQueueView } from './queue';
+import { buildQueue, noReading, parseReading, type GpuQueueView, type QueueJob } from './queue';
 import { appendReading } from './gpu-history';
 import { readStore } from './store';
 import { readWriteup } from './writeups';
+import { readLaunch } from './launches';
 
 const KEEP_MS = 15_000;
 const TIMEOUT_MS = 25_000;
@@ -60,19 +61,21 @@ function readRaw(host: string): Promise<string> {
   });
 }
 
-/** What the record says about each experiment that can be in line: its fields and its write-up. */
+/** What the record says about each experiment that can be in line: its fields, its write-up and the script its launch runs. */
 function experimentTexts(): Record<string, string> {
   const texts: Record<string, string> = {};
   for (const e of readStore().experiments) {
-    if (e.status !== 'running' && e.status !== 'planned') continue;
-    let writeup = '';
+    if (e.status !== 'running' && e.status !== 'ready' && e.status !== 'planned') continue;
+    let writeup = '', launch = '';
     try { writeup = JSON.stringify(readWriteup(e.id) ?? ''); } catch { /* an unreadable write-up names nothing */ }
-    texts[e.id] = `${e.details} ${e.notes} ${writeup}`;
+    try { const plan = readLaunch(e.id)?.plan; if (plan) launch = `${plan.script} ${plan.args.join(' ')} ${plan.command} ${plan.results}`; } catch { /* nor does an unreadable launch */ }
+    texts[e.id] = `${e.details} ${e.notes} ${writeup} ${launch}`;
   }
   return texts;
 }
 
 let kept: GpuQueueView | null = null;
+let keptJobs: QueueJob[] = [];
 let reading: Promise<GpuQueueView> | null = null;
 
 /** The line at the GPU now, at most a few seconds old. It never throws: a machine that does not answer is a view that says so. */
@@ -83,11 +86,17 @@ export function readGpuQueue(keepMs = KEEP_MS): Promise<GpuQueueView> {
   const made = process.env.GPU_QUEUE_DISABLED === '1'
     ? Promise.resolve(noReading(host, 'Reading the GPU queue is turned off here.', Date.now()))
     : readRaw(host)
-      .then((raw) => buildQueue(raw, experimentTexts(), host, Date.now()))
+      .then((raw) => { keptJobs = parseReading(raw).jobs; return buildQueue(raw, experimentTexts(), host, Date.now()); })
       .catch((e: unknown) => noReading(host, e instanceof Error ? e.message : `${host} did not answer.`, Date.now()));
   reading = made.then((view) => { kept = view; reading = null; return view; });
   return reading;
 }
+
+/** For the tests: forget the last reading. */
+export function forgetQueue(): void { kept = null; reading = null; keptJobs = []; }
+
+/** Every job of the last list read, finished ones too (the view keeps only what is in line): for a launch's own jobs. */
+export const lastQueueJobs = (): QueueJob[] => keptJobs;
 
 const SAMPLE_MS = 30_000;
 const SAMPLER = Symbol.for('agentic-journal.gpu-sampler');

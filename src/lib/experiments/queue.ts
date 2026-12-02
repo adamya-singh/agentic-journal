@@ -27,11 +27,12 @@ export interface QueueNode {
   key: string;
   experiment: string | null;   // the experiment's id in the record, when the Journal can tell
   name: string;                // what the queue calls it: "zero shift 20261129"
+  analysis: number | null;     // the id of its [analysis] job; null for jobs no analysis job speaks for
   running: boolean;
   stages: QueueStage[];
   stage: number;               // which stage it is on (0-based): the running one, or the first with work left
   jobs: { total: number; done: number; failed: number };
-  current: { id: number; label: string; startedAt: number | null } | null;   // the job on the GPU
+  current: { id: number; label: string; startedAt: number | null; leftSeconds: number | null } | null;   // the job on the GPU; its time left is estimated
   startedAt: number | null;    // when its first job started, in ms
   leftSeconds: number | null;  // estimated from finished jobs of the same kind; null when too little like it has run
   startsAt: number | null;     // estimated, for a waiting one; null when anything ahead of it has no estimate
@@ -144,7 +145,7 @@ export function buildQueue(raw: string, texts: Record<string, string>, host: str
   // Its own experiment's jobs of that kind first; failing that, the same kind of job in any experiment.
   const mean = (job: QueueJob) => average(took.get(estimateKey(job))) ?? average(byKind.get(kindOf(job.label)));
 
-  const groups: { key: string; names: string[]; given: string | null; members: QueueJob[] }[] = [];
+  const groups: { key: string; names: string[]; given: string | null; analysis: number | null; members: QueueJob[] }[] = [];
   const taken = new Set<number>();
   for (const job of jobs) {
     if (!active(job) || kindOf(job.label) !== 'analysis') continue;
@@ -153,12 +154,12 @@ export function buildQueue(raw: string, texts: Record<string, string>, host: str
     const members = [job];
     for (let id = Number(range[1]); id <= Number(range[2]); id += 1) { const member = byId.get(id); if (member && !taken.has(id)) members.push(member); }
     members.forEach((member) => taken.add(member.id));
-    groups.push({ key: `jobs-${range[1]}-${range[2]}`, names: namesIn(job.command), given: /--experiment\s+(\w+)/.exec(job.command)?.[1] ?? null, members });
+    groups.push({ key: `jobs-${range[1]}-${range[2]}`, names: namesIn(job.command), given: /--experiment\s+(\w+)/.exec(job.command)?.[1] ?? null, analysis: job.id, members });
   }
   // Waiting jobs no analysis job speaks for: one place per label prefix.
   const loose = new Map<string, QueueJob[]>();
   for (const job of jobs) if (active(job) && !taken.has(job.id)) loose.set(prefixOf(job.label) || job.label || 'job', [...(loose.get(prefixOf(job.label) || job.label || 'job') ?? []), job]);
-  for (const [prefix, members] of loose) groups.push({ key: `loose-${prefix}`, names: [prefix], given: null, members });
+  for (const [prefix, members] of loose) groups.push({ key: `loose-${prefix}`, names: [prefix], given: null, analysis: null, members });
 
   const flatTexts = Object.entries(texts).map(([id, text]) => [id, flat(text)] as const);
   const nodes = groups.map((group): QueueNode => {
@@ -196,11 +197,12 @@ export function buildQueue(raw: string, texts: Record<string, string>, host: str
       key: group.key,
       experiment: match,
       name: (group.names[group.names.length - 1] ?? 'jobs').replace(/[_-]+/g, ' '),
+      analysis: group.analysis,
       running: current !== null,
       stages,
       stage: on >= 0 ? on : Math.max(0, stages.findIndex((s) => s.done + s.failed < s.total)),
       jobs: { total: members.length, done: stages.reduce((n, s) => n + s.done, 0), failed: stages.reduce((n, s) => n + s.failed, 0) },
-      current: current ? { id: current.id, label: current.label, startedAt: starts.get(current.id) ?? null } : null,
+      current: current ? { id: current.id, label: current.label, startedAt: starts.get(current.id) ?? null, leftSeconds: left[members.filter(active).indexOf(current)] ?? null } : null,
       startedAt: ran.length > 0 ? Math.min(...ran) : current ? starts.get(current.id) ?? null : null,
       // A few one-off jobs nothing like which has run (a report, a gate) are short: they do not stop the estimate.
       leftSeconds: left.filter((each) => each === null).length > 3 ? null : left.reduce<number>((a, b) => a + (b ?? 0), 0),

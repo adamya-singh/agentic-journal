@@ -3,7 +3,7 @@
 import { darkCss } from '@/lib/dark-css';
 
 export const HUES = ['#f2b441', '#4cc3d9', '#ee6f8c', '#9d8cf7', '#57c78a', '#6aa6f8', '#f5804f', '#d58be8', '#b7c94a', '#a3aec6'] as const;
-export const STATUS_COLOURS = { worked: '#3f9f6c', failed: '#d5484f', mixed: '#c98a12', finding: '#3f7fd6', running: '#7b8499', planned: '#9b8fc4' } as const;
+export const STATUS_COLOURS = { worked: '#3f9f6c', failed: '#d5484f', mixed: '#c98a12', finding: '#3f7fd6', running: '#7b8499', ready: '#c77d3a', planned: '#9b8fc4' } as const;
 
 const DAYLIGHT_CSS = `
 /* A 3D picture is always on a dark stage, as a frame of video is. */
@@ -131,6 +131,32 @@ a.xw-tile:hover,a.xw-tile:focus-visible{outline:2px solid var(--xa);outline-offs
 .xw-files li{display:flex;flex-wrap:wrap;gap:2px 12px;align-items:baseline}
 .xw-files code{font:12px var(--mono);overflow-wrap:anywhere}
 .xw-files span{color:#7a6656}
+/* An experiment's launch, at the top of its write-up: ready to queue, then where it is and its live charts. */
+.xw-launch{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin-top:0}
+.xw-launch.fold>summary{cursor:pointer;font-size:13.5px;color:#5b4230;background:#eef5ef;border-radius:12px;padding:9px 15px}
+.xw-launch.fold>summary b{font:600 11px var(--mono);letter-spacing:.09em;text-transform:uppercase;color:#22130a}
+.xw-launch.fold[open]>summary{margin-bottom:10px}
+.xw-no{color:#9a6a08}
+.xw-b:disabled{opacity:.45;cursor:default}
+.xw-confirm{border:1px solid rgba(34,19,10,.2);border-radius:12px;padding:12px 14px;display:grid;gap:10px}
+.xw-confirm code{font:.86em var(--mono);background:#f6f1ea;padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+.xw-seg{display:inline-flex;flex-wrap:wrap;justify-self:start;border:1px solid rgba(34,19,10,.2);border-radius:999px;padding:2px}
+.xw-seg button{font:500 12px var(--sans);border:0;border-radius:999px;background:none;color:#7a6656;padding:4px 13px;cursor:pointer}
+.xw-seg button[aria-checked="true"]{background:#22130a;color:#fff6ec}
+.xw-seg button:focus-visible{outline:2px solid var(--xa);outline-offset:2px}
+.xw-live{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;--rule:rgba(34,19,10,.14);--dim:#7a6656}
+.xw-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px 20px}
+.xw-chart{align-content:start}
+.xw-chart-head{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline}
+.xw-chart-head b{font:600 13px var(--sans)}
+.xw-chart-head small{font:600 9.5px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#7a6656}
+.xw-chart-none{display:grid;place-items:center;min-height:120px;border:1px dashed rgba(34,19,10,.2);border-radius:10px;font-size:13px;color:#7a6656}
+.xo-plot.dense svg{min-width:0}
+.xw-wb{display:inline-flex;flex-wrap:wrap;gap:2px 10px;margin-left:8px}
+.xw-wb a{font:12px var(--mono);color:var(--xa);text-underline-offset:2px}
+.xw-foot{font:12px var(--mono);color:#7a6656}
+.xw-link{all:unset;cursor:pointer;color:var(--xa);text-decoration:underline;text-underline-offset:2px}
+.xw-link:focus-visible{outline:2px solid var(--xa);outline-offset:2px}
 /* A write-up as a post: one reading column, sections that zoom, charts under the sentence that points at them. */
 .xo{max-width:660px;width:100%;margin:0 auto;display:grid;grid-template-columns:minmax(0,1fr);gap:16px;font-size:15.5px;line-height:1.6;--rule:rgba(34,19,10,.14);--dim:#7a6656;--wash:#f6f1ea}
 .xo p{max-width:66ch}

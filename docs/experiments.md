@@ -38,8 +38,9 @@ How the list becomes a line (`buildQueue`):
   `--stage analysis 290-428`). While that job has not run, those jobs are one place in line. Waiting jobs outside any
   such range are grouped by the first word of their label and shown with a dashed border, not pressable.
 - A place is an experiment of the record when the experiment's details, notes or write-up name the analysis job's
-  queue script, note or results folder (`queue_zero_shift_20261129.sh`, `zero-shift-20261129`). Only running and
-  planned experiments are looked at. One script can queue several experiments (`queue_vla_baselines_20261129.sh
+  queue script, note or results folder (`queue_zero_shift_20261129.sh`, `zero-shift-20261129`). Only running, ready and
+  planned experiments are looked at, and a ready or sent one's launch plan (its script and results folder) counts as
+  its text. One script can queue several experiments (`queue_vla_baselines_20261129.sh
   smolvla`, `… pi05`): the script with its first argument is tried first, and a name that several experiments hold
   decides nothing. The `--experiment` number is believed only when nothing else matches.
 - A stage is the second word of the jobs' labels (`zs-eval-base_s202-3deg` is `eval`), in the order they were queued.
@@ -74,7 +75,8 @@ readings are kept (`gpuBrief` in `brief.ts`).
 
 ## Write-ups
 
-An experiment's workspace opens on one tab of its own, **Write-up** (`WriteupTab` in `ExperimentWork.tsx`, given
+An experiment's workspace opens on one tab of its own, **Write-up** (with its launch panel at the top when it has
+a launch plan: see Launch below) (`WriteupTab` in `ExperimentWork.tsx`, given
 to `TaskPane` as `sheets`).
 
 When the write-up has a post (`post`, drawn by `ExperimentPost.tsx`), the tab is the status line (`run.state`,
@@ -127,3 +129,66 @@ or one from the last three weeks.
 
 The engine takes a fourth argument, `EngineOptions`, for a page other than home: ring names, the word on the sun,
 one side only, a picture on every form, the quiet headline, the line under it, the workspace's width. Home passes none and is unchanged.
+
+## Launch
+
+An experiment can be kept ready to queue under its record, and sent to the GPU's queue with one press. Its panel
+sits at the top of the Write-up tab (`LaunchPanel.tsx`); an experiment with no launch plan shows no panel.
+
+- **Ready.** Whoever rehearsed the queue script on the training machine saves its plan: `PUT /api/experiments/launch`
+  with `{id, plan}` (`LaunchPlan` in `lib/experiments/launches.ts`; `plan: null` removes it). The plan is the script
+  and its arguments, the number of jobs and GPU hours, the stages, the rehearsal (when, whether it passed, the hash
+  of what was rehearsed, its checks), the W&B project and up to 6 live charts. A planned experiment becomes
+  `ready` ("Ready to queue"). Saving the plan again starts over from ready; while it is being sent, is in the queue,
+  or its answer was lost, the plan can't change (409). The panel shows the jobs and hours, the rehearsal's checks,
+  the stages (folded) and **Send all N jobs to the queue**, which is off with a reason when the rehearsal did not
+  pass ("Rehearse again: the script changed") or sending is turned off here.
+- **Send.** The button asks first, inline: end of the queue (the default) or next, after the job running now, with
+  how many jobs it goes behind and when it should start, from the queue's estimates. `POST /api/experiments/launch`
+  `{id, action: 'send', planSha, position: 'end' | 'next'}` sends it: `planSha` is the hash `GET` answered with, so a
+  plan changed since the page read it is not sent. Ready becomes sending at once, so a second press gets 409 and
+  only one command reaches the machine. The Journal runs one fixed command there, over the same ssh the queue is
+  read with (`launch-pc.ts`; the host is `GPU_QUEUE_HOST`, `win11` unless set):
+  `cd <LAUNCH_ROOT> && tools/journal_launch.sh send <NN> <launchId> <end|next>`. The number must be 2 or 3 digits,
+  the launch id is a UUID the Journal made, the position one of those two words; nothing the browser sends is put in
+  the command. A queued receipt makes the experiment `running` from the day it was sent.
+- **Agents send too.** OpenClaw or a Claude session may send a ready experiment, but only when he asked it to in
+  words: `GET /api/experiments/launch?id=NN` to read `launch.planSha`, then the same `POST` with that `planSha` and the
+  position he asked for (`end` unless he said next). There is no other way in and no passphrase.
+- **What came back.** `@@launch {json}` on the command's stdout is its receipt. Queued: the panel follows its place
+  in line ("Queued · jobs 460–506 · 158 ahead · starts about Dec 6"), then the running job ("Running · job 471
+  (train s202) · 12 of 47 done · about 26 h left"), then "Finished · 47 of 47 jobs · analysis ran". Its place is the
+  queue node whose `[analysis]` job is the receipt's `analysis` (else the node over `first`–`last`); its jobs are
+  counted from the same `tsp -l` read. A failing script is "Not queued: {its words}. Nothing was sent." with Try
+  again when the receipt says `retry`. ssh failing (exit 255) or no receipt before the command started is "the PC
+  did not answer: nothing was sent", ready again. Silence after the command started (the Journal prints a marker
+  line first) is "Sent, but the PC's answer was lost." with **Check again**, which runs
+  `tools/journal_launch.sh check <NN> <launchId>`: the receipt if it was queued, `"no receipt"` (back to ready) if
+  not. A send that never finished here (the server stopped) reads as lost after 10 minutes. Every step is in the
+  launch's `audit`.
+- **Live charts.** Once queued, the panel reads the runs' metrics while a page has it open: every 45 seconds while
+  the tab is in view ("Updated 40 s ago · Pause"), the server keeping a read 30 seconds. They come through the
+  training machine's read-only sandbox: `cd <LAUNCH_ROOT> && tools/pc_read.sh 'tools/journal_metrics.py <NN>'`, with
+  `{"metrics": [...], "x": "03_training/step", "maxPoints": 300}` on its stdin, answering one line
+  `@@metrics {"ok": true, "runs": [{name, state, step, steps, wandbUrl, updatedAt}], "series": [{run, metric,
+  points: [[step, value], …]}], "readAt": …}` or `{"ok": false, "error": "…"}`. A chart takes the runs its `runs` glob
+  matches (`*`, `?`; empty is every run) and the metrics it names (exact, or one `*`), one line per run (or per
+  metric); up to 8 lines get their own colour, more are thin and grey. Each chart has its caption under it and its
+  runs' "W&B ↗" links (`wandbUrl`, https only; the Journal holds no W&B key). The last charts read are kept in
+  `experiments/monitor/<id>.json`, and shown with a stale note when the machine does not answer. Failed jobs show in
+  red with their labels. Once the analysis has run and the write-up has a post, the panel folds to one line.
+
+`GET /api/experiments/launch?id=NN` answers with `MonitorView` (the launch with its `planSha`, why it can't be sent,
+its place in line, its runs and charts), or null. The launches are kept in `experiments/launches.json` under the
+backend data dir.
+
+Settings: `LAUNCH_ROOT` (the SO-ARM-101 checkout on the training machine, `/home/win10ubuntu/projects/SO-ARM-101`
+unless set), `LAUNCH_DISABLED=1` (the button is off: "Sending to the queue is turned off here"; the route answers
+403), `MONITOR_METRICS_FIXTURE=<file>` (read what `journal_metrics.py` would print from a file, for a test instance;
+`GPU_QUEUE_FIXTURE` does the same for the queue). `scripts/experiment-launch.test.ts` plays the training machine with
+a stand-in ssh (`CODE_AGENTS_SSH`).
+
+To check it end to end: rehearse a small queue script on the training machine and `PUT` its plan with one chart;
+open the experiment, press Send, choose "End of the queue" and **Queue them**; `tsp -l` on the machine shows the jobs
+and the panel says Queued with their ids; press Send again from another tab (409); once a run logs, its chart appears
+within a minute; stop ssh (or set `GPU_QUEUE_HOST` to a name that does not resolve) and the charts stay, marked stale.

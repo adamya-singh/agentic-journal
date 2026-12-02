@@ -1,0 +1,160 @@
+// Sending a launch to the training machine, and reading its charts back, over the same ssh the GPU's queue is read
+// with (queue-read.ts). The Journal runs one fixed command there and nothing it is sent: the experiment's number,
+// a launch id it made itself and the position are checked here before the command is built.
+//
+//   send:   cd <LAUNCH_ROOT> && tools/journal_launch.sh send <NN> <launchId> <end|next>   prints `@@launch {json}`
+//   check:  cd <LAUNCH_ROOT> && tools/journal_launch.sh check <NN> <launchId>             the same receipt, or "no receipt"
+//   charts: cd <LAUNCH_ROOT> && tools/pc_read.sh 'tools/journal_metrics.py <NN>'          stdin a request, prints `@@metrics {json}`
+//
+// The charts go through the machine's read-only sandbox (pc_read.sh). They are read only while a page asks for them,
+// kept 30 seconds, and the last ones read are kept on disk (experiments/monitor/<id>.json) for when it does not answer.
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { PIPE_MARKER, inLoginShell, sshArgs, sshBinary, sshEnv } from '@/lib/code-agents/ssh';
+import { writeJsonFileAtomic } from '../backend-data.ts';
+import { ExperimentError, experimentsDir } from './store.ts';
+import { lastQueueJobs, queueHost, readGpuQueue } from './queue-read';
+import {
+  POSITIONS, beginSend, buildCharts, finishSend, launchJobs, launchNode, parseMetrics, parseReceipt, readLaunch, sendBlocked,
+  type LaunchPlan, type LaunchView, type MonitorRun, type MonitorSeries, type MonitorView, type Position,
+} from './launches.ts';
+
+const SEND_TIMEOUT_MS = 120_000;
+const CHECK_TIMEOUT_MS = 40_000;
+const METRICS_TIMEOUT_MS = 60_000;
+const METRICS_KEEP_MS = 30_000;
+const MAX_POINTS = 300;
+
+const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+/** The SO-ARM-101 checkout on the training machine. LAUNCH_ROOT names another. */
+export const launchRoot = () => process.env.LAUNCH_ROOT || '/home/win10ubuntu/projects/SO-ARM-101';
+/** Why sending is off here, or ''. LAUNCH_DISABLED=1 turns it off. */
+export const launchDisabled = () => (process.env.LAUNCH_DISABLED === '1' ? 'Sending to the queue is turned off here' : '');
+
+const ID = /^\d{2,3}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+function root(): string {
+  const dir = launchRoot();
+  if (!dir.startsWith('/') || /[\n\0]/.test(dir)) throw new ExperimentError('LAUNCH_ROOT must be an absolute path.', 500);
+  return dir;
+}
+
+/** The one command a send or a check runs there. The marker says the command had started, for when the answer is lost. */
+export function launchCommand(action: 'send' | 'check', id: string, launchId: string, position: Position = 'end'): string {
+  if (!ID.test(id)) throw new ExperimentError(`"${id}" is not an experiment number.`);
+  if (!UUID.test(launchId)) throw new ExperimentError('The launch id is not a UUID.');
+  if (!POSITIONS.includes(position)) throw new ExperimentError('Say where the jobs go: end or next.');
+  return `printf '%s\\n' ${PIPE_MARKER}; cd ${shq(root())} && tools/journal_launch.sh ${action} ${id} ${launchId}${action === 'send' ? ` ${position}` : ''}`;
+}
+/** The one command the charts are read with. */
+export function metricsCommand(id: string): string {
+  if (!ID.test(id)) throw new ExperimentError(`"${id}" is not an experiment number.`);
+  return `printf '%s\\n' ${PIPE_MARKER}; cd ${shq(root())} && tools/pc_read.sh ${shq(`tools/journal_metrics.py ${id}`)}`;
+}
+
+interface Ran { stdout: string; code: number | null; timedOut: boolean }
+/** Runs a script on the training machine, with `input` on its stdin. Never rejects. */
+function onPc(script: string, input: string, timeoutMs: number): Promise<Ran> {
+  return new Promise((resolve) => {
+    const child = execFile(sshBinary(), sshArgs(queueHost(), inLoginShell(script)), { env: sshEnv(), timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => {
+      const failed = error as (NodeJS.ErrnoException & { killed?: boolean; code?: number | string }) | null;
+      resolve({ stdout: String(stdout), code: failed ? (typeof failed.code === 'number' ? failed.code : null) : 0, timedOut: !!failed?.killed });
+    });
+    child.stdin?.on('error', () => { /* a command that does not read its stdin */ });
+    child.stdin?.end(input);
+  });
+}
+
+/**
+ * Sends a launch (or asks about one whose answer was lost) and records what came back. A second press while the
+ * first is out is refused (409) before anything reaches the machine.
+ */
+export async function sendLaunch(id: string, action: 'send' | 'check', sha: string, position: Position = 'end', options: { timeoutMs?: number } = {}): Promise<LaunchView | null> {
+  if (!ID.test(id)) throw new ExperimentError(`"${id}" is not an experiment number.`);
+  if (action === 'send' && launchDisabled()) throw new ExperimentError(`${launchDisabled()}.`, 403);
+  if (action === 'send' && !POSITIONS.includes(position)) throw new ExperimentError('Say where the jobs go: end or next.');
+  const started = beginSend(id, action, sha, position);
+  let command: string;
+  try { command = launchCommand(action, id, started.launchId, started.position); } catch (e) {
+    finishSend(id, started.launchId, action, { silent: true, started: false, why: e instanceof Error ? e.message : '' });
+    throw e;
+  }
+  const ran = await onPc(command, '', options.timeoutMs ?? (action === 'send' ? SEND_TIMEOUT_MS : CHECK_TIMEOUT_MS));
+  const receipt = parseReceipt(ran.stdout, id);
+  if (receipt) return finishSend(id, started.launchId, action, { receipt });
+  const why = ran.timedOut ? 'It did not answer in time.' : ran.code === 255 ? `${queueHost()} could not be reached.`
+    : ran.code !== null ? `The command ended (exit ${ran.code}) without a receipt.` : '';
+  return finishSend(id, started.launchId, action, { silent: true, started: ran.stdout.includes(PIPE_MARKER), why });
+}
+
+// ---- The charts
+
+type Snapshot = { readAt: number; runs: MonitorRun[]; series: MonitorSeries[] };
+const snapshotFile = (id: string) => path.join(experimentsDir(), 'monitor', `${id}.json`);
+function readSnapshot(id: string): Snapshot | null {
+  try { return JSON.parse(fs.readFileSync(snapshotFile(id), 'utf8')) as Snapshot; } catch { return null; }
+}
+
+const kept = new Map<string, { at: number; read: Promise<{ snapshot: Snapshot | null; error: string }> }>();
+/** For the tests: forget the charts read. */
+export function forgetMetrics(): void { kept.clear(); }
+
+async function readOnce(id: string, plan: LaunchPlan): Promise<{ snapshot: Snapshot | null; error: string }> {
+  const metrics = [...new Set(plan.charts.flatMap((c) => c.metrics))];
+  const xs = [...new Set(plan.charts.map((c) => c.x))];
+  const runs = new Map<string, MonitorRun>(), series: MonitorSeries[] = [];
+  let error = '';
+  for (const x of xs) {
+    const request = JSON.stringify({ metrics: metrics.filter((m) => plan.charts.some((c) => c.x === x && c.metrics.includes(m))), x, maxPoints: MAX_POINTS });
+    // MONITOR_METRICS_FIXTURE: a file holding what the machine would print, for a test instance.
+    const fixture = process.env.MONITOR_METRICS_FIXTURE;
+    const stdout = fixture ? await fs.promises.readFile(fixture, 'utf8').catch(() => '') : (await onPc(metricsCommand(id), request, METRICS_TIMEOUT_MS)).stdout;
+    const read = parseMetrics(stdout);
+    if (!read.ok) { error = stdout.includes(PIPE_MARKER) || fixture ? read.error : `${queueHost()} did not answer.`; break; }
+    for (const run of read.runs) runs.set(run.name, run);
+    series.push(...read.series);
+  }
+  if (error) return { snapshot: readSnapshot(id), error };
+  const snapshot: Snapshot = { readAt: Date.now(), runs: [...runs.values()], series };
+  writeJsonFileAtomic(snapshotFile(id), snapshot);
+  return { snapshot, error: '' };
+}
+function readMetrics(id: string, plan: LaunchPlan) {
+  const have = kept.get(id);
+  if (have && Date.now() - have.at < METRICS_KEEP_MS) return have.read;
+  const read = readOnce(id, plan);
+  kept.set(id, { at: Date.now(), read });
+  return read;
+}
+
+/** What the launch panel shows: the launch, its place in line, and once it is sent, its runs and charts. */
+export async function monitorView(id: string): Promise<MonitorView | null> {
+  const launch = readLaunch(id);
+  if (!launch) return null;
+  const queue = await readGpuQueue();
+  const ids = launch.jobs;
+  const node = ids && queue.ok ? launchNode(queue.nodes, ids) : null;
+  const running = queue.nodes.find((n) => n.running) ?? null;
+  // Sent: the jobs in line before its place. Not yet: everything in line, and when the GPU is free.
+  const before = node ? queue.nodes.slice(0, queue.nodes.indexOf(node)) : [];
+  const ahead = ids ? before.reduce((n, other) => n + other.jobs.total - other.jobs.done - other.jobs.failed, 0) : queue.jobsLeft;
+  const startsAt = ids ? node?.startsAt ?? null : queue.freeAt ?? (queue.ok && queue.jobsLeft === 0 ? queue.readAt : null);
+  const nextAt = ids ? null : !queue.ok ? null : !running ? queue.readAt : running.current?.leftSeconds != null ? queue.readAt + running.current.leftSeconds * 1000 : null;
+  const sent = launch.state === 'queued';
+  const read = sent && launch.plan.charts.length > 0 ? await readMetrics(id, launch.plan) : { snapshot: null, error: '' };
+  const snapshot = read.snapshot;
+  return {
+    launch,
+    blocked: launch.state === 'ready' || (launch.state === 'failed' && launch.retry) ? launchDisabled() || sendBlocked(launch) : '',
+    queue: {
+      ok: queue.ok, error: queue.error, readAt: queue.readAt, node, ahead, startsAt, nextAt,
+      jobs: ids && queue.ok ? launchJobs(lastQueueJobs(), ids) : null,
+    },
+    runs: snapshot?.runs ?? [],
+    charts: sent ? buildCharts(launch.plan.charts, snapshot?.series ?? [], MAX_POINTS) : launch.plan.charts.map((c) => ({ ...c, series: [] })),
+    readAt: snapshot?.readAt ?? 0,
+    stale: read.error !== '' && snapshot !== null,
+    error: read.error,
+  };
+}

@@ -56,14 +56,24 @@ function Bars({ f }: { f: Extract<PostFigure, { type: 'bars' }> }) {
   );
 }
 
-function Lines({ f }: { f: Extract<PostFigure, { type: 'lines' }> }) {
-  const W = 680, H = 300, L = 52, R = 22, T = 14, B = 36;
+type LinesSeries = Extract<PostFigure, { type: 'lines' }>['series'][number] & { colour?: string };
+/** A lines figure; a series may carry its own colour in place of its tone. */
+export type LinesFigure = Omit<Extract<PostFigure, { type: 'lines' }>, 'series'> & { series: LinesSeries[] };
+
+/**
+ * Curves over one x axis. `dense` is for long live series: a smaller canvas that reads at half a column's width, no
+ * dot per point (the last point keeps one, with its value), and the key names only the lines that are not thin.
+ */
+export function Lines({ f, dense = false }: { f: LinesFigure; dense?: boolean }) {
+  const W = dense ? 460 : 680, H = dense ? 250 : 300, L = 52, R = 22, T = 14, B = 36;
+  const colour = (s: LinesSeries) => s.colour ?? TONE[s.tone];
+  const keyed = dense ? f.series.filter((s) => !s.thin) : f.series;
   const xs = f.series.flatMap((s) => s.points.map((p) => p[0])), xLo = Math.min(0, ...xs), xHi = Math.max(...xs);
   const y = yScale([...f.series.flatMap((s) => s.points.map((p) => p[1])), ...f.marks.map((m) => m.y), ...f.callouts.map((c) => c.y)], f.log, T, H - B);
   const x = (v: number) => L + (W - L - R) * (v - xLo) / (xHi - xLo || 1);
   return (
-    <div className="xo-plot">
-      <div className="xo-key">{f.series.map((s) => <span key={s.name}><i className="line" style={{ borderTopColor: TONE[s.tone], borderTopStyle: s.dashed ? 'dashed' : 'solid', borderTopWidth: s.thin ? 1.2 : 2.5 }} />{s.name}</span>)}</div>
+    <div className={`xo-plot${dense ? ' dense' : ''}`}>
+      <div className="xo-key">{keyed.map((s) => <span key={s.name}><i className="line" style={{ borderTopColor: colour(s), borderTopStyle: s.dashed ? 'dashed' : 'solid', borderTopWidth: s.thin ? 1.2 : 2.5 }} />{s.name}</span>)}{keyed.length < f.series.length && <span>and {f.series.length - keyed.length} more, in grey</span>}</div>
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${f.series.map((s) => s.name).join(', ')} against ${f.x || 'x'}`}>
         {y.ticks.map((v) => <g key={v}><line className="grid" x1={L} x2={W - R} y1={y.at(v)} y2={y.at(v)} /><text x={L - 8} y={y.at(v) + 4} textAnchor="end">{y.name(v)}</text></g>)}
         {ticks(xLo, xHi).map((v) => <g key={v}><line className="axis" x1={x(v)} x2={x(v)} y1={H - B} y2={H - B + 4} /><text x={x(v)} y={H - B + 18} textAnchor="middle">{short(v)}</text></g>)}
@@ -73,9 +83,9 @@ function Lines({ f }: { f: Extract<PostFigure, { type: 'lines' }> }) {
           const last = s.points[s.points.length - 1]!, right = x(last[0]) > W - R - 110;
           return (
             <g key={s.name}>
-              <path d={s.points.map((p, i) => `${i ? 'L' : 'M'}${x(p[0]).toFixed(1)} ${y.at(p[1]).toFixed(1)}`).join(' ')} fill="none" stroke={TONE[s.tone]} strokeWidth={s.thin ? 1.1 : 2.2} strokeDasharray={s.dashed ? '5 5' : undefined} strokeLinejoin="round" strokeLinecap="round" />
-              {s.points.map((p) => <circle key={p[0]} cx={x(p[0])} cy={y.at(p[1])} r={s.thin ? 2 : 2.6} fill={TONE[s.tone]}><title>{`${s.name}, ${short(p[0])}: ${sci(p[1])}`}</title></circle>)}
-              {s.end && <text x={x(last[0]) + (right ? -6 : 9)} y={y.at(last[1]) + (right ? -10 : 4)} textAnchor={right ? 'end' : 'start'} fill={TONE[s.tone]} style={{ fill: TONE[s.tone] }}>{s.end}</text>}
+              <path d={s.points.map((p, i) => `${i ? 'L' : 'M'}${x(p[0]).toFixed(1)} ${y.at(p[1]).toFixed(1)}`).join(' ')} fill="none" stroke={colour(s)} strokeWidth={s.thin ? 1.1 : 2.2} strokeDasharray={s.dashed ? '5 5' : undefined} strokeLinejoin="round" strokeLinecap="round" />
+              {(dense ? [last] : s.points).map((p) => <circle key={p[0]} cx={x(p[0])} cy={y.at(p[1])} r={s.thin ? 2 : 2.6} fill={colour(s)}><title>{`${s.name}, ${short(p[0])}: ${sci(p[1])}`}</title></circle>)}
+              {s.end && <text x={x(last[0]) + (right ? -6 : 9)} y={y.at(last[1]) + (right ? -10 : 4)} textAnchor={right ? 'end' : 'start'} fill={colour(s)} style={{ fill: colour(s) }}>{s.end}</text>}
             </g>
           );
         })}
