@@ -15,7 +15,7 @@ import {coreWithDailies, coreWithoutDailies, dailyRadius, rings} from '@/lib/sun
 import type {GrowBox, GrowInput} from '@/lib/sunrise/grow-layout-reference'
 import {createGrowLayout} from '@/lib/sunrise/grow-layout'
 import {
-  type FarsideEntry, type FarsideSlice, type FarsideSplit, farBounds, farsideItem, farsideSalience, farsideSplit, isPhantom, phantomItem, ringHours,
+  type FarsideEntry, type FarsideSlice, type FarsideSplit, farBounds, farsideHalves, farsideItem, farsideSalience, underSeat, isPhantom, phantomItem, ringHours,
   ringZones, sliceWeights,
 } from '@/lib/sunrise/farside'
 import {groupsOf, ringItems, ringOverflow, toInput} from '@/lib/sunrise/intent'
@@ -239,7 +239,8 @@ export class SunriseEngine {
   private lateIds = new Set<string>()
   // The far side (farside.ts): its tasks cut into seats, placeholders, lights and bundles; its slices by key; how many
   // tasks each slice holds; and the tasks OpenClaw added that he has not approved.
-  private farSplit: FarsideSplit | null = null
+  private farSplit: FarsideSplit | null = null // the half above the horizon
+  private farUnder: FarsideSplit | null = null // the half under the sun (farside.ts, farsideHalves)
   private sliceInfo = new Map<string, FarsideSlice>()
   private sliceTotals = new Map<string, number>()
   private theirsIds = new Set<string>()
@@ -789,15 +790,19 @@ export class SunriseEngine {
     this.data = data
     for (const daily of data.horizon.dailies) if (this.dailyDone.get(daily.id) === daily.done) this.dailyDone.delete(daily.id)
     this.lateIds = new Set(this.farSide ? [] : data.horizon.holds.map(hold => hold.id))
-    const far = data.far === undefined ? null : farsideSplit(data.far.tasks, data.far.slices)
+    const halves = data.far === undefined ? null : farsideHalves(data.far.tasks, data.far.slices)
+    const far = halves?.above ?? null
+    const farUnder = halves?.under ?? null
     this.farSplit = far
-    this.sliceInfo = new Map(far?.slices.map(slice => [slice.key, slice]) ?? [])
+    this.farUnder = farUnder
+    this.sliceInfo = new Map([...far?.slices ?? [], ...farUnder?.slices ?? []].map(slice => [slice.key, slice]))
     this.sliceTotals = new Map()
-    if (far !== null) {
+    for (const half of [far, farUnder]) {
+      if (half === null) continue
       const count = (entry: FarsideEntry) => this.sliceTotals.set(entry.slice, (this.sliceTotals.get(entry.slice) ?? 0) + 1)
-      far.ring.forEach(count)
-      far.rest.forEach(count)
-      for (const bundle of far.bundles) bundle.tasks.forEach(count)
+      half.ring.forEach(count)
+      half.rest.forEach(count)
+      for (const bundle of half.bundles) bundle.tasks.forEach(count)
     }
     this.theirsIds = new Set(data.far?.tasks.filter(task => task.theirs).map(task => task.id) ?? [])
     // The far side's seats, nearest the sun first: each matters as much as its place in the ranking says.
@@ -817,8 +822,16 @@ export class SunriseEngine {
       // What today's rings have no room for sits further out in the same sky, on rings by the month and season.
       ...(this.farSide ? [] : this.outerItems(data)).map(item => ({id: item.id, item, salience: 0 as number | null, outer: true, form: this.formOf(item)})),
     ].map(each => ({...each, under: false, inert: false}))
-    // Under the sun is left empty on both sides: what has no deadline is on the far side.
+    // Under the sun, on the far side: the seats of its lower half (Level Up, Recharge, Life), each slice a sector as
+    // above, nearer the horizon the better its rank. Today's side leaves it empty.
     this.underPlace.clear()
+    if (this.farSide && farUnder !== null) {
+      for (const entry of farUnder.ring) {
+        const item = farsideItem(entry, entry.position, this.sliceInfo.get(entry.slice)?.name ?? entry.slice)
+        this.underPlace.set(item.id, {...underSeat(entry.position), look: `under want${entry.task.theirs ? ' theirs' : ''}`})
+        wanted.push({id: item.id, item, salience: 0, outer: false, form: this.formOf(item), under: true, inert: false})
+      }
+    }
     const keep = new Set(wanted.map(each => each.id))
     for (const thing of this.things.filter(candidate => !keep.has(candidate.id))) this.removeThing(thing)
     this.things = this.things.filter(thing => keep.has(thing.id))
@@ -956,20 +969,23 @@ export class SunriseEngine {
     if (this.farSide) {
       // The far side: every task past the forms is a light at its rank, a seat whose form folded among them, and
       // each long run of one project is one light until he opens it (its tasks then follow it).
-      const split = this.farSplit
-      if (split === null) return out
-      for (const entry of [...split.ring, ...split.rest].sort((a, b) => a.rank - b.rank)) add(this.rankedMote(entry))
-      for (const bundle of split.bundles) {
-        const open = this.openBundles.has(bundle.id)
-        const name = projectName(bundle.project)
-        const count = bundle.tasks.length
-        const slice = this.sliceInfo.get(bundle.slice)?.name ?? bundle.slice
-        out.push({
-          id: bundle.id, kind: 'ranked', name: `${name} · ${count}`, group: bundle.slice, hours: 0, wide: true, rank: bundle.rank,
-          unplaced: bundle.tasks.every(entry => !entry.task.placed), bundle: {count, open},
-          title: open ? `${name}: ${count} tasks in ${slice}, laid out. Press to gather them into one again` : `${name}: ${count} tasks in ${slice} in one. Press to lay them all out`,
-        })
-        if (open) for (const entry of bundle.tasks) add({...this.rankedMote(entry), rank: bundle.rank, member: true})
+      if (this.farSplit === null) return out
+      // The half under the sun is laid out the same way, below the horizon.
+      for (const [split, under] of [[this.farSplit, false], [this.farUnder, true]] as const) {
+        if (split === null) continue
+        for (const entry of [...split.ring, ...split.rest].sort((a, b) => a.rank - b.rank)) add(this.rankedMote(entry, under))
+        for (const bundle of split.bundles) {
+          const open = this.openBundles.has(bundle.id)
+          const name = projectName(bundle.project)
+          const count = bundle.tasks.length
+          const slice = this.sliceInfo.get(bundle.slice)?.name ?? bundle.slice
+          out.push({
+            id: bundle.id, kind: 'ranked', name: `${name} · ${count}`, group: bundle.slice, hours: 0, wide: true, rank: bundle.rank,
+            unplaced: bundle.tasks.every(entry => !entry.task.placed), bundle: {count, open}, ...(under ? {under: true} : {}),
+            title: open ? `${name}: ${count} tasks in ${slice}, laid out. Press to gather them into one again` : `${name}: ${count} tasks in ${slice} in one. Press to lay them all out`,
+          })
+          if (open) for (const entry of bundle.tasks) add({...this.rankedMote(entry, under), rank: bundle.rank, member: true})
+        }
       }
       return out
     }
@@ -989,11 +1005,11 @@ export class SunriseEngine {
     return out
   }
   /** One far-side task as a light: its name, and in its tooltip its slice and why it sits where it does. */
-  private rankedMote(entry: FarsideEntry): SkyMote {
+  private rankedMote(entry: FarsideEntry, under = false): SkyMote {
     const {task} = entry
     const slice = this.sliceInfo.get(entry.slice)?.name ?? entry.slice
     return {
-      id: task.id, kind: 'ranked', name: trimDots(task.short), group: entry.slice, hours: 0, rank: entry.rank, unplaced: !task.placed, theirs: task.theirs,
+      id: task.id, kind: 'ranked', name: trimDots(task.short), group: entry.slice, hours: 0, rank: entry.rank, unplaced: !task.placed, theirs: task.theirs, ...(under ? {under: true} : {}),
       title: `${task.title} · ${slice}${task.theirs ? ' · OpenClaw added this' : ''}${task.why === '' ? '' : ` · ${task.why}`}`,
     }
   }
@@ -1007,17 +1023,17 @@ export class SunriseEngine {
     const {kx, ky} = this.last
     const far = this.farSide
     // On the far side there are no outer rings: the lights start just past the fourth ring, where the outer rings'
-    // stars would (motes.ts reads outerR as that edge), and nothing is under the sun.
+    // stars would (motes.ts reads outerR as that edge), and the lower half's lights are past the rings under the sun.
     const moteStage = {
       cx: W / 2, cy: Y, kx, ky, core: (data !== null && data.horizon.dailies.length > 0 ? coreWithDailies : coreWithoutDailies) * this.last.ss,
       outerR: far ? this.moteFrom : this.outerR,
       outerRy: far ? rings[4] * ky + farLightsPast : this.narrow ? rings[4] * ky + 40 + (rings[4] - rings[0]) * this.outerKy : this.outerR,
-      underK: far ? 0 : this.underK, underKy: far ? 0 : this.underKy, underPush,
+      underK: this.underK, underKy: this.underKy, underPush,
       sectors: this.sectorsNow.map(sector => ({name: sector.group, a0: sector.a0, a1: sector.a1})),
-      tracks: far ? [] : this.trackSectors.map(sector => ({name: sector.name, a0: sector.a0, a1: sector.a1})),
+      tracks: this.trackSectors.map(sector => ({name: sector.name, a0: sector.a0, a1: sector.a1})),
     }
     // The sky is laid out again on every hover; the motes only move when the stage or the tasks do.
-    const moteKey = off ? '' : JSON.stringify([moteStage, items.map(item => [item.id, item.kind, item.group, Math.round(item.hours / 6), item.rank ?? -1, item.unplaced === true ? 1 : 0])])
+    const moteKey = off ? '' : JSON.stringify([moteStage, items.map(item => [item.id, item.kind, item.group, Math.round(item.hours / 6), item.rank ?? -1, item.unplaced === true ? 1 : 0, item.under === true ? 1 : 0])])
     if (moteKey !== this.moteKey) {
       this.moteKey = moteKey
       this.motePlaces = off ? new Map() : placeMotes(items, moteStage)
@@ -1909,10 +1925,11 @@ export class SunriseEngine {
       // horizon and pushed down past the ground's own strip.
       this.underK = kxNow
       this.underKy = kyNow
-      // The sections under the sun are no longer drawn: what has no deadline is on the far side. The ground stays.
-      const tracks: typeof horizon.wantTracks = []
+      // On the far side its lower half is under the sun, a sector to each of its slices. Today's side has nothing
+      // there: what has no deadline is on the far side. The ground stays.
+      const tracks: {name: string}[] = this.farSide ? this.farUnder?.slices.map(slice => ({name: slice.key})) ?? [] : []
       this.trackSectors = []
-      if ((underThings.length > 0 || tracks.length > 0) && this.subject === null && !this.farSide) {
+      if ((underThings.length > 0 || tracks.length > 0) && this.subject === null) {
         const low = underThings.map(thing => {
           const at = this.underPlace.get(thing.id) ?? {ring: 3, through: 0.5, look: 'under'}
           thing.look = at.look
@@ -2550,12 +2567,14 @@ export class SunriseEngine {
       el.classList.toggle('off', covered)
     })
   }
-  // ---- Sections under the sun: each is named at the rim of its slice, below the horizon, with how many of its
-  // open tasks are drawn. The permanent ones are named even when empty. Press a name for the section's tray, every
-  // open task in it in his queue's order; press it again to close it.
+  // ---- Slices under the sun (the far side's lower half): each is named at the head of its slice, below the
+  // horizon, with how many tasks it holds. Press a name and the camera goes to its lights.
   private renderTracks() {
     const {width: W, horizonY: Y} = this.stage
-    const tracks = this.data?.horizon.wantTracks ?? []
+    const tracks = this.trackSectors.flatMap(sector => {
+      const slice = this.sliceInfo.get(sector.name)
+      return slice === undefined ? [] : [{name: sector.name, label: slice.name, open: this.sliceTotals.get(sector.name) ?? 0, about: slice.about}]
+    })
     const live = new Set(this.trackSectors.map(sector => sector.name))
     for (const [name, el] of this.trackEls) if (!live.has(name)) el.classList.add('off')
     const under = this.things.flatMap(thing => thing.under && thing.rest !== null ? [thing.rest] : [])
@@ -2571,20 +2590,18 @@ export class SunriseEngine {
         const name = sector.name
         button.addEventListener('click', event => {
           event.stopPropagation()
-          if (this.trayKind === 'track' && this.trayTrack === name) this.closeTray()
-          else this.openTray('track', button, name)
+          this.glideToSlice(name)
         }, {signal: this.abort.signal})
         el = button
         this.labels.append(el)
         this.trackEls.set(sector.name, el)
       }
-      const drawn = this.things.filter(thing => thing.under && thing.shown && thing.item.group === track.name).length
-      const html = `${escapeText(track.name.toUpperCase())}<small>${track.open === 0 ? 'nothing yet' : drawn < track.open ? `${drawn} of ${track.open}` : String(track.open)}</small>`
+      const html = `${escapeText(track.label.toUpperCase())}<small>${track.open}</small>`
       if (el.dataset['html'] !== html) { el.innerHTML = html; el.dataset['html'] = html }
-      el.title = track.about || `${track.open} open in ${track.name}`
+      el.title = `${track.about} Press to go to its tasks.`.trim()
       el.classList.remove('off')
       el.classList.toggle('empty', track.open === 0)
-      const width = el.offsetWidth || Math.ceil(track.name.length * 7.6 + 60)
+      const width = el.offsetWidth || Math.ceil(track.label.length * 7.6 + 60)
       // Named at the head of its slice, between the sun and its first task, so the names are the first thing
       // seen on the way down. A name leans away from the middle, as the classes' names do at the rim.
       const angle = sector.mid * Math.PI / 180

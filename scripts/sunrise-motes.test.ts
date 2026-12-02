@@ -212,3 +212,35 @@ test('with nothing drawn past the rings (outerR 0) the far side has no lights', 
   const items = Array.from({ length: 10 }, (_, rank) => ranked(`t${rank}`, 'build', rank));
   assert.equal(placeMotes(items, { ...farStage, outerR: 0, outerRy: 0 }).size, 0);
 });
+
+test('the far side\'s lights in a slice under the sun lie below the horizon, by rank, and the ones above stay above', () => {
+  const stage: MoteStage = {
+    ...farStage,
+    sectors: [{ name: 'career', a0: 174, a1: 92 }, { name: 'build', a0: 88, a1: 6 }],
+    underK: 1.1, underKy: 1.1, underPush: 64,
+    tracks: [{ name: 'level-up', a0: 174, a1: 100 }, { name: 'recharge', a0: 98, a1: 60 }, { name: 'life', a0: 58, a1: 6 }],
+  };
+  const lower = ['level-up', 'recharge', 'life'];
+  const items = [
+    ...Array.from({ length: 60 }, (_, rank) => ranked(`a${rank}`, rank % 2 === 0 ? 'career' : 'build', rank)),
+    ...Array.from({ length: 90 }, (_, rank) => ranked(`u${rank}`, lower[rank % 3], rank, { under: true })),
+  ];
+  const places = placeMotes(items, stage);
+  assert.equal(places.size, items.length);
+  const above = items.filter((item) => item.under !== true).map((item) => places.get(item.id)!);
+  const under = items.filter((item) => item.under === true).map((item) => places.get(item.id)!);
+  for (const point of above) assert.ok(point.y < stage.cy);
+  // Under the sun, past the rings there (which are pushed down past the ground's strip).
+  const edge = 470 * stage.underK + stage.underPush;
+  for (const point of under) {
+    assert.ok(point.y > stage.cy);
+    assert.ok(Math.hypot(point.x - stage.cx, point.y - stage.cy) >= edge);
+  }
+  noTwoTouch(under);
+  // The ranking is the distance there too: none is nearer than its rank allows.
+  under.forEach((point) => assert.ok(Math.hypot(point.x - stage.cx, point.y - stage.cy) >= (point.floor ?? 0) - 1e-6));
+  const out = under.map((point) => Math.hypot(point.x - stage.cx, point.y - stage.cy));
+  assert.ok(out.slice(60).reduce((a, b) => a + b, 0) / 30 > out.slice(0, 30).reduce((a, b) => a + b, 0) / 30);
+  // With no rings under the sun (today's side), nothing is placed there.
+  assert.equal(placeMotes(items.filter((item) => item.under === true), { ...stage, underK: 0 }).size, 0);
+});

@@ -1,7 +1,10 @@
 // Sunrise's far side (press the sun): every open task with no deadline, at a distance from the sun that is its rank
 // by payoff (lib/far-side ranks them; the page gets them best first). "far" already means far in time in this code
 // (farDays, the `far` mote), so this is the far *side*.
-// - The first sixteen seats of the ranking are forms on the four rings, 3, 4, 4 and 5 from the inside, in order.
+// - The far side has two halves (farsideHalves): Level Up, Recharge and Life are under the sun, every other slice
+//   above the horizon. Each half is ranked on its own.
+// - Above, the first sixteen seats of the ranking are forms on the four rings, 3, 4, 4 and 5 from the inside, in
+//   order. Under the sun there are thirteen, on the second to fourth rings.
 // - A project with ten or more tasks in one slice (a course's whole plan) is one bundle: its best task may hold one
 //   seat, and the rest are one light that opens on a press, so a long series can never fill the rings.
 // - A slice with tasks but no seat still gets its sector: a placeholder slot with no width, placed last.
@@ -72,8 +75,8 @@ export function farsideSlices(slices: readonly FarSlice[], tasks: readonly FarTa
   return out
 }
 
-/** The far side's tasks cut into seats on the rings, placeholders, lights and bundles. */
-export function farsideSplit(tasks: readonly FarTask[], slices: readonly FarSlice[]): FarsideSplit {
+/** The far side's tasks cut into seats on the rings (`room` of them), placeholders, lights and bundles. */
+export function farsideSplit(tasks: readonly FarTask[], slices: readonly FarSlice[], room: number = slotCount): FarsideSplit {
   const all = farsideSlices(slices, tasks)
   const known = new Set(all.map(slice => slice.key))
   const entries: FarsideEntry[] = tasks.map((task, rank) => ({task, rank, slice: known.has(task.slice) ? task.slice : UNPLACED_SLICE}))
@@ -99,13 +102,13 @@ export function farsideSplit(tasks: readonly FarTask[], slices: readonly FarSlic
   const drawn = all.filter(slice => entries.some(entry => entry.slice === slice.key))
   // A placeholder takes a seat, so fewer seats can leave another slice without one: settle on a count that holds.
   let phantoms: string[] = []
-  let seated = seatsFor(slotCount)
+  let seated = seatsFor(room)
   for (let guard = 0; guard <= groupCount; guard++) {
     const missing = drawn.filter(slice => !seated.some(entry => entry.slice === slice.key)).map(slice => slice.key)
     phantoms = missing
-    const room = Math.max(0, slotCount - missing.length)
-    if (seated.length <= room) break
-    seated = seatsFor(room)
+    const left = Math.max(0, room - missing.length)
+    if (seated.length <= left) break
+    seated = seatsFor(left)
   }
   const seatedIds = new Set(seated.map(entry => entry.task.id))
   const rest: FarsideEntry[] = []
@@ -122,6 +125,43 @@ export function farsideSplit(tasks: readonly FarTask[], slices: readonly FarSlic
     bundle.tasks.push(entry)
   }
   return {slices: drawn, ring: seated.map((entry, position) => ({...entry, position})), phantoms, rest, bundles: [...bundles.values()], total: entries.length}
+}
+
+/**
+ * The slices drawn under the sun: what he wants for himself (Level Up, Recharge, Life), where the want sections were
+ * before the far side took them. His bets, school and OpenClaw's fluid slices stay above the horizon.
+ */
+export const underSliceKeys: ReadonlySet<string> = new Set(['level-up', 'recharge', 'life'])
+/** How many forms each ring under the sun holds, from the second ring out: the first is too short an arc past the ground's strip. */
+export const underSeats = [4, 4, 5] as const
+export const underSeatCount = underSeats.reduce((sum, seats) => sum + seats, 0)
+
+/** The seat a ranking position takes under the sun: its ring (1 to 3) and how far through it. */
+export function underSeat(position: number): {ring: number, through: number} {
+  let start = 0
+  for (let index = 0; index < underSeats.length; index++) {
+    const seats = underSeats[index]!
+    if (position < start + seats || index === underSeats.length - 1) {
+      const at = Math.max(0, Math.min(seats - 1, position - start))
+      return {ring: index + 1, through: (at + 0.5) / seats}
+    }
+    start += seats
+  }
+  return {ring: 3, through: 1}
+}
+
+export interface FarsideHalves {above: FarsideSplit, under: FarsideSplit}
+
+/**
+ * The far side in its two halves: above the horizon and under the sun. Each is its own ranking, so the best of what
+ * is above sits by the sun above it and the best of what is under sits by it below. A rank is a place in its half.
+ */
+export function farsideHalves(tasks: readonly FarTask[], slices: readonly FarSlice[]): FarsideHalves {
+  const below = new Set(slices.filter(slice => underSliceKeys.has(slice.key) && slice.name.trim() !== '').map(slice => slice.key))
+  return {
+    above: farsideSplit(tasks.filter(task => !below.has(task.slice)), slices.filter(slice => !below.has(slice.key))),
+    under: farsideSplit(tasks.filter(task => below.has(task.slice)), slices.filter(slice => below.has(slice.key)), underSeatCount),
+  }
 }
 
 /** A seated task as the ring program reads it: its ring and place in the ring are its seat, its subject its slice. */

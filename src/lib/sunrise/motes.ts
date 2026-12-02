@@ -9,9 +9,9 @@
 //   horizon: a quiet star past the last ring over its subject's slice, among the ones with no date.
 // - want: a want-to-do task past the top of its section, deeper under the sun in that section's slice, in the order
 //   of his queue.
-// - ranked: on the far side (farside.ts), a task with no deadline past the sixteen seats on the rings. Its distance
-//   from the sun is its rank by payoff: never nearer than its rank allows, over its slice, and the tasks OpenClaw has
-//   not placed yet past every one it has.
+// - ranked: on the far side (farside.ts), a task with no deadline past the seats on the rings. Its distance from
+//   the sun is its rank by payoff: never nearer than its rank allows, over its slice, and the tasks OpenClaw has not
+//   placed yet past every one it has. One in a slice under the sun (`under`) is below the horizon, the same way.
 // Stars and wants take cells of a lattice around the rings (level rows, each cell wide enough for a name), so no two
 // names touch. Pure: the engine gives the stage, this gives every mote its point in world px.
 import {rings} from './geometry.ts'
@@ -28,6 +28,7 @@ export interface MoteItem {
   rank?: number // ranked: its place in the far side's ranking, 0 first (a group's is its first task's)
   unplaced?: boolean // ranked: OpenClaw has not placed it yet
   member?: boolean // ranked: one of an opened group's tasks, which follow the group
+  under?: boolean // ranked: in a slice under the sun (farside.ts), so its light is below the horizon
 }
 export interface Slice { name: string, a0: number, a1: number } // degrees, a0 the left edge (the larger angle)
 export interface MoteStage {
@@ -202,7 +203,7 @@ export function placeMotes(items: readonly MoteItem[], stage: MoteStage): Map<st
       const cell = grid!.take(at.a0, at.a1)
       if (cell !== null) out.set(item.id, {x: cx + cell.x, y: cy - cell.y})
     }
-    placeRanked(items.filter(each => each.kind === 'ranked'), stage, tall, out)
+    placeRanked(items.filter(each => each.kind === 'ranked' && each.under !== true), stage.sectors, stage.outerR + 12, tall, cx, cy, false, out)
   }
 
   // ---- Wants, deeper under the sun than the forms.
@@ -220,6 +221,13 @@ export function placeMotes(items: readonly MoteItem[], stage: MoteStage): Map<st
       if (cell !== null) out.set(item.id, {x: cx + cell.x, y: cy + cell.y})
     }
   }
+  // ---- The far side's lights under the sun: the same ranking by distance, past the rings below the horizon.
+  const below = items.filter(each => each.kind === 'ranked' && each.under === true)
+  if (stage.underK > 0 && below.length > 0) {
+    const edge = rings[4] * stage.underK + stage.underPush
+    const tall = (rings[4] * stage.underKy + stage.underPush) / edge
+    placeRanked(below, stage.tracks, edge + 30, tall, cx, cy, true, out)
+  }
   return out
 }
 
@@ -227,16 +235,15 @@ export function placeMotes(items: readonly MoteItem[], stage: MoteStage): Map<st
 const wideNeed = 16
 
 /**
- * The far side's lights, past the fourth ring (stage.outerR is where they start). In the ranking's order, each takes
- * the cheapest free cell over its slice no nearer than its rank allows: as far out as the cells the lights before it
- * have used, and a quarter more, so the distance from the sun keeps the ranking across slices as well as within one.
- * An opened group's tasks follow it. The ones OpenClaw has not placed yet come last, past every placed one. The
- * lattice is grown until it has half again as many cells as the lights need, so none is dropped.
+ * The far side's lights, past the fourth ring (`from` is where they start), above the horizon or `down` under the
+ * sun. In the ranking's order, each takes the cheapest free cell over its slice no nearer than its rank allows: as
+ * far out as the cells the lights before it have used, and a quarter more, so the distance from the sun keeps the
+ * ranking across slices as well as within one. An opened group's tasks follow it. The ones OpenClaw has not placed
+ * yet come last, past every placed one. The lattice is grown until it has half again as many cells as the lights
+ * need, so none is dropped.
  */
-function placeRanked(ranked: readonly MoteItem[], stage: MoteStage, tall: number, out: Map<string, MotePoint>) {
+function placeRanked(ranked: readonly MoteItem[], slices: readonly Slice[], from: number, tall: number, cx: number, cy: number, down: boolean, out: Map<string, MotePoint>) {
   if (ranked.length === 0) return
-  const {cx, cy} = stage
-  const from = stage.outerR + 12
   const need = ranked.reduce((sum, item) => sum + (item.wide === true ? wideNeed : 1), 0)
   let depth = 360
   let grid = new Grid(from, tall, depth)
@@ -255,7 +262,7 @@ function placeRanked(ranked: readonly MoteItem[], stage: MoteStage, tall: number
   // still keeps (within a few px) to the order, so it never comes back nearer than the furthest before it.
   const sliceOut = new Map<string, number>()
   for (const item of order) {
-    const slice = stage.sectors.find(each => each.name === item.group)
+    const slice = slices.find(each => each.name === item.group)
     const at = slice === undefined ? {a0: steadyAngle(item.group) + 6, a1: steadyAngle(item.group) - 6} : slice
     const wide = item.wide === true
     const floor = Math.max(grid.radiusAt(used * 1.25), (sliceOut.get(item.group) ?? 0) - 6, item.unplaced === true ? placedOut + 0.5 : 0)
@@ -266,6 +273,6 @@ function placeRanked(ranked: readonly MoteItem[], stage: MoteStage, tall: number
     if (cell === null) continue
     if (item.unplaced !== true) placedOut = Math.max(placedOut, cell.r)
     sliceOut.set(item.group, Math.max(sliceOut.get(item.group) ?? 0, cell.r))
-    out.set(item.id, {x: cx + cell.x, y: cy - cell.y, floor: kept})
+    out.set(item.id, {x: cx + cell.x, y: down ? cy + cell.y : cy - cell.y, floor: kept})
   }
 }

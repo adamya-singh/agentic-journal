@@ -8,7 +8,8 @@ import { slotCount } from '../src/lib/sunrise/geometry';
 import { toInput } from '../src/lib/sunrise/intent';
 import { layoutReference } from '../src/lib/sunrise/layout-reference';
 import {
-  farBounds, farsideItem, farsideSalience, farsideSeat, farsideSlices, farsideSplit, phantomItem, sliceWeights,
+  farBounds, farsideHalves, farsideItem, farsideSalience, farsideSeat, farsideSlices, farsideSplit, phantomItem, sliceWeights,
+  underSeat, underSeatCount, underSliceKeys,
 } from '../src/lib/sunrise/farside';
 import { DEFAULT_SLICES, UNPLACED_SLICE, type FarTask } from '../src/lib/far-side/types';
 
@@ -113,4 +114,34 @@ test('a task OpenClaw added that he has not approved never leads, even at the he
   assert.ok(theirs.levels[0] < 2 && theirs.levels[1] < 2, 'neither of OpenClaw’s leads or opens');
   assert.equal(theirs.levels[2], 3, 'the best of his own leads');
   for (let position = 0; position < 16; position++) assert.ok(farsideSalience(position, true) * salienceSteps < 22);
+});
+
+test('the far side has two halves: Level Up, Recharge and Life are under the sun, each half ranked on its own', () => {
+  // The whole ranking leads with Career; what is under the sun still has its own best by the sun.
+  const tasks = [
+    ...Array.from({ length: 30 }, (_, i) => task(`job${i}`, 'career')),
+    ...Array.from({ length: 20 }, (_, i) => task(`learn${i}`, 'level-up')),
+    task('build', 'build'), task('fun', 'recharge'), task('school', 'fluidA'), task('loose', 'nowhere'),
+  ];
+  const { above, under } = farsideHalves(tasks, slices);
+  assert.deepEqual(above.slices.map((s) => s.key), ['career', 'build', 'fluidA', UNPLACED_SLICE]);
+  assert.deepEqual(under.slices.map((s) => s.key), ['level-up', 'recharge']);
+  for (const slice of under.slices) assert.ok(underSliceKeys.has(slice.key));
+  // Every task is in exactly one half, and a rank is a place in its half.
+  assert.equal(above.total + under.total, tasks.length);
+  assert.equal(above.ring[0].task.id, 'job0');
+  assert.deepEqual([under.ring[0].task.id, under.ring[0].rank], ['learn0', 0]);
+  // Under the sun there are thirteen seats, placeholders included, and every slice there has a slot.
+  assert.equal(under.ring.length + under.phantoms.length, underSeatCount);
+  assert.ok(under.ring.some((e) => e.slice === 'recharge') || under.phantoms.includes('recharge'));
+  assert.ok(above.ring.length + above.phantoms.length <= slotCount);
+  // With nothing in its slices, nothing is under the sun.
+  assert.equal(farsideHalves([task('a', 'career')], slices).under.total, 0);
+});
+
+test('the seats under the sun fill 4, 4 and 5 from the second ring out', () => {
+  const seats = Array.from({ length: underSeatCount }, (_, position) => underSeat(position));
+  assert.deepEqual(seats.map((seat) => seat.ring), [1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3]);
+  for (const seat of seats) assert.ok(seat.through > 0 && seat.through < 1);
+  assert.deepEqual(underSeat(99), { ring: 3, through: 0.9 });
 });

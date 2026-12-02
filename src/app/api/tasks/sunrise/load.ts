@@ -2,7 +2,7 @@ import type { SunriseData } from '@/lib/sunrise/data';
 import { localDateIso } from '@/lib/done-at';
 import { shortenTask } from '@/lib/horizon';
 import { formSpecFor, type FormSpec } from '@/lib/sunrise/form-spec';
-import { farsideSplit } from '@/lib/sunrise/farside';
+import { farsideHalves } from '@/lib/sunrise/farside';
 import { loadHorizon } from '../horizon/load';
 import { loadTaskBriefs } from '../brief/build';
 import { readCurrentTaskIds } from '../current/current-store-utils';
@@ -23,11 +23,12 @@ export type { SunriseData };
 /** Everything the Sunrise hero draws, in one read. */
 export function loadSunrise(now = new Date()): SunriseData {
   const horizon = loadHorizon();
-  // The far side: every open task with no deadline, best payoff first. Its forms are its seats on the rings (a long
-  // series takes one, so a seat can be far down the ranking) and the head of the ranking, which a folded seat or a
-  // light opened from the sky reaches first. Undated tasks and wants are on the far side now, not on today's.
+  // The far side: every open task with no deadline, best payoff first. Its forms are its seats on the rings, above
+  // the horizon and under the sun (a long series takes one, so a seat can be far down the ranking), and the head of
+  // the ranking, which a folded seat or a light opened from the sky reaches first. Undated tasks and wants are on the far side now, not on today's.
   const far = loadFarSide(now);
-  const seats = farsideSplit(far.tasks, far.slices).ring.map((entry) => entry.task.id);
+  const halves = farsideHalves(far.tasks, far.slices);
+  const seats = [...halves.above.ring, ...halves.under.ring].map((entry) => entry.task.id);
   const ids = [...new Set([
     ...[...horizon.holds, ...horizon.items, ...horizon.further].map((item) => item.id),
     ...seats, ...far.tasks.slice(0, 40).map((task) => task.id),
