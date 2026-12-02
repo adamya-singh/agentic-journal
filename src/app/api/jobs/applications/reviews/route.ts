@@ -9,6 +9,7 @@ import {
   mutateJobApplicationsStore,
   normalizePrompt,
   releaseReviewHoldIfComplete,
+  updateJobListingLeadStatus,
   upsertConfirmedAnswer,
   validateAutoAnswer,
 } from '../../application-store-utils';
@@ -80,6 +81,9 @@ export async function POST(request: NextRequest) {
           item.status = 'dismissed';
           item.resolvedAt = now;
         }
+        // An application he cancelled leaves the board's live postings, as one the worker closed does.
+        // It stays closed, so archiving it never queues it again.
+        updateJobListingLeadStatus(input.listingId, 'archived');
         return { reviews, application, answerBank: store.answerBank, bankMatches: [], wake: false };
       }
       if (input.action === 'redo') {

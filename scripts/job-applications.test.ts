@@ -1043,6 +1043,13 @@ describe('job application state', () => {
     docAppend: { status: 'saved' as const, entry: draftEntry(question, answer), attemptedAt: now },
   });
   async function seedDraft(leaseToken: string, overrides: Record<string, unknown> = {}) {
+    // A test that cancelled the application archived its posting; each draft starts from a saved one.
+    const listings = jobStore.readJobListings();
+    const seeded = listings.listings.find((candidate) => candidate.id === 'saved-new');
+    if (seeded && seeded.status !== 'saved') {
+      seeded.status = 'saved';
+      jobStore.writeJobListings(listings);
+    }
     await store.mutateJobApplicationsStore((data) => {
       data.reviewItems = data.reviewItems.filter((item) => item.listingId !== 'saved-new');
       data.answerBank = [];
@@ -1467,6 +1474,11 @@ describe('job application state', () => {
     assert.equal(application.autoSubmitEligibleAt, undefined);
     assert.ok(application.incompleteScreenshotCapture?.failedAt);
     assert.equal(store.isApplicationClaimable(application, new Date('2099-01-01')), false);
+    // The posting is archived with it, and is not handed to the worker again.
+    const listing = jobStore.readJobListings().listings.find((candidate) => candidate.id === 'saved-new');
+    assert.equal(listing?.status, 'archived');
+    assert.equal(listing?.statusHistory.at(-1)?.status, 'archived');
+    assert.notEqual((await store.claimNextJobApplication())?.listing.id, 'saved-new');
     assert.deepEqual(saved.answerBank, bankBefore);
     assert.ok(saved.reviewItems.filter((item) => item.listingId === 'saved-new').every((item) => item.status === 'dismissed'));
     assert.equal((await postUpdate({ listingId: 'saved-new', leaseToken: 'cancel-lease', action: 'submission-attempted' })).status, 409);
