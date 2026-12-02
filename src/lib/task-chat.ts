@@ -4,6 +4,7 @@
 // looking at when that is a page in OpenClaw's browser.
 // Pure: no filesystem, so the route and the tests share it.
 import type { TaskBrief } from '@/lib/task-brief';
+import { LABEL_MAX, projectContext, STOPS_MAX } from './task-project';
 import { isModelKey, isThinkingLevel } from '@/lib/openclaw-models';
 import { pageKey } from '@/lib/task-surfaces';
 import type { ChatLive, ChatWork } from '@/lib/chat-steps';
@@ -349,6 +350,7 @@ export function briefContext(brief: TaskBrief): string {
   if (brief.flags.length) lines.push('Heads up:', ...brief.flags.map((f) => `- ${f.text}`));
   if (brief.links.length) lines.push('Links:', ...brief.links.map((l) => `- ${l.label}: ${l.href}`));
   if (brief.related.length) lines.push('Connected tasks:', ...brief.related.map((r) => `- ${r.short} (${r.rel}, ${r.day})`));
+  if (brief.project) lines.push(...projectContext(brief.project));
   if (brief.notesMarkdown) {
     const notes = brief.notesMarkdown.trim();
     lines.push('Notes:', notes.length > NOTES_MAX ? `${notes.slice(0, NOTES_MAX)}…` : notes);
@@ -384,6 +386,22 @@ function progressRule(taskId: string): string[] {
   ];
 }
 
+/**
+ * Projects (lib/task-project.ts): when a task turns out to be one stage of several tasks that belong together,
+ * OpenClaw keeps them as one timeline, which each of those tasks then shows. A job's thread has its own rail.
+ */
+function projectRule(brief: TaskBrief): string[] {
+  if (brief.id.startsWith('job-') || brief.id.startsWith('exp-')) return [];
+  const body = JSON.stringify({ action: 'set', name: '<the whole thing, in a few words>', stops: [{ label: '<2 or 3 words>', taskId: '<journal task id>' }, { label: '<a date nobody has to act on>', date: 'YYYY-MM-DD' }] });
+  return [
+    brief.project
+      ? `This task is part of a project (above). When its stages change (a task was added for it, a date moved, a stage with no task took place), keep the project current: read it with curl -s 'http://127.0.0.1:3000/api/tasks/project?taskId=${brief.id}' and send "set" again with its "id" and every stop.`
+      : 'Projects: when this task turns out to be one stage of several tasks that depend on each other (you made follow-up tasks for it, or other open tasks of his belong to the same thing), keep them together as a project. Each of those tasks then shows the same timeline, and a stop turns green when its task is done. This needs no asking; tell him what you put in it.',
+    `curl -s -X POST http://127.0.0.1:3000/api/tasks/project -H 'Content-Type: application/json' -d '${body}'`,
+    `Stops go in the order they happen, 2 to ${STOPS_MAX}, each label ${LABEL_MAX} characters at most. A stop with "taskId" is that task; a stop without one is a date or stage that is nobody's task ("date", or "when" for a few words such as "Mar 2027"; "done": true once it took place). A task is in one project. Never make a project for one task with nothing else around it.`,
+  ];
+}
+
 const TYPED_MARK = '\nAdamya’s message:\n';
 
 /**
@@ -416,6 +434,7 @@ export function buildChatTurnMessage(input: { brief: TaskBrief | null; text: str
       ? 'Do not change the task, the journal or anything else unless Adamya asks you to. The two exceptions are below: the task’s Progress, and the task’s workspace when he asks you for work.'
       : 'Do not change the task, the journal or anything else unless Adamya asks you to.',
     ...(input.brief ? progressRule(input.brief.id) : []),
+    ...(input.brief ? projectRule(input.brief) : []),
     TURN_BUDGET,
     '',
     '--- The task, as the Journal knows it ---',

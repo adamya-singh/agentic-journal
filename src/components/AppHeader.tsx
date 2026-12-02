@@ -7,12 +7,13 @@ import { ChevronRight, Menu, X } from 'lucide-react';
 import { BugsFeaturesButton } from '@/components/bugs-features/BugsFeaturesButton';
 import { OpenClawButton } from '@/components/OpenClawButton';
 
+// The old Projects page (roadmaps by tag) is not offered any more: a project is now tasks that share a timeline
+// (lib/task-project.ts), shown in their workspaces. The page itself is still at /projects.
 const NAV_LINKS = [
   { href: '/', label: 'Journal' },
   { href: '/library', label: 'Library' },
   { href: '/bookmarks', label: 'Bookmarks' },
   { href: '/media', label: 'Media' },
-  { href: '/projects', label: 'Projects' },
   { href: '/experiments', label: 'Experiments' },
   { href: '/compass', label: 'Compass' },
   { href: '/jobs', label: 'Jobs' },

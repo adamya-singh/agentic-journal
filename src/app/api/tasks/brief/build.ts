@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import { timelinesFor } from '../project/load';
 import { experimentBrief, experimentRef } from '@/lib/experiments/brief';
 import * as path from 'path';
 import type { Task } from '@/lib/types';
@@ -118,6 +119,8 @@ export function loadRuleBriefs(taskIds: string[], now = new Date(), tasks = open
     const brief = buildTaskBrief({ taskId, tasks, completed, journal: journal.get(taskId) ?? [], job, waitingOnly, now });
     if (brief) out.set(taskId, brief);
   }
+  // A task of a project carries the project's timeline, the same one in each of its tasks.
+  for (const [taskId, timeline] of timelinesFor([...out.keys()], now.getTime())) out.get(taskId)!.project = timeline;
   return out;
 }
 

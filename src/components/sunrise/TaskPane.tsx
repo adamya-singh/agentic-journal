@@ -46,6 +46,7 @@ import type { ThreadStep } from '@/lib/interviews/thread';
 import type { DoneReceipt } from '@/app/api/tasks/done-at/apply';
 import { stageChip, stepLabel, stepSheetId, type ThreadWait } from '@/lib/sunrise/job-thread-view';
 import { JOB_THREAD_CSS, StepHead, ThreadOverview, ThreadRail, useJobThread } from './JobThread';
+import { PROJECT_RAIL_CSS, ProjectRail } from './ProjectRail';
 
 const BRIEF_AND_WORK_CSS = `
 /* Daylight, tinted by what the task is: a low sun in its colour, sky above it, and the work on top. */
@@ -574,7 +575,7 @@ const WORKSPACE_CSS = `
 .cols-1 .srw-mid>.srk-mini{margin:8px -8px 0}
 `;
 
-const DAYLIGHT_CSS = BRIEF_AND_WORK_CSS + WORKSPACE_CSS + TASK_WORK_CSS + BROWSER_SURFACE_CSS + FILE_SURFACE_CSS + CHATS_CSS + SESSIONS_PANEL_CSS + CODE_SESSIONS_CSS + JOB_THREAD_CSS;
+const DAYLIGHT_CSS = BRIEF_AND_WORK_CSS + WORKSPACE_CSS + TASK_WORK_CSS + BROWSER_SURFACE_CSS + FILE_SURFACE_CSS + CHATS_CSS + SESSIONS_PANEL_CSS + CODE_SESSIONS_CSS + JOB_THREAD_CSS + PROJECT_RAIL_CSS;
 // The pane was drawn in daylight. Under the site's dark theme it is the same pane with every colour turned over
 // (lib/dark-css.ts), and so are the brief and the chat inside it, whose styles the cards on the sky also use.
 export const PANE_CSS = DAYLIGHT_CSS
@@ -2137,6 +2138,9 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
   // The form's rows are its small picture of a list; opened, the list itself is there to tick.
   const listed = rest.some((block) => block.kind === 'checklist');
   const shown = React.useMemo(() => parts.filter((part) => !(listed && part.kind === 'rows')), [parts, listed]);
+  // The project this task is a stop of (lib/task-project.ts). Its timeline stands in for the stages OpenClaw pictured.
+  const project = !record && !jobMode ? brief?.project ?? null : null;
+  const shownParts = React.useMemo(() => (project ? shown.filter((part) => part.kind !== 'steps') : shown), [shown, project]);
   const tally = rest.length === 1 && lead?.kind === 'checklist' ? tallyOf(lead.body) : null;
   // Above a file: the task's next step where it leads somewhere, and its checklist's tally, which opens the list.
   const checks = rest.find((block) => block.kind === 'checklist');
@@ -2312,7 +2316,9 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
                 </div>
               </section>
               {briefHead}
-              {shown.length > 0 && <Facts parts={shown} />}
+              {/* A task of a project shows the project's timeline, the same in each of its tasks, where its own stages were pictured. */}
+              {project && <ProjectRail project={project} onOpen={gotoTask} inBrief />}
+              {shownParts.length > 0 && <Facts parts={shownParts} />}
               {brief && <Asides brief={brief} warnings onActionDone={actionDone} />}
               {brief ? <More brief={brief} what={says ? form?.what ?? '' : ''} onGoto={gotoTask} onActionDone={actionDone} />
                 : <p className="srp-note">{brief === undefined ? 'Gathering what the Journal knows…' : 'Could not load what the Journal knows about this task.'}</p>}
@@ -2338,6 +2344,7 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
       )}
       <div className="srw-mid">
         {thread && <ThreadRail thread={thread} waiting={waiting} />}
+        {!thread && project && <ProjectRail project={project} onOpen={gotoTask} />}
         <div className="srw-tabs">
           <div ref={tablist} className="srw-tablist" role="tablist" aria-label="What is open for this task">
             {allSheets?.filter((one) => !one.late).map(sheetTab)}

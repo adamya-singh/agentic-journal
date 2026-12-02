@@ -5,6 +5,7 @@
 // every line keeping its source so a guess ('agent') is never confused with something read.
 // Pure: no filesystem, so the route, the worker and the tests share it.
 import { createHash } from 'crypto';
+import { projectContext } from './task-project';
 import { z } from 'zod';
 import type { Task } from '@/lib/types';
 import { JOURNAL_HOURS } from '@/lib/done-at';
@@ -369,7 +370,10 @@ ${task.notesMarkdown?.trim() || '(none)'}
 What the Journal's rules already put in the brief (don't repeat these):
 ${JSON.stringify(ruleBrief)}
 
-His other open tasks (use these ids for related tasks and merges):
+${brief.project ? `${projectContext(brief.project).join('\n')}
+The Journal draws that timeline in the brief itself, so do not picture these stages again: leave a "steps" part for them out of the hook.
+
+` : ''}His other open tasks (use these ids for related tasks and merges):
 ${input.otherTasks.map((t) => `${t.id} | ${t.text}${t.due ? ` | due ${t.due}` : ''}`).join('\n')}
 
 Find what he needs to start and finish it: the real instructions and requirements, points, length, the submission link and format, the exact deadline if it differs, who to contact, what it depends on, and what is likely to go wrong. For a class task, find the assignment or announcement on Canvas. For an exam, find what it covers and what is allowed. Prefer facts you read over guesses. Mark each item's src: "canvas", "email", "web", "journal", "notes", "jobs" for something you read there, or "agent" for your own inference.

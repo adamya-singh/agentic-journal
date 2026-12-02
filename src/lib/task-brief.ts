@@ -2,6 +2,7 @@
 // Built on request from the task, its notes, the other tasks in its course or group, its journal history and,
 // for online assessments, the job posting it came from. Pure, so the API route and tests share it.
 import type { JobListing, Task } from '@/lib/types';
+import type { ProjectTimeline } from './task-project';
 import type { TaskHook } from '@/lib/shapes/hook';
 import {
   dayLabel,
@@ -76,6 +77,7 @@ export interface TaskBrief {
   generatedAt: string;
   hook: TaskHook | null;           // OpenClaw has started the task and left it where to jump in (brief-agent.ts)
   agent: BriefAgentStatus | null;  // OpenClaw's background fill for this task, when there is one
+  project?: ProjectTimeline;       // the project this task is one stop of (lib/task-project.ts), drawn the same in each of its tasks
 }
 
 export interface BriefAgentStatus {
