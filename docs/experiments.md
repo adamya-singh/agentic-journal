@@ -6,6 +6,16 @@
   `src/lib/experiments/sunrise.ts` reads it. The sun is today. Each active direction of work is a slice. Running
   experiments sit nearest the sun, then the ones flagged for follow-up, then each direction's latest result, then
   other results from the last two weeks. The engine holds 16 things, so the sky holds at most that many.
+- **The Planned box** (`PlannedBox.tsx`) sits at the right of the sky, under "+ Experiment". Planned experiments are
+  not on the sky: they wait in the box, by number, so the next to do is first. Shut, it shows "Planned · N", the first
+  three and "+N more"; pressed, all of them, scrolling inside the box (Escape, a second press or a press anywhere else
+  shuts it). On a phone it is a chip beside "+ Experiment" until pressed. Pressing a line opens that experiment's
+  workspace. With nothing planned there is no box. An experiment that is `ready` (its launch plan's rehearsal passed)
+  leaves the box for the sky, marked "Ready to queue": it is still planned and has not run. One marked ready whose
+  plan can't be sent is placed as planned again, back in the box with "needs a rehearsal" (or "no launch plan" when
+  the plan was removed). `plannedBox` and `placedStatus` in `sunrise.ts` decide this from `planReadiness()`
+  (`launches.ts`), which reads the Journal's own `launches.json` and asks the training machine nothing. Every planned
+  experiment stays in the record under the horizon.
 - **Under the horizon** (`ExperimentHistory.tsx`) is the whole record: the experiments on the sky first, above a bar, then everything else, newest at the top and the project's start at
   the bottom, one line per direction beside the timeline. "One line" pulls the strands together: every experiment in
   order down the timeline, left and right of it in turn, each tied to it in its direction's colour (remembered in the
@@ -120,7 +130,7 @@ draws it as an empty canvas and the page starts the scene on it.
 The record is `experiments/experiments.json` under the backend data dir (`src/lib/experiments/store.ts`). A machine
 with no file starts from `seed.ts`, the SO-ARM-101 record as of 2026-11-22, and writes the file on the first change.
 
-`GET /api/experiments` returns the record and the sky. `POST /api/experiments` makes one change and returns both
+`GET /api/experiments` returns the record, the sky and the Planned box (`planned`: ids with a hint). `POST /api/experiments` makes one change and returns both
 again: `{op: 'update', id, patch}`, `{op: 'create', experiment?}`, `{op: 'remove', id}`,
 `{op: 'direction', id, active: true | false | null}`, `{op: 'add-direction', name}`.
 

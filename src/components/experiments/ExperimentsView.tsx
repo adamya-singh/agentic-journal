@@ -18,6 +18,7 @@ import { ExperimentHistory } from './ExperimentHistory';
 import { GpuQueue } from './GpuQueue';
 import { GpuWorkspace } from './GpuWorkspace';
 import { ExperimentPane } from './ExperimentPane';
+import { PlannedBox } from './PlannedBox';
 import { WriteupTab, useWriteup } from './ExperimentWork';
 import type { Experiment } from '@/lib/experiments/types';
 
@@ -157,7 +158,11 @@ export function ExperimentsView() {
         {!engine && <div className="sr-loading">{error || 'Loading the experiments…'}</div>}
         {engine && error && !view && <div className="sr-loading">{error}</div>}
         {engine && view && createPortal(
-          <button type="button" className="xs-add" onClick={(event) => { event.stopPropagation(); void change({ op: 'create' }); }}>+ Experiment</button>,
+          <>
+            <button type="button" className="xs-add" onClick={(event) => { event.stopPropagation(); void change({ op: 'create' }); }}>+ Experiment</button>
+            {/* What is planned and not ready to queue waits here, not on the sky. */}
+            <PlannedBox view={view} onOpen={openExperiment} />
+          </>,
           engine.slots.cap,
         )}
         {engine && view && opened && createPortal(

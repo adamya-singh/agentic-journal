@@ -4,10 +4,13 @@
 // the sun, then the ones flagged for follow-up, then each direction's latest result, then other results from the
 // last two weeks. Everything else is history, under the horizon. The engine's ring program holds 16 things, so
 // the sky holds at most that many; the rest of what is recent stays in the history.
+//
+// Planned experiments are not on the sky: they wait in the Planned box, the next to do first. One that is ready to
+// queue (its launch plan's rehearsal passed) is on the sky, though it is still planned and has not run.
 import type { HorizonItem, HorizonZone } from '../horizon.ts';
 import type { FormSpec } from '../sunrise/form-spec.ts';
 import type { SunriseData } from '../sunrise/data.ts';
-import { STATUS_WORDS, type Direction, type Experiment, type ExperimentStore, type ExperimentsView } from './types.ts';
+import { STATUS_WORDS, type Direction, type Experiment, type ExperimentStatus, type ExperimentStore, type ExperimentsView, type PlanReadiness, type PlannedEntry } from './types.ts';
 
 // On the sky and in the workspace an experiment goes by "exp-<number>" (lib/experiments/brief.ts reads the same id).
 const taskId = (id: string) => `exp-${id}`;
@@ -44,13 +47,31 @@ export function activeDirections(store: ExperimentStore): Set<string> {
   return active;
 }
 
-/** Which experiments are on the sky, and on which ring. */
-export function skyRings(store: ExperimentStore): Record<string, number> {
+/**
+ * Where an experiment is placed: as its status says, but one marked ready whose plan can't be sent (no plan, or a
+ * rehearsal that did not pass) is placed as planned. With no `plans` given, the status is believed.
+ */
+export function placedStatus(e: Experiment, plans?: PlanReadiness): ExperimentStatus {
+  return e.status === 'ready' && plans !== undefined && plans[e.id] !== 'ok' ? 'planned' : e.status;
+}
+
+const number = (id: string) => { const n = Number.parseInt(id, 10); return Number.isFinite(n) ? n : Infinity; };
+
+/** The Planned box: every experiment placed as planned, by number (they are planned in order, so the next to do is first). */
+export function plannedBox(store: ExperimentStore, plans?: PlanReadiness): PlannedEntry[] {
+  return store.experiments
+    .filter((e) => placedStatus(e, plans) === 'planned')
+    .sort((a, b) => number(a.id) - number(b.id) || byTime(a, b))
+    .map((e) => ({ id: e.id, hint: plans?.[e.id] === 'blocked' ? 'needs a rehearsal' : e.status === 'ready' ? 'no launch plan' : '' }));
+}
+
+/** Which experiments are on the sky, and on which ring. Planned ones are not: they are in the Planned box. */
+export function skyRings(store: ExperimentStore, plans?: PlanReadiness): Record<string, number> {
   const active = activeDirections(store);
   const sorted = [...store.experiments].sort(byTime);
   const latest = Math.max(0, ...sorted.map((e) => dayMs(e.when)));
   const rings: Record<string, number> = {};
-  const mine = sorted.filter((e) => active.has(e.direction));
+  const mine = sorted.filter((e) => active.has(e.direction) && placedStatus(e, plans) !== 'planned');
   // One ready to queue waits on his press, as a flagged one does.
   for (const e of mine) if (e.status === 'running') rings[e.id] = 0; else if (e.flagged || e.status === 'ready') rings[e.id] = 1;
   for (const id of active) {
@@ -83,13 +104,14 @@ export function experimentForm(e: Experiment, direction: Direction | undefined, 
   };
 }
 
-export function experimentsView(store: ExperimentStore, now: Date): ExperimentsView {
+export function experimentsView(store: ExperimentStore, now: Date, plans?: PlanReadiness): ExperimentsView {
   const experiments = [...store.experiments].sort(byTime);
   const directionOf = new Map(store.directions.map((d) => [d.id, d]));
   const active = activeDirections(store);
-  const sky = skyRings(store);
+  const sky = skyRings(store, plans);
   const forms: Record<string, FormSpec> = {};
-  for (const e of experiments) forms[taskId(e.id)] = experimentForm(e, directionOf.get(e.direction), sky[e.id]);
+  // A form says what is true of it now: one marked ready that can't be sent reads as planned.
+  for (const e of experiments) forms[taskId(e.id)] = experimentForm({ ...e, status: placedStatus(e, plans) }, directionOf.get(e.direction), sky[e.id]);
   const items: HorizonItem[] = [];
   for (const ring of [0, 1, 2, 3]) {
     // Within a ring the newest sits nearest the sun.
@@ -114,6 +136,6 @@ export function experimentsView(store: ExperimentStore, now: Date): ExperimentsV
   return {
     project: store.project,
     directions: [...store.directions].sort((a, b) => a.order - b.order).map((d) => ({ ...d, active: active.has(d.id), count: experiments.filter((e) => e.direction === d.id).length })),
-    experiments, sky, sunrise,
+    experiments, sky, planned: plannedBox(store, plans), sunrise,
   };
 }

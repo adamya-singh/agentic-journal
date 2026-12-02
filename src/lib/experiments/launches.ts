@@ -125,6 +125,11 @@ export function readLaunch(id: string, now = Date.now()): LaunchView | null {
   return entry ? shown(entry, now) : null;
 }
 
+/** Every experiment that has a launch plan, and whether the plan can be sent as it stands. One read of the file. */
+export function planReadiness(): Record<string, 'ok' | 'blocked'> {
+  return Object.fromEntries(Object.entries(readKept().launches).map(([id, entry]) => [id, sendBlocked(entry) === '' ? 'ok' : 'blocked']));
+}
+
 // ---- The plan, as whoever rehearsed it writes it
 
 const text = (max: number) => z.string().trim().max(max).default('');
@@ -195,7 +200,7 @@ export function writeLaunchPlan(id: string, input: unknown, now = new Date()): L
 }
 
 /** Why the plan can't be sent as it stands, or ''. */
-export function sendBlocked(launch: LaunchView): string {
+export function sendBlocked(launch: Pick<LaunchView, 'plan'>): string {
   if (!launch.plan.rehearsal.ok) return 'Rehearse again: the script changed';
   if (launch.plan.rehearsal.sha256 === '') return 'Rehearse it first: the plan has no rehearsal';
   return '';

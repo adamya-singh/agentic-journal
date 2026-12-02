@@ -1,11 +1,15 @@
 import { NextResponse } from 'next/server';
 import { ExperimentError, addDirection, addExperiment, readStore, removeExperiment, setDirectionActive, updateExperiment } from '@/lib/experiments/store';
 import { experimentsView } from '@/lib/experiments/sunrise';
+import { planReadiness } from '@/lib/experiments/launches';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const view = () => experimentsView(readStore(), new Date());
+// Which launch plans can be sent is read from the Journal's own file; nothing here asks the training machine.
+// When that file can't be read, each experiment is placed as its status says.
+const plans = () => { try { return planReadiness(); } catch { return undefined; } };
+const view = () => experimentsView(readStore(), new Date(), plans());
 const answer = (extra: Record<string, unknown> = {}) => NextResponse.json({ success: true, data: view(), ...extra }, { headers: { 'Cache-Control': 'no-store' } });
 const refuse = (e: unknown) => NextResponse.json(
   { success: false, error: e instanceof Error ? e.message : 'The experiment record could not be changed.' },

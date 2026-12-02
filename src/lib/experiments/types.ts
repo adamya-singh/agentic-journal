@@ -56,11 +56,19 @@ export const SKY_RINGS = [
   ['Also in play', 'no room nearer'], ['', ''], ['', ''], ['', ''],
 ] as const;
 
+/** One line of the Planned box. `hint` says what it waits on, when the record knows ("needs a rehearsal"), else ''. */
+export interface PlannedEntry { id: string; hint: string }
+/** By experiment id, for the ones with a launch plan: whether the plan can be sent as it stands (launches.ts's planReadiness). */
+export type PlanReadiness = Record<string, 'ok' | 'blocked'>;
+/** How many of the planned show before the box is opened. */
+export const PLANNED_SHOWN = 3;
+
 export interface ExperimentsView {
   project: string;
   directions: (Direction & { active: boolean; count: number })[];
   experiments: Experiment[];          // all of them, oldest first
   sky: Record<string, number>;        // id -> ring, for the ones on the sky
+  planned: PlannedEntry[];            // the Planned box: planned and not ready to queue, the next to do first
   sunrise: SunriseData;               // the sky as Sunrise's engine reads it; there an experiment's id is "exp-<number>"
 }
 

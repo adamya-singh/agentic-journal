@@ -1,0 +1,67 @@
+[
+ {
+  "id": "64",
+  "status": "planned",
+  "question": "CNN policies: what do all our CNN results say when written up in one place, and which loops are still open?"
+ },
+ {
+  "id": "65",
+  "status": "planned",
+  "question": "ACT policies: what do all our ACT results say when written up in one place, and which loops are still open?"
+ },
+ {
+  "id": "66",
+  "status": "planned",
+  "question": "Can one pi0.5 do several different things, chosen by what the camera sees (pick up and replace a cube; follow a raised palm and keep it centred), and how good is it after a hyperparameter sweep?"
+ },
+ {
+  "id": "67",
+  "status": "planned",
+  "question": "Can an LLM act as the router of a mixture of experts, where each expert is a robot policy for one behaviour, and what does it take to make that work?"
+ },
+ {
+  "id": "68",
+  "status": "planned",
+  "question": "What should the architecture of a multi-behaviour policy look like if it is built on recursive generalization (a shared low skill, narrow skills stacked on top)?"
+ },
+ {
+  "id": "69",
+  "status": "planned",
+  "question": "Does a policy split into perception, reasoning and action work, with a cheap YOLO-style detector as the perception stage?"
+ },
+ {
+  "id": "71",
+  "status": "planned",
+  "question": "What is SmolVLA's real level on the cube task when it is tuned the way the ACT was: every setting trained to full length on three seeds, then compared with the ACT baseline?"
+ },
+ {
+  "id": "72",
+  "status": "planned",
+  "question": "What is pi0.5's real level on the cube task when it is tuned the way the ACT was: every setting trained to full length on three seeds, then compared with the ACT baseline?"
+ },
+ {
+  "id": "73",
+  "status": "planned",
+  "question": "SmolVLA policies: what do all our SmolVLA results say when written up in one place, and which loops are still open?"
+ },
+ {
+  "id": "74",
+  "status": "planned",
+  "question": "pi0.5 policies: what do all our pi0.5 results say when written up in one place, and which loops are still open?"
+ },
+ {
+  "id": "75",
+  "status": "ready",
+  "question": "After the bubble-level check: does the recipe experiment 61 picks for a shifted start pose, retrained on the corrected joint map with the range the level cannot rule out, give a policy fit for the real arm?"
+ },
+ {
+  "id": "76",
+  "status": "planned",
+  "question": "Can Claude pick up the cube by driving the real arm itself, one small move at a time, looking through the wrist camera between moves?"
+ },
+ {
+  "id": "77",
+  "status": "planned",
+  "question": "Why does every policy carry the cube to a square that was moved mid-episode, when no data change was aimed at teaching that?"
+ }
+]

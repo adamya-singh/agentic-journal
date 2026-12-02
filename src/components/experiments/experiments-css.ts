@@ -16,6 +16,29 @@ const DAYLIGHT_CSS = `
 
 .xs-add{display:inline-flex;align-items:center;gap:7px;float:right;font:500 13px var(--sans);color:#f3efe7;background:rgba(10,14,24,.55);border:1px solid rgba(255,255,255,.2);border-radius:999px;padding:7px 14px;cursor:pointer;backdrop-filter:blur(6px)}
 .xs-add:hover,.xs-add:focus-visible{border-color:#ffd2a8;outline:none}
+/* The Planned box: under "+ Experiment", on the sky's own dark glass in both themes. */
+.xb{float:right;clear:both;box-sizing:border-box;width:min(100%,280px);margin-top:10px;color:#f3efe7;background:rgba(10,14,24,.62);border:1px solid rgba(255,255,255,.16);border-radius:12px;backdrop-filter:blur(6px);font:12.5px/1.3 var(--sans);overflow:hidden}
+.xb-head{display:flex;align-items:center;gap:8px;box-sizing:border-box;width:100%;padding:9px 12px 6px;border:0;background:none;color:#e9dcc6;font:600 10.5px var(--mono);letter-spacing:.09em;text-transform:uppercase;text-align:left;cursor:pointer}
+.xb-head i{flex:none;width:5px;height:5px;margin:-3px 2px 0 auto;border:solid #a9b4c4;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+.xb.open .xb-head i{margin-top:3px;transform:rotate(-135deg)}
+.xb-list{list-style:none;margin:0;padding:0 4px 5px}
+.xb.open .xb-list{max-height:min(46svh,330px);overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.25) transparent}
+.xb-row{display:flex;align-items:baseline;gap:8px;box-sizing:border-box;width:100%;min-width:0;padding:4px 8px;border:0;border-radius:7px;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.xb-row b{flex:none;font:600 11.5px var(--mono);color:#b9aee0}
+.xb-q{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.xb-row em{flex:none;font:10.5px var(--mono);font-style:normal;color:#ffd2a8}
+.xb-more{display:block;box-sizing:border-box;width:100%;margin-top:-3px;padding:2px 12px 8px;border:0;background:none;color:#a9b4c4;font:11.5px var(--sans);text-align:left;cursor:pointer}
+.xb-row:hover,.xb-head:hover,.xb-more:hover{color:#fff}
+.xb-row:hover{background:rgba(255,255,255,.08)}
+.xb :is(.xb-head,.xb-row,.xb-more):focus-visible{outline:2px solid #ffd2a8;outline-offset:-2px;border-radius:7px}
+@media (prefers-reduced-motion:no-preference){.xb-head i{transition:transform .18s ease,margin .18s ease}}
+/* A phone: shut, it is a chip beside "+ Experiment"; open, the list drops under the two and the sky stays put. */
+.narrow .xb{float:left;clear:none;width:auto;margin-top:0;border:0;background:none;backdrop-filter:none;overflow:visible}
+.narrow .xb-head{width:auto;padding:9px 13px;border:1px solid rgba(255,255,255,.2);border-radius:999px;background:rgba(10,14,24,.55);backdrop-filter:blur(6px)}
+.narrow .xb-head i{margin-left:2px}
+.narrow .xb:not(.open) :is(.xb-list,.xb-more){display:none}
+.narrow .xb.open .xb-list{position:absolute;left:0;right:0;top:calc(100% + 8px);padding:5px 4px;max-height:min(50svh,340px);background:rgba(10,14,24,.92);border:1px solid rgba(255,255,255,.16);border-radius:12px}
+.narrow .xb-row{padding:11px 10px;font-size:13.5px}
 .xs-err{position:absolute;left:50%;bottom:96px;transform:translateX(-50%);z-index:31;font:12.5px var(--sans);color:#ffd9d2;background:rgba(60,14,10,.9);border:1px solid rgba(255,140,120,.5);border-radius:999px;padding:6px 14px}
 
 /* The journal's brief, chat and done components were drawn for Dawn's night sky; they read these (as on home). */
