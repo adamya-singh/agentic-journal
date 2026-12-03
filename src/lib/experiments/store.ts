@@ -3,7 +3,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { backendDataDir, writeJsonFileAtomic } from '../backend-data.ts';
 import { SEED } from './seed.ts';
-import { EXPERIMENT_STATUSES, type Direction, type Experiment, type ExperimentStore } from './types.ts';
+import { EXPERIMENT_STATUSES, RESULT_STATUSES, STATUS_WORDS, type Direction, type Experiment, type ExperimentStore } from './types.ts';
 
 // Every function here is synchronous on purpose (as the action cards' store): Node runs each to completion, so
 // two requests in this process can't interleave a read-modify-write of experiments.json.
@@ -62,7 +62,12 @@ function check(store: ExperimentStore, e: Experiment) {
   if (missing.length > 0) throw new ExperimentError(`It can't build on ${missing.join(', ')}: ${missing.length === 1 ? 'that is not another experiment' : 'those are not other experiments'}.`);
 }
 
-export function updateExperiment(id: string, input: unknown): Experiment {
+/**
+ * One change to an experiment's fields. When it stops running and gets an outcome, its result is new: it waits for
+ * him to mark it reviewed (`needsReview`), unless he set the outcome himself (`seen`). Going back to running or
+ * planned, there is no result to review.
+ */
+export function updateExperiment(id: string, input: unknown, { now = new Date(), seen = false }: { now?: Date; seen?: boolean } = {}): Experiment {
   const parsed = patchSchema.safeParse(input);
   if (!parsed.success) throw fail(parsed.error);
   const store = readStore();
@@ -75,9 +80,35 @@ export function updateExperiment(id: string, input: unknown): Experiment {
   if (patch.when !== undefined && patch.when !== before.when && patch.day === undefined) next.day = shownDay(patch.when);
   if (next.day === '') next.day = shownDay(next.when);
   check(store, next);
+  const had = RESULT_STATUSES.includes(before.status), has = RESULT_STATUSES.includes(next.status);
+  if (has && !had) {
+    next.resultAt = now.toISOString();
+    if (seen) next.reviewedAt = next.resultAt; else delete next.reviewedAt;
+  } else if (!has) { delete next.resultAt; delete next.reviewedAt; }
   store.experiments[index] = next;
   writeStore(store);
   return next;
+}
+
+/**
+ * He marks an experiment's result reviewed, or (false) it is put back to wait for him: by him, having pressed too
+ * soon, or by whoever found something new in a result he had already read. Only an experiment with an outcome has
+ * a result to review.
+ */
+export function reviewExperiment(id: string, reviewed: boolean, now = new Date()): Experiment {
+  const store = readStore();
+  const e = store.experiments.find((other) => other.id === id);
+  if (!e) throw new ExperimentError(`There is no experiment ${id}.`, 404);
+  if (!RESULT_STATUSES.includes(e.status)) throw new ExperimentError(`Experiment ${id} has no result to review: it is ${STATUS_WORDS[e.status].toLowerCase()}.`);
+  if (reviewed) {
+    e.resultAt ??= now.toISOString();
+    e.reviewedAt = now.toISOString();
+  } else {
+    e.resultAt = now.toISOString();
+    delete e.reviewedAt;
+  }
+  writeStore(store);
+  return e;
 }
 
 export function addExperiment(input: unknown, today: string): Experiment {

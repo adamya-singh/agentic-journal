@@ -23,7 +23,15 @@ export interface Experiment {
   groups: string[];      // his own groupings; an experiment can be in several
   picture: string;       // which 3D scene stands for it (components/experiments/scenes.ts's PICTURES)
   model: string;         // the network it trained, drawn in its workspace: one of MODELS, or ''
+  resultAt?: string;     // when its result came in (it stopped running and got an outcome), ISO; left out for results from before this was kept
+  reviewedAt?: string;   // when he marked that result reviewed, ISO
 }
+
+/** The outcomes: what an experiment is once it has run. */
+export const RESULT_STATUSES: readonly ExperimentStatus[] = ['worked', 'failed', 'mixed', 'finding'];
+/** Its result is in and he has not marked it reviewed: it waits on him, and says so wherever it is shown. */
+export const needsReview = (e: Pick<Experiment, 'status' | 'resultAt' | 'reviewedAt'>): boolean =>
+  RESULT_STATUSES.includes(e.status) && e.resultAt !== undefined && (e.reviewedAt === undefined || e.reviewedAt < e.resultAt);
 
 export interface Direction {
   id: string;
@@ -51,7 +59,7 @@ export const MODELS: Record<string, readonly [string, string]> = {
 
 /** Which ring of the sky an experiment in play sits on, nearest the sun first. */
 export const SKY_RINGS = [
-  ['Running', 'right now'], ['Follow up', 'flagged'], ['Latest', 'per direction'], ['Recent', 'last two weeks'],
+  ['Running', 'right now'], ['Needs you', 'new results, flagged'], ['Latest', 'per direction'], ['Recent', 'last two weeks'],
   // Past the fourth ring: what is in play but found no room nearer the sun.
   ['Also in play', 'no room nearer'], ['', ''], ['', ''], ['', ''],
 ] as const;

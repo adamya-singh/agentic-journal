@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { ExperimentError, addDirection, addExperiment, readStore, removeExperiment, setDirectionActive, updateExperiment } from '@/lib/experiments/store';
+import { ExperimentError, addDirection, addExperiment, readStore, removeExperiment, reviewExperiment, setDirectionActive, updateExperiment } from '@/lib/experiments/store';
 import { experimentsView } from '@/lib/experiments/sunrise';
 import { planReadiness } from '@/lib/experiments/launches';
 
@@ -23,7 +23,7 @@ export async function GET() {
 
 /**
  * POST /api/experiments: one change, then the record again.
- * {op: 'update', id, patch} · {op: 'create', experiment?} · {op: 'remove', id} · {op: 'direction', id, active: true | false | null} · {op: 'add-direction', name}
+ * {op: 'update', id, patch, seen?} · {op: 'review', id, reviewed: true | false} · {op: 'create', experiment?} · {op: 'remove', id} · {op: 'direction', id, active: true | false | null} · {op: 'add-direction', name}
  */
 export async function POST(request: Request) {
   try {
@@ -31,7 +31,12 @@ export async function POST(request: Request) {
     const now = new Date();
     const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     switch (body?.op) {
-      case 'update': return answer({ experiment: updateExperiment(String(body.id), body.patch) });
+      // `seen`: he set the outcome himself, so its result is not new to him.
+      case 'update': return answer({ experiment: updateExperiment(String(body.id), body.patch, { now, seen: body.seen === true }) });
+      case 'review': {
+        if (typeof body.reviewed !== 'boolean') throw new ExperimentError('Say whether the result is reviewed: true, or false to have it wait for him again.');
+        return answer({ experiment: reviewExperiment(String(body.id), body.reviewed, now) });
+      }
       case 'create': return answer({ experiment: addExperiment(body.experiment, today) });
       case 'remove': removeExperiment(String(body.id)); return answer();
       case 'direction': {
@@ -40,7 +45,7 @@ export async function POST(request: Request) {
         return answer();
       }
       case 'add-direction': return answer({ direction: addDirection({ name: body.name }) });
-      default: throw new ExperimentError('Unknown change. Use update, create, remove, direction or add-direction.');
+      default: throw new ExperimentError('Unknown change. Use update, review, create, remove, direction or add-direction.');
     }
   } catch (e) { return refuse(e); }
 }

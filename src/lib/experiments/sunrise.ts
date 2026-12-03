@@ -1,7 +1,8 @@
 // The experiment record as Sunrise reads it. Pure: the route, the page and the tests share it.
 //
 // The sun is today. On the sky are the experiments in play, one slice per active direction: running ones nearest
-// the sun, then the ones flagged for follow-up, then each direction's latest result, then other results from the
+// the sun, then the ones that wait on him (a new result he has not marked reviewed, a follow-up flag, one ready to
+// queue), then each direction's latest result, then other results from the
 // last two weeks. Everything else is history, under the horizon. The engine's ring program holds 16 things, so
 // the sky holds at most that many; the rest of what is recent stays in the history.
 //
@@ -10,7 +11,7 @@
 import type { HorizonItem, HorizonZone } from '../horizon.ts';
 import type { FormSpec } from '../sunrise/form-spec.ts';
 import type { SunriseData } from '../sunrise/data.ts';
-import { STATUS_WORDS, type Direction, type Experiment, type ExperimentStatus, type ExperimentStore, type ExperimentsView, type PlanReadiness, type PlannedEntry } from './types.ts';
+import { STATUS_WORDS, needsReview, type Direction, type Experiment, type ExperimentStatus, type ExperimentStore, type ExperimentsView, type PlanReadiness, type PlannedEntry } from './types.ts';
 
 // On the sky and in the workspace an experiment goes by "exp-<number>" (lib/experiments/brief.ts reads the same id).
 const taskId = (id: string) => `exp-${id}`;
@@ -72,8 +73,8 @@ export function skyRings(store: ExperimentStore, plans?: PlanReadiness): Record<
   const latest = Math.max(0, ...sorted.map((e) => dayMs(e.when)));
   const rings: Record<string, number> = {};
   const mine = sorted.filter((e) => active.has(e.direction) && placedStatus(e, plans) !== 'planned');
-  // One ready to queue waits on his press, as a flagged one does.
-  for (const e of mine) if (e.status === 'running') rings[e.id] = 0; else if (e.flagged || e.status === 'ready') rings[e.id] = 1;
+  // A new result waits on his look, and one ready to queue on his press, as a flagged one does.
+  for (const e of mine) if (e.status === 'running') rings[e.id] = 0; else if (e.flagged || e.status === 'ready' || needsReview(e)) rings[e.id] = 1;
   for (const id of active) {
     const last = [...mine].reverse().find((e) => e.direction === id && rings[e.id] === undefined);
     if (last) rings[last.id] = 2;
@@ -88,7 +89,7 @@ export function skyRings(store: ExperimentStore, plans?: PlanReadiness): Record<
 export function experimentForm(e: Experiment, direction: Direction | undefined, ring: number | undefined): FormSpec {
   // Its number leads the name, so a card can be told from its neighbours and matched to the record at a glance.
   const question = clip(e.question, 60), name = `${e.id} · ${clip(e.question, 60 - e.id.length - 3)}`;
-  const next = e.status === 'running' ? 'Running now' : e.status === 'ready' ? 'Ready to queue' : e.status === 'planned' ? 'Planned' : ring === 1 ? 'Needs follow-up' : clip(e.answer, 60);
+  const next = e.status === 'running' ? 'Running now' : e.status === 'ready' ? 'Ready to queue' : e.status === 'planned' ? 'Planned' : needsReview(e) ? 'New result' : ring === 1 ? 'Needs follow-up' : clip(e.answer, 60);
   // Its 3D picture comes first, and shows however small the form is: on the sky every experiment is its picture
   // with its name beside it, as a tile is.
   const parts: FormSpec['parts'] = [{ kind: 'media', look: `scene:${e.picture || 'stack'}`, from: 0 }];

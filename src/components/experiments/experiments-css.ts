@@ -16,6 +16,12 @@ const DAYLIGHT_CSS = `
 
 .xs-add{display:inline-flex;align-items:center;gap:7px;float:right;font:500 13px var(--sans);color:#f3efe7;background:rgba(10,14,24,.55);border:1px solid rgba(255,255,255,.2);border-radius:999px;padding:7px 14px;cursor:pointer;backdrop-filter:blur(6px)}
 .xs-add:hover,.xs-add:focus-visible{border-color:#ffd2a8;outline:none}
+/* A new result on the sky: a small light at the corner of its form, until he marks it reviewed. */
+.sr-sky .thing[data-fresh]::after{content:'';position:absolute;top:-3px;right:-3px;width:9px;height:9px;border-radius:50%;background:#ffd2a8;box-shadow:0 0 0 3px rgba(255,210,168,.22),0 0 14px 2px rgba(255,170,90,.75);pointer-events:none}
+.sr-sky .thing:is(.opened,.gone)[data-fresh]::after{display:none}
+.sr-sky .thing.hook[data-fresh]::after{top:8px;right:8px}
+@media (prefers-reduced-motion:no-preference){.sr-sky .thing[data-fresh]::after{animation:xs-fresh 2.6s ease-in-out infinite}}
+@keyframes xs-fresh{50%{box-shadow:0 0 0 5px rgba(255,210,168,.1),0 0 18px 4px rgba(255,170,90,.5)}}
 /* The Planned box: under "+ Experiment", on the sky's own dark glass in both themes. */
 .xb{float:right;clear:both;box-sizing:border-box;width:min(100%,280px);margin-top:10px;color:#f3efe7;background:rgba(10,14,24,.62);border:1px solid rgba(255,255,255,.16);border-radius:12px;backdrop-filter:blur(6px);font:12.5px/1.3 var(--sans);overflow:hidden}
 .xb-head{display:flex;align-items:center;gap:8px;box-sizing:border-box;width:100%;padding:9px 12px 6px;border:0;background:none;color:#e9dcc6;font:600 10.5px var(--mono);letter-spacing:.09em;text-transform:uppercase;text-align:left;cursor:pointer}
@@ -39,6 +45,13 @@ const DAYLIGHT_CSS = `
 .narrow .xb:not(.open) :is(.xb-list,.xb-more){display:none}
 .narrow .xb.open .xb-list{position:absolute;left:0;right:0;top:calc(100% + 8px);padding:5px 4px;max-height:min(50svh,340px);background:rgba(10,14,24,.92);border:1px solid rgba(255,255,255,.16);border-radius:12px}
 .narrow .xb-row{padding:11px 10px;font-size:13.5px}
+/* The New results box, above it: the same glass, lit. */
+.xb.xb-new{border-color:rgba(255,210,168,.5)}
+.xb-new .xb-head{color:#ffd2a8;cursor:pointer}
+.xb-new .xb-head::before{content:'';flex:none;width:7px;height:7px;border-radius:50%;background:#ffd2a8;box-shadow:0 0 10px 1px rgba(255,170,90,.8)}
+.xb-new .xb-row b{color:#ffd2a8}
+.narrow .xb.xb-new{margin-right:8px}
+.narrow .xb-new .xb-head{border-color:rgba(255,210,168,.5)}
 .xs-err{position:absolute;left:50%;bottom:96px;transform:translateX(-50%);z-index:31;font:12.5px var(--sans);color:#ffd9d2;background:rgba(60,14,10,.9);border:1px solid rgba(255,140,120,.5);border-radius:999px;padding:6px 14px}
 
 /* The journal's brief, chat and done components were drawn for Dawn's night sky; they read these (as on home). */
@@ -54,6 +67,8 @@ const DAYLIGHT_CSS = `
 .xp-dir{display:inline-flex;align-items:center;gap:6px;color:#22130a}
 .xp-dir i{width:8px;height:8px;border-radius:50%;background:var(--a)}
 .xp-st{font:600 10.5px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--s);border:1px solid var(--s);border-radius:5px;padding:1px 7px}
+.xp-new{display:inline-flex;align-items:center;gap:6px;font:600 10.5px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:#9a4a12;background:#fdeacc;border-radius:5px;padding:2px 7px}
+.xp-new i{width:6px;height:6px;border-radius:50%;background:#e8862e}
 .xp-fl{font:600 10.5px var(--mono);letter-spacing:.06em;text-transform:uppercase;background:#c2410c;color:#fff;border-radius:5px;padding:2px 7px}
 .xp-x{margin-left:auto;font:500 12px var(--sans);color:#7a6656;background:none;border:1px solid rgba(60,30,10,.2);border-radius:999px;padding:3px 12px;cursor:pointer}
 .xp-x:hover,.xp-x:focus-visible{border-color:#e07a3a;color:#22130a;outline:none}
@@ -124,6 +139,12 @@ const DAYLIGHT_CSS = `
 .xw-acts{display:flex;flex-wrap:wrap;gap:8px}
 .xw-b,.xw-chip{font:500 12.5px var(--sans);color:#22130a;background:#fff;border:1px solid rgba(34,19,10,.25);border-radius:999px;padding:5px 13px;cursor:pointer}
 .xw-b.go{background:#22130a;color:#fff6ec;border-color:#22130a}
+/* A new result, at the top of its write-up: what it is, and the button that says he has read it. */
+.xw-new{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 12px 10px 14px;border-radius:12px;background:#fdf1dc;border:1px solid rgba(201,138,18,.35);font-size:14px}
+.xw-new i{flex:none;width:8px;height:8px;border-radius:50%;background:#e8862e;box-shadow:0 0 0 3px rgba(232,134,46,.2)}
+.xw-new>span:first-of-type{flex:1;min-width:12ch}
+.xw-new .xw-b:disabled{opacity:.6;cursor:default}
+.xw .xw-reviewed{margin:0;max-width:none;font:12px var(--mono);color:#7a6656}
 .xw-b:hover,.xw-chip:hover,.xw-b:focus-visible,.xw-chip:focus-visible{border-color:var(--xa);outline:none}
 .xw-err{color:#a3361a;font-size:13px}
 .xw-fold{border-top:1px solid rgba(34,19,10,.14);margin-top:10px;padding-top:12px}
@@ -305,7 +326,11 @@ a.xw-tile:hover,a.xw-tile:focus-visible{outline:2px solid var(--xa);outline-offs
 .xh-brow em{font-style:normal;color:var(--s)}
 .xh-of{color:var(--c);overflow:hidden;text-overflow:ellipsis}
 .xh-q{font:400 15.5px/1.15 var(--serif);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-.xh-flag{position:absolute;top:0;right:10px;font:600 9px var(--mono);letter-spacing:.06em;text-transform:uppercase;background:#ff8a4c;color:#1a0d05;border-radius:0 0 5px 5px;padding:1px 6px}
+.xh-tags{position:absolute;top:0;right:10px;display:flex;gap:4px}
+.xh-flag{font:600 9px var(--mono);letter-spacing:.06em;text-transform:uppercase;background:#ff8a4c;color:#1a0d05;border-radius:0 0 5px 5px;padding:1px 6px}
+/* A new result: the sun's own light, on its card until he marks it reviewed. */
+.xh-flag.new{background:#ffd2a8}
+.xh-card.fresh{border-color:rgba(255,210,168,.75);box-shadow:0 0 0 1px rgba(255,210,168,.28),0 0 26px rgba(255,170,90,.22),0 8px 22px rgba(0,0,0,.35)}
 .xh-start{position:absolute;transform:translate(-50%,0);font:11px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#a9998a;white-space:nowrap}
 /* On the GPU: the queue as a line, the one on the GPU at the left. Between the sky and the history. */
 .gq{background:linear-gradient(#17110d,#16100c);color:#f3efe7;font:14px/1.45 var(--sans);padding:26px 0 22px;border-bottom:1px solid rgba(255,210,168,.12);--serif:var(--font-instrument-serif),'Instrument Serif',Georgia,serif;--sans:var(--font-geist-sans),Geist,system-ui,sans-serif;--mono:var(--font-geist-mono),'Geist Mono',ui-monospace,monospace;--gq-done:#57c78a;--gq-run:#ffb872;--gq-bad:#e2555c;--gq-rest:rgba(255,255,255,.14)}

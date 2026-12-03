@@ -5,7 +5,7 @@
 // where the direction began; the ones on the sky carry on up to the horizon. The experiments on the sky are here
 // too, first, above a bar: under the bar is everything else.
 import React from 'react';
-import { STATUS_WORDS, type Experiment, type ExperimentsView } from '@/lib/experiments/types';
+import { STATUS_WORDS, needsReview, type Experiment, type ExperimentsView } from '@/lib/experiments/types';
 import { HUES, STATUS_COLOURS } from './experiments-css';
 import { SceneCanvas } from './SceneCanvas';
 
@@ -20,6 +20,7 @@ export function ExperimentHistory({ view, onOpen, onChange }: {
 }) {
   const [find, setFind] = React.useState('');
   const [onlyFlagged, setOnlyFlagged] = React.useState(false);
+  const [onlyFresh, setOnlyFresh] = React.useState(false);
   const [group, setGroup] = React.useState<string | null>(null);
   const [adding, setAdding] = React.useState(false);
   // One line: the strands pulled together, every experiment in order down the timeline, left and right of it in turn.
@@ -71,9 +72,9 @@ export function ExperimentHistory({ view, onOpen, onChange }: {
   }, [layout.centre, layout.width]);
 
   const groups = [...new Set(view.experiments.flatMap((e) => e.groups))].sort();
-  const flagged = view.experiments.filter((e) => e.flagged).length;
+  const flagged = view.experiments.filter((e) => e.flagged).length, fresh = view.experiments.filter(needsReview).length;
   const needle = find.trim().toLowerCase();
-  const shown = (e: Experiment) => (!onlyFlagged || e.flagged) && (group === null || e.groups.includes(group))
+  const shown = (e: Experiment) => (!onlyFlagged || e.flagged) && (!onlyFresh || fresh === 0 || needsReview(e)) && (group === null || e.groups.includes(group))
     && (needle === '' || `${e.id} ${e.question} ${e.answer} ${e.notes} ${e.details} ${e.groups.join(' ')}`.toLowerCase().includes(needle));
   const addDirection = (input: HTMLInputElement) => {
     const name = input.value.trim();
@@ -105,6 +106,8 @@ export function ExperimentHistory({ view, onOpen, onChange }: {
           <input className="xh-find" type="search" value={find} placeholder="Find in questions, answers and notes" aria-label="Find experiments" onChange={(event) => setFind(event.target.value)} />
           <button type="button" className="xh-dir" aria-pressed={together} style={{ '--c': '#ffd2a8' } as React.CSSProperties} onClick={pull}
             title={together ? 'One line: every experiment in order. Press to spread the directions out again.' : 'Pull the directions together into one line, every experiment in order.'}><i />One line</button>
+          {/* Only while there are some: with none left it goes, and so does its filter. */}
+          {fresh > 0 && <button type="button" className="xh-dir" aria-pressed={onlyFresh} style={{ '--c': '#ffd2a8' } as React.CSSProperties} onClick={() => setOnlyFresh(!onlyFresh)}><i />New results<small>{fresh}</small></button>}
           <button type="button" className="xh-dir" aria-pressed={onlyFlagged} style={{ '--c': '#ff8a4c' } as React.CSSProperties} onClick={() => setOnlyFlagged(!onlyFlagged)}><i />Needs follow-up<small>{flagged}</small></button>
           {groups.map((name) => (
             <button key={name} type="button" className="xh-dir" aria-pressed={group === name} style={{ '--c': '#e9dcc6' } as React.CSSProperties} onClick={() => setGroup(group === name ? null : name)}>
@@ -156,15 +159,15 @@ export function ExperimentHistory({ view, onOpen, onChange }: {
           {layout.cards.map(({ e, x, y }) => {
             const lane = view.directions.find((d) => d.id === e.direction);
             return (
-              <button key={e.id} type="button" className={`xh-card${shown(e) ? '' : ' dim'}`} onClick={() => onOpen(e.id)}
+              <button key={e.id} type="button" className={`xh-card${shown(e) ? '' : ' dim'}${needsReview(e) ? ' fresh' : ''}`} onClick={() => onOpen(e.id)}
                 style={{ left: x - CARD_W / 2, top: y, width: CARD_W, height: CARD_H, '--c': HUES[(lane?.hue ?? 9) % 10], '--s': STATUS_COLOURS[e.status] } as React.CSSProperties}
-                aria-label={`Experiment ${e.id}, ${e.day}, ${lane?.name ?? 'no direction'}, ${STATUS_WORDS[e.status]}: ${e.question}`}>
+                aria-label={`Experiment ${e.id}, ${e.day}, ${lane?.name ?? 'no direction'}, ${STATUS_WORDS[e.status]}${needsReview(e) ? ', new result' : ''}: ${e.question}`}>
                 <span className="xh-pic"><SceneCanvas scene={e.picture || 'stack'} sharp={2} label="" /></span>
                 <span className="xh-text">
                   <span className="xh-brow"><b>{e.id}</b><i /><em>{STATUS_WORDS[e.status]}</em><span>{e.day}</span>{together && lane && <span className="xh-of">{lane.name}</span>}</span>
                   <span className="xh-q">{e.question}</span>
                 </span>
-                {e.flagged && <span className="xh-flag">follow-up</span>}
+                {(needsReview(e) || e.flagged) && <span className="xh-tags">{needsReview(e) && <span className="xh-flag new">new result</span>}{e.flagged && <span className="xh-flag">follow-up</span>}</span>}
               </button>
             );
           })}

@@ -11,6 +11,7 @@ import { PREDICTION_WORDS, type Experiment, type Writeup } from '@/lib/experimen
 import { PostView } from './ExperimentPost';
 import { LaunchPanel } from './LaunchPanel';
 import { useRunCharts } from './RunCharts';
+import { ReviewBar } from './ReviewMark';
 
 type Change = (body: Record<string, unknown>) => Promise<string | void>;
 export type Ask = (text: string) => void;
@@ -220,14 +221,14 @@ export function RunTab({ experiment: e, writeup: w, onAsk }: { experiment: Exper
   );
 }
 
-/** The one tab of an experiment's workspace. A launch plan puts its panel at the top (LaunchPanel.tsx); the link to W&B is under the status line and the charts of its runs are at the bottom (RunCharts.tsx). */
+/** The one tab of an experiment's workspace. A launch plan puts its panel at the top (LaunchPanel.tsx); the link to W&B is under the status line and the charts of its runs are at the bottom (RunCharts.tsx). A new result says so first, with the button that marks it reviewed (ReviewMark.tsx). */
 export function WriteupTab({ experiment: e, writeup: w, onChange, onAsk }: { experiment: Experiment; writeup: Writeup | null | undefined; onChange: Change; onAsk: Ask }) {
   const [error, setError] = React.useState('');
   const charts = useRunCharts(e.id);
   if (w === undefined) return <div className="xw"><p className="xw-dim">Opening…</p></div>;
   if (!w?.post || w.post.sections.length === 0) {
     return <>
-      <div className="xw"><LaunchPanel experiment={e} writeup={w} onChange={onChange} />{charts.top}</div>
+      <div className="xw"><ReviewBar experiment={e} onChange={onChange} /><LaunchPanel experiment={e} writeup={w} onChange={onChange} />{charts.top}</div>
       <UnderstandTab experiment={e} writeup={w} onChange={onChange} onAsk={onAsk} />
       {(w !== null || e.status === 'running') && <RunTab experiment={e} writeup={w} onAsk={onAsk} />}
       {charts.band && <div className="xw">{charts.band}</div>}
@@ -237,6 +238,7 @@ export function WriteupTab({ experiment: e, writeup: w, onChange, onAsk }: { exp
   const stale = running && /^(finished|done|complete)/i.test(w.run.state);
   return (
     <div className="xw">
+      <ReviewBar experiment={e} onChange={onChange} />
       <LaunchPanel experiment={e} writeup={w} onChange={onChange} />
       <div className={`xw-status${running && !stale ? ' live' : ''}`}><b>{w.run.state || (running ? 'Running' : 'Finished')}</b><span>{w.run.line || e.day}</span></div>
       {stale && <p className="xw-stale">The record still says “Running”. Set its outcome in the brief.</p>}

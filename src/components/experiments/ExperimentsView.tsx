@@ -11,7 +11,7 @@ import { SUNRISE_CSS } from '@/components/sunrise/sunrise-css';
 import { PANE_CSS, TaskPane } from '@/components/sunrise/TaskPane';
 import { BRIEF_CSS } from '@/components/horizon/TaskBriefCard';
 import { CHAT_CSS } from '@/components/horizon/BriefChat';
-import { SKY_RINGS, type ExperimentsView as View } from '@/lib/experiments/types';
+import { SKY_RINGS, needsReview, type ExperimentsView as View } from '@/lib/experiments/types';
 import { EXPERIMENTS_CSS } from './experiments-css';
 import { mountScenesIn } from './scenes';
 import { ExperimentHistory } from './ExperimentHistory';
@@ -19,6 +19,7 @@ import { GpuQueue } from './GpuQueue';
 import { GpuWorkspace } from './GpuWorkspace';
 import { ExperimentPane } from './ExperimentPane';
 import { PlannedBox } from './PlannedBox';
+import { ReviewBox } from './ReviewMark';
 import { WriteupTab, useWriteup } from './ExperimentWork';
 import type { Experiment } from '@/lib/experiments/types';
 
@@ -42,7 +43,7 @@ function ExperimentWorkspace({ experiment, view, onGoto, onChange, onClose, onCh
       record
       briefHead={<ExperimentPane experiment={experiment} view={view} onGoto={onGoto} onChange={onChange} />}
       sheets={[
-        { id: 'writeup', label: 'Write-up', tag: experiment.status === 'running' ? 'running' : undefined, node: <WriteupTab experiment={experiment} writeup={writeup} onChange={onChange} onAsk={ask} /> },
+        { id: 'writeup', label: 'Write-up', tag: experiment.status === 'running' ? 'running' : needsReview(experiment) ? 'new result' : undefined, node: <WriteupTab experiment={experiment} writeup={writeup} onChange={onChange} onAsk={ask} /> },
       ]}
       asker={asker}
       onClose={onClose}
@@ -107,9 +108,10 @@ export function ExperimentsView() {
           const now = viewRef.current;
           if (!now) return '';
           const running = now.experiments.filter((e) => e.status === 'running').length, flagged = now.experiments.filter((e) => e.flagged).length;
-          return `${now.project} · ${now.experiments.length} experiments · ${running} running · ${flagged} flagged for follow-up`;
+          const fresh = now.experiments.filter(needsReview).length;
+          return `${now.project} · ${now.experiments.length} experiments · ${running} running${fresh > 0 ? ` · ${fresh} new result${fresh === 1 ? '' : 's'}` : ''} · ${flagged} flagged for follow-up`;
         },
-        label: 'Experiments in play, one slice per direction: running nearest the sun, then flagged, then the latest results',
+        label: 'Experiments in play, one slice per direction: running nearest the sun, then new results and flagged ones, then the latest results',
       });
       engineRef.current = made;
       setEngine(made);
@@ -127,11 +129,21 @@ export function ExperimentsView() {
   React.useEffect(() => {
     const sky = skyRef.current;
     if (!engine || !sky) return;
+    // A new result carries a small light on the sky until he marks it reviewed (the engine keeps an element's data).
+    const mark = () => {
+      const fresh = new Set((viewRef.current?.experiments ?? []).filter(needsReview).map((e) => `exp-${e.id}`));
+      for (const thing of sky.querySelectorAll<HTMLElement>('.thing[data-id]')) {
+        const on = fresh.has(thing.dataset['id'] ?? '');
+        if (on && thing.dataset['fresh'] !== '1') thing.dataset['fresh'] = '1';
+        else if (!on && thing.dataset['fresh'] !== undefined) delete thing.dataset['fresh'];
+      }
+    };
     mountScenesIn(sky);
-    const seen = new MutationObserver(() => mountScenesIn(sky));
+    mark();
+    const seen = new MutationObserver(() => { mountScenesIn(sky); mark(); });
     seen.observe(sky, { childList: true, subtree: true });
     return () => seen.disconnect();
-  }, [engine]);
+  }, [engine, view]);
   // A link to one experiment (/experiments?open=36) opens it once the sky is up.
   const linked = React.useRef(false);
   React.useEffect(() => {
@@ -160,6 +172,8 @@ export function ExperimentsView() {
         {engine && view && createPortal(
           <>
             <button type="button" className="xs-add" onClick={(event) => { event.stopPropagation(); void change({ op: 'create' }); }}>+ Experiment</button>
+            {/* The results he has not reviewed, whether or not their direction is on the sky. */}
+            <ReviewBox view={view} onOpen={openExperiment} />
             {/* What is planned and not ready to queue waits here, not on the sky. */}
             <PlannedBox view={view} onOpen={openExperiment} />
           </>,

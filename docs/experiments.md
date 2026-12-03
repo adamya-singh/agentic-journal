@@ -4,8 +4,8 @@
 
 - **The sky** is Sunrise's own engine (`src/components/sunrise/engine.ts`), given the record as
   `src/lib/experiments/sunrise.ts` reads it. The sun is today. Each active direction of work is a slice. Running
-  experiments sit nearest the sun, then the ones flagged for follow-up, then each direction's latest result, then
-  other results from the last two weeks. The engine holds 16 things, so the sky holds at most that many.
+  experiments sit nearest the sun, then the ones that need him (a new result he has not reviewed, a follow-up flag,
+  one ready to queue), then each direction's latest result, then other results from the last two weeks. The engine holds 16 things, so the sky holds at most that many.
 - **The Planned box** (`PlannedBox.tsx`) sits at the right of the sky, under "+ Experiment". Planned experiments are
   not on the sky: they wait in the box, by number, so the next to do is first. Shut, it shows "Planned · N", the first
   three and "+N more"; pressed, all of them, scrolling inside the box (Escape, a second press or a press anywhere else
@@ -24,6 +24,15 @@
   surfaces, web tabs and chats with OpenClaw, kept under the id `exp-<number>`. The head of its brief is
   `ExperimentPane.tsx`: the 3D picture, the result, the network, notes, groups, the follow-up flag, its outcome and
   its fields. `/experiments?open=36` opens one directly.
+- **A new result waits on him.** When an experiment stops running and gets its outcome (`update` moving its status
+  to worked, didn't work, partly or finding), the store keeps when (`resultAt`) and it reads "New result" until he
+  opens it and presses **Mark reviewed** at the top of its Write-up tab (`reviewedAt`; `needsReview` in
+  `lib/experiments/types.ts`). Until then it is on the sky's second ring with a small light on its form, listed in
+  the "New results" box above the Planned box (whether or not its direction is on the sky), lit and tagged on its
+  card under the horizon (with a "New results" filter while there are some), and tagged in its workspace
+  (`ReviewMark.tsx`). Once reviewed the tab says "Reviewed Dec 3", with "Mark as new again". An outcome he sets
+  himself in the brief is not new to him (`seen`); going back to running or planned drops both times. Results from
+  before this was kept have no `resultAt` and are not new.
 - The workspace's services learn of an experiment through `lib/experiments/brief.ts`: `loadTaskBrief` answers with
   the experiment's brief, and `workspaceRef` (brief/build.ts) lets the work and workspace stores accept its id.
   Experiments are not tasks: they are on no list and cannot be handed to OpenClaw's task work, done or let go.
@@ -131,7 +140,8 @@ The record is `experiments/experiments.json` under the backend data dir (`src/li
 with no file starts from `seed.ts`, the SO-ARM-101 record as of 2026-11-22, and writes the file on the first change.
 
 `GET /api/experiments` returns the record, the sky and the Planned box (`planned`: ids with a hint). `POST /api/experiments` makes one change and returns both
-again: `{op: 'update', id, patch}`, `{op: 'create', experiment?}`, `{op: 'remove', id}`,
+again: `{op: 'update', id, patch, seen?}`, `{op: 'review', id, reviewed: true | false}` (false has a result wait for
+him again), `{op: 'create', experiment?}`, `{op: 'remove', id}`,
 `{op: 'direction', id, active: true | false | null}`, `{op: 'add-direction', name}`.
 
 A direction is on the sky when its `active` is true. Left unset, it is on the sky while it has an experiment running

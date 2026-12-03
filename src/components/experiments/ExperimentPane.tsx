@@ -3,7 +3,7 @@
 // What the record knows about one experiment, at the head of its workspace's brief: its 3D picture, what it asked
 // and found, the network it trained, what it built on and led to, and his own notes, groups and follow-up flag. Everything saves through `onChange`, which answers with an error or nothing.
 import React from 'react';
-import { EXPERIMENT_STATUSES, MODELS, STATUS_WORDS, type Experiment, type ExperimentsView } from '@/lib/experiments/types';
+import { EXPERIMENT_STATUSES, MODELS, STATUS_WORDS, needsReview, type Experiment, type ExperimentsView } from '@/lib/experiments/types';
 import { HUES, STATUS_COLOURS } from './experiments-css';
 import { SceneCanvas } from './SceneCanvas';
 import { PICTURES } from './scenes';
@@ -81,6 +81,7 @@ export function ExperimentPane({ experiment: e, view, onGoto, onChange }: {
           <b>{e.id}</b><span>{e.day}</span>
           <span className="xp-dir" style={{ '--a': HUES[(direction?.hue ?? 9) % 10] } as React.CSSProperties}><i />{direction?.name ?? 'No direction'}</span>
           <span className="xp-st" style={{ '--s': STATUS_COLOURS[e.status] } as React.CSSProperties}>{STATUS_WORDS[e.status]}</span>
+          {needsReview(e) && <span className="xp-new"><i aria-hidden="true" />New result</span>}
           {e.flagged && <span className="xp-fl">Needs follow-up</span>}
         </div>
         {e.answer !== '' && <p className="xp-a">{e.answer}</p>}
@@ -104,7 +105,8 @@ export function ExperimentPane({ experiment: e, view, onGoto, onChange }: {
           <button type="button" className="xp-b" aria-pressed={e.flagged} onClick={() => void update({ flagged: !e.flagged })}>
             {e.flagged ? 'Flagged · clear' : 'Flag for follow-up'}
           </button>
-          <select aria-label="Outcome" value={e.status} onChange={(event) => void update({ status: event.target.value })}>
+          {/* He sets the outcome himself here, so its result is not new to him. */}
+          <select aria-label="Outcome" value={e.status} onChange={(event) => void onChange({ op: 'update', id: e.id, patch: { status: event.target.value }, seen: true }).then((problem) => setError(problem ?? ''))}>
             {EXPERIMENT_STATUSES.map((status) => <option key={status} value={status}>{STATUS_WORDS[status]}</option>)}
           </select>
         </div>
