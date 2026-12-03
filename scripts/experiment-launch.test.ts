@@ -333,12 +333,7 @@ test('an experiment queued by hand gets its charts from the first step: chosen w
   assert.deepEqual([waiting.source, waiting.started, waiting.wandbUrl], ['charts', false, 'https://wandb.ai/me/so-arm101/groups/by-hand']);
   assert.equal(sshCalls().length, 0);
 
-  // The W&B tab asks only where it is: nothing is read, and it is not offered before the experiment has run.
-  const place = async () => (await json(await chartsRoute.GET(new Request(`${CHARTS_URL}?id=54&brief=1`)))).body.data;
-  assert.deepEqual(await place(), { wandbUrl: 'https://wandb.ai/me/so-arm101/groups/by-hand', started: false });
   updateExperiment('54', { status: 'running' });
-  assert.deepEqual(await place(), { wandbUrl: 'https://wandb.ai/me/so-arm101/groups/by-hand', started: true });
-  assert.equal(sshCalls().length, 0);
 
   // Running: read through the sandbox, as a launched one is.
   const live = (await getCharts('54'))!;

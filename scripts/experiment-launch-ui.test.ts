@@ -14,6 +14,7 @@ import * as types from '../src/lib/experiments/types.ts';
 import { EXPERIMENTS_CSS, HUES } from '../src/components/experiments/experiments-css.ts';
 import { buildCharts, planSha, type LaunchPlan, type MonitorView } from '../src/lib/experiments/launches.ts';
 import { wandbUrl, type ChartsView } from '../src/lib/experiments/charts.ts';
+import * as scale from '../src/lib/experiments/chart-scale.ts';
 import type { Writeup } from '../src/lib/experiments/types.ts';
 
 // The components, transpiled as the job-cancellation test does, without changing the repository's loader.
@@ -30,11 +31,9 @@ const post = load('ExperimentPost.tsx', { 'react-markdown': () => null, 'remark-
 const queue = load('GpuQueue.tsx', { './experiments-css': { HUES }, './SceneCanvas': { SceneCanvas: () => null } });
 const panel = load('LaunchPanel.tsx', { './ExperimentPost': post, './GpuQueue': queue });
 const LaunchCard = panel.LaunchCard as React.ComponentType<Record<string, unknown>>;
-const ChartsBand = load('RunCharts.tsx', { './ExperimentPost': post, './GpuQueue': queue }).ChartsBand as React.ComponentType<Record<string, unknown>>;
-
-const wandbSheet = load('WandbSheet.tsx', {});
-const WandbFrame = wandbSheet.WandbFrame as React.ComponentType<Record<string, unknown>>;
-const frameUrl = wandbSheet.frameUrl as (url: string) => string;
+const runCharts = load('RunCharts.tsx', { './GpuQueue': queue, '@/lib/experiments/chart-scale': scale });
+const ChartsBand = runCharts.ChartsBand as React.ComponentType<Record<string, unknown>>;
+const ChartsTop = runCharts.ChartsTop as React.ComponentType<Record<string, unknown>>;
 
 const NOW = Date.parse('2026-12-01T20:00:00Z');
 const plan = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'experiment-launch', 'plan75.json'), 'utf8')) as LaunchPlan;
@@ -65,7 +64,7 @@ const band = (over: Partial<ChartsView> = {}): ChartsView => ({
 const controls = (over: Record<string, unknown> = {}) => ({
   now: NOW, confirming: false, onConfirm: () => {}, position: 'end', onPosition: () => {}, busy: false, error: '', onAct: () => {}, ...over,
 });
-const bandControls = (over: Record<string, unknown> = {}) => ({ now: NOW, paused: false, onPause: () => {}, all: false, onAll: () => {}, reading: false, onRead: () => {}, ...over });
+const bandControls = (over: Record<string, unknown> = {}) => ({ now: NOW, paused: false, onPause: () => {}, reading: false, onRead: () => {}, ...over });
 const render = (m: MonitorView, c = controls(), writeup: Writeup | null = null) => renderToStaticMarkup(React.createElement(LaunchCard, { m, writeup, c }));
 const renderBand = (v: ChartsView, c = bandControls()) => renderToStaticMarkup(React.createElement(ChartsBand, { v, c }));
 const words = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ');
@@ -122,7 +121,7 @@ test('each state of the panel says what is true, in the words of the design', ()
   assert.match(said(12), /^ Finished · 10 of 10 jobs · analysis ran $/);
 });
 
-test('the charts band: there from the first step, live while it runs, the first few once it is over, and always the way to W&B', () => {
+test('the charts band: there from the first step, live while it runs, all of them once it is over, and always the way to W&B', () => {
   const said = (i: number, c = bandControls()) => words(renderBand(STATES[i]![4]!, c));
   // Before anything has run there is no band.
   assert.equal(renderBand(band({ started: false })), '');
@@ -137,28 +136,36 @@ test('the charts band: there from the first step, live while it runs, the first 
   assert.match(charts, /href="https:\/\/wandb\.ai\/someone\/so-arm101\/runs\/a1"/);
   assert.match(words(charts), /Error on placements the policy never trained on/);
   assert.match(said(7), /The PC did not answer\. These are the charts read 10 m ago\./);
-  // Over: the first three charts, the rest one press away, and no polling to pause.
+  // Over: every chart, and no polling to pause.
   const over = renderBand(STATES[12]![4]!);
-  assert.equal((over.match(/<figure /g) ?? []).length, 3);
-  assert.match(words(over), /All 5 charts · Read 3 h ago · Read again/);
-  assert.doesNotMatch(words(over), /Pause|training now/);
-  assert.equal((renderBand(STATES[12]![4]!, bandControls({ all: true })).match(/<figure /g) ?? []).length, 5);
+  assert.equal((over.match(/<figure /g) ?? []).length, 5);
+  assert.match(words(over), /Read 3 h ago · Read again/);
+  assert.doesNotMatch(words(over), /Pause|training now|All 5 charts/);
   // No group known: the button goes to the project.
   assert.match(renderBand(STATES[13]![4]!), /href="https:\/\/wandb\.ai\/7adamyasingh-rutgers-university\/so-arm101-v2-scaling" [^>]*>Open in W&amp;B ↗/);
 });
 
-test('the W&B tab frames W&B\'s own page for the experiment or one of its runs, and never anything but https', () => {
-  const pages = [{ name: 'All of its runs', url: 'https://wandb.ai/me/p/groups/g' }, { name: 'Run act_s202', url: 'https://wandb.ai/me/p/runs/a1?x=1' }];
-  const frame = (picked: string, turn = 0) => renderToStaticMarkup(React.createElement(WandbFrame, { pages, picked, onPick: () => {}, turn, onReload: () => {} }));
-  const group = frame(pages[0]!.url);
-  assert.match(group, /<iframe [^>]*src="https:\/\/wandb\.ai\/me\/p\/groups\/g\?jupyter=true"/);
-  assert.match(group, /referrerPolicy="no-referrer"|referrerpolicy="no-referrer"/);
-  assert.match(group, /sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads"/);   // no allow-top-navigation
-  assert.match(group, /<a [^>]*href="https:\/\/wandb\.ai\/me\/p\/groups\/g"[^>]*>Open in W&amp;B ↗/);
-  assert.match(words(group), /Log in to W&B in a normal tab, then press Reload\./);
-  assert.match(frame(pages[1]!.url), /src="https:\/\/wandb\.ai\/me\/p\/runs\/a1\?x=1&amp;jupyter=true"/);
-  assert.equal(frameUrl('javascript:alert(1)'), '');
-  assert.match(words(renderToStaticMarkup(React.createElement(WandbFrame, { pages: [], picked: '', onPick: () => {}, turn: 0, onReload: () => {} }))), /It is not known where this experiment is on W&B\./);
+test('a chart reads at a glance: zoomed on the curves, smoothed, round ticks, short names, the latest value named', () => {
+  const chart = (over: Record<string, unknown>) => ({ key: 'k', title: 'Training loss', caption: 'What it means.', metrics: ['loss'], x: '03_training/step', runs: '', lineBy: 'run', log: true, good: 'down', marks: [], series: [], ...over });
+  const curve = (name: string, level: number, blowUp = false) => ({ name, run: name, metric: 'loss', thin: false,
+    points: steps.map((s, i) => [s, blowUp && i > 60 ? 1e9 : (i === 0 ? 40 : level * (1 + 0.5 * Math.exp(-s / 4000)))] as [number, number]) });
+  const few = renderBand(band({ runs: RUNS, readAt: NOW, charts: [chart({ series: [curve('act_lr1e-4_s101', 0.02), curve('act_lr1e-4_s202', 0.03), curve('act_lr1e-4_s303', 0.025, true)] })] as never }));
+  assert.match(words(few), /Training loss lower is better log scale smoothed/);
+  assert.match(words(few), /s101 0\.02 .*s202 0\.03 .*all: act lr1e-4/);   // the shared words once, each line's latest value
+  assert.match(words(few), /↑ 1 run goes off the top, up to 1e9/);        // the run that blew up does not set the scale
+  assert.doesNotMatch(few, />1e9<\/text>|>1e8<\/text>/);
+  assert.match(few, />0\.02<\/text>/);
+  // Many runs: four keep a colour, the best now; the rest are grey.
+  const many = renderBand(band({ runs: RUNS, readAt: NOW, charts: [chart({ series: Array.from({ length: 12 }, (_, i) => curve(`run_s${i}`, 0.01 * (i + 1))) })] as never }));
+  assert.match(words(many), /s0 0\.01 s1 0\.02 s2 0\.03 s3 0\.04 lowest now; 8 more in grey/);
+  assert.doesNotMatch(many, /runs\/a1/);                                     // a chart of many runs leaves W&B to the button
+});
+
+test('the line at the top of the tab: the experiment on W&B, and the way down to its charts', () => {
+  const top = (v: ChartsView) => renderToStaticMarkup(React.createElement(ChartsTop, { v }));
+  assert.equal(top(band({ started: false })), '');
+  assert.match(top(STATES[6]![4]!), /<a [^>]*href="https:\/\/wandb\.ai\/[^"]+\/groups\/corrected-map-retrain-20261201"[^>]*target="_blank"[^>]*>Open in W&amp;B ↗<\/a>.*Charts ↓/);
+  assert.doesNotMatch(top(band({ charts: [] })), /Charts ↓/);
 });
 
 test('a snapshot page of every state, light and dark, when asked for', { skip: !process.env.LAUNCH_UI_SNAPSHOT }, () => {

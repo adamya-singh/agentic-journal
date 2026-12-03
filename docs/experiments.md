@@ -188,11 +188,12 @@ backend data dir.
 
 ## Charts
 
-Under the status line of the Write-up tab, before the text, is the charts band (`RunCharts.tsx`): the few metrics the
-experiment's runs logged that are worth looking at, each with its caption, and **Open in W&B**, which opens the
-experiment's group on W&B (the project when no group is named). The numbers are the ones W&B has: every run writes
-each scalar it logs there to `metrics.jsonl` in its own folder too, and the Journal draws from those files (it holds
-no W&B key).
+At the bottom of the Write-up tab, under the text, is the charts band (`RunCharts.tsx`): the few metrics the
+experiment's runs logged that are worth looking at, all of them, one wide chart under the other, each with its
+caption. Under the status line at the top is **Open in W&B ↗**, a link that opens the experiment's group on W&B in a
+new tab (the project when no group is named), and "Charts ↓", which scrolls to the band. W&B's own page is not
+framed in the Journal. The numbers are the ones W&B has: every run writes each scalar it logs there to
+`metrics.jsonl` in its own folder too, and the Journal draws from those files (it holds no W&B key).
 
 - **Which charts.** `PUT /api/experiments/charts` with `{id, charts}`, where `charts` is `{results, wandb: {entity,
   project, group}, charts: [...]}` (`ChartsSpec` in `lib/experiments/charts.ts`; `null` removes them). Up to 8 charts,
@@ -204,28 +205,26 @@ no W&B key).
 - **When they are read.** Planned or ready: nothing has run, there is no band. Running: every 45 seconds while the
   tab is in view ("Updated 40 s ago · Pause"), the server keeping a read 30 seconds. Over: read once and kept
   (`experiments/monitor/<id>.json`); the kept ones are shown until other charts are chosen or he presses "Read
-  again" (`?fresh=1`). Over, the band shows the first three charts and "All N charts".
+  again" (`?fresh=1`).
 - **How.** Through the training machine's read-only sandbox: `cd <LAUNCH_ROOT> && tools/pc_read.sh
   'tools/journal_metrics.py <NN>'`, with `{"metrics": [...], "x": "03_training/step", "maxPoints": 300}` on its stdin,
   answering one line `@@metrics {"ok": true, "runs": [{name, state, step, steps, wandbUrl, updatedAt}], "series":
   [{run, metric, points: [[step, value], …]}], "readAt": …}` or `{"ok": false, "error": "…"}`. There the results
   folder comes from `notes/journal-writeups/<NN>.charts.json`, or the launch file. A chart takes the runs its `runs`
   glob matches (`*`, `?`; empty is every run) and the metrics it names (exact, or one `*`), one line per run (or per
-  metric); up to 8 lines get their own colour, more are thin and grey. Each chart has its runs' "W&B ↗" links
-  (`wandbUrl`, https only). When the machine does not answer, the last charts read are shown with a stale note.
+  metric). A chart of up to three runs has their "W&B ↗" links (`wandbUrl`, https only). When the machine does not answer, the last charts read are shown with a stale note.
+- **How a chart is scaled** (`lib/experiments/chart-scale.ts`, pure functions). The y axis zooms on where the curves
+  are: the first 5 % of the steps are drawn and do not set the scale, and a line far above the others (100 times the
+  upper quartile of the lines' highest on a log chart, three interquartile ranges otherwise) leaves the top, with a
+  note in the plot ("2 runs go off the top, up to 1e14"). Bounds and ticks are round (1, 2, 5); a log axis names
+  every decade, and the 2s and 5s under two decades. A curve of 40 points or more is smoothed (a moving average, in
+  log space on a log chart; with up to four lines the raw curve is faint behind it). Up to 8 lines each get a colour;
+  with more, the four that matter by where they are now (lowest with `good` down, else highest) keep a colour and
+  the rest are thin and grey. The key drops the words every run name shares (shown once as "all: …") and gives each
+  named line's latest value. The post's own figures (`Lines` in `ExperimentPost.tsx`) are not drawn this way.
 - `GET /api/experiments/charts?id=NN` answers with `ChartsView` (where they came from, the W&B address, whether it
   has started and is running, its runs and charts), or null. A chat in the workspace is told the W&B address and
   which metrics are drawn (`chartsSummary`).
-
-### The W&B tab
-
-Beside Write-up, an experiment that has run and whose place on W&B is known has a second tab, **W&B**
-(`WandbSheet.tsx`): W&B's own page in a frame, the experiment's group first ("All of its runs") and each run that has
-an address in a list beside it, with Reload and Open in W&B. The frame is his browser talking to W&B with his own
-login there (`?jupyter=true` asks for W&B's embedded layout); the Journal's `WANDB_API_KEY` has no part in it. A
-browser that keeps logins out of frames (Safari, an iPhone) shows W&B logged out; the charts band is the view that
-always works. The frame is sandboxed so the page cannot take over the window, and sends no referrer.
-`GET /api/experiments/charts?id=NN&brief=1` answers with only `{wandbUrl, started}` and reads nothing.
 
 Settings: `LAUNCH_ROOT` (the SO-ARM-101 checkout on the training machine, `/home/win10ubuntu/projects/SO-ARM-101`
 unless set), `LAUNCH_DISABLED=1` (the button is off: "Sending to the queue is turned off here"; the route answers

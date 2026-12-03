@@ -20,7 +20,6 @@ import { GpuWorkspace } from './GpuWorkspace';
 import { ExperimentPane } from './ExperimentPane';
 import { PlannedBox } from './PlannedBox';
 import { WriteupTab, useWriteup } from './ExperimentWork';
-import { WandbSheet, useWandbUrl } from './WandbSheet';
 import type { Experiment } from '@/lib/experiments/types';
 
 const serif = Instrument_Serif({ weight: '400', style: ['normal', 'italic'], subsets: ['latin'], variable: '--font-instrument-serif' });
@@ -32,7 +31,6 @@ function ExperimentWorkspace({ experiment, view, onGoto, onChange, onClose, onCh
   experiment: Experiment; view: View; onGoto: (id: string) => void; onChange: Change; onClose: () => void; onChanged: () => void;
 }) {
   const writeup = useWriteup(experiment.id);
-  const wandb = useWandbUrl(experiment.id);
   const asker = React.useRef<((text: string) => void) | null>(null);
   const ask = React.useCallback((text: string) => asker.current?.(text), []);
   return (
@@ -45,8 +43,6 @@ function ExperimentWorkspace({ experiment, view, onGoto, onChange, onClose, onCh
       briefHead={<ExperimentPane experiment={experiment} view={view} onGoto={onGoto} onChange={onChange} />}
       sheets={[
         { id: 'writeup', label: 'Write-up', tag: experiment.status === 'running' ? 'running' : undefined, node: <WriteupTab experiment={experiment} writeup={writeup} onChange={onChange} onAsk={ask} /> },
-        // W&B's own page for it, in a frame, once it has run and it is known where it is there.
-        ...(wandb ? [{ id: 'wandb', label: 'W&B', node: <WandbSheet id={experiment.id} url={wandb} /> }] : []),
       ]}
       asker={asker}
       onClose={onClose}

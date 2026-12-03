@@ -10,7 +10,7 @@ import remarkGfm from 'remark-gfm';
 import { PREDICTION_WORDS, type Experiment, type Writeup } from '@/lib/experiments/types';
 import { PostView } from './ExperimentPost';
 import { LaunchPanel } from './LaunchPanel';
-import { RunCharts } from './RunCharts';
+import { useRunCharts } from './RunCharts';
 
 type Change = (body: Record<string, unknown>) => Promise<string | void>;
 export type Ask = (text: string) => void;
@@ -220,15 +220,17 @@ export function RunTab({ experiment: e, writeup: w, onAsk }: { experiment: Exper
   );
 }
 
-/** The one tab of an experiment's workspace. A launch plan puts its panel at the top (LaunchPanel.tsx); the charts of its runs come before the text (RunCharts.tsx). */
+/** The one tab of an experiment's workspace. A launch plan puts its panel at the top (LaunchPanel.tsx); the link to W&B is under the status line and the charts of its runs are at the bottom (RunCharts.tsx). */
 export function WriteupTab({ experiment: e, writeup: w, onChange, onAsk }: { experiment: Experiment; writeup: Writeup | null | undefined; onChange: Change; onAsk: Ask }) {
   const [error, setError] = React.useState('');
+  const charts = useRunCharts(e.id);
   if (w === undefined) return <div className="xw"><p className="xw-dim">Opening…</p></div>;
   if (!w?.post || w.post.sections.length === 0) {
     return <>
-      <div className="xw"><LaunchPanel experiment={e} writeup={w} onChange={onChange} /><RunCharts id={e.id} /></div>
+      <div className="xw"><LaunchPanel experiment={e} writeup={w} onChange={onChange} />{charts.top}</div>
       <UnderstandTab experiment={e} writeup={w} onChange={onChange} onAsk={onAsk} />
       {(w !== null || e.status === 'running') && <RunTab experiment={e} writeup={w} onAsk={onAsk} />}
+      {charts.band && <div className="xw">{charts.band}</div>}
     </>;
   }
   const running = e.status === 'running';
@@ -238,7 +240,7 @@ export function WriteupTab({ experiment: e, writeup: w, onChange, onAsk }: { exp
       <LaunchPanel experiment={e} writeup={w} onChange={onChange} />
       <div className={`xw-status${running && !stale ? ' live' : ''}`}><b>{w.run.state || (running ? 'Running' : 'Finished')}</b><span>{w.run.line || e.day}</span></div>
       {stale && <p className="xw-stale">The record still says “Running”. Set its outcome in the brief.</p>}
-      <RunCharts id={e.id} />
+      {charts.top}
       <PostView post={w.post} acts={{
         follow: (next) => void onChange({ op: 'create', experiment: { question: next.title, details: next.why, buildsOn: [e.id], direction: e.direction } }).then((problem) => setError(problem ?? '')),
         plan: (next) => onAsk(`Plan this follow-up to experiment ${e.id} with me: ${next.title}. ${next.why}`.trim()),
@@ -248,6 +250,7 @@ export function WriteupTab({ experiment: e, writeup: w, onChange, onAsk }: { exp
         <span>Ask OpenClaw</span>
         {[...(running ? ['Status update', 'How much time is left?'] : []), ...ASKS].map((text) => <button key={text} type="button" className="xw-chip" onClick={() => onAsk(text)}>{text}</button>)}
       </div>
+      {charts.band}
     </div>
   );
 }
