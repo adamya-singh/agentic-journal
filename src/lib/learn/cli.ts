@@ -2,7 +2,9 @@
 // card. Output is JSON on stdout like the other Journal CLIs (scripts/learn.ts wraps it).
 import fs from 'node:fs';
 import { digest } from '../practice/cli.ts';
-import { begin, check, dropItem, failBuild, markReady, note, saveDefinition, saveItems, showCard, showItem } from './build.ts';
+import { begin, check, dropItem, failBuild, markReady, note, recordRead, saveDefinition, saveItems, showCard, showItem } from './build.ts';
+import { inventory } from './reading.ts';
+import { handoffCard } from './requests.ts';
 import { cardOrRefuse, LearnError, listCards } from './store.ts';
 import { cardTrack } from './track.ts';
 import { learnView, summaryOf } from './view.ts';
@@ -15,6 +17,9 @@ export const LEARN_USAGE = [
   'learn items --id <id> --file items.json',
   'learn drop --id <id> --slug <slug>',
   'learn show --id <id> [--slug <slug>]',
+  'learn inventory --id <id>',
+  'learn read --id <id> --file reading.json',
+  'learn handoff --id <id> --note "<where it stands and what is left>"',
   'learn check --id <id>',
   'learn ready --id <id>',
   'learn fail --id <id> --why "<one sentence>"',
@@ -68,6 +73,16 @@ export function learnCommand(command: string | undefined, args: string[], now = 
       return slug === undefined ? showCard(id(usage), now) : showItem(id(usage), slug, now);
     }
     case 'check': return check(id('learn check --id <id>'));
+    case 'inventory': return inventory(cardOrRefuse(id('learn inventory --id <id>')).id);
+    case 'read': {
+      const usage = 'learn read --id <id> --file reading.json  ([{path, read, why?, questions, gives}, ...])';
+      return recordRead(id(usage), readJson(needed(args, 'file', usage)), now);
+    }
+    // The one command that waits on OpenClaw (the launch): scripts/learn.ts awaits what this returns.
+    case 'handoff': {
+      const usage = 'learn handoff --id <id> --note "<where it stands and what is left>"';
+      return handoffCard(id(usage), needed(args, 'note', usage), now);
+    }
     case 'ready': return markReady(id('learn ready --id <id>'), now);
     case 'fail': {
       const usage = 'learn fail --id <id> --why "<one sentence>"';

@@ -3,7 +3,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readStore } from '../practice/store.ts';
+import { questionsInMaterial, recordReading, sourceFiles, unreadFiles } from './reading.ts';
+import { HANDOFFS_MAX } from './requests.ts';
 import { LIMITS, parseDefinition, parseItems } from './schema.ts';
+import { spoilersOf } from './spoilers.ts';
 import { cardFile, cardFolder, cardOrRefuse, changeCard, fileInCard as fileIn, isStale, LearnError } from './store.ts';
 import { cardTrack, cardTrackId } from './track.ts';
 import type { LearnCard, LearnItem } from './types.ts';
@@ -28,9 +31,16 @@ export function begin(id: string, now = new Date()) {
     c.error = null;
     c.progress = [...c.progress, { at: now.toISOString(), note: resumed ? 'Picked the build up again.' : 'Started the build.' }].slice(-KEEP_NOTES);
   }, now);
+  const handoffs = card.handoffs ?? 0;
+  const handedOn = [...card.progress].reverse().find((p) => p.note.startsWith('Handed on ('));
   return {
     id, workspaceId: cardTrackId(id), status: card.status, wasStale: isStale(before, now),
     request: card.request,
+    handoffs, handoffsLeft: Math.max(0, HANDOFFS_MAX - handoffs),
+    // What the run that handed this one on said is left, when one did.
+    lastHandoff: handedOn ? { at: handedOn.at, note: handedOn.note } : null,
+    // Cheap: the files are listed, none is opened. `learn inventory` has pages and pictures.
+    inventory: { files: sourceFiles(id).length, unread: unreadFiles(id) },
     saved: { definition: card.topics.length > 0, items: card.items.length, sources: card.sources.length },
     card,
     paths: {
@@ -83,7 +93,7 @@ export function saveDefinition(id: string, input: unknown, now = new Date()) {
       return why.length > 0 ? [`Topic "${t.id}" stays: ${why.join(', and ')}. Keep its id (its name, weight and needs may change).`] : [];
     });
     if (kept.length > 0) throw refusal('The definition was refused: the card is ready and his record speaks of topics it removes.', kept);
-    const after = readyProblems({ ...card, topics: d.topics as LearnCard['topics'] });
+    const after = structureProblems({ ...card, topics: d.topics as LearnCard['topics'] }, LIMITS.readyPerTopic);
     if (after.length > 0) throw refusal('The definition was refused: the card is ready and would not be after it. Add items first (learn items), then save.', after);
   }
   const saved = changeCard(id, (c) => {
@@ -113,7 +123,9 @@ export function saveItems(id: string, input: unknown, now = new Date()) {
     const added = parsed.items.filter((item) => !c.items.some((old) => old.slug === item.slug));
     c.items = inTopicOrder([...kept, ...added], c);
   }, now);
-  return { id, added: parsed.items.length - replaced.length, replaced, items: saved.items.length };
+  // Saved all the same; `ready` is refused while any stands.
+  const warnings = parsed.items.flatMap(spoilersOf);
+  return { id, added: parsed.items.length - replaced.length, replaced, items: saved.items.length, warnings };
 }
 
 /** Takes an item off the card. Refused once he has tried it: his record keeps naming it. */
@@ -128,15 +140,47 @@ export function dropItem(id: string, slug: string, now = new Date()) {
   return { id, dropped: slug, items: saved.items.length };
 }
 
-/** What would stop `ready`, or nothing. */
-function readyProblems(card: LearnCard): string[] {
+/** Items a topic needs with it as their main topic: where the points are, the practice is. */
+export const needOf = (importance: number) => Math.max(LIMITS.thinTopic, importance);
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/**
+ * The card's shape: the definition saved, every topic trained by at least `perTopic` items (any of their topics),
+ * and enough items. Saving the map of a ready card is held to this, as it was before the stricter gates below.
+ */
+function structureProblems(card: LearnCard, perTopic: number): string[] {
   const problems: string[] = [];
   if (card.topics.length === 0) return [`The definition is not saved (learn save --id ${card.id} --file card.json).`];
   for (const t of card.topics) {
     const n = card.items.filter((i) => i.topics.includes(t.id)).length;
-    if (n < LIMITS.readyPerTopic) problems.push(`Topic "${t.id}" has ${n} item${n === 1 ? '' : 's'}; every topic needs at least ${LIMITS.readyPerTopic}.`);
+    if (n < perTopic) problems.push(`Topic "${t.id}" has ${plural(n, 'item')}; every topic needs at least ${perTopic}.`);
   }
-  if (card.items.length < LIMITS.readyItems) problems.push(`The card has ${card.items.length} item${card.items.length === 1 ? '' : 's'}; it needs at least ${LIMITS.readyItems}.`);
+  if (card.items.length < LIMITS.readyItems) problems.push(`The card has ${plural(card.items.length, 'item')}; it needs at least ${LIMITS.readyItems}.`);
+  return problems;
+}
+
+/** Topics with fewer items (as their main topic) than their importance calls for. */
+function thinTopics(card: LearnCard) {
+  return card.topics
+    .map((t) => ({ id: t.id, have: card.items.filter((i) => i.topics[0] === t.id).length, need: needOf(t.importance) }))
+    .filter((t) => t.have < t.need);
+}
+
+/** Everything that stops `ready`, each a sentence that says what to do. */
+function readyProblems(card: LearnCard): string[] {
+  const problems = structureProblems(card, 0);
+  if (card.topics.length === 0) return problems;
+  for (const t of thinTopics(card)) {
+    problems.push(`Topic "${t.id}" is the main topic of ${plural(t.have, 'item')}; its importance calls for ${t.need} (max(3, importance)). Write ${t.need - t.have} more.`);
+  }
+  const unread = unreadFiles(card.id);
+  if (unread.length > 0) problems.push(`${plural(unread.length, 'file')} under sources/ ${unread.length === 1 ? 'has' : 'have'} no reading entry: ${unread.join(', ')}. Open each one (every page; look at pages that are pictures) and record it with \`learn read\`.`);
+  for (const sp of card.items.flatMap(spoilersOf)) {
+    problems.push(`Item "${sp.slug}" gives its answer away: ${sp.found} is in its ${sp.where}. Move it to the answer or a detail block.`);
+  }
+  const inMaterial = questionsInMaterial(card.id);
+  const fromSource = card.items.filter((i) => i.origin === 'source').length;
+  if (fromSource < inMaterial) problems.push(`His material holds ${plural(inMaterial, 'question')} (by the reading entries) and the card takes ${fromSource} of them as items (origin "source"). Write the other ${inMaterial - fromSource}.`);
   return problems;
 }
 
@@ -154,6 +198,7 @@ export function check(id: string) {
     .map((t) => ({
       id: t.id, name: t.name, importance: t.importance, where: t.companies,
       main: card.items.filter((i) => i.topics[0] === t.id).length,
+      need: needOf(t.importance),
       items: card.items.filter((i) => i.topics.includes(t.id)).length,
     }));
   const blocking = readyProblems(card);
@@ -161,8 +206,12 @@ export function check(id: string) {
     id, status: card.status, items: card.items.length,
     canBeReady: blocking.length === 0,
     blocking,
+    unread: unreadFiles(id),
+    questionsInMaterial: questionsInMaterial(id),
+    sourceItems: card.items.filter((i) => i.origin === 'source').length,
+    spoilers: card.items.flatMap(spoilersOf),
     noItems: topics.filter((t) => t.items === 0).map((t) => t.id),
-    thin: topics.filter((t) => t.items > 0 && t.items < LIMITS.thinTopic).map((t) => t.id),
+    thin: thinTopics(card),
     byKind: countBy(card.items.map((i) => i.kind)),
     byDifficulty: countBy(card.items.map((i) => i.difficulty)),
     byOrigin: countBy(card.items.map((i) => i.origin)),
@@ -171,7 +220,18 @@ export function check(id: string) {
   };
 }
 
-/** The card can be practised. Refused until the definition is saved and there are enough items everywhere. */
+/** What OpenClaw read of his material: entries added or replaced by path (reading.ts). While building, or to grow a ready card. */
+export function recordRead(id: string, input: unknown, now = new Date()) {
+  const card = cardOrRefuse(id);
+  if (card.status !== 'building' && card.status !== 'ready') throw notOpen(card, 'record what you read');
+  return recordReading(id, input, now);
+}
+
+/**
+ * The card can be practised. Refused, with every reason, until the definition is saved, every file is accounted for,
+ * every topic has the items its importance calls for, no item gives its answer away, and the questions of his
+ * material are on the card. A card already ready stays ready.
+ */
 export function markReady(id: string, now = new Date()) {
   const card = cardOrRefuse(id);
   if (card.status === 'ready') return { id, status: card.status, items: card.items.length };

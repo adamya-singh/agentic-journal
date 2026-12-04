@@ -13,8 +13,19 @@ export const LEARN_SKILL = 'agentic-journal-learning-card';
 /** A build of an exam's card may take 45 minutes; an hour leaves it room, and a run cut off is continued. */
 export const BUILD_TIMEOUT_SECONDS = 3600;
 
+/** What runs a launch: the OpenClaw CLI, or (tests only) a stand-in that records the call, so no real cron is made. */
+type Runner = (args: string[]) => Promise<unknown>;
+let standIn: Runner | null = null;
+export function setLaunchRunner(runner: Runner | null) { standIn = runner; }
+
 /** Whether a build can be launched from here: the OpenClaw CLI is installed and builds are not turned off. */
-export const buildsAvailable = () => process.env.LEARN_BUILD_DISABLED !== '1' && isOpenClawCliAvailable();
+export const buildsAvailable = () => process.env.LEARN_BUILD_DISABLED !== '1' && (standIn !== null || isOpenClawCliAvailable());
+
+/** A build may hand itself on to a fresh run this many times between his requests (`learn handoff`). */
+export const HANDOFFS_MAX = 6;
+/** A handed-on run starts this long after the one that handed it on, so that one has time to stop. */
+export const HANDOFF_DELAY_MS = 60_000;
+const HANDOFF_NOTE_MAX = 600;
 
 /** The message the build run gets. The repository is named so `npm run` finds the Journal's CLI. */
 export function buildMessage(id: string, repo = process.cwd()): string {
@@ -24,12 +35,12 @@ export function buildMessage(id: string, repo = process.cwd()): string {
 }
 
 /** The arguments of the one-shot launch, for `openclaw` (exported so the exact call can be read and tested). */
-export function launchArgs(id: string, now = new Date()): string[] {
+export function launchArgs(id: string, now = new Date(), delayMs = 10_000): string[] {
   return [
     'cron', 'add',
     '--name', `Agentic Journal Learning Card ${id}`,
     '--description', `Builds the learning card ${id} from his material`,
-    '--at', new Date(now.getTime() + 10_000).toISOString(),
+    '--at', new Date(now.getTime() + delayMs).toISOString(),
     '--session', 'isolated',
     '--message', buildMessage(id),
     '--delete-after-run',
@@ -43,10 +54,10 @@ export function launchArgs(id: string, now = new Date()): string[] {
  * Launches a build of the card. False when builds are not available (the card stays as it is). A launch that
  * fails marks the card failed with why, so the page offers to try again.
  */
-async function launch(id: string, now = new Date()): Promise<boolean> {
+async function launch(id: string, now = new Date(), delayMs?: number): Promise<boolean> {
   if (!buildsAvailable()) return false;
   try {
-    await runOpenClawCli(launchArgs(id, now));
+    await (standIn ?? runOpenClawCli)(launchArgs(id, now, delayMs));
     return true;
   } catch (e) {
     const why = e instanceof Error ? e.message.split('\n')[0]!.slice(0, 200) : 'unknown error';
@@ -74,8 +85,34 @@ export async function continueCard(id: string, now = new Date()): Promise<{ card
   changeCard(id, (c) => {
     if (c.status === 'failed') c.status = 'requested';
     c.error = null;
+    c.handoffs = 0;                 // he asked again: the build gets its handoffs afresh
     c.progress = [...c.progress, { at: now.toISOString(), note: 'Asked OpenClaw to continue the build.' }].slice(-40);
   }, now);
   const launched = await launch(id, now);
   return { card: cardOrRefuse(id), launched };
+}
+
+/**
+ * A build run that cannot finish in its time hands the rest on: its note (where the build stands, what is left) goes
+ * into the card's progress, where the next run's `begin` reads it, and a fresh run is launched a minute later. At
+ * most HANDOFFS_MAX times between his requests, so a build that never converges stops and he sees it.
+ */
+export async function handoffCard(id: string, note: string, now = new Date()) {
+  const card = cardOrRefuse(id);
+  const clean = String(note ?? '').replace(/\s+/g, ' ').trim();
+  if (!clean) throw new PracticeError('Say where the build stands and what is left: --note "<where it stands and what is left>".');
+  if (card.status === 'ready') throw new PracticeError(`"${id}" is ready; there is no build to hand on. Grow it in this run, or stop.`, 409);
+  if (card.status === 'failed') throw new PracticeError(`"${id}" has failed (${card.error ?? 'no reason given'}); a failed build is not handed on. He continues it from the page.`, 409);
+  if (!buildsAvailable()) throw new PracticeError('A fresh run cannot be launched from here (the OpenClaw CLI is missing or builds are turned off). Note where you stopped with `learn note` and end the run; he can continue it from the page.', 409);
+  const used = card.handoffs ?? 0;
+  if (used >= HANDOFFS_MAX) {
+    throw new PracticeError(`This build has already been handed on ${used} times, the most it may be. Finish what you can in this run, note where it stands, and stop: he continues it from the page.`, 409);
+  }
+  const at = new Date(now.getTime() + HANDOFF_DELAY_MS);
+  changeCard(id, (c) => {
+    c.handoffs = used + 1;
+    c.progress = [...c.progress, { at: now.toISOString(), note: `Handed on (${used + 1} of ${HANDOFFS_MAX}): ${clean.slice(0, HANDOFF_NOTE_MAX)}` }].slice(-40);
+  }, now);
+  const launched = await launch(id, now, HANDOFF_DELAY_MS);
+  return { id, launched, at: at.toISOString(), handoffs: used + 1, handoffsLeft: HANDOFFS_MAX - used - 1 };
 }

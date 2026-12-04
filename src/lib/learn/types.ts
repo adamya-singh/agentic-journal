@@ -47,6 +47,7 @@ export interface LearnCard {
   progress: { at: string; note: string }[];  // what OpenClaw says it is doing, newest last
   error: string | null;
   archived: boolean;                   // off the page, kept on disk
+  handoffs?: number;                   // build runs handed on to a fresh run (`learn handoff`) since the last request or continue; missing reads as 0
   basis: string;                       // how the map was weighted, in a few sentences ("the cover page gives the points of each part…")
   tiers: Tier[];
   topics: Topic[];                     // `companies` holds where the topic shows up ("Part C3, 16 of 100 points")

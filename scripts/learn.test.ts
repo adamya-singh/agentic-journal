@@ -5,11 +5,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { NextRequest } from 'next/server';
 import { cardGET, cardPOST, listGET, listPOST } from '../src/app/api/learn/handler.ts';
-import { begin, check, dropItem, failBuild, markReady, note, saveDefinition, saveItems, showCard, showItem } from '../src/lib/learn/build.ts';
+import { begin, check, dropItem, failBuild, markReady, needOf, note, recordRead, saveDefinition, saveItems, showCard, showItem } from '../src/lib/learn/build.ts';
+import { inventory, THIN_PAGE_CHARS } from '../src/lib/learn/reading.ts';
+import { numberTokens, spoilersOf } from '../src/lib/learn/spoilers.ts';
 import { learnBrief, learnRef } from '../src/lib/learn/brief.ts';
 import { learnCommand } from '../src/lib/learn/cli.ts';
 import { mathProblem } from '../src/lib/learn/math.ts';
-import { buildMessage, continueCard, launchArgs, requestCard } from '../src/lib/learn/requests.ts';
+import { buildMessage, continueCard, handoffCard, HANDOFFS_MAX, launchArgs, requestCard, setLaunchRunner } from '../src/lib/learn/requests.ts';
 import { cardIdFor, cardOrRefuse, createCard, isStale, readCard, writeCard } from '../src/lib/learn/store.ts';
 import { cardTrack } from '../src/lib/learn/track.ts';
 import { learnView, readinessOf, summaryOf } from '../src/lib/learn/view.ts';
@@ -36,7 +38,7 @@ afterEach(() => {
 const at = (day: number, hour = 9, minute = 0) => new Date(2026, 11, day, hour, minute, 0);   // Dec <day> 2026, his local time
 const NOW = at(4);
 
-// ---- A small card: 4 topics, 12 items (3 on each).
+// ---- A small card: 4 topics, 12 items (3 on each, as their importance of 3 or less calls for).
 
 const text = (t: string) => ({ kind: 'text', text: t });
 const POST = (title: string) => ({
@@ -56,10 +58,10 @@ const DEFINITION = (over: Record<string, unknown> = {}) => ({
   basis: 'The cover page gives the points of each part.',
   tiers: [{ id: 'core', name: 'Core' }, { id: 'models', name: 'Models' }],
   topics: [
-    { id: 'linear-algebra', name: 'Linear algebra', tier: 'core', importance: 6, needs: [], about: 'Shapes and products.', companies: 'Part A, 10 points' },
-    { id: 'backprop', name: 'Backpropagation', tier: 'core', importance: 10, needs: ['linear-algebra'], about: 'Gradients by hand.', companies: 'Part B, 30 points' },
-    { id: 'cnn', name: 'Convolutions', tier: 'models', importance: 8, needs: ['backprop'], about: '', companies: '' },
-    { id: 'attention', name: 'Attention', tier: 'models', importance: 9, needs: ['backprop'], about: '', companies: '' },
+    { id: 'linear-algebra', name: 'Linear algebra', tier: 'core', importance: 2, needs: [], about: 'Shapes and products.', companies: 'Part A, 10 points' },
+    { id: 'backprop', name: 'Backpropagation', tier: 'core', importance: 3, needs: ['linear-algebra'], about: 'Gradients by hand.', companies: 'Part B, 30 points' },
+    { id: 'cnn', name: 'Convolutions', tier: 'models', importance: 2, needs: ['backprop'], about: '', companies: '' },
+    { id: 'attention', name: 'Attention', tier: 'models', importance: 3, needs: ['backprop'], about: '', companies: '' },
   ],
   sources: [{ path: 'sources/final-2025.pdf', label: 'Final exam 2025' }],
   ...over,
@@ -84,11 +86,15 @@ function tinyPdf(): Buffer {
   return Buffer.from(out, 'latin1');
 }
 
-/** A card built the way OpenClaw builds it: request, begin, the file copied over, save, items, ready. */
+/** What OpenClaw records after opening the fixture's one file: one question in it (item "sigmoid-grad" takes it). */
+const READ_ALL = [{ path: 'sources/final-2025.pdf', read: 'whole', questions: 1, gives: 'Last year\'s final with its marking.' }];
+
+/** A card built the way OpenClaw builds it: request, begin, the file copied over and read, save, items, ready. */
 function builtCard(over: Record<string, unknown> = {}, now = NOW) {
   const card = createCard('I want to prepare for my deep learning final exam on Dec 15', new Date(now.getTime() - 3_600_000));
   const b = begin(card.id, now);
   fs.writeFileSync(path.join(b.paths.sources, 'final-2025.pdf'), tinyPdf());
+  recordRead(card.id, READ_ALL, now);
   saveDefinition(card.id, DEFINITION(over), now);
   saveItems(card.id, ITEMS, now);
   markReady(card.id, now);
@@ -167,20 +173,23 @@ test('begin, save, items, check, ready', () => {
   assert.deepEqual(saveDefinition(card.id, DEFINITION(), NOW).saved, { topics: 4, tiers: 2, sources: 1, items: 0 });
   assert.equal(cardOrRefuse(card.id).name, 'Deep learning final');
 
-  assert.throws(() => markReady(card.id, NOW), refusedWith(/Topic "linear-algebra" has 0 items; every topic needs at least 2\.[\s\S]*The card has 0 items; it needs at least 10\./));
+  assert.throws(() => markReady(card.id, NOW), refusedWith(/The card has 0 items; it needs at least 10\.[\s\S]*Topic "linear-algebra" is the main topic of 0 items; its importance calls for 3 \(max\(3, importance\)\)\. Write 3 more\.[\s\S]*1 file under sources\/ has no reading entry: sources\/final-2025\.pdf\./));
   const first = saveItems(card.id, ITEMS.slice(0, 7), NOW);
   assert.deepEqual([first.added, first.replaced, first.items], [7, [], 7]);
   let report = check(card.id);
   assert.equal(report.canBeReady, false);
   assert.deepEqual(report.noItems, ['attention']);
-  assert.deepEqual(report.thin, ['cnn']);
-  assert.deepEqual(report.topics.map((t) => t.id), ['backprop', 'attention', 'cnn', 'linear-algebra']);   // by importance
+  assert.deepEqual(report.thin, [{ id: 'cnn', have: 1, need: 3 }, { id: 'attention', have: 0, need: 3 }]);
+  assert.deepEqual(report.topics.map((t) => [t.id, t.need]), [['backprop', 3], ['attention', 3], ['linear-algebra', 3], ['cnn', 3]]);   // by importance
+  assert.deepEqual(report.unread, ['sources/final-2025.pdf']);
   assert.deepEqual(report.byKind, { 'Hand calculation': 6, 'Multiple choice': 1 });
 
   const rest = saveItems(card.id, [...ITEMS.slice(6), { ...ITEMS[0]!, title: 'Matrix shapes, again' }], NOW);
   assert.deepEqual([rest.added, rest.replaced, rest.items], [5, ['matrix-shapes', 'conv-output-size'], 12]);
+  recordRead(card.id, READ_ALL, NOW);
   report = check(card.id);
-  assert.deepEqual([report.canBeReady, report.blocking, report.noItems, report.missingSources], [true, [], [], []]);
+  assert.deepEqual([report.canBeReady, report.blocking, report.noItems, report.missingSources, report.thin, report.unread], [true, [], [], [], [], []]);
+  assert.deepEqual([report.questionsInMaterial, report.sourceItems, report.spoilers], [1, 1, []]);
   // Items stay grouped by main topic in the map's order.
   assert.deepEqual(cardOrRefuse(card.id).items.map((i) => i.topics[0]), ['linear-algebra', 'linear-algebra', 'linear-algebra', 'backprop', 'backprop', 'backprop', 'cnn', 'cnn', 'cnn', 'attention', 'attention', 'attention']);
 
@@ -492,4 +501,166 @@ test('writeCard keeps what is written; an unreadable id is no card', () => {
   assert.equal(readCard(card.id)!.goal, 'Borrow checker');
   assert.equal(readCard('Not An Id'), null);
   assert.throws(() => cardOrRefuse('Not An Id'), refusedWith(/is not a card id/));
+});
+
+// ---- Reading ledger, enough items where the points are, spoilers, handing a build on
+
+/** A card begun and given its definition, with the fixture PDF and whatever else is put in sources/. */
+function begun(over: Record<string, unknown> = {}) {
+  const card = createCard('Deep learning final', NOW);
+  const b = begin(card.id, NOW);
+  fs.writeFileSync(path.join(b.paths.sources, 'final-2025.pdf'), tinyPdf());
+  saveDefinition(card.id, DEFINITION(over), NOW);
+  return { id: card.id, sources: b.paths.sources };
+}
+
+test('inventory lists every file under sources/ with its pages, pictures and lines; read adds and replaces by path', () => {
+  const { id, sources } = begun();
+  fs.mkdirSync(path.join(sources, 'lectures'));
+  fs.writeFileSync(path.join(sources, 'lectures', 'notes.md'), '# Week 1\nBackprop\nChain rule\n');
+  fs.writeFileSync(path.join(sources, 'slide.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  fs.writeFileSync(path.join(sources, '.DS_Store'), 'x');
+  fs.writeFileSync(path.join(sources, 'empty.txt'), '');
+  const inv = inventory(id);
+  assert.deepEqual(inv.files.map((f) => [f.path, f.kind]), [['sources/final-2025.pdf', 'pdf'], ['sources/lectures/notes.md', 'text'], ['sources/slide.png', 'image']]);
+  const pdf = inv.files[0]!;
+  assert.deepEqual([pdf.pages, pdf.thinPages, pdf.entry], [1, [1], null]);       // a page with no text is a picture
+  assert.equal(inv.files[1]!.lines, 4);
+  assert.deepEqual(inv.unread, ['sources/final-2025.pdf', 'sources/lectures/notes.md', 'sources/slide.png']);
+  assert.equal('note' in inv, false);
+  assert.ok(THIN_PAGE_CHARS === 200);
+
+  const first = recordRead(id, [{ path: 'sources/final-2025.pdf', read: 'whole', questions: 4, gives: 'The final.' }, { path: 'sources/slide.png', read: 'skipped', why: 'A logo.', questions: 0, gives: 'Nothing.' }], NOW);
+  assert.deepEqual([first.added, first.replaced, first.entries, first.unread], [2, [], 2, ['sources/lectures/notes.md']]);
+  const again = recordRead(id, [{ path: 'sources/final-2025.pdf', read: 'part', why: 'Pages 3-4 are the cover.', questions: 3, gives: 'The final, parts A-C.' }], NOW);
+  assert.deepEqual([again.added, again.replaced, again.entries], [0, ['sources/final-2025.pdf'], 2]);
+  const after = inventory(id);
+  assert.deepEqual(after.files[0]!.entry, { path: 'sources/final-2025.pdf', read: 'part', why: 'Pages 3-4 are the cover.', questions: 3, gives: 'The final, parts A-C.', at: NOW.toISOString() });
+  assert.equal(check(id).questionsInMaterial, 3);
+  assert.ok(fs.existsSync(path.join(dir, 'learn', id, 'reading.json')));
+  assert.equal(fs.existsSync(path.join(ws, 'learn', id, 'reading.json')), false);
+
+  // Refusals: all or nothing, each by its path.
+  let message = '';
+  try {
+    recordRead(id, [
+      { path: 'work/draft.md', read: 'whole', questions: 0, gives: 'x' },
+      { path: 'sources/lectures/notes.md', read: 'part', questions: 1, gives: 'Week 1.' },
+      { path: 'sources/slide.png', read: 'whole', questions: -1, gives: '' },
+    ], NOW);
+  } catch (e) { message = (e as Error).message; }
+  assert.match(message, /^The reading entries were refused\. Nothing was saved\./);
+  assert.match(message, /Entry "work\/draft\.md": there is no file "work\/draft\.md" under sources\//);
+  assert.match(message, /Entry "sources\/lectures\/notes\.md", why: say why the file was read only in part or skipped\./);
+  assert.match(message, /Entry "sources\/slide\.png", questions: A whole number, 0 or more\./);
+  assert.match(message, /Entry "sources\/slide\.png", gives: Say in a line what the file gives the card\./);
+  assert.deepEqual(inventory(id).unread, ['sources/lectures/notes.md']);
+  assert.throws(() => recordRead(id, [READ_ALL[0], READ_ALL[0]], NOW), refusedWith(/the path is given twice/));
+  assert.throws(() => recordRead(createCard('Other card', NOW).id, READ_ALL, NOW), refusedWith(/is requested: run `learn begin/));
+
+  // Without poppler, PDFs carry no pages and the inventory says so once.
+  process.env.LEARN_PDF_TOOLS_DISABLED = '1';
+  try {
+    const bare = inventory(id);
+    assert.equal(bare.files[0]!.pages, undefined);
+    assert.match(bare.note!, /pdfinfo and pdftotext are not installed/);
+  } finally { delete process.env.LEARN_PDF_TOOLS_DISABLED; }
+});
+
+test('ready: an unread file, a thin topic, a spoiler or questions of the material left out each refuse it', () => {
+  const { id, sources } = begun();
+  saveItems(id, ITEMS, NOW);
+  fs.writeFileSync(path.join(sources, 'workshop.txt'), 'Q1. Compute the gradient.\n');
+  recordRead(id, READ_ALL, NOW);
+  assert.throws(() => markReady(id, NOW), refusedWith(/1 file under sources\/ has no reading entry: sources\/workshop\.txt\. Open each one/));
+  recordRead(id, [{ path: 'sources/workshop.txt', read: 'whole', questions: 2, gives: 'Two workshop questions.' }], NOW);
+  // 3 questions in the material, 1 item taken from it.
+  assert.throws(() => markReady(id, NOW), refusedWith(/His material holds 3 questions \(by the reading entries\) and the card takes 1 of them as items \(origin "source"\)\. Write the other 2\./));
+  saveItems(id, [{ ...ITEMS[0]!, origin: 'source' }, { ...ITEMS[3]!, slug: 'sigmoid-grad' }, { ...ITEMS[6]!, origin: 'source' }], NOW);
+  assert.equal(check(id).sourceItems, 3);
+  assert.equal(markReady(id, NOW).status, 'ready');
+});
+
+test('need = max(3, importance): a heavy topic needs as many items as its importance', () => {
+  assert.deepEqual([needOf(1), needOf(3), needOf(5), needOf(10)], [3, 3, 5, 10]);
+  const heavy = DEFINITION();
+  (heavy.topics as { importance: number }[])[1]!.importance = 5;           // backprop: 3 items as main topic
+  const { id } = begun({ topics: heavy.topics });
+  saveItems(id, ITEMS, NOW);
+  recordRead(id, READ_ALL, NOW);
+  assert.deepEqual(check(id).thin, [{ id: 'backprop', have: 3, need: 5 }]);
+  assert.throws(() => markReady(id, NOW), refusedWith(/Topic "backprop" is the main topic of 3 items; its importance calls for 5 \(max\(3, importance\)\)\. Write 2 more\./));
+  // An item that only touches the topic does not count: it is the main topic that counts.
+  saveItems(id, [ITEM('backprop-touch', ['cnn', 'backprop'])], NOW);
+  assert.deepEqual(check(id).thin, [{ id: 'backprop', have: 3, need: 5 }]);
+  saveItems(id, [ITEM('chain-rule', ['backprop']), ITEM('vector-jacobian', ['backprop'], 'medium')], NOW);
+  assert.deepEqual(check(id).thin, []);
+  assert.equal(markReady(id, NOW).status, 'ready');
+});
+
+test('spoilers: the answer\'s own numbers may not show on the way in', () => {
+  assert.deepEqual([...numberTokens('ridge point B=500, 1,500 FLOPs, 0.50 and $\\tfrac14$ or $\\frac{3}{4}$; Part C3, x10, 12/15/2026, 7')], ['1/4', '3/4', '500', '1500', '0.5']);
+  const leaky = ITEM('ridge-point', ['backprop'], 'medium', {
+    title: 'Ridge point of a GPU',
+    question: [text('A GPU does 1500 GFLOP/s and moves 3 GB/s. Find the ridge point $B$.')],
+    post: {
+      title: 'Where compute meets memory', tldr: 'The ridge point is B=500.',
+      sections: [
+        { name: 'If you get stuck', gist: 'Divide: the share is $\\frac{3}{4}$ of the first one.', story: [text('Peak 1500 over bandwidth 3.')], detail: [text('So B = 500 and 3/4 of it.')] },
+        { name: 'How it is marked', gist: 'Two marks.', story: [{ kind: 'table', head: ['step', 'marks'], rows: [['500 FLOP/byte', '2']] }], detail: [] },
+      ],
+    },
+    answer: [text('$B = 1500 / 3 = 500$ FLOP/byte; the share is $3/4$.')],
+  });
+  const { id } = begun();
+  const saved = saveItems(id, [...ITEMS, leaky], NOW);
+  assert.deepEqual(saved.warnings, [
+    { slug: 'ridge-point', where: 'tldr', found: '500' },
+    { slug: 'ridge-point', where: 'gist: If you get stuck', found: '3/4' },
+    { slug: 'ridge-point', where: 'story: How it is marked', found: '500' },
+  ]);   // 1500 and 3 are in the question; detail is not linted; 500 never matches inside 1500
+  assert.deepEqual(spoilersOf(cardOrRefuse(id).items.find((i) => i.slug === 'sigmoid-grad')!), []);
+  recordRead(id, READ_ALL, NOW);
+  assert.equal(check(id).spoilers.length, 3);
+  assert.throws(() => markReady(id, NOW), refusedWith(/Item "ridge-point" gives its answer away: 500 is in its tldr\. Move it to the answer or a detail block\./));
+  const fixed = { ...leaky, post: { ...leaky.post, tldr: 'Compute over memory.', sections: [{ ...leaky.post.sections[0]!, gist: 'Divide one by the other.' }, { ...leaky.post.sections[1]!, story: [] }] } };
+  assert.deepEqual(saveItems(id, [fixed], NOW).warnings, []);
+  assert.equal(markReady(id, NOW).status, 'ready');
+});
+
+test('handoff: a fresh run a minute later, at most 6 times; refused when ready, failed or builds are off', async () => {
+  const { id } = begun();
+  await assert.rejects(handoffCard(id, 'Read 3 of 9 files.', NOW), refusedWith(/A fresh run cannot be launched from here/));
+  assert.equal(cardOrRefuse(id).handoffs, undefined);
+
+  const calls: string[][] = [];
+  setLaunchRunner(async (args) => { calls.push(args); });
+  delete process.env.LEARN_BUILD_DISABLED;
+  try {
+    await assert.rejects(handoffCard(id, '  ', NOW), refusedWith(/Say where the build stands/));
+    for (let i = 1; i <= HANDOFFS_MAX; i++) {
+      const done = await (learnCommand('handoff', ['--id', id, '--note', `Read ${i} of 9 files; items next.`], NOW) as Promise<{ handoffs: number; handoffsLeft: number; launched: boolean; at: string }>);
+      assert.deepEqual([done.handoffs, done.handoffsLeft, done.launched], [i, HANDOFFS_MAX - i, true]);
+    }
+    assert.equal(calls.length, 6);
+    assert.equal(calls[0]![calls[0]!.indexOf('--at') + 1], new Date(NOW.getTime() + 60_000).toISOString());
+    assert.match(calls[0]![calls[0]!.indexOf('--message') + 1]!, /build learning card deep-learning-final/);
+    await assert.rejects(handoffCard(id, 'More.', NOW), refusedWith(/already been handed on 6 times, the most it may be/));
+    const b = begin(id, at(5));
+    assert.deepEqual([b.handoffs, b.handoffsLeft], [6, 0]);
+    assert.match(b.lastHandoff!.note, /^Handed on \(6 of 6\): Read 6 of 9 files; items next\.$/);
+    assert.equal(b.inventory.files, 1);
+
+    // He continues it from the page: the count starts again.
+    failBuild(id, 'Ran out of handoffs.', at(5));
+    await assert.rejects(handoffCard(id, 'x', at(5)), refusedWith(/has failed \(Ran out of handoffs\.\); a failed build is not handed on/));
+    await continueCard(id, at(5));
+    assert.equal(cardOrRefuse(id).handoffs, 0);
+    assert.equal(begin(id, at(5)).handoffsLeft, 6);
+
+    const ready = builtCard();
+    await assert.rejects(handoffCard(ready.id, 'x', NOW), refusedWith(/is ready; there is no build to hand on/));
+  } finally {
+    setLaunchRunner(null);
+  }
 });

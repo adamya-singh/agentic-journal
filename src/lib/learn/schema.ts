@@ -16,8 +16,8 @@ export const LIMITS = {
   sources: 60,                        // the card's files
   itemSources: 6,
   readyItems: 10,                     // a card is ready with at least this many items
-  readyPerTopic: 2,                   // and this many on every topic
-  thinTopic: 3,                       // `check` names topics with fewer
+  readyPerTopic: 2,                   // saving the map of a ready card keeps this many items on every topic
+  thinTopic: 3,                       // a topic needs max(this, importance) items as their main topic before `ready`
   minutes: 180,
 } as const;
 
