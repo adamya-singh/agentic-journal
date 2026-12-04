@@ -31,15 +31,22 @@ export function thinTopics(card: LearnCard) {
     .filter((t) => t.have < t.need);
 }
 
-/** The ledger's questions no item carries and none waived, in ledger order; and the waived ones. */
+/**
+ * The ledger's questions no item carries and none waived, in ledger order; those of them triage has not judged yet
+ * (not confirmed: a carried or waived question counts as judged); the confirmed ones; and the waived ones.
+ */
 export function questionsLeft(card: LearnCard) {
   const ledger = readLedgerFile(card.id);
   const all = ledgerQuestions(card.id);
   const carried = new Set(card.items.flatMap((i) => (i.carries ? [i.carries] : [])));
   const waived = new Map(ledger.waived.map((w) => [w.id, w]));
+  const uncarried = all.filter((q) => !carried.has(q.id) && !waived.has(q.id));
   return {
     all,
-    uncarried: all.filter((q) => !carried.has(q.id) && !waived.has(q.id)),
+    carried,
+    uncarried,
+    untriaged: uncarried.filter((q) => !q.confirmed),
+    confirmed: all.filter((q) => q.confirmed && !waived.has(q.id)),
     waived: all.filter((q) => waived.has(q.id)).map((q) => ({ ...q, why: waived.get(q.id)!.why })),
     /** Items that carry an id the ledger no longer has (its file was recorded again without it). */
     lost: card.items.filter((i) => i.carries && !all.some((q) => q.id === i.carries)),

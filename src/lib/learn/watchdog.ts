@@ -78,10 +78,11 @@ export async function removeWatchdog(): Promise<'removed' | 'none' | 'kept' | 'd
   }
 }
 
-/** What has changed when the saved state moves on: the step, the ledger, the items, the waivers. */
+/** What has changed when the saved state moves on: the step, the ledger, the items, the waivers, the confirmed questions. */
 function signatureOf(card: LearnCard): string {
   const ledger = readLedgerFile(card.id);
-  return [stepOf(card).kind, ledger.entries.length, card.topics.length, card.items.length, ledger.waived.length].join(':');
+  const confirmed = ledger.entries.reduce((n, e) => n + e.questions.filter((q) => q.confirmed).length, 0);
+  return [stepOf(card).kind, ledger.entries.length, card.topics.length, card.items.length, ledger.waived.length, confirmed].join(':');
 }
 /** A note after `since` that the build wrote itself (not a begin, not the watchdog's). */
 const progressSince = (card: LearnCard, since: string) =>

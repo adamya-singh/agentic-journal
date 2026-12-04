@@ -8,6 +8,7 @@ import { dropWaivers, ledgerQuestions, recordReading, sourceFiles, unreadFiles, 
 import { HANDOFFS_MAX } from './requests.ts';
 import { LIMITS, parseDefinition, parseItems } from './schema.ts';
 import { readStepPaths, RUN_MINUTES, stepOf } from './steps.ts';
+import { verdictOf } from './triage.ts';
 import { spoilersOf } from './spoilers.ts';
 import { cardFile, cardFolder, cardOrRefuse, changeCard, fileInCard as fileIn, isStale, LearnError } from './store.ts';
 import { cardTrack, cardTrackId } from './track.ts';
@@ -166,7 +167,10 @@ function carriesProblems(card: LearnCard, items: LearnItem[]): string[] {
   return problems;
 }
 
-/** Sets a listed question aside so that no item has to carry it: a duplicate, or something the target cannot ask. */
+/**
+ * Sets a listed question aside so that no item has to carry it: a duplicate, or something the target cannot ask. A
+ * question triage confirmed may be waived too (writing its item showed triage was wrong): it is no longer confirmed.
+ */
 export function waive(id: string, q: string, why: string, now = new Date()) {
   const card = cardOrRefuse(id);
   if (card.status !== 'building' && card.status !== 'ready') throw notOpen(card, 'waive a question');
@@ -220,7 +224,12 @@ export function check(id: string) {
     questionsInMaterial: left.all.length,
     sourceItems: card.items.filter((i) => i.origin === 'source').length,
     uncarried: left.uncarried,
-    waived: left.waived,
+    // Not judged by triage yet, and judged as posed by the material (and not waived).
+    untriaged: left.untriaged.length,
+    confirmed: left.confirmed.length,
+    // Waivers counted by the verdict their reason starts with ("content: …"); "other" for one waived by hand.
+    waivedBy: countBy(left.waived.map((w) => verdictOf(w.why))),
+    waived: left.waived.map((w) => ({ ...w, verdict: verdictOf(w.why) })),
     spoilers: card.items.flatMap(spoilersOf),
     noItems: topics.filter((t) => t.items === 0).map((t) => t.id),
     thin: thinTopics(card),

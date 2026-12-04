@@ -16,7 +16,8 @@ export { pdfToolsAvailable, THIN_PAGE_CHARS };
 
 export type FileKind = 'pdf' | 'text' | 'image' | 'notebook' | 'other';
 export const READ_STATES = ['whole', 'skipped'] as const;
-export interface LedgerQuestion { id: string; where: string; what: string }
+/** `confirmed`: triage found the material itself poses it (steps.ts), so a source item may carry it. */
+export interface LedgerQuestion { id: string; where: string; what: string; confirmed?: boolean }
 export interface ReadingEntry {
   path: string;                        // relative to the card's folder: 'sources/workshop.pdf'
   read: typeof READ_STATES[number];
@@ -118,7 +119,7 @@ export function inventory(id: string) {
 
 /** Every question of the ledger, in ledger order (file by file), with the file it is in. */
 export function ledgerQuestions(id: string): (LedgerQuestion & { path: string })[] {
-  return readLedger(id).flatMap((e) => e.questions.map((q) => ({ id: q.id, path: e.path, where: q.where, what: q.what })));
+  return readLedger(id).flatMap((e) => e.questions.map((q) => ({ id: q.id, path: e.path, where: q.where, what: q.what, ...(q.confirmed ? { confirmed: true } : {}) })));
 }
 
 // ---- Recording what was read.
@@ -209,8 +210,9 @@ export function recordReading(id: string, input: unknown, allowed: ReadonlySet<s
     const old = [...(recorded.get(e.path)?.questions ?? [])];
     const questions = (e.questions ?? []).map((q) => {
       const same = old.findIndex((o) => o.where.trim() === q.where);
-      const qid = same >= 0 ? old.splice(same, 1)[0]!.id : `q${nextQ++}`;
-      return { id: qid, where: q.where, what: q.what };
+      const kept = same >= 0 ? old.splice(same, 1)[0]! : null;
+      // A question that keeps its id keeps its triage too.
+      return { id: kept ? kept.id : `q${nextQ++}`, where: q.where, what: q.what, ...(kept?.confirmed ? { confirmed: true } : {}) };
     });
     return {
       path: e.path, read: e.read, gives: e.gives,
@@ -231,10 +233,28 @@ export function recordReading(id: string, input: unknown, allowed: ReadonlySet<s
   };
 }
 
-/** A listed question set aside, with why; replaces an earlier waiver of it. */
+/** A listed question set aside, with why; replaces an earlier waiver of it, and takes back its confirmed mark. */
 export function writeWaiver(id: string, q: string, why: string, now = new Date()) {
+  return writeVerdicts(id, [], [{ id: q, why }], now);
+}
+/**
+ * Triage's verdicts: `confirm` marks questions the material poses (and takes back any waiver of them); `waive` sets
+ * questions aside with why (and takes back their confirmed mark). One write.
+ */
+export function writeVerdicts(id: string, confirm: string[], waive: { id: string; why: string }[], now = new Date()) {
   const ledger = readLedgerFile(id);
-  ledger.waived = [...ledger.waived.filter((w) => w.id !== q), { id: q, why, at: now.toISOString() }];
+  const yes = new Set(confirm);
+  const no = new Set(waive.map((w) => w.id));
+  ledger.entries = ledger.entries.map((e) => ({
+    ...e,
+    questions: e.questions.map((q) => {
+      if (yes.has(q.id)) return { ...q, confirmed: true };
+      if (no.has(q.id)) return { id: q.id, where: q.where, what: q.what };
+      return q;
+    }),
+  }));
+  const at = now.toISOString();
+  ledger.waived = [...ledger.waived.filter((w) => !yes.has(w.id) && !no.has(w.id)), ...waive.map((w) => ({ id: w.id, why: w.why, at }))];
   writeJsonFileAtomic(readingFile(id), ledger);
   return ledger.waived;
 }

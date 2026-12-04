@@ -5,6 +5,7 @@ import { digest } from '../practice/cli.ts';
 import { begin, check, dropItem, failBuild, markReady, note, recordRead, saveDefinition, saveItems, showCard, showItem, waive } from './build.ts';
 import { inventory } from './reading.ts';
 import { handoffCard } from './requests.ts';
+import { recordTriage } from './triage.ts';
 import { cardOrRefuse, LearnError, listCards } from './store.ts';
 import { cardTrack } from './track.ts';
 import { learnView, summaryOf } from './view.ts';
@@ -20,6 +21,7 @@ export const LEARN_USAGE = [
   'learn show --id <id> [--slug <slug>]',
   'learn inventory --id <id>',
   'learn read --id <id> --file reading.json',
+  'learn triage --id <id> --file verdicts.json',
   'learn waive --id <id> --q <q7> --why "<why it is not an item>"',
   'learn handoff --id <id> --note "<where it stands and what is left>"',
   'learn check --id <id>',
@@ -91,6 +93,10 @@ export function learnCommand(command: string | undefined, args: string[], now = 
     case 'read': {
       const usage = 'learn read --id <id> --file reading.json  ([{path, read, why?, questions, gives}, ...])';
       return recordRead(id(usage), readJson(needed(args, 'file', usage)), now);
+    }
+    case 'triage': {
+      const usage = 'learn triage --id <id> --file verdicts.json  ([{id, verdict: "posed"|"content"|"not-askable"|"duplicate", why, of?}, ...])';
+      return recordTriage(id(usage), readJson(needed(args, 'file', usage)), now);
     }
     case 'waive': {
       const usage = 'learn waive --id <id> --q <q7> --why "<why this question is not an item, 200 characters at most>"';

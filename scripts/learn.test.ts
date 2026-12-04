@@ -8,6 +8,7 @@ import { cardGET, cardPOST, listGET, listPOST } from '../src/app/api/learn/handl
 import { begin, check, dropItem, failBuild, markReady, needOf, note, recordRead, saveDefinition, saveItems, showCard, showItem, waive } from '../src/lib/learn/build.ts';
 import { pdfToolsAvailable } from '../src/lib/learn/pages.ts';
 import { outlinePath, stepOf, type Step } from '../src/lib/learn/steps.ts';
+import { firstPage, recordTriage, TRIAGE_BATCH } from '../src/lib/learn/triage.ts';
 import { ensureWatchdog, removeWatchdog, tend, WATCHDOG_NAME } from '../src/lib/learn/watchdog.ts';
 import { inventory, THIN_PAGE_CHARS } from '../src/lib/learn/reading.ts';
 import { numberTokens, spoilersOf } from '../src/lib/learn/spoilers.ts';
@@ -558,7 +559,7 @@ test('inventory lists every file under sources/ with its pages, pictures and lin
   } finally { delete process.env.LEARN_PDF_TOOLS_DISABLED; }
 });
 
-test('the steps of a whole build: gather, read in batches (text, then images, then about 60 PDF pages), map, source items, topics, fix, finish', async () => {
+test('the steps of a whole build: gather, read in batches (text, then images, then about 60 PDF pages), map, triage, source items, topics, fix, finish', async () => {
   process.env.LEARN_MONTAGE_DISABLED = '1';                                  // one PNG a page: quick, and checkable
   const card = createCard('Deep learning final', NOW);
   const b = begin(card.id, NOW);
@@ -619,6 +620,12 @@ test('the steps of a whole build: gather, read in batches (text, then images, th
   const written = fs.readFileSync(map.outline, 'utf8');
   assert.match(written, /## sources\/long\.pdf[\s\S]*- p61: Page 61: a slide\.[\s\S]*- q3 \(page 4, P2\): Reparameterise a Gaussian\./);
   saveDefinition(card.id, DEFINITION({ sources: [] }), NOW);
+
+  // Then triage: which of them the material itself poses, a batch at a time with the page in front of the run.
+  step = stepNow(card.id);
+  assert.deepEqual([step.kind, (step as Extract<Step, { kind: 'triage' }>).questions.map((q) => q.id), (step as { left: number }).left], ['triage', ['q1', 'q2', 'q3'], 0]);
+  assert.equal(check(card.id).step, 'triage');
+  recordTriage(card.id, [{ id: 'q1', verdict: 'posed' }, { id: 'q2', verdict: 'posed' }, { id: 'q3', verdict: 'posed' }], NOW);
 
   // The questions of his material become items, each carrying its id.
   step = stepNow(card.id);
@@ -951,6 +958,10 @@ test('the watchdog: a quiet build gets a fresh run, three in a row with no progr
     assert.equal(await removeWatchdog(), 'removed');
     jobs = [];
     assert.deepEqual(await tend(T(13, 5)), { checked: 0, relaunched: [], failed: [], waiting: [], watchdog: 'none' });
+    // A build paused by hand (its run and the watchdog removed) resumes with begin: the watchdog is added again.
+    const resumed = await (learnCommand('begin', ['--id', card.id], T(13, 10)) as Promise<{ status: string; watchdog: string }>);
+    assert.deepEqual([resumed.status, resumed.watchdog], ['building', 'added']);
+    assert.equal(calls.at(-1)![calls.at(-1)!.indexOf('--name') + 1], WATCHDOG_NAME);
     // Builds off: tend does nothing at all.
     process.env.LEARN_BUILD_DISABLED = '1';
     const other = createCard('Another one', T(13, 0));
@@ -961,4 +972,183 @@ test('the watchdog: a quiet build gets a fresh run, three in a row with no progr
   } finally {
     setLaunchRunner(null);
   }
+});
+
+// ---- Triage: which listed questions the material itself poses
+
+/** A small real PDF with a line of text on each page (Helvetica), with a correct cross-reference table. */
+function textPdf(lines: string[]): Buffer {
+  const objects = ['<< /Type /Catalog /Pages 2 0 R >>',
+    `<< /Type /Pages /Kids [${lines.map((_, i) => `${4 + 2 * i} 0 R`).join(' ')}] /Count ${lines.length} >>`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
+  lines.forEach((line, i) => {
+    const content = `BT /F1 12 Tf 10 50 Td (${line.replace(/[()\\]/g, '\\$&')}) Tj ET`;
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 100] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + 2 * i} 0 R >>`);
+    objects.push(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
+  });
+  let out = '%PDF-1.4\n';
+  const offsets: number[] = [];
+  objects.forEach((o, i) => { offsets.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const xref = out.length;
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`;
+  out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, 'latin1');
+}
+
+/**
+ * A card whose map is saved over 63 listed questions: a.md (26: q2-q27), board.jpg (1: q28), lecture.pdf (3:
+ * q29-q31) and late.md (33: q32-q64, read after the map); q1 is the fixture PDF's, carried by "sigmoid-grad".
+ */
+function mapped() {
+  const { id, sources } = begun();
+  saveItems(id, [ITEMS[3]!], NOW);                                          // sigmoid-grad carries q1
+  const qs = (n: number, label = 'Q') => Array.from({ length: n }, (_, i) => ({ where: `${label}${i + 1}`, what: `Question ${label}${i + 1}.` }));
+  fs.writeFileSync(path.join(sources, 'a.md'), Array.from({ length: 26 }, (_, i) => `Q${i + 1}. Compute thing ${i + 1}.\nSome notes.\n`).join(''));
+  fs.writeFileSync(path.join(sources, 'board.jpg'), Buffer.from([0xff, 0xd8, 0xff]));
+  fs.writeFileSync(path.join(sources, 'lecture.pdf'), textPdf(['Attention, the idea', 'Try: the softmax of scores 13, 9, 9', 'Worked: two tokens attend']));
+  recordRead(id, [{ path: 'sources/a.md', read: 'whole', gives: 'Exercises.', questions: qs(26) }], NOW);
+  recordRead(id, [{ path: 'sources/board.jpg', read: 'whole', gives: 'A board.', outline: [{ page: 1, says: 'A question on the board.' }], questions: [{ where: 'the board', what: 'Shapes of Q and K.' }] }], NOW);
+  recordRead(id, [{
+    path: 'sources/lecture.pdf', read: 'whole', gives: 'Lecture 7.', outline: outline(3),
+    questions: [{ where: 'Page 2, Try', what: 'Softmax of [13, 9, 9].' }, { where: 'Pages 3-4, worked example', what: 'Two-token self-attention.' }, { where: 'the attention slides', what: 'Explain attention.' }],
+  }], NOW);
+  fs.writeFileSync(path.join(sources, 'late.md'), Array.from({ length: 33 }, (_, i) => `L${i + 1}. Later thing ${i + 1}.\n`).join(''));
+  recordRead(id, [{ path: 'sources/late.md', read: 'whole', gives: 'More exercises.', questions: qs(33, 'L') }], NOW);
+  return { id, sources };
+}
+type Triage = Extract<Step, { kind: 'triage' }>;
+
+test('triage comes after the map: 30 questions a run, a file\'s together, a PDF question with its page, text and PNG', () => {
+  const { id, sources } = mapped();
+  const b = begin(id, NOW);
+  assert.equal(b.step.kind, 'triage');
+  const step = b.step as Triage;
+  // a.md's 26, the board's 1 and the lecture's 3 make 30; late.md's 33 wait. q1 is carried, so it is judged.
+  assert.equal(TRIAGE_BATCH, 30);
+  assert.deepEqual([step.questions.length, step.questions[0]!.id, step.questions.at(-1)!.id, step.left], [30, 'q2', 'q31', 33]);
+  assert.match(step.say, /^Judge these 30 questions with the page in front of you: "posed" only when the material itself asks it[\s\S]*save the verdicts with `triage`, then `handoff`\. 33 questions wait for later runs\.$/);
+  // A text question: the lines around it.
+  const text = step.questions.find((q) => q.id === 'q6')!;
+  assert.deepEqual([text.page, text.sheet], [undefined, undefined]);
+  assert.match(text.text!, /^Q1\. Compute thing 1\.[\s\S]*Q5\. Compute thing 5\.[\s\S]*Q20\. Compute thing 20\./);
+  // An image question: the image itself.
+  assert.deepEqual(step.questions.find((q) => q.id === 'q28'), { id: 'q28', path: 'sources/board.jpg', where: 'the board', what: 'Shapes of Q and K.', sheet: path.join(sources, 'board.jpg') });
+  // A PDF question with no page named: nothing more.
+  assert.deepEqual(step.questions.find((q) => q.id === 'q31'), { id: 'q31', path: 'sources/lecture.pdf', where: 'the attention slides', what: 'Explain attention.' });
+  if (pdfToolsAvailable()) {
+    const png = path.join(ws, 'learn', id, 'work', 'pages', 'lecture', '2.png');
+    const posed = step.questions.find((q) => q.id === 'q29')!;
+    assert.deepEqual([posed.page, posed.sheet], [2, png]);
+    assert.match(posed.text!, /^Try: the softmax of scores 13, 9, 9$/);
+    assert.ok(fs.existsSync(png));
+    const range = step.questions.find((q) => q.id === 'q30')!;
+    assert.deepEqual([range.page, range.text, range.sheet], [3, 'Worked: two tokens attend', path.join(ws, 'learn', id, 'work', 'pages', 'lecture', '3.png')]);
+    // A page PNG gone: the PDF is drawn again.
+    fs.rmSync(png);
+    assert.equal((stepNow(id, true) as Triage).questions.find((q) => q.id === 'q29')!.sheet, png);
+    assert.ok(fs.existsSync(png));
+  }
+  // Without drawing (check, tend) the questions come bare.
+  assert.deepEqual(Object.keys((stepNow(id) as Triage).questions[0]!), ['id', 'path', 'where', 'what']);
+  // The first page a `where` names.
+  assert.deepEqual(['Page 12', 'Pages 31-34', 'p. 7', 'page 7, P02', 'p2, Q1', 'pp. 3-4', 'P02', 'Part A, Question P1', 'Cell 18'].map(firstPage), [12, 31, 7, 7, 2, 3, null, null, null]);
+});
+
+test('triage verdicts: refusals all or nothing; posed confirms, the rest waive with the verdict as prefix; source items only from confirmed', () => {
+  const { id } = mapped();
+  saveItems(id, [ITEM('softmax-scores', ['attention'], 'easy', { origin: 'source', carries: 'q29' })], NOW);   // carried before triage
+  let message = '';
+  try {
+    recordTriage(id, [
+      { id: 'q2', verdict: 'posed' },
+      { id: 'q3', verdict: 'maybe' },
+      { id: 'q4', verdict: 'content' },
+      { id: 'q5', verdict: 'content', why: 'x' },
+      { id: 'q6', verdict: 'duplicate', why: 'The same as another one.' },
+      { id: 'q7', verdict: 'duplicate', why: 'The same as itself.', of: 'q7' },
+      { id: 'q8', verdict: 'duplicate', why: 'The same as Q8 there.', of: 'q9' },
+      { id: 'q9', verdict: 'not-askable', why: 'A PyTorch API call.' },
+      { id: 'q10', verdict: 'posed', of: 'q2' },
+      { id: 'q29', verdict: 'content', why: 'The slide only shows it.' },
+      { id: 'q40', verdict: 'posed' },
+      { id: 'q999', verdict: 'posed' },
+      { id: 'q2', verdict: 'content', why: 'Twice.' },
+      { id: 'Q11', verdict: 'posed' },
+    ], NOW);
+  } catch (e) { message = (e as Error).message; }
+  assert.match(message, /^The verdicts were refused\. Nothing was saved\. Fix these:/);
+  assert.match(message, /Verdict "q3", verdict: One of posed, content, not-askable or duplicate\./);
+  assert.match(message, /Verdict "q4", why: a "content" verdict says why, in 3 to 200 characters\./);
+  assert.match(message, /Verdict "q5", why: Say why in 3 to 200 characters\./);
+  assert.match(message, /Verdict "q6", of: name the question it duplicates/);
+  assert.match(message, /Verdict "q7", of: a question is not a duplicate of itself\./);
+  assert.match(message, /Verdict "q8", of: q9 is waived \(before, or by this file\); a duplicate names the question that is kept\./);
+  assert.match(message, /Verdict "q10", of: only a "duplicate" verdict names the question it duplicates\./);
+  assert.match(message, /Verdict "q29": item "softmax-scores" carries q29, so it is not waived\./);
+  assert.match(message, /Verdict "q40": q40 is not in the current triage step, so it is not judged now\./);
+  assert.match(message, /Verdict "q999": there is no question q999 in the reading ledger\./);
+  assert.match(message, /Verdict "q2": the id is given twice in this file\./);
+  assert.match(message, /Verdict "Q11", id: A question id from the reading ledger, like "q7"\./);
+  assert.doesNotMatch(message, /Verdict "q9"/);
+  assert.deepEqual([check(id).untriaged, check(id).confirmed], [62, 0]);
+  assert.throws(() => recordTriage(id, [], NOW), refusedWith(/a JSON array of verdicts/));
+
+  // Part of the batch, through the CLI: posed confirms; content, not-askable and duplicate waive, prefixed.
+  const file = path.join(dir, 'verdicts.json');
+  fs.writeFileSync(file, JSON.stringify([
+    { id: 'q2', verdict: 'posed' }, { id: 'q3', verdict: 'posed', why: 'Exercise Q2 in a.md.' },
+    { id: 'q4', verdict: 'content', why: 'The notes explain it; nothing asks it.' },
+    { id: 'q5', verdict: 'not-askable', why: 'A PyTorch API call; the exam is on paper.' },
+    { id: 'q6', verdict: 'duplicate', why: 'Asks what Q1 asks.', of: 'q2' },
+    { id: 'q7', verdict: 'duplicate', why: 'Same as q40, which comes later.', of: 'q40' },   // of may be untriaged
+  ]));
+  const out = learnCommand('triage', ['--id', id, '--file', file], NOW) as { confirmed: number; waived: number; untriaged: number };
+  assert.deepEqual([out.confirmed, out.waived, out.untriaged], [2, 4, 56]);
+  assert.throws(() => learnCommand('triage', ['--id', id], NOW), refusedWith(/^Usage: learn triage --id <id> --file verdicts\.json/));
+  let report = check(id);
+  assert.deepEqual([report.untriaged, report.confirmed, report.waivedBy], [56, 2, { content: 1, 'not-askable': 1, duplicate: 2 }]);
+  assert.deepEqual(report.waived.map((w) => [w.id, w.why, w.verdict]), [
+    ['q4', 'content: The notes explain it; nothing asks it.', 'content'],
+    ['q5', 'not-askable: A PyTorch API call; the exam is on paper.', 'not-askable'],
+    ['q6', 'duplicate: Asks what Q1 asks. (of q2)', 'duplicate'],
+    ['q7', 'duplicate: Same as q40, which comes later.', 'duplicate'],
+  ]);
+  // The questions left out come back in the next batch; judged ones may be corrected.
+  const next = stepNow(id) as Triage;
+  assert.deepEqual([next.kind, next.questions[0]!.id, next.questions.length, next.left], ['triage', 'q8', 23, 33]);
+  recordTriage(id, [{ id: 'q4', verdict: 'posed' }, { id: 'q2', verdict: 'content', why: 'On a second look, only the notes.' }], NOW);
+  report = check(id);
+  assert.deepEqual([report.confirmed, report.waived.map((w) => w.id)], [2, ['q2', 'q5', 'q6', 'q7']]);   // in ledger order
+  // `waive` still works on a confirmed question, and takes its mark back.
+  waive(id, 'q3', 'Writing it showed it is a slide.', NOW);
+  assert.deepEqual([check(id).confirmed, check(id).waivedBy], [1, { 'not-askable': 1, duplicate: 2, content: 1, other: 1 }]);
+
+  // Every question judged: source items are offered only the confirmed ones no item carries.
+  let more = stepNow(id) as Triage;
+  while (more.kind === 'triage') {
+    recordTriage(id, more.questions.map((q) => (['q8', 'q31', 'q64'].includes(q.id) ? { id: q.id, verdict: 'posed' as const } : { id: q.id, verdict: 'content' as const, why: 'A slide that presents it.' })), NOW);
+    more = stepNow(id) as Triage;
+  }
+  const src = stepNow(id) as Extract<Step, { kind: 'source-items' }>;
+  assert.deepEqual([src.kind, src.questions.map((q) => q.id), src.left], ['source-items', ['q4', 'q8', 'q31', 'q64'], 0]);
+  assert.equal(check(id).untriaged, 0);
+});
+
+test('a card mapped before triage resumes at triage: its older ledger loads, its waivers stay', () => {
+  const { id, sources } = begun();
+  fs.writeFileSync(path.join(sources, 'quiz.txt'), 'Q1. One.\nQ2. Two.\nQ3. Three.\n');
+  recordRead(id, [{ path: 'sources/quiz.txt', read: 'whole', gives: 'A quiz.', questions: [{ where: 'Q1', what: 'One.' }, { where: 'Q2', what: 'Two.' }, { where: 'Q3', what: 'Three.' }] }], NOW);
+  // The ledger as the map run left it before this change: no `confirmed`, a waiver with a plain reason.
+  const file = path.join(dir, 'learn', id, 'reading.json');
+  const old = JSON.parse(fs.readFileSync(file, 'utf8'));
+  old.entries = old.entries.map((e: { questions: { id: string; where: string; what: string }[] }) => ({ ...e, questions: e.questions.map(({ id: q, where, what }) => ({ id: q, where, what })) }));
+  old.waived = [{ id: 'q4', why: 'Duplicate of q3.', at: NOW.toISOString() }];
+  fs.writeFileSync(file, JSON.stringify(old));
+  const b = begin(id, NOW);
+  assert.deepEqual([b.step.kind, (b.step as Triage).questions.map((q) => [q.id, q.text?.split('\n')[0]])], ['triage', [['q1', undefined], ['q2', 'Q1. One.'], ['q3', 'Q1. One.']]]);
+  assert.deepEqual(check(id).waivedBy, { other: 1 });
+  if (pdfToolsAvailable()) assert.equal((b.step as Triage).questions[0]!.page, 1);    // a blank page: its PNG, no text
+  recordTriage(id, ['q1', 'q2', 'q3'].map((q) => ({ id: q, verdict: 'posed' })), NOW);
+  assert.deepEqual((stepNow(id) as Extract<Step, { kind: 'source-items' }>).questions.map((q) => q.id), ['q1', 'q2', 'q3']);
+  assert.deepEqual(check(id).waived.map((w) => w.id), ['q4']);
 });

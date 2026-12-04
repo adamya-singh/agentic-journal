@@ -1,7 +1,8 @@
 // A build is many short runs, each doing one step that the card's saved state names: gather his material, read a
-// batch of it into the ledger, write the map, turn the questions of his material into items, write items for one
-// thin topic, fix what still stops `ready`, finish. Told to do everything in one long run, OpenClaw skimmed and
-// filled in the form; given one deliverable the CLI can check, the honest path is the easy one.
+// batch of it into the ledger, write the map, judge in batches which listed questions the material itself poses
+// (triage), turn those into items, write items for one thin topic, fix what still stops `ready`, finish. Told to do
+// everything in one long run, OpenClaw skimmed and filled in the form; given one deliverable the CLI can check, the
+// honest path is the easy one.
 //
 // The step comes from what is saved, never from a run's memory, so a run that dies loses nothing but itself.
 import fs from 'node:fs';
@@ -11,6 +12,7 @@ import { drawPdf, pdfFactsOf, type Sheet } from './pages.ts';
 import { readLedger, sourceFiles, unreadFiles, type FileKind, type SourceFile } from './reading.ts';
 import { spoilersOf, type Spoiler } from './spoilers.ts';
 import { cardFolder } from './store.ts';
+import { triageBatch, triageQuestions, type TriageQuestion } from './triage.ts';
 import type { Difficulty } from '../practice/types.ts';
 import type { ItemOrigin, LearnCard } from './types.ts';
 
@@ -26,6 +28,7 @@ export type Step =
   | { kind: 'gather'; say: string }
   | { kind: 'read'; files: ReadFile[]; left: number; say: string }
   | { kind: 'map'; outline: string; questions: number; say: string }
+  | { kind: 'triage'; questions: TriageQuestion[]; left: number; say: string }
   | { kind: 'source-items'; questions: { id: string; path: string; where: string; what: string }[]; left: number; topics: { id: string; name: string; importance: number }[]; say: string }
   | { kind: 'topic-items'; topic: { id: string; name: string; importance: number; about: string; where: string; have: number; need: number }; write: number; has: { slug: string; title: string; difficulty: Difficulty; origin: ItemOrigin; kind: string }[]; say: string }
   | { kind: 'fix'; problems: string[]; spoilers: Spoiler[]; say: string }
@@ -140,10 +143,20 @@ export function stepOf(card: LearnCard, draw = false): Step {
     const outline = draw ? writeOutline(id) : outlinePath(id);
     return { kind: 'map', outline, questions: all.length, say: `Every file is read. Write the map from ${outline} (${plural(all.length, 'question')} listed) and save it with \`save\`, then \`handoff\`.` };
   }
-  if (uncarried.length > 0) {
-    const questions = uncarried.slice(0, ITEMS_PER_RUN).map((q) => ({ id: q.id, path: q.path, where: q.where, what: q.what }));
+  const triage = triageBatch(card);
+  if (triage.questions.length > 0) {
+    const n = triage.questions.length;
     return {
-      kind: 'source-items', questions, left: uncarried.length - questions.length,
+      kind: 'triage', questions: triageQuestions(id, triage.questions, draw), left: triage.left,
+      say: `Judge ${n === 1 ? 'this question' : `these ${n} questions`} with the page in front of you: "posed" only when the material itself asks it (a practice or exam question, an exercise, an assignment task, a worked example with its own numbers), else "content", "not-askable" or "duplicate" (of a kept id), with why; save the verdicts with \`triage\`, then \`handoff\`.${triage.left > 0 ? ` ${plural(triage.left, 'question')} ${triage.left === 1 ? 'waits' : 'wait'} for later runs.` : ''}`,
+    };
+  }
+  // Only questions triage confirmed the material poses become source items.
+  const confirmed = uncarried.filter((q) => q.confirmed);
+  if (confirmed.length > 0) {
+    const questions = confirmed.slice(0, ITEMS_PER_RUN).map((q) => ({ id: q.id, path: q.path, where: q.where, what: q.what }));
+    return {
+      kind: 'source-items', questions, left: confirmed.length - questions.length,
       topics: card.topics.map((t) => ({ id: t.id, name: t.name, importance: t.importance })),
       say: `Write one item for each of these ${plural(questions.length, 'question')} of his material, each carrying its id (origin "source", or "variation" when the question there is incomplete), save them with \`items\`, then \`handoff\`.`,
     };
