@@ -5,7 +5,8 @@
 // and answers the rules that undo it for the dark theme: the same selectors under `.dark`, the same declarations,
 // each colour turned over in lightness (white becomes the dark ground, ink becomes light, an accent stays an
 // accent) with its hue kept. What is dark on purpose in daylight (a code block, a 3D stage) is left alone, and
-// so are shadows, which stay dark on any ground.
+// so are dark shadows, which stay dark on any ground; a light shadow layer is turned, a bevel's white highlight
+// down to a faint one.
 
 type Rgb = [number, number, number];
 const srgbToLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
@@ -108,7 +109,33 @@ const splitSelectors = (selector: string) => {
   }
   return out.filter(Boolean);
 };
-const SHADOW = /^(-webkit-)?(box-shadow|text-shadow|filter|backdrop-filter)$/;
+const FILTER = /^(-webkit-)?(filter|backdrop-filter)$/;
+const SHADOW = /^(-webkit-)?(box-shadow|text-shadow)$/;
+// A light inset layer is a bevel's highlight: on a dark ground it stays one, at this share of its alpha.
+const BEVEL = 0.07;
+
+/** A shadow with its light layers turned and the rest as written, or null when no layer is light. */
+function turnShadow(value: string): string | null {
+  const layers: string[] = [];
+  let depth = 0, from = 0;
+  for (let i = 0; i <= value.length; i++) {
+    const ch = value[i];
+    if (ch === '(') depth++;
+    else if (ch === ')') depth--;
+    else if ((ch === ',' && depth === 0) || i === value.length) { layers.push(value.slice(from, i)); from = i + 1; }
+  }
+  let changed = false;
+  const out = layers.map((layer) => {
+    // One literal colour and no other function: a colour-mix() or var() layer is not ours to read.
+    const found = layer.match(COLOUR);
+    if (found?.length !== 1 || layer.replace(COLOUR, '').includes('(')) return layer;
+    const c = parse(found[0]);
+    if (!c || toOklab(c.rgb)[0] < 0.8) return layer;
+    changed = true;
+    return /\binset\b/.test(layer) ? layer.replace(COLOUR, `rgb(255 255 255 / ${+(c.alpha * BEVEL).toFixed(3)})`) : turn(layer);
+  });
+  return changed ? out.join(',') : null;
+}
 
 export interface DarkOptions {
   /** What a dark page has above the styled thing: `.dark` alone, or `.dark .srp` for styles also used elsewhere. */
@@ -132,9 +159,11 @@ export function darkCss(css: string, { under, root, only, keep }: DarkOptions): 
     if (only && !only.test(node.selector)) return '';
     const selectors = splitSelectors(node.selector).filter((s) => !kept(s));
     if (selectors.length === 0) return '';
-    const turned = declarations(node.body)
-      .filter(([prop, value]) => !SHADOW.test(prop) && !value.includes('url(') && value.search(COLOUR) !== -1)
-      .map(([prop, value]) => `${prop}:${turn(value)}`);
+    const turned = declarations(node.body).flatMap(([prop, value]) => {
+      if (FILTER.test(prop) || value.includes('url(') || value.search(COLOUR) === -1) return [];
+      const out = SHADOW.test(prop) ? turnShadow(value) : turn(value);
+      return out === null ? [] : [`${prop}:${out}`];
+    });
     return turned.length ? `${selectors.map(place).join(',')}{${turned.join(';')}}` : '';
   }).join('');
   return `\n${write(nodes)}\n`;

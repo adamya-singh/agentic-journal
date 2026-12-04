@@ -9,7 +9,7 @@ test('a light colour turns dark, ink turns light, an accent stays an accent', ()
   assert.ok(accent[0] > accent[2] + 60, 'still orange');
 });
 
-test('the dark rules restate only colours, under .dark, and leave dark islands and shadows alone', () => {
+test('the dark rules restate only colours, under .dark, and leave dark islands and dark shadows alone', () => {
   const css = `
 /* a pane */
 .srp{--a:#c2551b;background:#fff;color:#22130a;padding:4px}
@@ -28,4 +28,21 @@ test('the dark rules restate only colours, under .dark, and leave dark islands a
   assert.match(dark, /@media \(max-width:600px\)\{\.dark \.srw-bar\{background:rgb\(\d+ \d+ \d+ \/ 0\.5\)\}\}/);
   assert.ok(!dark.includes('spin') && !dark.includes('.card'));
   assert.equal(darkCss('.a{color:#fff}', { under: '.dark .srp' }).trim(), `.dark .srp .a{color:rgb(${darkOf([255, 255, 255]).join(' ')})}`);
+});
+
+test('a light shadow layer is turned: an inset highlight goes faint, a light edge goes dark, the rest as written', () => {
+  const one = (css: string) => darkCss(css, { under: '.dark' }).trim();
+  const dark = /^rgb\((\d+) (\d+) (\d+)\)$/;
+  const isDark = (text: string) => { const m = text.match(dark); return !!m && [m[1], m[2], m[3]].every((c) => Number(c) < 80); };
+
+  assert.equal(one('.a{box-shadow:inset 0 1px 0 #fff,0 18px 44px -30px rgba(120,60,10,.55)}'),
+    '.dark .a{box-shadow:inset 0 1px 0 rgb(255 255 255 / 0.07),0 18px 44px -30px rgba(120,60,10,.55)}');
+  assert.equal(one('.a{box-shadow:0 2px 0 rgba(40,22,10,.12)}'), '');
+  assert.equal(one('.a{box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 2px 0 color-mix(in srgb,var(--a) 60%,#000)}'),
+    `.dark .a{box-shadow:inset 0 1px 0 rgb(255 255 255 / ${+(0.55 * 0.07).toFixed(3)}),0 2px 0 color-mix(in srgb,var(--a) 60%,#000)}`);
+  const edge = one('.a{box-shadow:4px 4px 0 -1px #f4efe6}').match(/^\.dark \.a\{box-shadow:4px 4px 0 -1px (rgb\([^)]+\))\}$/);
+  assert.ok(edge && isDark(edge[1]), 'a paper edge turns dark');
+  const text = one('.a{text-shadow:0 1px 0 #fff}').match(/^\.dark \.a\{text-shadow:0 1px 0 (rgb\([^)]+\))\}$/);
+  assert.ok(text && isDark(text[1]), 'an embossed text-shadow turns dark');
+  assert.equal(one('.a{filter:drop-shadow(0 1px 0 #fff)}'), '', 'filters stay as written');
 });

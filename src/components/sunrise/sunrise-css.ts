@@ -432,6 +432,9 @@ input.need{border-color:#e0572a!important;box-shadow:0 0 0 3px rgba(224,87,42,.2
   background:linear-gradient(180deg,#fff8ef,#ffefdc);color:#24140a;
   box-shadow:0 0 0 1px rgba(255,255,255,.6),0 0 90px 20px rgba(255,170,90,.32),0 30px 70px -30px rgba(0,0,0,.7);
   transition:translate .7s var(--ease),width .7s var(--ease),height .7s var(--ease),border-radius .7s ease,opacity .3s ease}
+/* In the dark theme the pane is near-black, and the white ring read as a hard border round the window: a warm
+   hairline instead, the glow and the shadow as they were. (.dark is on <html>, above .sr-hero, hence the &.) */
+.dark & .sr-pane{box-shadow:0 0 0 1px rgba(255,236,214,.12),0 0 90px 20px rgba(255,170,90,.32),0 30px 70px -30px rgba(0,0,0,.7)}
 .sr-pane.risen{opacity:1;border-radius:24px;pointer-events:auto}
 .resizing .sr-pane{transition:none!important}
 .sr-pane-in{position:absolute;inset:0;overflow:auto;opacity:0;transition:opacity .25s ease}

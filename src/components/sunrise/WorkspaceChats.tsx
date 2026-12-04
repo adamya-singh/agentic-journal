@@ -93,7 +93,10 @@ button.srk-about:hover{border-color:var(--a)}
 .srk-on:has(.srk-picks) .srk-about{flex:0 100 auto}
 .srk-picks{flex:0 1 auto;min-width:0;display:flex;gap:6px;margin-left:auto}
 .srp .srk-model{flex:0 1 auto;min-width:0;max-width:190px;height:26px;padding:0 26px 0 10px;border-radius:999px;border:1px solid rgba(60,30,10,.18);color:#22130a;font:500 12px var(--sans);cursor:pointer;outline:0;text-overflow:ellipsis;appearance:none;-webkit-appearance:none;
-  background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%235b4230' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 10px center}
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%235b4230' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 10px center;background-color:#fff}
+/* The ground is its own declaration so the dark theme turns it over (lib/dark-css.ts leaves anything with a url()
+   alone); the chevron drawn into the url is turned here by hand, light on the dark pill. */
+.dark .srp .srk-model{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23d9c7b6' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
 .srp .srk-model:hover,.srp .srk-model:focus-visible{border-color:var(--a)}
 .srp .srk-model.picked{border-color:color-mix(in srgb,var(--a) 45%,transparent);background-color:color-mix(in srgb,var(--a) 8%,#fff)}
 .srk-meta .srk-about{flex:0 1 auto}

@@ -181,7 +181,7 @@ export const CODE_SESSIONS_CSS = `
 .srk-plan li i{flex:none;width:13px;height:13px;margin-top:3px;border-radius:50%;border:1.5px solid rgba(60,30,10,.35);box-sizing:border-box}
 .srk-plan li.running i{border-color:var(--a);background:radial-gradient(circle,var(--a) 0 3px,transparent 3.5px);animation:srp-pulse 1.4s ease-in-out infinite}
 .srk-plan li.done{color:#8a6a52;text-decoration:line-through;text-decoration-color:rgba(60,30,10,.3)}
-.srk-plan li.done i{border-color:#1f7a4a;background:#1f7a4a url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='9' viewBox='0 0 9 9'%3E%3Cpath d='M1.5 4.6l2 2 4-4.4' fill='none' stroke='white' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat center}
+.srk-plan li.done i{border-color:#1f7a4a;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='9' viewBox='0 0 9 9'%3E%3Cpath d='M1.5 4.6l2 2 4-4.4' fill='none' stroke='white' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat center;background-color:#1f7a4a}
 .srk-plan p{margin:0;font-size:12.5px;color:#6a4a32}
 
 /* What the agent asks: pinned above the composer while it waits. */
