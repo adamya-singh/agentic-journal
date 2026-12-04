@@ -1,11 +1,15 @@
 // Who is doing what in a build, so that several runs can work on one card at once. A parallel step (research, read,
-// triage, source-items, topic-items, variations, solve; steps.ts) comes in units: `begin` hands each run a unit nobody else holds and records a
+// triage, source-items, topic-items, variations, solve, fix; steps.ts) comes in units: `begin` hands each run a unit nobody else holds and records a
 // claim on it with a 35-minute lease (longer than a run's 30-minute hard timeout). A serial step's run holds a claim too (no unit), so that no second run is
 // launched beside it. A claim is let go when the run's deliverable is recorded (the keys it holds are done), when
 // the run hands off, when its step is over, or when its lease runs out.
 //
 // Runs launched but not begun yet are kept as `scheduled` for a few minutes, so that two handoffs a second apart do
 // not both fill the same free places.
+//
+// The fix step was serial until December 2026: a run that began it then holds a fix claim with no unit. Such a claim
+// holds every unit (no other run is handed any) until its run hands off or its lease runs out; begun again, its run
+// is handed a unit of its own like any other.
 //
 // Kept beside card.json in the data dir (claims.json); a card without one has no claims. Every read-modify-write of
 // it holds the card's lock (store.ts).
@@ -38,6 +42,8 @@ export interface Claims { version: 1; claims: Claim[]; scheduled: Scheduled[] }
 const claimsFile = (id: string) => path.join(learnDataDir(), id, 'claims.json');
 const RUN_ID = /^r-[a-z0-9-]{1,40}$/;
 export const isRunId = (run: unknown): run is string => typeof run === 'string' && RUN_ID.test(run);
+/** A fix claim made while the fix step was serial (no unit): it holds the whole card. */
+export const holdsAll = (c: Claim) => c.step === 'fix' && c.unit.length === 0;
 export const newRunId = () => `r-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
 
 /** The claims as stored; none when there is no file (or it cannot be read: claims only ever hold work back). */
@@ -66,6 +72,8 @@ export function writeClaims(id: string, claims: Claims) {
  * say). The runs at work there keep their claims (on keys not done yet) until they hand off, so that the models run
  * starts when they are done and no unit is handed out twice when the step comes back. The same while the build waits
  * for his answer (`wait-answer`): every run at work keeps what it holds, so his answer launches no run beside them.
+ * And between fix and solve: a fix run that rewrites its items sends them to be solved again while other fix runs
+ * still work on theirs (and the step comes back to fix after), so each step's runs keep their claims in the other.
  */
 export function settle(card: LearnCard, claims: Claims, now: Date): Claims {
   const t = now.toISOString();
@@ -76,23 +84,27 @@ export function settle(card: LearnCard, claims: Claims, now: Date): Claims {
     if (!opens.has(step)) opens.set(step, openKeys(card, step));
     return opens.get(step)!;
   };
-  const kept = (c: Claim) => c.step === kind || kind === 'wait-answer' || (kind === 'models' && isParallel(c.step));
+  const kept = (c: Claim) => c.step === kind || kind === 'wait-answer' || (kind === 'models' && isParallel(c.step))
+    || (kind === 'solve' && c.step === 'fix') || (kind === 'fix' && c.step === 'solve');
   const held = claims.claims
     .filter((c) => c.until > t && kept(c))
-    .map((c) => {
+    .flatMap((c) => {
+      // A serial fix claim holds the whole card as it is; any other claim of a parallel step, the keys not done yet.
+      if (holdsAll(c)) return [c];
       const open = openOf(c.step);
-      return open ? { ...c, unit: c.unit.filter((k) => open(k, c.want)) } : c;
-    })
-    .filter((c) => !isParallel(c.step) || c.unit.length > 0);
+      const left = open ? { ...c, unit: c.unit.filter((k) => open(k, c.want)) } : c;
+      return !isParallel(c.step) || left.unit.length > 0 ? [left] : [];
+    });
   return { version: 1, claims: held, scheduled: claims.scheduled.filter((s) => s.until > t) };
 }
 
 /** The keys the claims hold. */
 export const heldKeys = (claims: Claims) => new Set(claims.claims.flatMap((c) => c.unit));
-/** The keys held by claims, as an `allow` that leaves them out. */
+/** The keys held by claims, as an `allow` that leaves them out (none at all while a serial fix claim holds the card). */
 export const notHeld = (claims: Claims) => {
   const held = heldKeys(claims);
-  return (key: string) => !held.has(key);
+  const all = claims.claims.some(holdsAll);
+  return (key: string) => !all && !held.has(key);
 };
 
 /**
@@ -135,6 +147,9 @@ export function claimStep(card: LearnCard, runId: string, now: Date): Taken {
     // Nothing to hold: the run hands off at once.
     step = stepOf(card);
   } else if (isParallel(kind)) {
+    // A run begun again holds what it holds in this step. What it held in another (a fix run's items while the edited
+    // ones were solved, a claim on the whole card from when the fix step was serial) makes way for a unit of this one.
+    claims.claims = claims.claims.filter((c) => c.runId !== runId || (c.step === kind && !holdsAll(c)));
     const mine = claims.claims.find((c) => c.runId === runId);
     if (mine) {
       step = stepOf(card, false, (key) => mine.unit.includes(key));

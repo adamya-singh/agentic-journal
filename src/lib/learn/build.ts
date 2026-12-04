@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readStore } from '../practice/store.ts';
-import { needOf, questionsLeft, readyProblems, structureProblems, thinTopics } from './gates.ts';
+import { fixWork, needOf, questionsLeft, readyProblems, structureProblems, thinTopics } from './gates.ts';
 import { dropWaivers, ledgerQuestions, recordReading, sourceFiles, unreadFiles, writeWaiver } from './reading.ts';
 import { claimStep, heldKeys, isRunId, newRunId, notHeld, readClaims, settle, settleSaved, writeClaims } from './claims.ts';
 import { mappedPoints, paceProblems, parseModels, pointless, variationWants, type ModelsInput } from './models.ts';
@@ -16,7 +16,7 @@ import { prepareStep, readStepPaths, RUN_MINUTES, stepOf, warmPdfFacts } from '.
 import { recordTriage, triageBatch, verdictOf } from './triage.ts';
 import { spoilersOf } from './spoilers.ts';
 import { formOf, formSentence } from './form.ts';
-import { blockLine, currentSolve, itemSig, SOLVE_LIMITS, solveSummary, toSolve } from './solve.ts';
+import { blockLine, currentSolve, disagreeRounds, itemSig, lastRound, SOLVE_LIMITS, solveSummary, toSolve } from './solve.ts';
 import { blockingAsks, cardFile, cardFolder, cardOrRefuse, changeCard, fileInCard as fileIn, isStale, LearnError, withCardLock } from './store.ts';
 import { cardTrack, cardTrackId } from './track.ts';
 import type { LearnCard, LearnItem } from './types.ts';
@@ -183,13 +183,21 @@ function saveItemsLocked(id: string, input: unknown, now: Date) {
   const form = parsed.items.flatMap((item) => formOf(card, item).map((p) => formSentence(p, item.kind)));
   if (form.length > 0) throw refusal('The items were refused.', form);
   const given = new Map(parsed.items.map((item) => [item.slug, item]));
+  // An item blind solves have disagreed with DISAGREE_ROUNDS times is not rewritten again (solve.ts): it stands or goes.
+  const stuck = card.items.filter((item) => given.has(item.slug) && lastRound(item) && itemSig(given.get(item.slug)!) !== item.solved!.sig);
+  if (stuck.length > 0) {
+    throw refusal('The items were refused.', stuck.map((item) => `Item "${item.slug}": blind solves have disagreed with it ${disagreeRounds(item)} times, so its question and answer are not rewritten again. Work it out once more from its givens: when it is right, \`learn solved --id ${id} --slug ${item.slug} --item-right "<why the item's answer stands>"\`; else drop it (\`learn drop --id ${id} --slug ${item.slug}\`).`));
+  }
   const replaced = card.items.filter((item) => given.has(item.slug)).map((item) => item.slug);
   const saved = changeCard(id, (c) => {
-    // A blind solve stays with an item saved again unchanged in its question and answer; any change and it is solved again.
+    // A blind solve stays with an item saved again unchanged in its question and answer; any change and it is solved
+    // again. The count of its disagreements stays whatever changes.
     const kept = c.items.map((item) => {
       const next = given.get(item.slug);
       if (!next) return item;
-      return item.solved && item.solved.sig === itemSig(next) ? { ...next, solved: item.solved } : next;
+      const rounds = disagreeRounds(item);
+      const base = rounds > 0 ? { ...next, disagreements: rounds } : next;
+      return item.solved && item.solved.sig === itemSig(next) ? { ...base, solved: item.solved } : base;
     });
     const added = parsed.items.filter((item) => !c.items.some((old) => old.slug === item.slug));
     c.items = inTopicOrder([...kept, ...added], c);
@@ -262,7 +270,11 @@ function waiveLocked(id: string, q: string, why: string, now: Date) {
 
 /** Takes an item off the card. Refused once he has tried it: his record keeps naming it. */
 export function dropItem(id: string, slug: string, now = new Date()) {
-  return withCardLock(id, () => dropItemLocked(id, slug, now));
+  return withCardLock(id, () => {
+    const out = dropItemLocked(id, slug, now);
+    settleSaved(cardOrRefuse(id), now);
+    return out;
+  });
 }
 function dropItemLocked(id: string, slug: string, now: Date) {
   const card = cardOrRefuse(id);
@@ -332,6 +344,8 @@ export function check(id: string) {
     form: card.items.flatMap((i) => formOf(card, i)),
     // The blind solves: counted, and each disagreement (solve.ts).
     solve: solveSummary(card),
+    // The fix step's work: items with a problem that blocks ready, and whether the card as a whole lacks something.
+    fix: (({ items, card: whole }) => ({ items: items.length, card: whole.length > 0 }))(fixWork(card)),
     // The topics' points as the map states them, against the test's total (known from the pace).
     points: mappedPoints(card),
     topics,
@@ -584,8 +598,10 @@ export function recordSolved(id: string, input: SolvedInput, now = new Date()) {
       if (why.length < 10 || why.length > SOLVE_LIMITS.itemRight) throw new LearnError(`--item-right: say in 10 to ${SOLVE_LIMITS.itemRight} characters why the item's answer stands against the solver's (worked out again from the givens).`);
       solved = { ...base, ...(cur.answer ? { answer: cur.answer } : {}), verdict: 'item-right', why, disagreed: { ...(cur.answer ? { answer: cur.answer } : {}), why: cur.why ?? '' } };
     }
+    // A disagreement is counted on the item, over its rewrites (solve.ts DISAGREE_ROUNDS).
+    const disagreed = solved?.verdict === 'disagree';
     const saved = changeCard(id, (c) => {
-      c.items = c.items.map((i) => (i.slug === item.slug ? { ...i, solved } : i));
+      c.items = c.items.map((i) => (i.slug === item.slug ? { ...i, solved, ...(disagreed ? { disagreements: (i.disagreements ?? 0) + 1 } : {}) } : i));
     }, now);
     settleSaved(saved, now);
     return { id, slug: item.slug, solved, ...out, left: toSolve(saved).length };

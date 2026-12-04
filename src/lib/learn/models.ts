@@ -122,22 +122,43 @@ export function paceRange(pace: LearnPace, points: number) {
   };
 }
 
-/** Items that carry or vary a model question with known points whose minutes are off the test's pace. */
-export function paceProblems(card: LearnCard): string[] {
+/** An item of a model question with known points whose minutes are off the test's pace: what it says and the range it must be in. */
+export interface PaceMiss { slug: string; q: string; how: 'varies' | 'carries'; points: number; minutes: number | null; expected: number; lo: number; hi: number }
+
+/** Items that carry or vary a model question with known points whose minutes are off the test's pace, in the card's order. */
+export function paceMisses(card: LearnCard): PaceMiss[] {
   if (!card.pace || !card.models) return [];
   const pace = card.pace;
   const points = new Map(card.models.questions.flatMap((q) => (q.points !== undefined ? [[q.id, q.points] as const] : [])));
-  const problems: string[] = [];
+  const out: PaceMiss[] = [];
   for (const item of card.items) {
     const q = item.varies ?? item.carries;
     const p = q ? points.get(q) : undefined;
     if (!q || p === undefined) continue;
     const { expected, lo, hi } = paceRange(pace, p);
     if (item.minutes !== null && item.minutes >= lo && item.minutes <= hi) continue;
-    const range = lo === hi ? `${lo}` : `${lo} to ${hi}`;
-    problems.push(`Item "${item.slug}" (${item.varies ? 'varies' : 'carries'} ${q}, ${plural(p, 'point')}) says ${item.minutes === null ? 'no minutes' : plural(item.minutes, 'minute')}; at the test's pace (${pace.minutes} minutes for ${pace.points} points) it is worth about ${expected}: give "minutes" ${range}.`);
+    out.push({ slug: item.slug, q, how: item.varies ? 'varies' : 'carries', points: p, minutes: item.minutes, expected, lo, hi });
   }
-  return problems;
+  return out;
+}
+
+/** A pace miss as a sentence that says what to do. */
+export function paceSentence(m: PaceMiss, pace: LearnPace): string {
+  const range = m.lo === m.hi ? `${m.lo}` : `${m.lo} to ${m.hi}`;
+  return `Item "${m.slug}" (${m.how} ${m.q}, ${plural(m.points, 'point')}) says ${m.minutes === null ? 'no minutes' : plural(m.minutes, 'minute')}; at the test's pace (${pace.minutes} minutes for ${pace.points} points) it is worth about ${m.expected}: give "minutes" ${range}.`;
+}
+
+/** Items that carry or vary a model question with known points whose minutes are off the test's pace. */
+export function paceProblems(card: LearnCard): string[] {
+  return card.pace ? paceMisses(card).map((m) => paceSentence(m, card.pace!)) : [];
+}
+
+/** An item that varies a question that is not (or no longer) a model question, as a sentence; null when it does not. */
+export function variesProblem(card: LearnCard, item: LearnItem): string | null {
+  if (!card.models || !item.varies) return null;
+  const models = card.models.questions.map((q) => q.id);
+  if (models.includes(item.varies)) return null;
+  return `Item "${item.slug}" varies ${item.varies}, which is not a model question: vary one of ${models.join(', ') || 'none'}, or drop "varies" and make it origin "new".`;
 }
 
 /** What the models still stop `ready` for, each a sentence that says what to do. */
@@ -149,13 +170,13 @@ export function modelProblems(card: LearnCard): string[] {
   }
   if (!card.models) return problems;
   if (needsPoints(card)) problems.push(pointsAsk(card));
-  const models = new Set(card.models.questions.map((q) => q.id));
   const confirmed = new Set(confirmedQuestions(card.id).map((q) => q.id));
   for (const q of card.models.questions) {
     if (!confirmed.has(q.id)) problems.push(`Model question ${q.id} is no longer a confirmed question of the ledger (waived since): record the models again without it (\`learn models\`).`);
   }
   for (const item of card.items) {
-    if (item.varies && !models.has(item.varies)) problems.push(`Item "${item.slug}" varies ${item.varies}, which is not a model question: vary one of ${[...models].join(', ') || 'none'}, or drop "varies" and make it origin "new".`);
+    const wrong = variesProblem(card, item);
+    if (wrong) problems.push(wrong);
   }
   for (const w of variationsLeft(card)) {
     const what = w.points !== undefined ? `worth ${plural(w.points, 'point')}` : card.pace ? 'no points given yet' : w.heavy ? 'in the top tier' : 'a light question';

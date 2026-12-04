@@ -36,6 +36,7 @@ export interface LearnItem {
   carries?: string;                    // the id of the question of his material it takes ("q7", from the reading ledger); see `learn check`
   varies?: string;                     // origin "variation": the model question (LearnModels) it is a variation of ("q125")
   solved?: ItemSolve;                  // its blind solve (solve.ts): written by `learn solved`, never by `items`; holds only while `sig` is its question and answer
+  disagreements?: number;              // blind solves that disagreed with it, over its rewrites (solve.ts DISAGREE_ROUNDS): written by `learn solved`, kept by `items`
 }
 
 export const SOLVE_VERDICTS = ['agree', 'disagree', 'not-checkable', 'item-right'] as const;
