@@ -47,6 +47,7 @@ export interface LearnModels {
   why: string;                         // one line: why these are the models, or why there are none
   override?: string;                   // with none: why each test-like file with confirmed questions is not what the test is drawn from
   unvaried?: { id: string; why: string }[];        // model questions that cannot be varied (`learn waive-variations`)
+  pointsWhy?: string;                  // how the points were last added to recorded models (`learn models --points` without --q): where they come from
   at: string;
 }
 /** The test's pace, from the material: `minutes` for `points` (60 minutes for 100 points). `points` is the test's total. */

@@ -8,7 +8,7 @@ import { readStore } from '../practice/store.ts';
 import { needOf, questionsLeft, readyProblems, structureProblems, thinTopics } from './gates.ts';
 import { dropWaivers, ledgerQuestions, recordReading, sourceFiles, unreadFiles, writeWaiver } from './reading.ts';
 import { claimStep, heldKeys, isRunId, newRunId, notHeld, readClaims, settle, settleSaved, writeClaims } from './claims.ts';
-import { mappedPoints, paceProblems, parseModels, variationWants, type ModelsInput } from './models.ts';
+import { mappedPoints, paceProblems, parseModels, pointless, variationWants, type ModelsInput } from './models.ts';
 import { pdfFactsOf } from './pages.ts';
 import { HANDOFFS_MAX } from './requests.ts';
 import { LIMITS, parseDefinition, parseItems } from './schema.ts';
@@ -303,6 +303,9 @@ export function check(id: string) {
       why: card.models.why,
       none: card.models.questions.length === 0,
       ...(card.models.override ? { override: card.models.override } : {}),
+      ...(card.models.pointsWhy ? { pointsWhy: card.models.pointsWhy } : {}),
+      // Model questions with no points while the test's total is known: the build goes back to models for them.
+      noPoints: pointless(card),
       questions: variationWants(card).map((w) => ({ id: w.id, points: w.points ?? null, heavy: w.heavy, want: w.want, have: w.have.length, carrier: w.carrier?.slug ?? null })),
       unvaried: card.models.unvaried ?? [],
     } : null,
@@ -409,7 +412,11 @@ export function showItem(id: string, slug: string, now = new Date()) {
   return { id, item, attempts: triesOf(card, now)(slug) };
 }
 
-/** The model questions and the test's pace (models.ts), recorded or corrected. While building, or to grow a ready card. */
+/**
+ * The model questions and the test's pace (models.ts), recorded or corrected; or, with --points or --pace and no --q,
+ * points (and the pace) added to the models recorded, their variations and the runs at work left as they are. While
+ * building, or to grow a ready card.
+ */
 export function recordModels(id: string, input: ModelsInput, now = new Date()) {
   return withCardLock(id, () => {
     const card = cardOrRefuse(id);

@@ -23,7 +23,8 @@ export const LEARN_USAGE = [
   'learn read --id <id> --file reading.json',
   'learn triage --id <id> --file verdicts.json',
   'learn waive --id <id> --q <q7> --why "<why it is not an item>"',
-  'learn models --id <id> (--q q1,q2 [--points q2=10] | --none [--override "<why each test-like file is not the source>"]) [--pace 60/100] --why "<why these>"',
+  'learn models --id <id> (--q q1,q2 [--points q1=2,q2=10] | --none [--override "<why each test-like file is not the source>"]) [--pace 60/100] --why "<why these>"',
+  'learn models --id <id> --points q1=2,q2=10 [--pace 60/100] --why "<where the points come from>"',
   'learn models --id <id> --clear --why "<why they are recorded again>"',
   'learn waive-variations --id <id> --q <q7> --why "<why it cannot be varied>"',
   'learn reopen --id <id> --why "<what the build should add>"',
@@ -109,7 +110,7 @@ export function learnCommand(command: string | undefined, args: string[], now = 
       return waive(id(usage), needed(args, 'q', usage), needed(args, 'why', usage), now);
     }
     case 'models': {
-      const usage = 'learn models --id <id> (--q q1,q2,... [--points q2=10,...] | --none [--override "<for each test-like file by name, why the test is not drawn from it>"]) [--pace <minutes>/<total points>] --why "<why these are the questions the test is drawn from>"  |  learn models --id <id> --clear --why "<why>"';
+      const usage = 'learn models --id <id> (--q q1,q2,... [--points q2=10,...] | --none [--override "<for each test-like file by name, why the test is not drawn from it>"]) [--pace <minutes>/<total points>] --why "<why these are the questions the test is drawn from>"  |  learn models --id <id> --points q1=2,q2=10,... [--pace <minutes>/<total points>] --why "<where the points come from>"  (no --q: adds points to the models recorded)  |  learn models --id <id> --clear --why "<why>"';
       for (const name of ['q', 'points', 'pace', 'why', 'override']) if (args.includes(`--${name}`) && flag(args, name) === undefined) throw new LearnError(`Usage: ${usage}`);
       if (args.includes('--clear')) {
         if (['q', 'points', 'pace', 'override', 'none'].some((name) => args.includes(`--${name}`))) throw new LearnError(`--clear takes only --why. Usage: ${usage}`);

@@ -1471,8 +1471,15 @@ test('models: the step after triage; the CLI records confirmed questions with po
   assert.throws(() => cli('--q'), refusedWith(/^Usage: learn models/));
   assert.equal(cardOrRefuse(id).models, undefined);
 
-  const out = cli('--q', 'q1,q2', '--points', 'q1=10', '--pace', '60/100', '--why', 'The final is variations of the practice exam (announcement).');
-  assert.deepEqual([out.models.questions, out.pace], [[{ id: 'q1', points: 10 }, { id: 'q2' }], { minutes: 60, points: 100 }]);
+  // With the test's total known, every model question needs its points, and the refusal says how to find them.
+  message = '';
+  try { cli('--q', 'q1,q2', '--points', 'q1=10', '--pace', '60/100', '--why', 'The final is variations of the practice exam (announcement).'); } catch (e) { message = (e as Error).message; }
+  assert.match(message, /--points: the test's total is known \(100 points\), so every model question needs its points; q2 has none\. Give each the points the material states for it\. When the material gives only part totals or points per format .*give each question of that part those points and say so in --why.*an honest estimate and call it an estimate in --why\./);
+  assert.equal(cardOrRefuse(id).models, undefined);
+  const out = cli('--q', 'q1,q2', '--points', 'q1=10,q2=2', '--pace', '60/100', '--why', 'The final is variations of the practice exam (announcement); Part A multiple choice is 2 pts each.');
+  assert.deepEqual([out.models.questions, out.pace], [[{ id: 'q1', points: 10 }, { id: 'q2', points: 2 }], { minutes: 60, points: 100 }]);
+  // The pace recorded counts too: recording the models again without --pace still needs points for each.
+  assert.throws(() => cli('--q', 'q1,q2', '--points', 'q1=10', '--why', 'Again.'), refusedWith(/so every model question needs its points; q2 has none/));
   assert.equal(stepNow(id).kind, 'source-items');
   // There being none is a record too, with why the practice exam is not the source; the pace stays.
   cli('--none', '--override', 'practice.md is a warm-up sheet; the syllabus says the test is drawn from the lectures.', '--why', 'On a second look the test is drawn from no known questions.');
@@ -1606,9 +1613,11 @@ test('a card built before the models step: past triage it goes to models first (
 
 test('variations: wanted by points or the top tier, handed out a heavy question or six light ones a run, gated for ready, waivable with why', () => {
   const id = modelCard();
-  recordModels(id, { q: 'q1,q2,q3,q4', points: 'q1=10,q2=2', pace: '60/100', none: false, why: 'The final is variations of the practice exam.' }, NOW);
-  saveItems(id, [...SOURCE_ITEMS, ...FILL], NOW);
-  // q1 is worth 10 (heavy), q2 2 (light); q3 has no points and its item's topic is in the top tier (heavy); q4's is not (light).
+  recordModels(id, { q: 'q1,q2,q3,q4', points: 'q1=10,q2=2,q3=8,q4=2', pace: '60/100', none: false, why: 'The final is variations of the practice exam.' }, NOW);
+  // Their items at the test's pace, but for mlp-221 (q1), which says no minutes.
+  const paced = SOURCE_ITEMS.map((i) => (i.slug === 'softmax-by-hand' ? { ...i, minutes: 5 } : i.slug === 'strided-conv' ? { ...i, minutes: 1 } : i));
+  saveItems(id, [...paced, ...FILL], NOW);
+  // q1 is worth 10 and q3 8 (heavy); q2 and q4 2 (light).
   assert.equal(VARIATIONS.heavyPoints, 8);
   assert.deepEqual(check(id).models!.questions.map((q) => [q.id, q.heavy, q.want, q.have, q.carrier]), [
     ['q1', true, 3, 0, 'mlp-221'], ['q2', false, 1, 0, 'causal-mask'], ['q3', true, 3, 0, 'softmax-by-hand'], ['q4', false, 1, 0, 'strided-conv'],
@@ -1625,7 +1634,7 @@ test('variations: wanted by points or the top tier, handed out a heavy question 
   const q1 = qs(a)[0]!;
   assert.deepEqual([q1.heavy, q1.points, q1.minutes, q1.carrier!.slug, q1.carrier!.question, q1.has], [true, 10, { lo: 3, hi: 9 }, 'mlp-221', SOURCE_ITEMS[0]!.question, []]);
   assert.match(q1.text!, /Q1\. Backprop through a 2-2-1 MLP/);
-  assert.deepEqual(qs(b).map((q) => q.minutes), [{ lo: 1, hi: 2 }, undefined]);
+  assert.deepEqual(qs(b).map((q) => q.minutes), [{ lo: 1, hi: 2 }, { lo: 1, hi: 2 }]);
   assert.match((a.step as Variations).say, /^Write 3 variations of this model question/);
 
   // What `varies` may say.
@@ -1641,13 +1650,13 @@ test('variations: wanted by points or the top tier, handed out a heavy question 
   assert.deepEqual(learnCommand('waive-variations', ['--id', id, '--q', 'q3', '--why', 'A derivation: new numbers change nothing.'], NOW), { id, unvaried: [{ id: 'q3', why: 'A derivation: new numbers change nothing.' }] });
   assert.deepEqual(readClaims(id).claims.map((cl) => cl.runId), ['r-b']);
   assert.equal(check(id).models!.questions.some((q) => q.id === 'q3'), false);
-  saveItems(id, [VARY('causal-mask-v1', 'q2', ['attention'], { kind: 'Multiple choice', minutes: 1 }), VARY('strided-conv-v1', 'q4', ['cnn'], { kind: 'Fill in the blank' })], NOW);
+  saveItems(id, [VARY('causal-mask-v1', 'q2', ['attention'], { kind: 'Multiple choice', minutes: 1 }), VARY('strided-conv-v1', 'q4', ['cnn'], { kind: 'Fill in the blank', minutes: 1 })], NOW);
 
   // Everything varied; the item that carries q1 says no minutes: fix.
   const fix = stepNow(id) as Extract<Step, { kind: 'fix' }>;
   assert.deepEqual([fix.kind, fix.problems], ['fix', ['Item "mlp-221" (carries q1, 10 points) says no minutes; at the test\'s pace (60 minutes for 100 points) it is worth about 6: give "minutes" 3 to 9.']]);
   // A model question the items vary stays a model question.
-  assert.throws(() => recordModels(id, { q: 'q2,q3,q4', none: false, why: 'Without q1.' }, NOW), refusedWith(/Item "mlp-221-v1" varies q1: keep q1 among the model questions/));
+  assert.throws(() => recordModels(id, { q: 'q2,q3,q4', points: 'q2=2,q3=8,q4=2', none: false, why: 'Without q1.' }, NOW), refusedWith(/Item "mlp-221-v1" varies q1: keep q1 among the model questions/));
   saveItems(id, [{ ...SOURCE_ITEMS[0]!, minutes: 6 }], NOW);
 
   // The map's points come to more than the test's total: finish says so.
@@ -1661,6 +1670,106 @@ test('variations: wanted by points or the top tier, handed out a heavy question 
   saveDefinition(id, DEFINITION({ sources: [], topics: over.map((t) => (t.id === 'attention' ? { ...t, companies: 'Part C: 40 of 100 points, an estimate.' } : t)) }), NOW);
   assert.deepEqual(stepNow(id), { kind: 'finish', say: 'Everything `ready` needs is there: run `ready`. No handoff after it.' });
   assert.equal(markReady(id, NOW).status, 'ready');
+});
+
+test('heaviness: points decide once given (8 or more is heavy); the top tier decides only on a card with no pace', () => {
+  const id = modelCard();
+  saveItems(id, [...SOURCE_ITEMS, ...FILL], NOW);
+  const heavy = () => check(id).models!.questions.map((q) => [q.id, q.points, q.heavy, q.want]);
+  // No pace, no points: the carrier's main topic decides (q1 and q3 are backprop, the top tier).
+  recordModels(id, { q: 'q1,q2,q3,q4', none: false, why: 'The practice exam.' }, NOW);
+  assert.deepEqual(heavy(), [['q1', null, true, 3], ['q2', null, false, 1], ['q3', null, true, 3], ['q4', null, false, 1]]);
+  // Points given: they decide, whatever the tier (a 2-point question in the top tier is light, a 10-point one outside it heavy).
+  recordModels(id, { q: 'q1,q2,q3,q4', points: 'q1=2,q2=2,q3=2,q4=10', none: false, why: 'The practice exam.' }, NOW);
+  assert.deepEqual(heavy(), [['q1', 2, false, 1], ['q2', 2, false, 1], ['q3', 2, false, 1], ['q4', 10, true, 3]]);
+  // A pace with points missing (a card recorded before points were required): no tier guess, light until given.
+  const card = cardOrRefuse(id);
+  card.models = { ...card.models!, questions: card.models!.questions.map((q) => (q.id === 'q4' ? q : { id: q.id })) };
+  card.pace = { minutes: 60, points: 100 };
+  writeCard(card, NOW);
+  assert.deepEqual(heavy(), [['q1', null, false, 1], ['q2', null, false, 1], ['q3', null, false, 1], ['q4', 10, true, 3]]);
+  assert.match(check(id).blocking.join('\n'), /Model question q1 \(no points given yet\) has 0 of the 1 variation it wants/);
+});
+
+test('models --points without --q: points added to the models recorded, their variations and the runs at work kept; unknown ids and points above the total refused', () => {
+  const id = modelCard();
+  const cli = (...args: string[]) => learnCommand('models', ['--id', id, ...args], NOW) as { models: { questions: { id: string; points?: number }[]; pointsWhy?: string; at: string }; pace: unknown };
+  // Nothing recorded yet: --points alone cannot record them.
+  assert.throws(() => cli('--points', 'q1=10', '--why', 'From the cover page.'), refusedWith(/The model questions are not recorded yet: name them with --q, each with its points/));
+  // Recorded with no pace (points then optional), with items and a variation of q1, and a run at work on q2's variations.
+  recordModels(id, { q: 'q1,q2,q3,q4', points: 'q1=10', none: false, why: 'The final is variations of the practice exam.' }, NOW);
+  const at = cardOrRefuse(id).models!.at;
+  saveItems(id, [...SOURCE_ITEMS, ...FILL, VARY('mlp-221-v1', 'q1', ['backprop'], { minutes: 6 })], NOW);
+  writeClaims(id, { version: 1, claims: [{ runId: 'r-v', step: 'variations', unit: ['q2'], at: NOW.toISOString(), until: later(LEASE_MS).toISOString() }], scheduled: [] });
+  assert.equal(stepNow(id).kind, 'variations');
+
+  let message = '';
+  try { cli('--points', 'q9=2,q1=150,q2=x', '--pace', '60/100', '--override', 'x', '--why', 'From the cover page.'); } catch (e) { message = (e as Error).message; }
+  assert.match(message, /^The model questions were refused\. Nothing was saved\. Fix these:/);
+  for (const re of [
+    /--points: q9 is not a model question of this card; points go to the ones recorded \(q1, q2, q3, q4\)\./,
+    /--points: q1=150 is not a point value from 0 to the test's total \(100\)\./, /--points: "q2=x" is not like "q125=10"\./,
+    /--override goes only with --none/,
+    /so every model question needs its points; q3, q4 have none/,      // q2 is named, malformed: its own problem
+  ]) assert.match(message, re);
+  // A pace whose total is below points already recorded.
+  assert.throws(() => cli('--pace', '6/8', '--points', 'q2=2,q3=2,q4=2', '--why', 'A quiz.'), refusedWith(/--points: q1 is recorded as worth 10 points, more than the test's total of 8: give it again/));
+  assert.deepEqual([cardOrRefuse(id).models!.questions, cardOrRefuse(id).pace], [[{ id: 'q1', points: 10 }, { id: 'q2' }, { id: 'q3' }, { id: 'q4' }], undefined]);
+
+  const out = cli('--points', 'q2=2,q3=8,q4=2', '--pace', '60/100', '--why', 'Cover table: Part A multiple choice 2 pts each (q2, q4); q3 is C4, 8 points.');
+  assert.deepEqual([out.models.questions, out.pace, out.models.pointsWhy, out.models.at], [
+    [{ id: 'q1', points: 10 }, { id: 'q2', points: 2 }, { id: 'q3', points: 8 }, { id: 'q4', points: 2 }], { minutes: 60, points: 100 },
+    'Cover table: Part A multiple choice 2 pts each (q2, q4); q3 is C4, 8 points.', at,
+  ]);
+  // The variation stays, and so does the run at work on q2.
+  assert.deepEqual([cardOrRefuse(id).items.filter((i) => i.varies).map((i) => i.slug), readClaims(id).claims.map((c) => [c.runId, c.unit])], [['mlp-221-v1'], [['r-v', ['q2']]]]);
+  assert.deepEqual([check(id).models!.noPoints, check(id).models!.pointsWhy, stepNow(id).kind], [[], 'Cover table: Part A multiple choice 2 pts each (q2, q4); q3 is C4, 8 points.', 'variations']);
+  // A correction of one: the others keep theirs.
+  assert.deepEqual(cli('--points', 'q3=16', '--why', 'q3 is C3, 16 points.').models.questions.map((q) => q.points), [10, 2, 16, 2]);
+
+  // A card that records none has nothing to give points to.
+  const none = candidatesCard('Deep learning final', ['hw/hw1.md', 'lecture-5.md']);
+  recordModels(none, { none: true, why: 'Lecture examples and homework.' }, NOW);
+  assert.throws(() => learnCommand('models', ['--id', none, '--points', 'q1=2', '--why', 'Points.'], NOW), refusedWith(/the card records no model questions \(--none\)/));
+});
+
+test('a building card with a pace whose model questions lack points goes back to models, ahead of variations; the runs at work keep their claims; the step hands the questions and the lines that state points', () => {
+  const id = modelCard();
+  const b = begin(id, NOW);
+  fs.appendFileSync(path.join(b.paths.sources, 'practice.md'), '\n## Cover page\nTime: 60 minutes. Total: 100 points.\n\n| Part | Format | Points |\n| :--- | :--- | :---: |\n| A | 2 multiple choice (2 pts each) | 4 |\n| C1 | Backprop | 10 |\n| C2 | Softmax | 8 |\n\nRead the question twice.\n');
+  recordModels(id, { q: 'q1,q2,q3,q4', points: 'q1=10', none: false, why: 'The final is variations of the practice exam.' }, NOW);
+  saveItems(id, [...SOURCE_ITEMS, ...FILL], NOW);
+  // A card whose pace was recorded before points were required, at variations, a run at work on q1.
+  const card = cardOrRefuse(id);
+  card.pace = { minutes: 60, points: 100 };
+  writeCard(card, NOW);
+  writeClaims(id, { version: 1, claims: [{ runId: 'r-v', step: 'variations', unit: ['q1'], at: NOW.toISOString(), until: later(LEASE_MS).toISOString() }], scheduled: [] });
+
+  assert.equal(stepNow(id).kind, 'models');
+  const c = check(id);
+  assert.deepEqual([c.step, c.models!.noPoints], ['models', ['q2', 'q3', 'q4']]);
+  assert.match(c.blocking[0]!, /^3 model questions have no points, and the test's total is known \(100 points in 60 minutes\): q2, q3, q4\. Add them without recording the models again: `learn models --id deep-learning-final --points q2=2,q3=2,\.\.\. --why "<where the points come from>"` \(no --q; the models and their variations stay\)\./);
+  // r-v keeps its claim, so the models run waits for it.
+  const settled = settle(cardOrRefuse(id), readClaims(id), later(1000));
+  assert.deepEqual([settled.claims.map((x) => x.runId), wanted(cardOrRefuse(id), settled)], [['r-v'], 0]);
+
+  const run = begin(id, later(2000), 'r-points');
+  const step = run.step as Extract<Step, { kind: 'models' }>;
+  assert.deepEqual([step.kind, step.missing, step.files.map((f) => [f.path, f.questions.map((q) => q.id)]), step.evidence], ['models', ['q2', 'q3', 'q4'], [['sources/practice.md', ['q2', 'q3', 'q4']]], []]);
+  assert.match(step.say, /^The model questions are recorded, but 3 of them have no points while the test's total is known \(100 points in 60 minutes\): q2, q3, q4\./);
+  assert.match(step.say, /`learn models --id deep-learning-final --points q2=2,q3=2,\.\.\. --why "<where the points come from: stated, from a part's per-question points, or estimated>"`/);
+  // The lines of the material that state points, the cover table whole (its separator row left out).
+  assert.deepEqual(step.points, [{ path: 'sources/practice.md', lines: [
+    'Q1. Backprop through a 2-2-1 MLP (10 points).', 'Q2. Which mask is causal? (2 points)', 'Time: 60 minutes. Total: 100 points.',
+    '| Part | Format | Points |', '| A | 2 multiple choice (2 pts each) | 4 |', '| C1 | Backprop | 10 |', '| C2 | Softmax | 8 |',
+  ] }]);
+  assert.deepEqual(readClaims(id).claims.map((x) => [x.runId, x.step]), [['r-v', 'variations'], ['r-points', 'models']]);
+
+  // Points added: back to variations, r-v's claim still held, q3 now heavy by its points.
+  recordModels(id, { points: 'q2=2,q3=8,q4=2', none: false, why: 'The cover table: Part A 2 pts each; C2 8 points.' }, later(3000));
+  assert.equal(stepNow(id).kind, 'variations');
+  assert.deepEqual(check(id).models!.questions.map((q) => [q.id, q.heavy]), [['q1', true], ['q2', false], ['q3', true], ['q4', false]]);
+  assert.ok(readClaims(id).claims.some((x) => x.runId === 'r-v'));
 });
 
 test('pace: an item of a model question takes about its share of the test\'s time; none checked without a pace', () => {

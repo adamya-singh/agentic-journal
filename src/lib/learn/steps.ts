@@ -16,8 +16,8 @@ import { questionsLeft, readyProblems, thinTopics } from './gates.ts';
 import { drawPdf, pdfFactsOf, type Sheet } from './pages.ts';
 import { readLedger, sourceFiles, unreadFiles, type FileKind, type SourceFile } from './reading.ts';
 import { spoilersOf, type Spoiler } from './spoilers.ts';
-import { cardFolder } from './store.ts';
-import { confirmedQuestions, mappedPoints, modelCandidates, needsModels, paceRange, variationBatchOf, variationsLeft, type ModelFile, type VariationWant } from './models.ts';
+import { cardFolder, cardOrRefuse } from './store.ts';
+import { confirmedQuestions, mappedPoints, modelCandidates, needsModels, needsPoints, paceRange, pointless, pointsEvidence, POINTS_HOW, variationBatchOf, variationsLeft, type ModelFile, type PointsEvidence, type VariationWant } from './models.ts';
 import { triageBatch, triageBatchOf, triageQuestions, type TriageQuestion } from './triage.ts';
 import type { Difficulty } from '../practice/types.ts';
 import type { PostBlock } from '../experiments/types.ts';
@@ -49,7 +49,10 @@ export type Step =
   | { kind: 'triage'; questions: TriageQuestion[]; left: number; say: string }
   | { kind: 'source-items'; questions: { id: string; path: string; where: string; what: string }[]; left: number; topics: { id: string; name: string; importance: number }[]; say: string }
   | { kind: 'topic-items'; topic: { id: string; name: string; importance: number; about: string; where: string; have: number; need: number }; write: number; has: { slug: string; title: string; difficulty: Difficulty; origin: ItemOrigin; kind: string }[]; say: string }
-  | { kind: 'models'; target: { goal: string; request: string }; files: ModelFile[]; evidence: { path: string; gives: string }[]; pace: LearnPace | null; say: string }
+  // With `missing`, the models are recorded and these have no points while the test's total is known: the run adds
+  // them (`learn models --points` without --q), from `points`, the lines of the material that state points (filled by
+  // prepareStep); `files` then holds only the questions that lack them.
+  | { kind: 'models'; target: { goal: string; request: string }; files: ModelFile[]; evidence: { path: string; gives: string }[]; pace: LearnPace | null; missing?: string[]; points?: PointsEvidence[]; say: string }
   | { kind: 'variations'; questions: VariationTask[]; left: number; pace: LearnPace | null; say: string }
   | { kind: 'fix'; problems: string[]; spoilers: Spoiler[]; say: string }
   | { kind: 'finish'; points?: { total: number; mapped: number }; say: string }
@@ -166,6 +169,9 @@ export function stepKind(card: LearnCard): StepKind {
   if (untriaged.length > 0) return 'triage';
   // A card built before this step met it wherever it was (even at fix or finish): the models come first.
   if (needsModels(card)) return 'models';
+  // The test's total is known and a model question has no points: back to models to add them, ahead of the
+  // variations (how many each wants rests on its points); runs at work keep their claims (claims.ts).
+  if (needsPoints(card)) return 'models';
   if (uncarried.some((q) => q.confirmed)) return 'source-items';
   if (thinTopics(card).length > 0) return 'topic-items';
   if (variationsLeft(card).length > 0) return 'variations';
@@ -221,6 +227,20 @@ function pickStep(card: LearnCard, allow?: Allow): Step {
       };
     }
     case 'models': {
+      if (card.models) {
+        // Recorded, but some have no points while the test's total is known.
+        const missing = pointless(card);
+        const lacking = new Set(missing);
+        const files = modelCandidates(card).files
+          .map((f) => ({ ...f, questions: f.questions.filter((q) => lacking.has(q.id)) }))
+          .filter((f) => f.questions.length > 0);
+        const pace = card.pace!;
+        const example = missing.slice(0, 2).map((q) => `${q}=2`).join(',');
+        return {
+          kind: 'models', target: { goal: card.goal, request: card.request.prompt }, files, evidence: [], pace, missing,
+          say: `The model questions are recorded, but ${missing.length} of them ${missing.length === 1 ? 'has' : 'have'} no points while the test's total is known (${pace.points} points in ${pace.minutes} minutes): ${missing.join(', ')}. Without points their items' pace is never checked and how many variations each wants is guessed. Find each one's points in "points" (the lines of the material that state points, a cover table among them), the questions' "where" in "files", and notes.md, and add them: \`learn models --id ${id} --points ${example},... --why "<where the points come from: stated, from a part's per-question points, or estimated>"\` (no --q: the models, their variations and the runs at work stay; every model question without points must get them in this one call). ${POINTS_HOW} Then \`handoff\`.`,
+        };
+      }
       const { files, evidence } = modelCandidates(card);
       const n = files.reduce((s, f) => s + f.questions.length, 0);
       const flagged = files.filter((f) => f.testLike);
@@ -229,7 +249,7 @@ function pickStep(card: LearnCard, allow?: Allow): Step {
         : '';
       return {
         kind: 'models', target: { goal: card.goal, request: card.request.prompt }, files, evidence, pace: card.pace ?? null,
-        say: `Where does the test come from? Of these ${plural(n, 'confirmed question')} (by file), name the ones the test is drawn from (a practice exam it varies, past papers, sample questions), judged from "target", "evidence" and notes.md, with the points the material gives each and the test's minutes for its total points when it states them: \`learn models --id ${id} --q q1,q2 [--points q2=10] [--pace 60/100] --why "..."\`, or \`--none --why "..."\` when the test is drawn from no known questions. This step is not about whether the items are enough: items that carry a model question do not replace its variations, which are always extra.${flaggedSay} Then \`handoff\`.`,
+        say: `Where does the test come from? Of these ${plural(n, 'confirmed question')} (by file), name the ones the test is drawn from (a practice exam it varies, past papers, sample questions), judged from "target", "evidence" and notes.md, with the points the material gives each and the test's minutes for its total points when it states them: \`learn models --id ${id} --q q1,q2 [--points q2=10] [--pace 60/100] --why "..."\`, or \`--none --why "..."\` when the test is drawn from no known questions. Once the test's total is known (--pace, or a pace already recorded${card.pace ? `: ${card.pace.minutes}/${card.pace.points}` : ''}), every model question needs its points: ${POINTS_HOW} This step is not about whether the items are enough: items that carry a model question do not replace its variations, which are always extra.${flaggedSay} Then \`handoff\`.`,
       };
     }
     case 'source-items': {
@@ -328,6 +348,7 @@ export function prepareStep(id: string, step: Step): Step {
       }),
     };
   }
+  if (step.kind === 'models' && step.missing) return { ...step, points: pointsEvidence(cardOrRefuse(id)) };
   if (step.kind === 'map') writeOutline(id);
   return step;
 }
