@@ -5,13 +5,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { NextRequest } from 'next/server';
 import { cardGET, cardPOST, listGET, listPOST } from '../src/app/api/learn/handler.ts';
-import { begin, check, dropItem, failBuild, markReady, needOf, note, recordRead, saveDefinition, saveItems, showCard, showItem } from '../src/lib/learn/build.ts';
+import { begin, check, dropItem, failBuild, markReady, needOf, note, recordRead, saveDefinition, saveItems, showCard, showItem, waive } from '../src/lib/learn/build.ts';
+import { pdfToolsAvailable } from '../src/lib/learn/pages.ts';
+import { outlinePath, stepOf, type Step } from '../src/lib/learn/steps.ts';
+import { ensureWatchdog, removeWatchdog, tend, WATCHDOG_NAME } from '../src/lib/learn/watchdog.ts';
 import { inventory, THIN_PAGE_CHARS } from '../src/lib/learn/reading.ts';
 import { numberTokens, spoilersOf } from '../src/lib/learn/spoilers.ts';
 import { learnBrief, learnRef } from '../src/lib/learn/brief.ts';
 import { learnCommand } from '../src/lib/learn/cli.ts';
 import { mathProblem } from '../src/lib/learn/math.ts';
-import { buildMessage, continueCard, handoffCard, HANDOFFS_MAX, launchArgs, requestCard, setLaunchRunner } from '../src/lib/learn/requests.ts';
+import { buildMessage, continueCard, handoffCard, HANDOFF_DELAY_MS, HANDOFFS_MAX, launchArgs, requestCard, setLaunchRunner } from '../src/lib/learn/requests.ts';
 import { cardIdFor, cardOrRefuse, createCard, isStale, readCard, writeCard } from '../src/lib/learn/store.ts';
 import { cardTrack } from '../src/lib/learn/track.ts';
 import { learnView, readinessOf, summaryOf } from '../src/lib/learn/view.ts';
@@ -22,7 +25,7 @@ import { targetOf } from '../src/lib/practice/roi.ts';
 let dir: string, ws: string;
 const saved: Record<string, string | undefined> = {};
 beforeEach(() => {
-  for (const k of ['BACKEND_DATA_DIR', 'OPENCLAW_WORKSPACE_DIR', 'LEARN_BUILD_DISABLED']) saved[k] = process.env[k];
+  for (const k of ['BACKEND_DATA_DIR', 'OPENCLAW_WORKSPACE_DIR', 'LEARN_BUILD_DISABLED', 'LEARN_MONTAGE_DISABLED']) saved[k] = process.env[k];
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'learn-test-data-'));
   ws = fs.mkdtempSync(path.join(os.tmpdir(), 'learn-test-ws-'));
   process.env.BACKEND_DATA_DIR = dir;
@@ -68,15 +71,17 @@ const DEFINITION = (over: Record<string, unknown> = {}) => ({
 });
 const ITEMS = [
   ITEM('matrix-shapes', ['linear-algebra']), ITEM('outer-product', ['linear-algebra']), ITEM('rank-one', ['linear-algebra'], 'medium'),
-  ITEM('sigmoid-grad', ['backprop'], 'easy', { minutes: 4, origin: 'source', sources: [{ label: 'Final 2025, B1', path: 'sources/final-2025.pdf', page: 2 }] }),
+  ITEM('sigmoid-grad', ['backprop'], 'easy', { minutes: 4, origin: 'source', carries: 'q1', sources: [{ label: 'Final 2025, B1', path: 'sources/final-2025.pdf', page: 2 }] }),
   ITEM('mlp-backprop', ['backprop', 'linear-algebra'], 'medium'), ITEM('softmax-grad', ['backprop'], 'hard'),
   ITEM('conv-output-size', ['cnn'], 'easy', { kind: 'Multiple choice' }), ITEM('conv-params', ['cnn']), ITEM('pooling-grad', ['cnn', 'backprop'], 'medium'),
   ITEM('attention-shapes', ['attention'], 'easy', { kind: 'Multiple choice' }), ITEM('scaled-dot', ['attention']), ITEM('mask-softmax', ['attention', 'backprop'], 'medium'),
 ];
 
-/** A tiny real PDF of one page, written by hand with a correct cross-reference table. */
-function tinyPdf(): Buffer {
-  const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>', '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >>'];
+/** A tiny real PDF of blank pages, written by hand with a correct cross-reference table. */
+function tinyPdf(pages = 1): Buffer {
+  const kids = Array.from({ length: pages }, (_, i) => `${i + 3} 0 R`).join(' ');
+  const objects = ['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [${kids}] /Count ${pages} >>`,
+    ...Array.from({ length: pages }, () => '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >>')];
   let out = '%PDF-1.4\n';
   const offsets: number[] = [];
   objects.forEach((o, i) => { offsets.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
@@ -86,8 +91,14 @@ function tinyPdf(): Buffer {
   return Buffer.from(out, 'latin1');
 }
 
-/** What OpenClaw records after opening the fixture's one file: one question in it (item "sigmoid-grad" takes it). */
-const READ_ALL = [{ path: 'sources/final-2025.pdf', read: 'whole', questions: 1, gives: 'Last year\'s final with its marking.' }];
+/** What OpenClaw records after looking at the fixture's one page: one question in it, q1 (item "sigmoid-grad" carries it). */
+const READ_ALL = [{
+  path: 'sources/final-2025.pdf', read: 'whole', gives: 'Last year\'s final with its marking.',
+  outline: [{ page: 1, says: 'Part B: B1, the derivative of the sigmoid at 0.' }],
+  questions: [{ where: 'page 1, B1', what: 'The derivative of the sigmoid at 0.' }],
+}];
+/** One outline line for each of the first `n` pages. */
+const outline = (n: number) => Array.from({ length: n }, (_, i) => ({ page: i + 1, says: `Page ${i + 1}: a slide.` }));
 
 /** A card built the way OpenClaw builds it: request, begin, the file copied over and read, save, items, ready. */
 function builtCard(over: Record<string, unknown> = {}, now = NOW) {
@@ -108,6 +119,8 @@ test('refusals say where the problem is and what to do', () => {
   const card = createCard('Learn deep learning', NOW);
   begin(card.id, NOW);
   fs.writeFileSync(path.join(ws, 'learn', card.id, 'sources', 'final-2025.pdf'), tinyPdf());
+  assert.throws(() => saveDefinition(card.id, DEFINITION(), NOW), refusedWith(/1 file is not read yet \(sources\/final-2025\.pdf\)\. Nothing was saved; run `begin` for the read step/));
+  recordRead(card.id, READ_ALL, NOW);
 
   const badId = DEFINITION();
   (badId.topics as { id: string }[])[0]!.id = 'Linear Algebra';
@@ -170,10 +183,11 @@ test('begin, save, items, check, ready', () => {
   assert.equal(begin(card.id, NOW).status, 'building');                     // fine to call again
 
   fs.writeFileSync(path.join(b.paths.sources, 'final-2025.pdf'), tinyPdf());
+  assert.equal(recordRead(card.id, READ_ALL, NOW).questions[0]!.id, 'q1');
   assert.deepEqual(saveDefinition(card.id, DEFINITION(), NOW).saved, { topics: 4, tiers: 2, sources: 1, items: 0 });
   assert.equal(cardOrRefuse(card.id).name, 'Deep learning final');
 
-  assert.throws(() => markReady(card.id, NOW), refusedWith(/The card has 0 items; it needs at least 10\.[\s\S]*Topic "linear-algebra" is the main topic of 0 items; its importance calls for 3 \(max\(3, importance\)\)\. Write 3 more\.[\s\S]*1 file under sources\/ has no reading entry: sources\/final-2025\.pdf\./));
+  assert.throws(() => markReady(card.id, NOW), refusedWith(/The card has 0 items; it needs at least 10\.[\s\S]*Topic "linear-algebra" is the main topic of 0 items; its importance calls for 3 \(max\(3, importance\)\)\. Write 3 more\.[\s\S]*1 question of his material is on no item: q1\./));
   const first = saveItems(card.id, ITEMS.slice(0, 7), NOW);
   assert.deepEqual([first.added, first.replaced, first.items], [7, [], 7]);
   let report = check(card.id);
@@ -181,15 +195,14 @@ test('begin, save, items, check, ready', () => {
   assert.deepEqual(report.noItems, ['attention']);
   assert.deepEqual(report.thin, [{ id: 'cnn', have: 1, need: 3 }, { id: 'attention', have: 0, need: 3 }]);
   assert.deepEqual(report.topics.map((t) => [t.id, t.need]), [['backprop', 3], ['attention', 3], ['linear-algebra', 3], ['cnn', 3]]);   // by importance
-  assert.deepEqual(report.unread, ['sources/final-2025.pdf']);
+  assert.deepEqual([report.unread, report.uncarried, report.step], [[], [], 'topic-items']);
   assert.deepEqual(report.byKind, { 'Hand calculation': 6, 'Multiple choice': 1 });
 
   const rest = saveItems(card.id, [...ITEMS.slice(6), { ...ITEMS[0]!, title: 'Matrix shapes, again' }], NOW);
   assert.deepEqual([rest.added, rest.replaced, rest.items], [5, ['matrix-shapes', 'conv-output-size'], 12]);
-  recordRead(card.id, READ_ALL, NOW);
   report = check(card.id);
   assert.deepEqual([report.canBeReady, report.blocking, report.noItems, report.missingSources, report.thin, report.unread], [true, [], [], [], [], []]);
-  assert.deepEqual([report.questionsInMaterial, report.sourceItems, report.spoilers], [1, 1, []]);
+  assert.deepEqual([report.questionsInMaterial, report.sourceItems, report.spoilers, report.uncarried, report.waived, report.step], [1, 1, [], [], [], 'finish']);
   // Items stay grouped by main topic in the map's order.
   assert.deepEqual(cardOrRefuse(card.id).items.map((i) => i.topics[0]), ['linear-algebra', 'linear-algebra', 'linear-algebra', 'backprop', 'backprop', 'backprop', 'cnn', 'cnn', 'cnn', 'attention', 'attention', 'attention']);
 
@@ -408,7 +421,7 @@ test('requestCard: a unique id, the request kept, nothing launched when builds a
   // The launch: his words never go in it; the run reads them from begin.
   const args = launchArgs('deep-learning-final', NOW);
   assert.deepEqual(args.slice(0, 2), ['cron', 'add']);
-  assert.equal(args[args.indexOf('--timeout-seconds') + 1], '3600');
+  assert.equal(args[args.indexOf('--timeout-seconds') + 1], '1800');
   assert.equal(args[args.indexOf('--session') + 1], 'isolated');
   assert.ok(args.includes('--delete-after-run') && args.includes('--no-deliver'));
   assert.doesNotMatch(args.join(' '), /Deep Learning final!/);
@@ -505,16 +518,20 @@ test('writeCard keeps what is written; an unreadable id is no card', () => {
 
 // ---- Reading ledger, enough items where the points are, spoilers, handing a build on
 
-/** A card begun and given its definition, with the fixture PDF and whatever else is put in sources/. */
+
+/** A card begun, its fixture PDF read (q1), and its definition saved. */
 function begun(over: Record<string, unknown> = {}) {
   const card = createCard('Deep learning final', NOW);
   const b = begin(card.id, NOW);
   fs.writeFileSync(path.join(b.paths.sources, 'final-2025.pdf'), tinyPdf());
+  recordRead(card.id, READ_ALL, NOW);
   saveDefinition(card.id, DEFINITION(over), NOW);
   return { id: card.id, sources: b.paths.sources };
 }
+const stepNow = (id: string, draw = false) => stepOf(cardOrRefuse(id), draw);
+const kindsOf = (step: Step) => step.kind === 'read' ? step.files.map((f) => f.path) : step.kind;
 
-test('inventory lists every file under sources/ with its pages, pictures and lines; read adds and replaces by path', () => {
+test('inventory lists every file under sources/ with its pages, pictures and lines and its ledger entry', () => {
   const { id, sources } = begun();
   fs.mkdirSync(path.join(sources, 'lectures'));
   fs.writeFileSync(path.join(sources, 'lectures', 'notes.md'), '# Week 1\nBackprop\nChain rule\n');
@@ -524,60 +541,258 @@ test('inventory lists every file under sources/ with its pages, pictures and lin
   const inv = inventory(id);
   assert.deepEqual(inv.files.map((f) => [f.path, f.kind]), [['sources/final-2025.pdf', 'pdf'], ['sources/lectures/notes.md', 'text'], ['sources/slide.png', 'image']]);
   const pdf = inv.files[0]!;
-  assert.deepEqual([pdf.pages, pdf.thinPages, pdf.entry], [1, [1], null]);       // a page with no text is a picture
+  assert.deepEqual([pdf.pages, pdf.thinPages, pdf.entry!.read, pdf.entry!.questions], [1, [1], 'whole', [{ id: 'q1', where: 'page 1, B1', what: 'The derivative of the sigmoid at 0.' }]]);
   assert.equal(inv.files[1]!.lines, 4);
-  assert.deepEqual(inv.unread, ['sources/final-2025.pdf', 'sources/lectures/notes.md', 'sources/slide.png']);
+  assert.deepEqual(inv.unread, ['sources/lectures/notes.md', 'sources/slide.png']);
   assert.equal('note' in inv, false);
   assert.ok(THIN_PAGE_CHARS === 200);
-
-  const first = recordRead(id, [{ path: 'sources/final-2025.pdf', read: 'whole', questions: 4, gives: 'The final.' }, { path: 'sources/slide.png', read: 'skipped', why: 'A logo.', questions: 0, gives: 'Nothing.' }], NOW);
-  assert.deepEqual([first.added, first.replaced, first.entries, first.unread], [2, [], 2, ['sources/lectures/notes.md']]);
-  const again = recordRead(id, [{ path: 'sources/final-2025.pdf', read: 'part', why: 'Pages 3-4 are the cover.', questions: 3, gives: 'The final, parts A-C.' }], NOW);
-  assert.deepEqual([again.added, again.replaced, again.entries], [0, ['sources/final-2025.pdf'], 2]);
-  const after = inventory(id);
-  assert.deepEqual(after.files[0]!.entry, { path: 'sources/final-2025.pdf', read: 'part', why: 'Pages 3-4 are the cover.', questions: 3, gives: 'The final, parts A-C.', at: NOW.toISOString() });
-  assert.equal(check(id).questionsInMaterial, 3);
   assert.ok(fs.existsSync(path.join(dir, 'learn', id, 'reading.json')));
   assert.equal(fs.existsSync(path.join(ws, 'learn', id, 'reading.json')), false);
-
-  // Refusals: all or nothing, each by its path.
-  let message = '';
-  try {
-    recordRead(id, [
-      { path: 'work/draft.md', read: 'whole', questions: 0, gives: 'x' },
-      { path: 'sources/lectures/notes.md', read: 'part', questions: 1, gives: 'Week 1.' },
-      { path: 'sources/slide.png', read: 'whole', questions: -1, gives: '' },
-    ], NOW);
-  } catch (e) { message = (e as Error).message; }
-  assert.match(message, /^The reading entries were refused\. Nothing was saved\./);
-  assert.match(message, /Entry "work\/draft\.md": there is no file "work\/draft\.md" under sources\//);
-  assert.match(message, /Entry "sources\/lectures\/notes\.md", why: say why the file was read only in part or skipped\./);
-  assert.match(message, /Entry "sources\/slide\.png", questions: A whole number, 0 or more\./);
-  assert.match(message, /Entry "sources\/slide\.png", gives: Say in a line what the file gives the card\./);
-  assert.deepEqual(inventory(id).unread, ['sources/lectures/notes.md']);
-  assert.throws(() => recordRead(id, [READ_ALL[0], READ_ALL[0]], NOW), refusedWith(/the path is given twice/));
-  assert.throws(() => recordRead(createCard('Other card', NOW).id, READ_ALL, NOW), refusedWith(/is requested: run `learn begin/));
 
   // Without poppler, PDFs carry no pages and the inventory says so once.
   process.env.LEARN_PDF_TOOLS_DISABLED = '1';
   try {
     const bare = inventory(id);
     assert.equal(bare.files[0]!.pages, undefined);
-    assert.match(bare.note!, /pdfinfo and pdftotext are not installed/);
+    assert.match(bare.note!, /pdfinfo, pdftotext and pdftoppm are not installed/);
   } finally { delete process.env.LEARN_PDF_TOOLS_DISABLED; }
 });
 
-test('ready: an unread file, a thin topic, a spoiler or questions of the material left out each refuse it', () => {
+test('the steps of a whole build: gather, read in batches (text, then images, then about 60 PDF pages), map, source items, topics, fix, finish', async () => {
+  process.env.LEARN_MONTAGE_DISABLED = '1';                                  // one PNG a page: quick, and checkable
+  const card = createCard('Deep learning final', NOW);
+  const b = begin(card.id, NOW);
+  assert.equal(b.step.kind, 'gather');
+  assert.equal(b.runMinutes, 25);
+  assert.match((b.step as { say: string }).say, /sources\/no-material\.md/);
+  // The CLI's begin also answers for the watchdog (off here: builds are disabled).
+  assert.equal((await (learnCommand('begin', ['--id', card.id], NOW) as Promise<{ watchdog: string }>)).watchdog, 'disabled');
+
+  const src = b.paths.sources;
+  fs.writeFileSync(path.join(src, 'notes.md'), '# Week 3\nQ. Why does the KL term pull the posterior to the prior?\n');
+  fs.writeFileSync(path.join(src, 'whiteboard.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  fs.writeFileSync(path.join(src, 'a.pdf'), tinyPdf(25));
+  fs.writeFileSync(path.join(src, 'b.pdf'), tinyPdf(25));
+  fs.writeFileSync(path.join(src, 'c.pdf'), tinyPdf(20));
+  fs.writeFileSync(path.join(src, 'long.pdf'), tinyPdf(61));
+
+  // Text first.
+  let step = stepNow(card.id);
+  assert.deepEqual([kindsOf(step), (step as { left: number }).left], [['sources/notes.md'], 5]);
+  assert.deepEqual((step as Extract<Step, { kind: 'read' }>).files[0], { path: 'sources/notes.md', kind: 'text', bytes: 66, lines: 3 });
+  assert.throws(() => recordRead(card.id, [{ path: 'sources/a.pdf', read: 'whole', gives: 'x', outline: outline(25) }], NOW), refusedWith(/Entry "sources\/a\.pdf": this file is not in the current read step/));
+  const notes = recordRead(card.id, [{ path: 'sources/notes.md', read: 'whole', gives: 'Week 3 notes.', questions: [{ where: 'line 2', what: 'Why the KL term pulls to the prior.' }] }], NOW);
+  assert.deepEqual(notes.questions, [{ id: 'q1', path: 'sources/notes.md', where: 'line 2', what: 'Why the KL term pulls to the prior.' }]);
+
+  // Then images, each its own sheet.
+  step = stepNow(card.id);
+  assert.deepEqual(kindsOf(step), ['sources/whiteboard.png']);
+  assert.deepEqual((step as Extract<Step, { kind: 'read' }>).files[0]!.sheets, [{ file: path.join(src, 'whiteboard.png'), pages: [1, 1] }]);
+  recordRead(card.id, [{ path: 'sources/whiteboard.png', read: 'whole', gives: 'A photo of the board.', outline: [{ page: 1, says: 'The ELBO split into two terms.' }] }], NOW);
+
+  // Then PDFs: 25 + 25 pages in one run; the next 20 would pass 60.
+  const drawn = begin(card.id, NOW).step as Extract<Step, { kind: 'read' }>;
+  assert.deepEqual([drawn.files.map((f) => [f.path, f.pages]), drawn.left], [[['sources/a.pdf', 25], ['sources/b.pdf', 25]], 2]);
+  if (pdfToolsAvailable()) {
+    const a = drawn.files[0]!;
+    assert.equal(a.sheets!.length, 25);                                       // no montage: one PNG a page
+    assert.deepEqual(a.sheets![6], { file: path.join(ws, 'learn', card.id, 'work', 'pages', 'a', '7.png'), pages: [7, 7] });
+    assert.ok(a.sheets!.every((sh) => fs.existsSync(sh.file)));
+    assert.match(fs.readFileSync(a.text!, 'utf8'), /--- page 1 ---[\s\S]*--- page 25 ---/);
+    assert.equal(fs.existsSync(path.join(ws, 'learn', card.id, 'work', 'pages', 'c')), false);   // only this step's files are drawn
+  }
+  recordRead(card.id, [
+    { path: 'sources/a.pdf', read: 'whole', gives: 'Lecture 9.', outline: outline(23) },     // 23 of 25 is 90%
+    { path: 'sources/b.pdf', read: 'whole', gives: 'Lecture 10.', outline: outline(25) },
+  ], NOW);
+  step = stepNow(card.id);
+  assert.deepEqual([kindsOf(step), (step as { left: number }).left], [['sources/c.pdf'], 1]);
+  recordRead(card.id, [{ path: 'sources/c.pdf', read: 'whole', gives: 'Lecture 11.', outline: outline(20) }], NOW);
+  // A PDF longer than a run's pages goes alone.
+  step = stepNow(card.id);
+  assert.deepEqual([kindsOf(step), (step as { left: number }).left], [['sources/long.pdf'], 0]);
+  recordRead(card.id, [{ path: 'sources/long.pdf', read: 'whole', gives: 'The practice final.', outline: outline(61), questions: [{ where: 'page 3, P1', what: 'Derive the ELBO.' }, { where: 'page 4, P2', what: 'Reparameterise a Gaussian.' }] }], NOW);
+
+  // Every file read: the map, from the outline the ledger makes.
+  const map = begin(card.id, NOW).step as Extract<Step, { kind: 'map' }>;
+  assert.deepEqual([map.kind, map.outline, map.questions], ['map', outlinePath(card.id), 3]);
+  const written = fs.readFileSync(map.outline, 'utf8');
+  assert.match(written, /## sources\/long\.pdf[\s\S]*- p61: Page 61: a slide\.[\s\S]*- q3 \(page 4, P2\): Reparameterise a Gaussian\./);
+  saveDefinition(card.id, DEFINITION({ sources: [] }), NOW);
+
+  // The questions of his material become items, each carrying its id.
+  step = stepNow(card.id);
+  assert.equal(step.kind, 'source-items');
+  const src1 = step as Extract<Step, { kind: 'source-items' }>;
+  assert.deepEqual([src1.questions.map((q) => q.id), src1.left, src1.topics.map((t) => t.id)], [['q1', 'q2', 'q3'], 0, ['linear-algebra', 'backprop', 'cnn', 'attention']]);
+  saveItems(card.id, [
+    ITEM('kl-pull', ['backprop'], 'medium', { origin: 'source', carries: 'q1' }),
+    ITEM('elbo', ['backprop'], 'hard', { origin: 'source', carries: 'q2' }),
+    ITEM('reparam', ['attention'], 'medium', { origin: 'variation', carries: 'q3' }),
+  ], NOW);
+
+  // Then the thin topics, the heaviest first (backprop and attention weigh 3; backprop comes first in the map).
+  const topic = stepNow(card.id) as Extract<Step, { kind: 'topic-items' }>;
+  assert.deepEqual([topic.kind, topic.topic.id, topic.topic.have, topic.topic.need, topic.write, topic.has.map((h) => h.slug)], ['topic-items', 'backprop', 2, 3, 1, ['kl-pull', 'elbo']]);
+  saveItems(card.id, [ITEM('softmax-grad', ['backprop'], 'hard')], NOW);
+  assert.equal((stepNow(card.id) as Extract<Step, { kind: 'topic-items' }>).topic.id, 'attention');
+  saveItems(card.id, [ITEM('attention-shapes', ['attention']), ITEM('scaled-dot', ['attention'])], NOW);
+  assert.equal((stepNow(card.id) as Extract<Step, { kind: 'topic-items' }>).topic.id, 'linear-algebra');
+  saveItems(card.id, ITEMS.filter((i) => ['linear-algebra', 'cnn'].includes(i.topics[0]!)), NOW);
+
+  // An answer given away: fix.
+  const leaky = ITEM('sigmoid-quarter', ['cnn'], 'easy', { post: { ...POST('x'), tldr: 'It comes to $\\tfrac14$.' } });
+  saveItems(card.id, [leaky], NOW);
+  const fix = stepNow(card.id) as Extract<Step, { kind: 'fix' }>;
+  assert.equal(fix.kind, 'fix');
+  assert.deepEqual(fix.spoilers, [{ slug: 'sigmoid-quarter', where: 'tldr', found: '1/4' }]);
+  assert.match(fix.problems.join('\n'), /Item "sigmoid-quarter" gives its answer away/);
+  saveItems(card.id, [{ ...leaky, post: POST('x') }], NOW);
+  assert.equal(stepNow(card.id).kind, 'finish');
+  markReady(card.id, NOW);
+  assert.deepEqual(stepNow(card.id), { kind: 'ready' });
+});
+
+test('no material: gather writes sources/no-material.md, read like any text file; no questions means map, then topics', () => {
+  const card = createCard('Probability puzzles', NOW);
+  const b = begin(card.id, NOW);
+  assert.equal(b.step.kind, 'gather');
+  fs.writeFileSync(path.join(b.paths.sources, 'no-material.md'), 'He named no files and there is no public syllabus; the card is built from the request alone.\n');
+  assert.deepEqual(kindsOf(stepNow(card.id)), ['sources/no-material.md']);
+  recordRead(card.id, [{ path: 'sources/no-material.md', read: 'whole', gives: 'Nothing to read: built from the request.' }], NOW);
+  const map = stepNow(card.id, true) as Extract<Step, { kind: 'map' }>;
+  assert.deepEqual([map.kind, map.questions], ['map', 0]);
+  saveDefinition(card.id, DEFINITION({ sources: [] }), NOW);
+  // With no questions there are no source items to write: straight to the topics.
+  assert.equal(stepNow(card.id).kind, 'topic-items');
+  // Items with label-only sources, or none, are fine everywhere.
+  const items = ITEMS.map((i) => (i.slug === 'sigmoid-grad' ? { ...i, origin: 'new', carries: undefined, sources: [{ label: 'His request' }] } : i));
+  saveItems(card.id, items, NOW);
+  const report = check(card.id);
+  assert.deepEqual([report.missingSources, report.sourceItems, report.questionsInMaterial, report.canBeReady, report.step], [[], 0, 0, true, 'finish']);
+  assert.equal(markReady(card.id, NOW).status, 'ready');
+});
+
+test('read refuses what was not looked at; a skip is only a copy; question ids stay put', () => {
+  const card = createCard('Deep learning final', NOW);
+  const b = begin(card.id, NOW);
+  const src = b.paths.sources;
+  fs.writeFileSync(path.join(src, 'notes.md'), 'Week 1\n');
+  fs.writeFileSync(path.join(src, 'notes-copy.md'), 'Week 1\n');
+  fs.writeFileSync(path.join(src, 'data.bin'), 'xyz');
+  // The text batch: all three (notes.md, notes-copy.md, data.bin) together.
+  assert.deepEqual(kindsOf(stepNow(card.id)), ['sources/data.bin', 'sources/notes-copy.md', 'sources/notes.md']);
+  let message = '';
+  try {
+    recordRead(card.id, [
+      { path: 'sources/notes.md', read: 'part', gives: 'x' },
+      { path: 'sources/notes-copy.md', read: 'skipped', gives: 'A copy.' },
+      { path: 'sources/data.bin', read: 'skipped', gives: 'A copy.', copyOf: 'sources/data.bin' },
+      { path: 'sources/missing.md', read: 'whole', gives: 'x' },
+    ], NOW);
+  } catch (e) { message = (e as Error).message; }
+  assert.match(message, /^The reading entries were refused\. Nothing was saved\./);
+  assert.match(message, /Entry "sources\/notes\.md", read: One of whole or skipped \("part" is gone/);
+  assert.match(message, /Entry "sources\/notes-copy\.md": a text file is read whole\. Skip one only as a copy of another file under sources\/ \(give "copyOf"\)\./);
+  assert.match(message, /Entry "sources\/data\.bin", copyOf: a file is not a copy of itself\./);
+  assert.match(message, /Entry "sources\/missing\.md": there is no file "sources\/missing\.md" under sources\//);
+  assert.deepEqual(readCard(card.id)!.status, 'building');
+  assert.throws(() => recordRead(card.id, [{ path: 'sources/notes-copy.md', read: 'skipped', gives: 'A copy.', copyOf: 'sources/notes.md' }], NOW), refusedWith(/copyOf: "sources\/notes\.md" has no "whole" entry/));
+  assert.throws(() => recordRead(card.id, [{ path: 'sources/notes.md', read: 'whole', gives: 'x', copyOf: 'sources/notes-copy.md' }], NOW), refusedWith(/copyOf: only a skipped file names what it is a copy of/));
+  assert.throws(() => recordRead(card.id, [READ_ALL[0], READ_ALL[0]], NOW), refusedWith(/the path is given twice/));
+  // A copy skipped beside the file it copies, in one call; an "other" file may be skipped as it is.
+  const ok = recordRead(card.id, [
+    { path: 'sources/notes.md', read: 'whole', gives: 'Week 1.' },
+    { path: 'sources/notes-copy.md', read: 'skipped', gives: 'A copy.', copyOf: 'sources/notes.md' },
+    { path: 'sources/data.bin', read: 'skipped', gives: 'Binary data, nothing to read.' },
+  ], NOW);
+  assert.deepEqual([ok.added, ok.unread], [3, []]);
+  assert.throws(() => recordRead(card.id, [{ path: 'sources/notes-copy.md', read: 'skipped', gives: 'x', copyOf: 'sources/notes.md', questions: [{ where: 'a', what: 'b' }] }], NOW), refusedWith(/a skipped file lists no questions/));
+
+  // PDFs and images: a line for 90% of the pages, none past the end; an image needs its line.
+  fs.writeFileSync(path.join(src, 'board.jpg'), Buffer.from([0xff, 0xd8, 0xff]));
+  assert.throws(() => recordRead(card.id, [{ path: 'sources/board.jpg', read: 'whole', gives: 'A board.' }], NOW), refusedWith(/Entry "sources\/board\.jpg", outline: give one line \(\{page: 1, says\}\) for what the image holds\./));
+  recordRead(card.id, [{ path: 'sources/board.jpg', read: 'whole', gives: 'A board.', outline: [{ page: 1, says: 'The chain rule drawn.' }] }], NOW);
+  fs.writeFileSync(path.join(src, 'lecture.pdf'), tinyPdf(10));
+  if (pdfToolsAvailable()) {
+    assert.throws(() => recordRead(card.id, [{ path: 'sources/lecture.pdf', read: 'whole', gives: 'Lecture.', outline: outline(8) }], NOW), refusedWith(/outline: lines for 8 of its 10 pages; give one line for at least 9 \(90%\)/));
+    assert.throws(() => recordRead(card.id, [{ path: 'sources/lecture.pdf', read: 'whole', gives: 'Lecture.', outline: [...outline(9), { page: 11, says: 'Past the end.' }] }], NOW), refusedWith(/outline: page 11 is past the end; the PDF has 10 pages\./));
+    assert.throws(() => recordRead(card.id, [{ path: 'sources/lecture.pdf', read: 'whole', gives: 'Lecture.', outline: [{ page: 1, says: 'ok' }] }], NOW), refusedWith(/says: Say what the page holds, in 3 to 160 characters\./));
+  }
+  const first = recordRead(card.id, [{ path: 'sources/lecture.pdf', read: 'whole', gives: 'Lecture.', outline: outline(10), questions: [{ where: 'p2, Q1', what: 'Shapes.' }, { where: 'p3, Q2', what: 'Gradient.' }] }], NOW);
+  assert.deepEqual(first.questions.map((q) => q.id), ['q1', 'q2']);
+  waive(card.id, 'q1', 'He said the shapes question is not on the exam.', NOW);
+  // Recorded again: Q2 keeps q2, Q3 is new (q3), Q1 is gone and its waiver with it. Ids are never reused.
+  const again = recordRead(card.id, [{ path: 'sources/lecture.pdf', read: 'whole', gives: 'Lecture.', outline: outline(10), questions: [{ where: 'p3, Q2', what: 'Gradient, again.' }, { where: 'p4, Q3', what: 'Softmax.' }] }], NOW);
+  assert.deepEqual([again.added, again.replaced, again.questions.map((q) => [q.id, q.where])], [0, ['sources/lecture.pdf'], [['q2', 'p3, Q2'], ['q3', 'p4, Q3']]]);
+  assert.deepEqual(check(card.id).waived, []);
+  recordRead(card.id, [{ path: 'sources/lecture.pdf', read: 'whole', gives: 'Lecture.', outline: outline(10), questions: [{ where: 'p9, Q9', what: 'New.' }] }], NOW);
+  assert.deepEqual(check(card.id).uncarried.map((q) => q.id), ['q4']);
+  // Recording is open while building (or growing a ready card) only.
+  assert.throws(() => recordRead(createCard('Other card', NOW).id, READ_ALL, NOW), refusedWith(/is requested: run `learn begin/));
+});
+
+test('carries: a source item carries one question id, a variation may, one item per id; ready needs every question carried or waived', () => {
   const { id, sources } = begun();
+  fs.writeFileSync(path.join(sources, 'workshop.txt'), 'Q1. Compute the gradient.\nQ2. Shapes.\nQ3. Pooling.\n');
+  recordRead(id, [{ path: 'sources/workshop.txt', read: 'whole', gives: 'Three workshop questions.', questions: [{ where: 'Q1', what: 'Gradient.' }, { where: 'Q2', what: 'Shapes.' }, { where: 'Q3', what: 'Pooling.' }] }], NOW);
+  saveItems(id, ITEMS, NOW);                                                // sigmoid-grad carries q1
+  let message = '';
+  try {
+    saveItems(id, [
+      ITEM('no-carries', ['backprop'], 'easy', { origin: 'source' }),
+      ITEM('new-carries', ['backprop'], 'easy', { carries: 'q2' }),
+      ITEM('unknown-q', ['backprop'], 'easy', { origin: 'source', carries: 'q99' }),
+      ITEM('taken-q', ['backprop'], 'easy', { origin: 'variation', carries: 'q1' }),
+    ], NOW);
+  } catch (e) { message = (e as Error).message; }
+  assert.match(message, /Item "no-carries": an item of origin "source" carries the id of the question it takes/);
+  assert.match(message, /Item "new-carries", carries: a "new" item carries no question of his material/);
+  assert.match(message, /Item "unknown-q", carries: there is no question q99 in the reading ledger\./);
+  assert.match(message, /Item "taken-q", carries: q1 is carried by item "sigmoid-grad" already; one item carries a question/);
+  assert.throws(() => saveItems(id, [ITEM('bad-id', ['backprop'], 'easy', { origin: 'source', carries: 'Q2' })], NOW), refusedWith(/Item "bad-id", carries: A question id from the reading ledger, like "q7"\./));
+  assert.throws(() => saveItems(id, [ITEM('twin-a', ['cnn'], 'easy', { origin: 'source', carries: 'q2' }), ITEM('twin-b', ['cnn'], 'easy', { origin: 'source', carries: 'q2' })], NOW), refusedWith(/Item "twin-b", carries: q2 is carried by item "twin-a" already/));
+  // The item that carries a question may be replaced under its slug.
+  saveItems(id, [{ ...ITEMS[3]!, title: 'Sigmoid gradient, reworded' }], NOW);
+
+  assert.throws(() => markReady(id, NOW), refusedWith(/3 questions of his material are on no item: q2, q3, q4\. Write an item that carries each/));
+  assert.deepEqual(check(id).uncarried, [
+    { id: 'q2', path: 'sources/workshop.txt', where: 'Q1', what: 'Gradient.' },
+    { id: 'q3', path: 'sources/workshop.txt', where: 'Q2', what: 'Shapes.' },
+    { id: 'q4', path: 'sources/workshop.txt', where: 'Q3', what: 'Pooling.' },
+  ]);
+  // q2 split into three items: one carries it, the other two are variations that carry nothing.
+  saveItems(id, [
+    ITEM('grad-part-a', ['backprop'], 'easy', { origin: 'source', carries: 'q2' }),
+    ITEM('grad-part-b', ['backprop'], 'medium', { origin: 'variation' }),
+    ITEM('grad-part-c', ['backprop'], 'hard', { origin: 'variation' }),
+  ], NOW);
+  // q3: a variation (the question there was incomplete) carrying it is enough on its own.
+  saveItems(id, [ITEM('shapes-completed', ['linear-algebra'], 'medium', { origin: 'variation', carries: 'q3' })], NOW);
+  assert.deepEqual(check(id).uncarried.map((q) => q.id), ['q4']);
+  saveItems(id, [ITEM('pooling', ['cnn'], 'easy', { origin: 'source', carries: 'q4', sources: [] })], NOW);
+  const report = check(id);
+  assert.deepEqual([report.uncarried, report.canBeReady, report.sourceItems], [[], true, 3]);
+  assert.equal(markReady(id, NOW).status, 'ready');
+});
+
+test('waive: a listed question set aside with why; check lists it; carrying it later takes the waiver back', () => {
+  const { id, sources } = begun();
+  fs.writeFileSync(path.join(sources, 'old-quiz.txt'), 'Q1. A duplicate of B1.\n');
+  recordRead(id, [{ path: 'sources/old-quiz.txt', read: 'whole', gives: 'A quiz.', questions: [{ where: 'Q1', what: 'Sigmoid gradient again.' }] }], NOW);
   saveItems(id, ITEMS, NOW);
-  fs.writeFileSync(path.join(sources, 'workshop.txt'), 'Q1. Compute the gradient.\n');
-  recordRead(id, READ_ALL, NOW);
-  assert.throws(() => markReady(id, NOW), refusedWith(/1 file under sources\/ has no reading entry: sources\/workshop\.txt\. Open each one/));
-  recordRead(id, [{ path: 'sources/workshop.txt', read: 'whole', questions: 2, gives: 'Two workshop questions.' }], NOW);
-  // 3 questions in the material, 1 item taken from it.
-  assert.throws(() => markReady(id, NOW), refusedWith(/His material holds 3 questions \(by the reading entries\) and the card takes 1 of them as items \(origin "source"\)\. Write the other 2\./));
-  saveItems(id, [{ ...ITEMS[0]!, origin: 'source' }, { ...ITEMS[3]!, slug: 'sigmoid-grad' }, { ...ITEMS[6]!, origin: 'source' }], NOW);
-  assert.equal(check(id).sourceItems, 3);
+  assert.throws(() => markReady(id, NOW), refusedWith(/1 question of his material is on no item: q2/));
+  assert.throws(() => waive(id, 'q9', 'x', NOW), refusedWith(/There is no question q9 in the reading ledger\./));
+  assert.throws(() => waive(id, 'q2', 'x'.repeat(201), NOW), refusedWith(/Say why in 1 to 200 characters/));
+  assert.throws(() => waive(id, 'q1', 'A duplicate.', NOW), refusedWith(/Item "sigmoid-grad" carries q1, so it is not waived/));
+  const out = learnCommand('waive', ['--id', id, '--q', 'q2', '--why', 'The same question as q1 (B1).'], NOW) as ReturnType<typeof waive>;
+  assert.deepEqual(out.waived, [{ id: 'q2', path: 'sources/old-quiz.txt', where: 'Q1', what: 'Sigmoid gradient again.', why: 'The same question as q1 (B1).' }]);
+  const report = check(id);
+  assert.deepEqual([report.uncarried, report.waived.map((w) => w.id), report.canBeReady], [[], ['q2'], true]);
+  assert.throws(() => learnCommand('waive', ['--id', id, '--q', 'q2'], NOW), refusedWith(/^Usage: learn waive --id <id> --q <q7> --why/));
+  // An item that carries it after all: the waiver goes.
+  saveItems(id, [ITEM('quiz-again', ['backprop'], 'easy', { origin: 'source', carries: 'q2' })], NOW);
+  assert.deepEqual(check(id).waived, []);
   assert.equal(markReady(id, NOW).status, 'ready');
 });
 
@@ -587,7 +802,6 @@ test('need = max(3, importance): a heavy topic needs as many items as its import
   (heavy.topics as { importance: number }[])[1]!.importance = 5;           // backprop: 3 items as main topic
   const { id } = begun({ topics: heavy.topics });
   saveItems(id, ITEMS, NOW);
-  recordRead(id, READ_ALL, NOW);
   assert.deepEqual(check(id).thin, [{ id: 'backprop', have: 3, need: 5 }]);
   assert.throws(() => markReady(id, NOW), refusedWith(/Topic "backprop" is the main topic of 3 items; its importance calls for 5 \(max\(3, importance\)\)\. Write 2 more\./));
   // An item that only touches the topic does not count: it is the main topic that counts.
@@ -620,7 +834,6 @@ test('spoilers: the answer\'s own numbers may not show on the way in', () => {
     { slug: 'ridge-point', where: 'story: How it is marked', found: '500' },
   ]);   // 1500 and 3 are in the question; detail is not linted; 500 never matches inside 1500
   assert.deepEqual(spoilersOf(cardOrRefuse(id).items.find((i) => i.slug === 'sigmoid-grad')!), []);
-  recordRead(id, READ_ALL, NOW);
   assert.equal(check(id).spoilers.length, 3);
   assert.throws(() => markReady(id, NOW), refusedWith(/Item "ridge-point" gives its answer away: 500 is in its tldr\. Move it to the answer or a detail block\./));
   const fixed = { ...leaky, post: { ...leaky.post, tldr: 'Compute over memory.', sections: [{ ...leaky.post.sections[0]!, gist: 'Divide one by the other.' }, { ...leaky.post.sections[1]!, story: [] }] } };
@@ -628,27 +841,29 @@ test('spoilers: the answer\'s own numbers may not show on the way in', () => {
   assert.equal(markReady(id, NOW).status, 'ready');
 });
 
-test('handoff: a fresh run a minute later, at most 6 times; refused when ready, failed or builds are off', async () => {
+test('handoff: a fresh run 10 seconds later, at most 80 times; refused when ready, failed or builds are off', async () => {
   const { id } = begun();
   await assert.rejects(handoffCard(id, 'Read 3 of 9 files.', NOW), refusedWith(/A fresh run cannot be launched from here/));
   assert.equal(cardOrRefuse(id).handoffs, undefined);
+  assert.deepEqual([HANDOFFS_MAX, HANDOFF_DELAY_MS], [80, 10_000]);
 
   const calls: string[][] = [];
-  setLaunchRunner(async (args) => { calls.push(args); });
+  setLaunchRunner(async (args) => { calls.push(args); return ''; });
   delete process.env.LEARN_BUILD_DISABLED;
   try {
     await assert.rejects(handoffCard(id, '  ', NOW), refusedWith(/Say where the build stands/));
     for (let i = 1; i <= HANDOFFS_MAX; i++) {
-      const done = await (learnCommand('handoff', ['--id', id, '--note', `Read ${i} of 9 files; items next.`], NOW) as Promise<{ handoffs: number; handoffsLeft: number; launched: boolean; at: string }>);
+      const done = await (learnCommand('handoff', ['--id', id, '--note', `Step ${i} done; the next is next.`], NOW) as Promise<{ handoffs: number; handoffsLeft: number; launched: boolean; at: string }>);
       assert.deepEqual([done.handoffs, done.handoffsLeft, done.launched], [i, HANDOFFS_MAX - i, true]);
     }
-    assert.equal(calls.length, 6);
-    assert.equal(calls[0]![calls[0]!.indexOf('--at') + 1], new Date(NOW.getTime() + 60_000).toISOString());
+    assert.equal(calls.length, 80);
+    assert.equal(calls[0]![calls[0]!.indexOf('--at') + 1], new Date(NOW.getTime() + 10_000).toISOString());
+    assert.equal(calls[0]![calls[0]!.indexOf('--timeout-seconds') + 1], '1800');
     assert.match(calls[0]![calls[0]!.indexOf('--message') + 1]!, /build learning card deep-learning-final/);
-    await assert.rejects(handoffCard(id, 'More.', NOW), refusedWith(/already been handed on 6 times, the most it may be/));
+    await assert.rejects(handoffCard(id, 'More.', NOW), refusedWith(/already been handed on 80 times, the most it may be/));
     const b = begin(id, at(5));
-    assert.deepEqual([b.handoffs, b.handoffsLeft], [6, 0]);
-    assert.match(b.lastHandoff!.note, /^Handed on \(6 of 6\): Read 6 of 9 files; items next\.$/);
+    assert.deepEqual([b.handoffs, b.handoffsLeft], [80, 0]);
+    assert.match(b.lastHandoff!.note, /^Handed on \(80 of 80\): Step 80 done; the next is next\.$/);
     assert.equal(b.inventory.files, 1);
 
     // He continues it from the page: the count starts again.
@@ -656,10 +871,93 @@ test('handoff: a fresh run a minute later, at most 6 times; refused when ready, 
     await assert.rejects(handoffCard(id, 'x', at(5)), refusedWith(/has failed \(Ran out of handoffs\.\); a failed build is not handed on/));
     await continueCard(id, at(5));
     assert.equal(cardOrRefuse(id).handoffs, 0);
-    assert.equal(begin(id, at(5)).handoffsLeft, 6);
+    assert.equal(begin(id, at(5)).handoffsLeft, 80);
 
     const ready = builtCard();
     await assert.rejects(handoffCard(ready.id, 'x', NOW), refusedWith(/is ready; there is no build to hand on/));
+  } finally {
+    setLaunchRunner(null);
+  }
+});
+
+test('the watchdog: a quiet build gets a fresh run, three in a row with no progress fail it; added and removed with the builds', async () => {
+  // Late in December, so that the files' real times (today) are never "newer" than the test's clock.
+  const T = (hour: number, minute: number) => at(20, hour, minute);
+  const calls: string[][] = [];
+  let jobs: { id: string; name: string; enabled: boolean; state?: { runningAtMs?: number } }[] = [];
+  setLaunchRunner(async (args) => {
+    calls.push(args);
+    if (args[0] === 'cron' && args[1] === 'list') return JSON.stringify({ jobs });
+    return '{}';
+  });
+  delete process.env.LEARN_BUILD_DISABLED;
+  const launches = () => calls.filter((c) => c[1] === 'add' && c.includes('--message')).length;
+  try {
+    const card = createCard('Statistics midterm', T(8, 0));
+    // The CLI's begin adds the watchdog: a command job every 5 minutes running `learn tend`, no model.
+    const b = await (learnCommand('begin', ['--id', card.id], T(9, 0)) as Promise<{ watchdog: string }>);
+    assert.equal(b.watchdog, 'added');
+    const add = calls.find((c) => c.includes('--command-argv'))!;
+    assert.equal(add[add.indexOf('--name') + 1], WATCHDOG_NAME);
+    assert.equal(add[add.indexOf('--every') + 1], '5m');
+    assert.equal(add[add.indexOf('--command-cwd') + 1], process.cwd());
+    const argv = JSON.parse(add[add.indexOf('--command-argv') + 1]!) as string[];
+    assert.deepEqual([argv[0], argv.at(-2), argv.at(-1)], [process.execPath, path.join(process.cwd(), 'scripts', 'learn.ts'), 'tend']);
+    assert.ok(!add.includes('--message') && add.includes('--no-deliver'));
+    jobs = [{ id: 'job-w', name: WATCHDOG_NAME, enabled: true }];
+    assert.equal(await ensureWatchdog(), 'exists');
+    assert.equal(await removeWatchdog(), 'kept');                          // a card is being built
+
+    // Heard from at 9:00: quiet, nothing to do until 9:20.
+    assert.deepEqual((await tend(T(9, 15))).relaunched, []);
+    // Its own run still scheduled or running: only waiting.
+    jobs.push({ id: 'job-run', name: `Agentic Journal Learning Card ${card.id}`, enabled: true, state: { runningAtMs: 1 } });
+    assert.deepEqual((await tend(T(9, 25))).waiting.map((w) => [w.id, w.why]), [[card.id, 'its run is still scheduled or running']]);
+    jobs.pop();
+    // Dead: a fresh run, counted.
+    let out = await tend(T(9, 25));
+    assert.deepEqual(out.relaunched, [{ id: card.id, count: 1, step: 'gather' }]);
+    assert.equal(launches(), 1);
+    assert.match(cardOrRefuse(card.id).progress.at(-1)!.note, /^The watchdog started a fresh run \(1 of 3\): nothing was heard for 25 minutes at step gather\.$/);
+    assert.deepEqual((await tend(T(9, 40))).relaunched, []);                // 15 minutes since the relaunch
+    // The fresh run begins (a begin is not progress) and dies again.
+    begin(card.id, T(9, 26));
+    assert.deepEqual((await tend(T(9, 46))).relaunched, [{ id: card.id, count: 2, step: 'gather' }]);
+    // A note from the build is progress: the count starts again.
+    note(card.id, 'Copying his slides in.', T(9, 50));
+    assert.deepEqual((await tend(T(10, 11))).relaunched, [{ id: card.id, count: 1, step: 'gather' }]);
+    assert.deepEqual((await tend(T(10, 32))).relaunched, [{ id: card.id, count: 2, step: 'gather' }]);
+    assert.deepEqual((await tend(T(10, 53))).relaunched, [{ id: card.id, count: 3, step: 'gather' }]);
+    // A fourth time with nothing in between: the card fails, saying where it stopped, and the watchdog goes.
+    out = await tend(T(11, 14));
+    assert.deepEqual([out.relaunched, out.failed, out.watchdog], [[], [{ id: card.id, step: 'gather' }], 'removed']);
+    assert.deepEqual(calls.at(-1), ['cron', 'rm', 'job-w', '--json']);
+    const failed = cardOrRefuse(card.id);
+    assert.deepEqual([failed.status, failed.error], ['failed', 'The build stopped three times in a row at step gather.']);
+    assert.equal(launches(), 5);
+
+    // A handoff ends a run well: the count starts again. Saved work is progress too.
+    await continueCard(card.id, T(12, 0));
+    begin(card.id, T(12, 1));
+    await tend(T(12, 30));
+    await tend(T(12, 51));
+    assert.equal(cardOrRefuse(card.id).tend!.count, 2);
+    await handoffCard(card.id, 'Gathered nothing yet.', T(12, 55));
+    assert.equal(cardOrRefuse(card.id).tend, undefined);
+
+    // Ready: nothing left to build, the watchdog is removed (and `tend` with nothing to do removes it too).
+    jobs = [{ id: 'job-w', name: WATCHDOG_NAME, enabled: true }];
+    failBuild(card.id, 'Given up for the test.', T(13, 0));
+    assert.equal(await removeWatchdog(), 'removed');
+    jobs = [];
+    assert.deepEqual(await tend(T(13, 5)), { checked: 0, relaunched: [], failed: [], waiting: [], watchdog: 'none' });
+    // Builds off: tend does nothing at all.
+    process.env.LEARN_BUILD_DISABLED = '1';
+    const other = createCard('Another one', T(13, 0));
+    begin(other.id, T(13, 0));
+    const before = calls.length;
+    assert.deepEqual(await tend(T(15, 0)), { checked: 0, relaunched: [], failed: [], waiting: [], watchdog: null });
+    assert.equal(calls.length, before);
   } finally {
     setLaunchRunner(null);
   }

@@ -33,6 +33,7 @@ export interface LearnItem {
   post: RunPost;                       // the way into it, read by zooming (why this one, nudges, how it is marked); never gives the answer away
   answer: PostBlock[];                 // the worked answer, shown only when he asks to see it
   sources: ItemSource[];
+  carries?: string;                    // the id of the question of his material it takes ("q7", from the reading ledger); see `learn check`
 }
 
 /** A card as it is stored: learn/<id>/card.json under the backend data dir. His scores and attempts are beside it in record.json (a PracticeStore). */
@@ -47,6 +48,7 @@ export interface LearnCard {
   progress: { at: string; note: string }[];  // what OpenClaw says it is doing, newest last
   error: string | null;
   archived: boolean;                   // off the page, kept on disk
+  tend?: { count: number; at: string; sig: string };   // the watchdog's relaunches in a row with no progress between (watchdog.ts)
   handoffs?: number;                   // build runs handed on to a fresh run (`learn handoff`) since the last request or continue; missing reads as 0
   basis: string;                       // how the map was weighted, in a few sentences ("the cover page gives the points of each part…")
   tiers: Tier[];

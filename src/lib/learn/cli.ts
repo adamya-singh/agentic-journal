@@ -2,12 +2,13 @@
 // card. Output is JSON on stdout like the other Journal CLIs (scripts/learn.ts wraps it).
 import fs from 'node:fs';
 import { digest } from '../practice/cli.ts';
-import { begin, check, dropItem, failBuild, markReady, note, recordRead, saveDefinition, saveItems, showCard, showItem } from './build.ts';
+import { begin, check, dropItem, failBuild, markReady, note, recordRead, saveDefinition, saveItems, showCard, showItem, waive } from './build.ts';
 import { inventory } from './reading.ts';
 import { handoffCard } from './requests.ts';
 import { cardOrRefuse, LearnError, listCards } from './store.ts';
 import { cardTrack } from './track.ts';
 import { learnView, summaryOf } from './view.ts';
+import { ensureWatchdog, removeWatchdog, tend } from './watchdog.ts';
 
 export const LEARN_USAGE = [
   'learn list',
@@ -19,12 +20,14 @@ export const LEARN_USAGE = [
   'learn show --id <id> [--slug <slug>]',
   'learn inventory --id <id>',
   'learn read --id <id> --file reading.json',
+  'learn waive --id <id> --q <q7> --why "<why it is not an item>"',
   'learn handoff --id <id> --note "<where it stands and what is left>"',
   'learn check --id <id>',
   'learn ready --id <id>',
   'learn fail --id <id> --why "<one sentence>"',
   'learn view --id <id>',
   'learn digest --id <id>',
+  'learn tend',
 ].join(' | ');
 
 const flag = (args: string[], name: string) => {
@@ -45,11 +48,22 @@ function readJson(file: string): unknown {
   }
 }
 
+/** Adds the watchdog's answer to what a command returned. */
+const withWatchdog = async <T extends object>(out: T, watchdog: Promise<string>) => ({ ...out, watchdog: await watchdog });
+
+/**
+ * One command. Most answer at once; begin, handoff, ready, fail and tend also talk to OpenClaw's scheduler (the next
+ * run, the watchdog), so they return a Promise that scripts/learn.ts awaits.
+ */
 export function learnCommand(command: string | undefined, args: string[], now = new Date()): unknown {
   const id = (usage: string) => needed(args, 'id', usage);
   switch (command) {
     case 'list': return listCards().filter((c) => !c.archived).map((c) => summaryOf(c, now));
-    case 'begin': return begin(id('learn begin --id <id>'), now);
+    case 'begin': {
+      const out = begin(id('learn begin --id <id>'), now);
+      // A run has begun: the watchdog starts the next one if this one dies.
+      return out.status === 'building' ? withWatchdog(out, ensureWatchdog()) : out;
+    }
     case 'note': {
       const usage = 'learn note --id <id> --text "<what I am doing now>"';
       return note(id(usage), needed(args, 'text', usage), now);
@@ -78,18 +92,22 @@ export function learnCommand(command: string | undefined, args: string[], now = 
       const usage = 'learn read --id <id> --file reading.json  ([{path, read, why?, questions, gives}, ...])';
       return recordRead(id(usage), readJson(needed(args, 'file', usage)), now);
     }
-    // The one command that waits on OpenClaw (the launch): scripts/learn.ts awaits what this returns.
+    case 'waive': {
+      const usage = 'learn waive --id <id> --q <q7> --why "<why this question is not an item, 200 characters at most>"';
+      return waive(id(usage), needed(args, 'q', usage), needed(args, 'why', usage), now);
+    }
     case 'handoff': {
       const usage = 'learn handoff --id <id> --note "<where it stands and what is left>"';
       return handoffCard(id(usage), needed(args, 'note', usage), now);
     }
-    case 'ready': return markReady(id('learn ready --id <id>'), now);
+    case 'ready': return withWatchdog(markReady(id('learn ready --id <id>'), now), removeWatchdog());
     case 'fail': {
       const usage = 'learn fail --id <id> --why "<one sentence>"';
-      return failBuild(id(usage), needed(args, 'why', usage), now);
+      return withWatchdog(failBuild(id(usage), needed(args, 'why', usage), now), removeWatchdog());
     }
     case 'view': return learnView(cardOrRefuse(id('learn view --id <id>')), now);
     case 'digest': return digest(cardTrack(cardOrRefuse(id('learn digest --id <id>')), now), now);
+    case 'tend': return tend(now);
   }
   throw new LearnError(`Usage: ${LEARN_USAGE}`);
 }

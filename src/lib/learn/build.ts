@@ -3,15 +3,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readStore } from '../practice/store.ts';
-import { questionsInMaterial, recordReading, sourceFiles, unreadFiles } from './reading.ts';
+import { needOf, questionsLeft, readyProblems, structureProblems, thinTopics } from './gates.ts';
+import { dropWaivers, ledgerQuestions, recordReading, sourceFiles, unreadFiles, writeWaiver } from './reading.ts';
 import { HANDOFFS_MAX } from './requests.ts';
 import { LIMITS, parseDefinition, parseItems } from './schema.ts';
+import { readStepPaths, RUN_MINUTES, stepOf } from './steps.ts';
 import { spoilersOf } from './spoilers.ts';
 import { cardFile, cardFolder, cardOrRefuse, changeCard, fileInCard as fileIn, isStale, LearnError } from './store.ts';
 import { cardTrack, cardTrackId } from './track.ts';
 import type { LearnCard, LearnItem } from './types.ts';
 
+export { needOf };
 const KEEP_NOTES = 40;
+/** The notes `begin` leaves itself: a run starting is not yet a sign of progress (watchdog.ts). */
+export const BEGIN_NOTES = ['Started the build.', 'Picked the build up again.'];
 const NOTE_MAX = 200;
 
 const notOpen = (card: LearnCard, what: string) =>
@@ -29,12 +34,15 @@ export function begin(id: string, now = new Date()) {
   const card = before.status === 'ready' ? before : changeCard(id, (c) => {
     c.status = 'building';
     c.error = null;
-    c.progress = [...c.progress, { at: now.toISOString(), note: resumed ? 'Picked the build up again.' : 'Started the build.' }].slice(-KEEP_NOTES);
+    c.progress = [...c.progress, { at: now.toISOString(), note: resumed ? BEGIN_NOTES[1]! : BEGIN_NOTES[0]! }].slice(-KEEP_NOTES);
   }, now);
   const handoffs = card.handoffs ?? 0;
   const handedOn = [...card.progress].reverse().find((p) => p.note.startsWith('Handed on ('));
   return {
     id, workspaceId: cardTrackId(id), status: card.status, wasStale: isStale(before, now),
+    // What this run does, from what is saved; the files of a read step are drawn for it here.
+    step: stepOf(card, true),
+    runMinutes: RUN_MINUTES,
     request: card.request,
     handoffs, handoffsLeft: Math.max(0, HANDOFFS_MAX - handoffs),
     // What the run that handed this one on said is left, when one did.
@@ -71,6 +79,8 @@ const refusal = (head: string, problems: string[]) => new LearnError(`${head} No
 export function saveDefinition(id: string, input: unknown, now = new Date()) {
   const card = cardOrRefuse(id);
   if (card.status !== 'building' && card.status !== 'ready') throw notOpen(card, 'save');
+  const unread = unreadFiles(id);
+  if (unread.length > 0) throw new LearnError(`The map is written from all of his material, and ${unread.length} file${unread.length === 1 ? ' is' : 's are'} not read yet (${unread.slice(0, 5).join(', ')}${unread.length > 5 ? ', …' : ''}). Nothing was saved; run \`begin\` for the read step.`, 409);
   const parsed = parseDefinition(input, (rel) => fileIn(id, rel));
   if ('problems' in parsed) throw refusal('The definition was refused.', parsed.problems);
   const d = parsed.definition;
@@ -116,6 +126,8 @@ export function saveItems(id: string, input: unknown, now = new Date()) {
   if (card.topics.length === 0) throw new LearnError(`Save the definition first (learn save --id ${id} --file card.json): items name its topics.`, 409);
   const parsed = parseItems(input, card, (rel) => fileIn(id, rel));
   if ('problems' in parsed) throw refusal('The items were refused.', parsed.problems);
+  const carriedWrong = carriesProblems(card, parsed.items);
+  if (carriedWrong.length > 0) throw refusal('The items were refused.', carriedWrong);
   const given = new Map(parsed.items.map((item) => [item.slug, item]));
   const replaced = card.items.filter((item) => given.has(item.slug)).map((item) => item.slug);
   const saved = changeCard(id, (c) => {
@@ -123,9 +135,49 @@ export function saveItems(id: string, input: unknown, now = new Date()) {
     const added = parsed.items.filter((item) => !c.items.some((old) => old.slug === item.slug));
     c.items = inTopicOrder([...kept, ...added], c);
   }, now);
+  // A question now carried is no longer set aside.
+  dropWaivers(id, parsed.items.flatMap((i) => (i.carries ? [i.carries] : [])));
   // Saved all the same; `ready` is refused while any stands.
   const warnings = parsed.items.flatMap(spoilersOf);
   return { id, added: parsed.items.length - replaced.length, replaced, items: saved.items.length, warnings };
+}
+
+/**
+ * What `carries` may say: an item of origin "source" carries the id of the question of his material it takes; a
+ * "variation" may (the completed version of an incomplete question); a "new" one carries none. One item per id.
+ */
+function carriesProblems(card: LearnCard, items: LearnItem[]): string[] {
+  const ids = new Map(ledgerQuestions(card.id).map((q) => [q.id, q]));
+  const given = new Set(items.map((i) => i.slug));
+  const holder = new Map(card.items.filter((i) => i.carries && !given.has(i.slug)).map((i) => [i.carries!, i.slug]));
+  const problems: string[] = [];
+  for (const item of items) {
+    const at = `Item "${item.slug}"`;
+    if (!item.carries) {
+      if (item.origin === 'source') problems.push(`${at}: an item of origin "source" carries the id of the question it takes ("carries": "q7"; \`begin\` or \`check\` lists them). For a question not in the ledger, use origin "new".`);
+      continue;
+    }
+    if (item.origin === 'new') { problems.push(`${at}, carries: a "new" item carries no question of his material. Make it origin "source" (or "variation"), or leave "carries" out.`); continue; }
+    if (!ids.has(item.carries)) { problems.push(`${at}, carries: there is no question ${item.carries} in the reading ledger.`); continue; }
+    const other = holder.get(item.carries);
+    if (other) { problems.push(`${at}, carries: ${item.carries} is carried by item "${other}" already; one item carries a question (the others of a split question carry none).`); continue; }
+    holder.set(item.carries, item.slug);
+  }
+  return problems;
+}
+
+/** Sets a listed question aside so that no item has to carry it: a duplicate, or something the target cannot ask. */
+export function waive(id: string, q: string, why: string, now = new Date()) {
+  const card = cardOrRefuse(id);
+  if (card.status !== 'building' && card.status !== 'ready') throw notOpen(card, 'waive a question');
+  const clean = String(why ?? '').replace(/\s+/g, ' ').trim();
+  if (!clean || clean.length > 200) throw new LearnError('Say why in 1 to 200 characters: --why "<a duplicate of q3>".');
+  const question = ledgerQuestions(id).find((x) => x.id === q);
+  if (!question) throw new LearnError(`There is no question ${q} in the reading ledger.`, 404);
+  const carrier = card.items.find((i) => i.carries === q);
+  if (carrier) throw new LearnError(`Item "${carrier.slug}" carries ${q}, so it is not waived. Drop the item (or its "carries") first.`, 409);
+  writeWaiver(id, q, clean, now);
+  return { id, waived: questionsLeft(cardOrRefuse(id)).waived };
 }
 
 /** Takes an item off the card. Refused once he has tried it: his record keeps naming it. */
@@ -138,50 +190,6 @@ export function dropItem(id: string, slug: string, now = new Date()) {
   if (tried) throw new LearnError(`He has tried "${item.title}" (on ${tried.date}), so it stays. Replace it with a better version under the same slug instead.`, 409);
   const saved = changeCard(id, (c) => { c.items = c.items.filter((i) => i.slug !== slug); }, now);
   return { id, dropped: slug, items: saved.items.length };
-}
-
-/** Items a topic needs with it as their main topic: where the points are, the practice is. */
-export const needOf = (importance: number) => Math.max(LIMITS.thinTopic, importance);
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
-
-/**
- * The card's shape: the definition saved, every topic trained by at least `perTopic` items (any of their topics),
- * and enough items. Saving the map of a ready card is held to this, as it was before the stricter gates below.
- */
-function structureProblems(card: LearnCard, perTopic: number): string[] {
-  const problems: string[] = [];
-  if (card.topics.length === 0) return [`The definition is not saved (learn save --id ${card.id} --file card.json).`];
-  for (const t of card.topics) {
-    const n = card.items.filter((i) => i.topics.includes(t.id)).length;
-    if (n < perTopic) problems.push(`Topic "${t.id}" has ${plural(n, 'item')}; every topic needs at least ${perTopic}.`);
-  }
-  if (card.items.length < LIMITS.readyItems) problems.push(`The card has ${plural(card.items.length, 'item')}; it needs at least ${LIMITS.readyItems}.`);
-  return problems;
-}
-
-/** Topics with fewer items (as their main topic) than their importance calls for. */
-function thinTopics(card: LearnCard) {
-  return card.topics
-    .map((t) => ({ id: t.id, have: card.items.filter((i) => i.topics[0] === t.id).length, need: needOf(t.importance) }))
-    .filter((t) => t.have < t.need);
-}
-
-/** Everything that stops `ready`, each a sentence that says what to do. */
-function readyProblems(card: LearnCard): string[] {
-  const problems = structureProblems(card, 0);
-  if (card.topics.length === 0) return problems;
-  for (const t of thinTopics(card)) {
-    problems.push(`Topic "${t.id}" is the main topic of ${plural(t.have, 'item')}; its importance calls for ${t.need} (max(3, importance)). Write ${t.need - t.have} more.`);
-  }
-  const unread = unreadFiles(card.id);
-  if (unread.length > 0) problems.push(`${plural(unread.length, 'file')} under sources/ ${unread.length === 1 ? 'has' : 'have'} no reading entry: ${unread.join(', ')}. Open each one (every page; look at pages that are pictures) and record it with \`learn read\`.`);
-  for (const sp of card.items.flatMap(spoilersOf)) {
-    problems.push(`Item "${sp.slug}" gives its answer away: ${sp.found} is in its ${sp.where}. Move it to the answer or a detail block.`);
-  }
-  const inMaterial = questionsInMaterial(card.id);
-  const fromSource = card.items.filter((i) => i.origin === 'source').length;
-  if (fromSource < inMaterial) problems.push(`His material holds ${plural(inMaterial, 'question')} (by the reading entries) and the card takes ${fromSource} of them as items (origin "source"). Write the other ${inMaterial - fromSource}.`);
-  return problems;
 }
 
 const countBy = (values: string[]) => {
@@ -202,13 +210,17 @@ export function check(id: string) {
       items: card.items.filter((i) => i.topics.includes(t.id)).length,
     }));
   const blocking = readyProblems(card);
+  const left = questionsLeft(card);
   return {
     id, status: card.status, items: card.items.length,
     canBeReady: blocking.length === 0,
     blocking,
+    step: stepOf(card).kind,
     unread: unreadFiles(id),
-    questionsInMaterial: questionsInMaterial(id),
+    questionsInMaterial: left.all.length,
     sourceItems: card.items.filter((i) => i.origin === 'source').length,
+    uncarried: left.uncarried,
+    waived: left.waived,
     spoilers: card.items.flatMap(spoilersOf),
     noItems: topics.filter((t) => t.items === 0).map((t) => t.id),
     thin: thinTopics(card),
@@ -224,7 +236,7 @@ export function check(id: string) {
 export function recordRead(id: string, input: unknown, now = new Date()) {
   const card = cardOrRefuse(id);
   if (card.status !== 'building' && card.status !== 'ready') throw notOpen(card, 'record what you read');
-  return recordReading(id, input, now);
+  return recordReading(id, input, readStepPaths(id), now);
 }
 
 /**

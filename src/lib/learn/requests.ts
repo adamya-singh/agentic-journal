@@ -10,8 +10,8 @@ import { cardOrRefuse, changeCard, createCard, isStale, lastHeard } from './stor
 import type { LearnCard } from './types.ts';
 
 export const LEARN_SKILL = 'agentic-journal-learning-card';
-/** A build of an exam's card may take 45 minutes; an hour leaves it room, and a run cut off is continued. */
-export const BUILD_TIMEOUT_SECONDS = 3600;
+/** One run of a build does one step (steps.ts) in about 25 minutes; this is its hard limit. */
+export const BUILD_TIMEOUT_SECONDS = 1800;
 
 /** What runs a launch: the OpenClaw CLI, or (tests only) a stand-in that records the call, so no real cron is made. */
 type Runner = (args: string[]) => Promise<unknown>;
@@ -21,10 +21,16 @@ export function setLaunchRunner(runner: Runner | null) { standIn = runner; }
 /** Whether a build can be launched from here: the OpenClaw CLI is installed and builds are not turned off. */
 export const buildsAvailable = () => process.env.LEARN_BUILD_DISABLED !== '1' && (standIn !== null || isOpenClawCliAvailable());
 
-/** A build may hand itself on to a fresh run this many times between his requests (`learn handoff`). */
-export const HANDOFFS_MAX = 6;
-/** A handed-on run starts this long after the one that handed it on, so that one has time to stop. */
-export const HANDOFF_DELAY_MS = 60_000;
+/** A build is a chain of runs, one step each: it may hand itself on this many times between his requests. */
+export const HANDOFFS_MAX = 80;
+/** A handed-on run starts this long after the one that handed it on. */
+export const HANDOFF_DELAY_MS = 10_000;
+
+/** Runs the OpenClaw CLI (or the tests' stand-in); its stdout. */
+export async function runCli(args: string[]): Promise<string> {
+  const out = await (standIn ?? runOpenClawCli)(args);
+  return typeof out === 'string' ? out : JSON.stringify(out ?? '');
+}
 const HANDOFF_NOTE_MAX = 600;
 
 /** The message the build run gets. The repository is named so `npm run` finds the Journal's CLI. */
@@ -54,7 +60,7 @@ export function launchArgs(id: string, now = new Date(), delayMs = 10_000): stri
  * Launches a build of the card. False when builds are not available (the card stays as it is). A launch that
  * fails marks the card failed with why, so the page offers to try again.
  */
-async function launch(id: string, now = new Date(), delayMs?: number): Promise<boolean> {
+export async function launch(id: string, now = new Date(), delayMs?: number): Promise<boolean> {
   if (!buildsAvailable()) return false;
   try {
     await (standIn ?? runOpenClawCli)(launchArgs(id, now, delayMs));
@@ -86,6 +92,7 @@ export async function continueCard(id: string, now = new Date()): Promise<{ card
     if (c.status === 'failed') c.status = 'requested';
     c.error = null;
     c.handoffs = 0;                 // he asked again: the build gets its handoffs afresh
+    delete c.tend;
     c.progress = [...c.progress, { at: now.toISOString(), note: 'Asked OpenClaw to continue the build.' }].slice(-40);
   }, now);
   const launched = await launch(id, now);
@@ -111,6 +118,7 @@ export async function handoffCard(id: string, note: string, now = new Date()) {
   const at = new Date(now.getTime() + HANDOFF_DELAY_MS);
   changeCard(id, (c) => {
     c.handoffs = used + 1;
+    delete c.tend;                  // a run that hands on ended well: the watchdog's count starts again
     c.progress = [...c.progress, { at: now.toISOString(), note: `Handed on (${used + 1} of ${HANDOFFS_MAX}): ${clean.slice(0, HANDOFF_NOTE_MAX)}` }].slice(-40);
   }, now);
   const launched = await launch(id, now, HANDOFF_DELAY_MS);

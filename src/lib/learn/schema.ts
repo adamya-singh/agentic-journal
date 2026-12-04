@@ -211,6 +211,7 @@ const itemSchema = z.object({
     path: relPath.optional(),
     page: z.number().int().min(1).optional(),
   }).strict()).max(LIMITS.itemSources).default([]),
+  carries: z.string().trim().regex(/^q[1-9]\d*$/, 'A question id from the reading ledger, like "q7".').optional(),
 }).strict();
 
 /**

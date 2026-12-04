@@ -1,38 +1,38 @@
-// What OpenClaw has read of his material. The first real build read "extracted texts" and never opened a 43-page
-// practice workshop or the lecture PDFs that are only pictures, so whole subjects were missing from the map. Every
-// file under the card's sources/ now has to be accounted for in a ledger (read whole, in part, or skipped and why,
-// and how many questions it holds) before the card can be ready.
+// What OpenClaw has read of his material: a ledger with one entry per file under the card's sources/. A rebuild
+// marked 52 files "read whole" in one call without drawing a page, so an entry now has to show the reading: a PDF
+// read whole carries a line for (nearly) every page, an image a line, and every question the file holds is listed
+// and given an id ("q7") that an item then carries. A file may be skipped only as a copy of one read whole.
+// `read` takes only the files of the current read step (steps.ts), or files already recorded (to correct them).
 //
-// The inventory lists the files with what can be told without reading them: a PDF's pages, and which pages have
-// next to no text (pictures: slides exported as images, scans), which OpenClaw must look at, not extract. The ledger
-// is kept beside card.json in the data dir (reading.json), not in OpenClaw's workspace, so it cannot be edited by hand.
-import { execFileSync } from 'node:child_process';
+// Kept beside card.json in the data dir (reading.json), not in OpenClaw's workspace, so it is written only here.
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { writeJsonFileAtomic } from '../backend-data.ts';
+import { pdfFactsOf, pdfToolsAvailable, THIN_PAGE_CHARS } from './pages.ts';
 import { cardFolder, learnDataDir, LearnError } from './store.ts';
 
+export { pdfToolsAvailable, THIN_PAGE_CHARS };
+
 export type FileKind = 'pdf' | 'text' | 'image' | 'notebook' | 'other';
-export const READ_STATES = ['whole', 'part', 'skipped'] as const;
+export const READ_STATES = ['whole', 'skipped'] as const;
+export interface LedgerQuestion { id: string; where: string; what: string }
 export interface ReadingEntry {
   path: string;                        // relative to the card's folder: 'sources/workshop.pdf'
   read: typeof READ_STATES[number];
-  why?: string;                        // required unless read is 'whole'
-  questions: number;                   // questions in it the target could ask, not already counted in another file
   gives: string;                       // what the file gives the card
+  outline?: { page: number; says: string }[];
+  questions: LedgerQuestion[];         // the questions in it the target could ask, not listed under another file
+  copyOf?: string;                     // a skipped file: the file it is a copy of
   at: string;                          // ISO time it was recorded
 }
-export interface InventoryFile {
-  path: string; bytes: number; kind: FileKind;
-  pages?: number; thinPages?: number[];   // PDFs, when pdfinfo and pdftotext are installed
-  lines?: number;                         // text files
-  entry: ReadingEntry | null;
-}
+export interface Waiver { id: string; why: string; at: string }
+interface Ledger { version: 2; entries: ReadingEntry[]; nextQ: number; waived: Waiver[] }
 
-/** A page with less extracted text than this is a picture: it has to be looked at, not read as text. */
-export const THIN_PAGE_CHARS = 200;
-const TEXT = new Set(['txt', 'md', 'markdown', 'tex', 'csv', 'tsv', 'json', 'py', 'm', 'r', 'jl', 'c', 'cpp', 'h', 'java', 'js', 'ts', 'html', 'xml', 'yaml', 'yml', 'rst', 'log']);
+/** A PDF read whole has outline lines for at least this share of its pages. */
+export const OUTLINE_SHARE = 0.9;
+
+const TEXT = new Set(['txt', 'md', 'markdown', 'tex', 'csv', 'tsv', 'json', 'py', 'm', 'r', 'jl', 'c', 'cpp', 'h', 'java', 'js', 'ts', 'html', 'htm', 'xml', 'yaml', 'yml', 'rst', 'log']);
 const IMAGE = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'tif', 'tiff', 'svg', 'heic']);
 export function kindOf(file: string): FileKind {
   const ext = path.extname(file).slice(1).toLowerCase();
@@ -43,22 +43,34 @@ export function kindOf(file: string): FileKind {
 }
 
 const readingFile = (id: string) => path.join(learnDataDir(), id, 'reading.json');
-const pdfCacheFile = (id: string) => path.join(learnDataDir(), id, 'pdf-facts.json');
 
-export function readLedger(id: string): ReadingEntry[] {
+/** The ledger as stored. An entry of the first shape (questions as a count) reads with no questions. */
+export function readLedgerFile(id: string): Ledger {
+  let raw: Partial<Ledger> & { entries?: unknown[] };
   try {
-    const raw = JSON.parse(fs.readFileSync(readingFile(id), 'utf8')) as { entries?: ReadingEntry[] };
-    return Array.isArray(raw.entries) ? raw.entries : [];
+    raw = JSON.parse(fs.readFileSync(readingFile(id), 'utf8'));
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { version: 2, entries: [], nextQ: 1, waived: [] };
     throw new LearnError(`The reading ledger of "${id}" could not be read. Check learn/${id}/reading.json.`, 500);
   }
+  const entries = (Array.isArray(raw.entries) ? raw.entries : []).map((e) => {
+    const entry = e as ReadingEntry;
+    return { ...entry, questions: Array.isArray(entry.questions) ? entry.questions : [] };
+  });
+  const highest = Math.max(0, ...entries.flatMap((e) => e.questions.map((q) => Number(q.id.slice(1)) || 0)));
+  return { version: 2, entries, nextQ: Math.max(raw.nextQ ?? 1, highest + 1), waived: Array.isArray(raw.waived) ? raw.waived : [] };
+}
+export const readLedger = (id: string) => readLedgerFile(id).entries;
+/** Ledger last written, in ms; 0 when there is none. Writing it counts as being heard from (watchdog.ts). */
+export function ledgerWrittenAt(id: string): number {
+  try { return fs.statSync(readingFile(id)).mtimeMs; } catch { return 0; }
 }
 
+export interface SourceFile { path: string; abs: string; bytes: number; mtime: number; kind: FileKind }
 /** Every file under the card's sources/, as paths relative to the card's folder; hidden and empty files are left out. */
-export function sourceFiles(id: string): { path: string; abs: string; bytes: number; mtime: number }[] {
+export function sourceFiles(id: string): SourceFile[] {
   const folder = cardFolder(id);
-  const out: { path: string; abs: string; bytes: number; mtime: number }[] = [];
+  const out: SourceFile[] = [];
   const walk = (rel: string) => {
     let names: fs.Dirent[];
     try { names = fs.readdirSync(path.join(folder, rel), { withFileTypes: true }); } catch { return; }
@@ -68,7 +80,7 @@ export function sourceFiles(id: string): { path: string; abs: string; bytes: num
       if (d.isDirectory()) walk(child);
       else if (d.isFile()) {
         const stat = fs.statSync(path.join(folder, child));
-        if (stat.size > 0) out.push({ path: child, abs: path.join(folder, child), bytes: stat.size, mtime: Math.round(stat.mtimeMs) });
+        if (stat.size > 0) out.push({ path: child, abs: path.join(folder, child), bytes: stat.size, mtime: Math.round(stat.mtimeMs), kind: kindOf(child) });
       }
     }
   };
@@ -81,121 +93,155 @@ export function unreadFiles(id: string): string[] {
   const read = new Set(readLedger(id).map((e) => e.path));
   return sourceFiles(id).map((f) => f.path).filter((p) => !read.has(p));
 }
+const lineCount = (abs: string) => { try { return fs.readFileSync(abs, 'utf8').split('\n').length; } catch { return undefined; } };
 
-// ---- A PDF's pages, through poppler's pdfinfo and pdftotext.
-
-let toolsThere: boolean | null = null;
-/** Whether pdfinfo and pdftotext can be run here. LEARN_PDF_TOOLS_DISABLED=1 pretends they cannot (tests). */
-export function pdfToolsAvailable(): boolean {
-  if (process.env.LEARN_PDF_TOOLS_DISABLED === '1') return false;
-  if (toolsThere !== null) return toolsThere;
-  try {
-    execFileSync('pdfinfo', ['-v'], { stdio: 'ignore', timeout: 10_000 });
-    execFileSync('pdftotext', ['-v'], { stdio: 'ignore', timeout: 10_000 });
-    toolsThere = true;
-  } catch (e) {
-    // `-v` exits non-zero on some versions; only a missing program means they are not there.
-    toolsThere = (e as NodeJS.ErrnoException).code !== 'ENOENT';
-  }
-  return toolsThere;
-}
-
-type PdfFacts = { pages: number; thinPages: number[] } | null;
-function pdfFacts(abs: string): PdfFacts {
-  try {
-    const info = execFileSync('pdfinfo', [abs], { encoding: 'utf8', timeout: 60_000, maxBuffer: 4 * 1024 * 1024 });
-    const pages = Number(/^Pages:\s+(\d+)/m.exec(info)?.[1]);
-    if (!Number.isInteger(pages) || pages < 1) return null;
-    // pdftotext ends every page with a form feed, so the text splits into the pages.
-    const text = execFileSync('pdftotext', ['-enc', 'UTF-8', abs, '-'], { encoding: 'utf8', timeout: 120_000, maxBuffer: 256 * 1024 * 1024 });
-    const each = text.split('\f');
-    const thinPages: number[] = [];
-    for (let page = 1; page <= pages; page++) if ((each[page - 1] ?? '').replace(/\s+/g, ' ').trim().length < THIN_PAGE_CHARS) thinPages.push(page);
-    return { pages, thinPages };
-  } catch {
-    return null;
-  }
-}
-
-/** Every file under sources/ with what can be told of it, and its ledger entry. PDF facts are kept until the file changes. */
+/** Every file under sources/ with what can be told of it, and its ledger entry. */
 export function inventory(id: string) {
   const ledger = new Map(readLedger(id).map((e) => [e.path, e]));
-  const tools = pdfToolsAvailable();
-  let cache: Record<string, { key: string; facts: PdfFacts }> = {};
-  try { cache = JSON.parse(fs.readFileSync(pdfCacheFile(id), 'utf8')); } catch { /* none yet */ }
-  let cacheChanged = false;
-  const files: InventoryFile[] = sourceFiles(id).map((f) => {
-    const kind = kindOf(f.path);
-    const file: InventoryFile = { path: f.path, bytes: f.bytes, kind, entry: ledger.get(f.path) ?? null };
-    if (kind === 'pdf' && tools) {
-      const key = `${f.mtime}-${f.bytes}`;
-      let facts = cache[f.path]?.key === key ? cache[f.path]!.facts : undefined;
-      if (facts === undefined) {
-        facts = pdfFacts(f.abs);
-        cache[f.path] = { key, facts };
-        cacheChanged = true;
-      }
-      if (facts) Object.assign(file, { pages: facts.pages, thinPages: facts.thinPages });
-    }
-    if (kind === 'text') {
-      try { file.lines = fs.readFileSync(f.abs, 'utf8').split('\n').length; } catch { /* unreadable: no count */ }
-    }
-    // The entry goes last, so the facts about the file read first.
-    const { entry, ...rest } = file;
-    return { ...rest, entry };
+  const all = sourceFiles(id);
+  const facts = pdfFactsOf(id, all.filter((f) => f.kind === 'pdf'));
+  const files = all.map((f) => {
+    const pdf = facts.get(f.path);
+    return {
+      path: f.path, bytes: f.bytes, kind: f.kind,
+      ...(pdf ? { pages: pdf.pages, thinPages: pdf.thinPages } : {}),
+      ...(f.kind === 'text' ? { lines: lineCount(f.abs) } : {}),
+      entry: ledger.get(f.path) ?? null,
+    };
   });
-  if (cacheChanged) writeJsonFileAtomic(pdfCacheFile(id), cache);
   return {
     files,
     unread: files.filter((f) => !f.entry).map((f) => f.path),
-    ...(tools ? {} : { note: 'pdfinfo and pdftotext are not installed here, so PDFs carry no pages or thinPages: open each PDF and look at every page yourself.' }),
+    ...(pdfToolsAvailable() ? {} : { note: 'pdfinfo, pdftotext and pdftoppm are not installed here, so PDFs carry no pages, thinPages or sheets: open each PDF and look at every page yourself.' }),
   };
+}
+
+/** Every question of the ledger, in ledger order (file by file), with the file it is in. */
+export function ledgerQuestions(id: string): (LedgerQuestion & { path: string })[] {
+  return readLedger(id).flatMap((e) => e.questions.map((q) => ({ id: q.id, path: e.path, where: q.where, what: q.what })));
 }
 
 // ---- Recording what was read.
 
 const entrySchema = z.object({
   path: z.string().trim().min(1).max(300),
-  read: z.enum(READ_STATES, { errorMap: () => ({ message: 'One of whole, part, skipped.' }) }),
-  why: z.string().trim().min(1).max(300).optional(),
-  questions: z.number({ invalid_type_error: 'A whole number, 0 or more.' }).int('A whole number, 0 or more.').min(0, 'A whole number, 0 or more.').max(1000),
+  read: z.enum(READ_STATES, { errorMap: () => ({ message: 'One of whole or skipped ("part" is gone: read the whole file, or skip a copy of another with copyOf).' }) }),
   gives: z.string().trim().min(1, 'Say in a line what the file gives the card.').max(300, 'At most 300 characters.'),
+  outline: z.array(z.object({
+    page: z.number().int('A page number.').min(1, 'Pages count from 1.'),
+    says: z.string().trim().min(3, 'Say what the page holds, in 3 to 160 characters.').max(160, 'Say what the page holds, in 3 to 160 characters.'),
+  }).strict()).max(3000).optional(),
+  questions: z.array(z.object({
+    where: z.string().trim().min(1, 'Say where it is: "page 7, P02".').max(80, 'At most 80 characters.'),
+    what: z.string().trim().min(1, 'Say what it asks.').max(200, 'At most 200 characters.'),
+  }).strict()).max(300).optional(),
+  copyOf: z.string().trim().min(1).max(300).optional(),
 }).strict();
 
-/** Entries added, or replaced by path. All or nothing: every problem is named by its path. */
-export function recordReading(id: string, input: unknown, now = new Date()) {
-  if (!Array.isArray(input) || input.length === 0) throw new LearnError('The file must hold a JSON array of entries: [{path, read, why?, questions, gives}].');
-  const files = new Set(sourceFiles(id).map((f) => f.path));
+/**
+ * Entries added, or replaced by path. All or nothing: every problem is named by its path. `allowed` is what the
+ * current read step lists; a file already recorded may always be recorded again. A question keeps its id when its
+ * file is recorded again with the same `where`.
+ */
+export function recordReading(id: string, input: unknown, allowed: ReadonlySet<string>, now = new Date()) {
+  if (!Array.isArray(input) || input.length === 0) throw new LearnError('The file must hold a JSON array of entries: [{path, read, gives, outline?, questions?, copyOf?}].');
+  const ledger = readLedgerFile(id);
+  const recorded = new Map(ledger.entries.map((e) => [e.path, e]));
+  const files = new Map(sourceFiles(id).map((f) => [f.path, f]));
+  const pages = pdfFactsOf(id, [...files.values()].filter((f) => f.kind === 'pdf'));
   const problems: string[] = [];
-  const entries: ReadingEntry[] = [];
+  const parsed: z.infer<typeof entrySchema>[] = [];
   const seen = new Set<string>();
   input.forEach((raw, i) => {
     const named = raw && typeof raw === 'object' && typeof (raw as { path?: unknown }).path === 'string' ? `"${(raw as { path: string }).path}"` : `${i + 1}`;
-    const at = `Entry ${named}`;
-    const parsed = entrySchema.safeParse(raw);
-    if (!parsed.success) {
-      for (const issue of parsed.error.issues) problems.push(`${at}, ${issue.path.join('.') || 'input'}: ${issue.message === 'Required' ? 'Missing; this field is required.' : issue.message}`);
+    const result = entrySchema.safeParse(raw);
+    if (!result.success) {
+      for (const issue of result.error.issues) problems.push(`Entry ${named}, ${issue.path.join('.') || 'input'}: ${issue.message === 'Required' ? 'Missing; this field is required.' : issue.message}`);
       return;
     }
-    const e = parsed.data;
-    const before = problems.length;
-    if (!files.has(e.path)) problems.push(`${at}: there is no file "${e.path}" under sources/ in the card's folder. Give the path as \`inventory\` lists it.`);
-    if (seen.has(e.path)) problems.push(`${at}: the path is given twice in this file.`);
-    seen.add(e.path);
-    if (e.read !== 'whole' && !e.why) problems.push(`${at}, why: say why the file was read only in part or skipped.`);
-    if (problems.length === before) entries.push({ path: e.path, read: e.read, ...(e.why ? { why: e.why } : {}), questions: e.questions, gives: e.gives, at: now.toISOString() });
+    parsed.push(result.data);
   });
+  const wholeNow = new Set(parsed.filter((e) => e.read === 'whole').map((e) => e.path));
+  for (const e of parsed) {
+    const at = `Entry "${e.path}"`;
+    const file = files.get(e.path);
+    if (seen.has(e.path)) { problems.push(`${at}: the path is given twice in this file.`); continue; }
+    seen.add(e.path);
+    if (!file) { problems.push(`${at}: there is no file "${e.path}" under sources/ in the card's folder. Give the path as the read step lists it.`); continue; }
+    if (!allowed.has(e.path) && !recorded.has(e.path)) {
+      problems.push(`${at}: this file is not in the current read step, so it is not recorded now. Record only the files \`begin\` gave this run; the rest come in later steps.`);
+      continue;
+    }
+    if (e.read === 'skipped') {
+      if (e.questions?.length) problems.push(`${at}: a skipped file lists no questions; record them under the file read whole.`);
+      if (!e.copyOf) {
+        if (file.kind !== 'other') problems.push(`${at}: a ${file.kind} file is read whole. Skip one only as a copy of another file under sources/ (give "copyOf").`);
+      } else if (e.copyOf === e.path) {
+        problems.push(`${at}, copyOf: a file is not a copy of itself.`);
+      } else if (!files.has(e.copyOf)) {
+        problems.push(`${at}, copyOf: there is no file "${e.copyOf}" under sources/.`);
+      } else if (!wholeNow.has(e.copyOf) && recorded.get(e.copyOf)?.read !== 'whole') {
+        problems.push(`${at}, copyOf: "${e.copyOf}" has no "whole" entry. Read it whole (now or before), then skip this one as its copy.`);
+      }
+      continue;
+    }
+    if (e.copyOf) problems.push(`${at}, copyOf: only a skipped file names what it is a copy of.`);
+    const outline = e.outline ?? [];
+    if (file.kind === 'pdf') {
+      const count = pages.get(e.path)?.pages ?? null;
+      if (count !== null) {
+        const beyond = outline.find((o) => o.page > count);
+        if (beyond) problems.push(`${at}, outline: page ${beyond.page} is past the end; the PDF has ${count} pages.`);
+        const covered = new Set(outline.filter((o) => o.page <= count).map((o) => o.page)).size;
+        const needed = Math.ceil(OUTLINE_SHARE * count);
+        if (covered < needed) problems.push(`${at}, outline: lines for ${covered} of its ${count} pages; give one line for at least ${needed} (90%): what each page holds, from its sheets.`);
+      } else if (outline.length === 0) {
+        problems.push(`${at}, outline: give one line per page (what each page holds).`);
+      }
+    }
+    if (file.kind === 'image' && outline.length === 0) problems.push(`${at}, outline: give one line ({page: 1, says}) for what the image holds.`);
+  }
   if (problems.length > 0) throw new LearnError(`The reading entries were refused. Nothing was saved. Fix these:\n- ${problems.join('\n- ')}`);
-  const ledger = readLedger(id);
+
+  let nextQ = ledger.nextQ;
+  const entries: ReadingEntry[] = parsed.map((e) => {
+    // A question keeps its id when its file is recorded again with the same `where`.
+    const old = [...(recorded.get(e.path)?.questions ?? [])];
+    const questions = (e.questions ?? []).map((q) => {
+      const same = old.findIndex((o) => o.where.trim() === q.where);
+      const qid = same >= 0 ? old.splice(same, 1)[0]!.id : `q${nextQ++}`;
+      return { id: qid, where: q.where, what: q.what };
+    });
+    return {
+      path: e.path, read: e.read, gives: e.gives,
+      ...(e.outline?.length ? { outline: [...e.outline].sort((a, b) => a.page - b.page) } : {}),
+      questions,
+      ...(e.copyOf ? { copyOf: e.copyOf } : {}),
+      at: now.toISOString(),
+    };
+  });
   const given = new Map(entries.map((e) => [e.path, e]));
-  const replaced = ledger.filter((e) => given.has(e.path)).map((e) => e.path);
-  const next = [...ledger.map((e) => given.get(e.path) ?? e), ...entries.filter((e) => !replaced.includes(e.path))];
-  writeJsonFileAtomic(readingFile(id), { version: 1, entries: next });
-  return { id, added: entries.length - replaced.length, replaced, entries: next.length, unread: unreadFiles(id) };
+  const replaced = ledger.entries.filter((e) => given.has(e.path)).map((e) => e.path);
+  const next = [...ledger.entries.map((e) => given.get(e.path) ?? e), ...entries.filter((e) => !replaced.includes(e.path))];
+  const ids = new Set(next.flatMap((e) => e.questions.map((q) => q.id)));
+  writeJsonFileAtomic(readingFile(id), { version: 2, entries: next, nextQ, waived: ledger.waived.filter((w) => ids.has(w.id)) });
+  return {
+    id, added: entries.length - replaced.length, replaced, entries: next.length, unread: unreadFiles(id),
+    questions: entries.flatMap((e) => e.questions.map((q) => ({ id: q.id, path: e.path, where: q.where, what: q.what }))),
+  };
 }
 
-/** How many questions his material holds, by the ledger (files still under sources/ only). */
-export function questionsInMaterial(id: string): number {
-  const there = new Set(sourceFiles(id).map((f) => f.path));
-  return readLedger(id).filter((e) => there.has(e.path)).reduce((sum, e) => sum + e.questions, 0);
+/** A listed question set aside, with why; replaces an earlier waiver of it. */
+export function writeWaiver(id: string, q: string, why: string, now = new Date()) {
+  const ledger = readLedgerFile(id);
+  ledger.waived = [...ledger.waived.filter((w) => w.id !== q), { id: q, why, at: now.toISOString() }];
+  writeJsonFileAtomic(readingFile(id), ledger);
+  return ledger.waived;
+}
+/** Takes waivers back (an item now carries the question). */
+export function dropWaivers(id: string, qs: string[]) {
+  const ledger = readLedgerFile(id);
+  const keep = ledger.waived.filter((w) => !qs.includes(w.id));
+  if (keep.length === ledger.waived.length) return;
+  writeJsonFileAtomic(readingFile(id), { ...ledger, waived: keep });
 }
