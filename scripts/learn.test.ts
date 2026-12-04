@@ -22,8 +22,8 @@ import { mathProblem } from '../src/lib/learn/math.ts';
 import { buildMessage, continueCard, handoffCard, HANDOFF_DELAY_MS, HANDOFFS_MAX, launchArgs, requestCard, setLaunchRunner } from '../src/lib/learn/requests.ts';
 import { LEASE_MS, notHeld, PARALLEL, readClaims, releaseRun, SCHEDULED_MS, settle, wanted, writeClaims } from '../src/lib/learn/claims.ts';
 import { mappedPoints, paceRange, VARIATIONS } from '../src/lib/learn/models.ts';
-import { DISAGREE_ROUNDS, itemSig, solveState, SOLVE_BATCH, toSolve } from '../src/lib/learn/solve.ts';
-import { formOf, partsOf, slotsIn } from '../src/lib/learn/form.ts';
+import { answerText, DISAGREE_ROUNDS, itemSig, solveState, SOLVE_BATCH, SOLVE_LIMITS, toSolve } from '../src/lib/learn/solve.ts';
+import { answerPartsOf, formOf, headingOf, partsOf, slotsIn, summaryLabels } from '../src/lib/learn/form.ts';
 import { parseItems } from '../src/lib/learn/schema.ts';
 import type { LearnCard } from '../src/lib/learn/types.ts';
 import { cardIdFor, cardOrRefuse, createCard, isStale, readCard, withCardLock, writeCard } from '../src/lib/learn/store.ts';
@@ -1918,6 +1918,85 @@ test('parts: lettered lines are parts, bulleted ones options, lettered blanks bl
   assert.deepEqual(partsOf({ kind: 'Worked problem', question: q('Part (a): forward.\nPart (b): backward.') as never }), ['a', 'b']);
 });
 
+// The shapes of the live card's first build: a 2-point multiple choice whose extra parts the fix took out of the
+// question and left in the answer, and fill-ins whose answers worked parts beyond their blanks.
+const XOR_Q = 'A 2-layer network with 2 hidden units, $h = \\sigma(W_1 x + b_1)$, $y = W_2 h + b_2$. Which activation fails XOR whatever the weights?\n- (a) $\\sigma(z) = \\max(0, z)$ (ReLU)\n- (b) $\\sigma(z) = \\alpha z + \\beta$ (affine activation)\n- (c) $\\sigma(z) = \\frac{1}{1 + e^{-z}}$ (logistic sigmoid)\n- (d) $\\sigma(z) = \\tanh(z)$';
+const XOR_PARTED = [
+  '**Answer.** (a) (b) $\\sigma(z) = \\alpha z + \\beta$ (affine activation). (b) $W_{eff} = \\alpha W_2 W_1$. (c) Weights $W_1 = [[20, 20], [20, 20]]$ yield outputs $\\approx 0$ and $\\approx 1$. (d) Polynomial activations fail universal approximation.',
+  '**(a) Correct Option:**',
+  '**(b) $\\sigma(z) = \\alpha z + \\beta$ with non-zero scalar $\\alpha$** is an affine function, which cannot solve XOR.',
+  '**(b) Proof of Affine Activation Collapse:**',
+  'Substituting $h$ gives $y = W_{eff} x + b_{eff}$: one straight line.',
+  '**(c) Explicit Working Sigmoid Network for XOR:**',
+  'Unit 1 computes OR, unit 2 AND.',
+  '**(d) Universal Approximation Theorem Requirement:**',
+  'A polynomial of degree $k$ ...',
+].join('\n');
+const XOR_ONE = [
+  '**Answer.** (b) $\\sigma(z) = \\alpha z + \\beta$: an affine activation fails XOR for every choice of weights.',
+  '**(b) $\\sigma(z) = \\alpha z + \\beta$ (affine activation)** is the correct option.',
+  'With $\\sigma(z) = \\alpha z + \\beta$ the network is $y = W_{eff} x + b_{eff}$, a straight line, and XOR is not linearly separable. (a), (c) and (d) are nonlinear: a 2-unit hidden layer of any of them separates XOR.',
+  '',
+  '**Common wrong answers.**',
+  '- (a): ReLU is piecewise linear, but not linear: $\\max(0, z)$ bends at 0.',
+  '- (d): $\\tanh$ is a rescaled sigmoid.',
+].join('\n');
+
+test('answer parts: an answer may not label or work parts its question does not pose; a choice names its option once, a fill-in lists its blanks, a parted question keeps its parts', () => {
+  const q = (t: string) => [text(t)] as never;
+  const of = (kind: string, question: string, answer: string) => answerPartsOf({ kind, question: q(question), answer: q(answer) });
+  const mc = (answer: string) => of('Multiple choice', XOR_Q, answer);
+  // Clause-opening labels of the summary line, and part headings.
+  assert.deepEqual(summaryLabels('**Answer.** (a) (b) $\\sigma(z) = z$. (b) $W = 2$; (c) $3$. (d) none'), ['a', 'b', 'b', 'c', 'd']);
+  assert.deepEqual(summaryLabels('**Answer.** (c), not (a) or (b): it sums to 1.'), ['c']);
+  assert.deepEqual(summaryLabels('**Answer.** (b) sums to less than 1, because (a) renormalizes.'), ['b']);
+  assert.deepEqual(summaryLabels('Answer: (b) 4640, unlike $f(a)$ and (c).'), ['b']);
+  assert.deepEqual(headingOf('**(b) Proof of Affine Activation Collapse:**'), { letter: 'b', title: 'Proof of Affine Activation Collapse' });
+  assert.deepEqual(headingOf('**(c) Explicit Working Sigmoid Network**'), { letter: 'c', title: 'Explicit Working Sigmoid Network' });
+  assert.deepEqual(headingOf('### (d) Universal approximation'), { letter: 'd', title: 'Universal approximation' });
+  assert.deepEqual(headingOf('**(a)** Tensor shapes:'), { letter: 'a', title: 'Tensor shapes' });
+  assert.equal(headingOf('**(b) sums to less than 1** is the correct statement.'), null);
+  assert.equal(headingOf('**(b) $W_{eff} = \\alpha W_2 W_1$** is an affine map, so it fails.'), null);
+  assert.equal(headingOf('- **(a) ReLU:**'), null);
+  assert.equal(headingOf('(b) The output is $8 \\times 8$ because the stride halves it.'), null);
+
+  // A multiple choice: the parted answer is flagged; one that names its option once, then reasons in prose, is not.
+  assert.equal(mc(XOR_PARTED)!.found, '(a), (b), (c) and (d), on a question of one task (a multiple choice: its answer names one option)');
+  assert.equal(mc(XOR_ONE), null);
+  assert.equal(mc('**Answer.** (b) sums to less than 1.\n**(b) sums to less than 1**\nThe masked mass is removed without renormalizing; (a) would hold only after renormalizing.'), null);
+  assert.equal(mc('**Answer.** (c), not (a) or (b).\nWhy: ...'), null);
+  // Headings alone, with no summary labels, and a summary of parts alone, are each enough.
+  assert.ok(mc('**Answer.** (b).\n**(a) Correct option:**\nIt is (b).\n**(b) Proof:**\nAffine maps compose.'));
+  assert.ok(mc('**Answer.** (a) (b) affine. (b) $W = W_2 W_1$.'));
+  // A single task with no options: headings of parts it does not have.
+  assert.ok(of('Worked problem', 'Why does attention scale by $\\sqrt{d}$?', '**Answer.** To keep the logits at unit variance.\n**(a) Variance of a dot product:**\n$d$ terms.\n**(b) Softmax saturation:**\nLarge logits.'));
+  assert.equal(of('Worked problem', 'Why does attention scale by $\\sqrt{d}$?', '**Answer.** To keep the logits at unit variance.\n**Variance of a dot product.** $d$ terms of variance 1.'), null);
+
+  // A fill-in: its blanks' values in order, labelled or not, one per blank or one per line of blanks.
+  const temp = 'For logits $z = [4, 0, 0]$:\n- $\\text{softmax}(z / 2) =$ `_____`\n- As $T \\to 0^+$, $\\text{softmax}(z / T) \\to$ `_____`\n- As $T \\to \\infty$, $\\text{softmax}(z / T) \\to$ `_____`';
+  assert.equal(of('Fill-in-the-blank', temp, '**Answer.** $[7/9, 1/9, 1/9]$; $[1, 0, 0]$; $[1/3, 1/3, 1/3]$.\nWith $e^2 \\approx 7$ ...'), null);
+  assert.equal(of('Fill-in-the-blank', temp, '**Answer.** (a) $[7/9, 1/9, 1/9]$. (b) $[1, 0, 0]$. (c) $[1/3, 1/3, 1/3]$.\n**(a) Evaluation of softmax(z/2):**\n...\n**(b) Cold limit:**\n...\n**(c) Hot limit:**\n...'), null);
+  assert.equal(of('Fill-in-the-blank', temp, '**Answer.** (a) $[7/9, 1/9, 1/9]$. (b) $[1, 0, 0]$. (c) $[1/3, 1/3, 1/3]$. (d) $T \\to 0$ is greedy decoding.\n**(d) Temperature in generative language models:**\n...')!.found, 'labels (a) to (d), on a question of 3 blanks');
+  // Five blanks on two lines: labels per line (2) or per blank (5) are fine, three are a part too many.
+  const ssl = 'Name three self-supervised pretext tasks for images and two for text:\n- Images: `_____`, `_____`, `_____`\n- Text: `_____`, `_____`';
+  assert.equal(of('Fill-in-the-blank', ssl, '**Answer.** (a) Images: contrastive, MAE, rotation. (b) Text: MLM, next-token.'), null);
+  assert.equal(of('Fill-in-the-blank', ssl, '**Answer.** (a) Images: contrastive, MAE, rotation. (b) Text: MLM, next-token.\n**(c) Transferability to downstream tasks:**\n...')!.found, 'labels (a) to (c), on a question of 5 blanks on 2 lines');
+  // One blank in LaTeX: the steps that fill it are no parts; labelled ones are.
+  assert.ok(of('Fill-in-the-blank', 'The output size is $\\underline{\\hspace{1cm}}$.', '**Answer.** (a) $8 \\times 8$. (b) $\\lfloor 14/2 \\rfloor + 1 = 8$. (c) With $P = 0$: $7 \\times 7$.'));
+  assert.equal(of('Fill-in-the-blank', 'The output size is $\\underline{\\hspace{1cm}}$.', '**Answer.** $8 \\times 8$.\n$\\lfloor (15 - 3 + 2)/2 \\rfloor + 1 = 8$.'), null);
+
+  // A question with parts: labels up to its last part, and none past it.
+  const parted = 'A 2-2-1 MLP with ReLU.\n(a) Forward pass.\n(b) Backward pass.\n(c) One SGD step.';
+  const worked = '**Answer.** (a) $y = 3$. (b) $\\partial L / \\partial W_1 = 2$. (c) $W_1 = 0.8$.\n**(a) Forward:**\n...\n**(b) Backward:**\n...\n**(c) Update:**\n...';
+  assert.equal(of('Worked problem', parted, worked), null);
+  assert.equal(of('Worked problem', parted, `${worked}\n**(d) Why ReLU:**\n...`)!.found, "(d), past the question's last part (c)");
+  // Parts written inline count; a heavy multiple choice keeps the parts its question poses.
+  assert.equal(of('Worked problem', 'Find (a) $V_A$; (b) $i_3$; (c) the power.', '**Answer.** (a) 4 V. (b) 2 A. (c) 8 W.'), null);
+  assert.equal(of('Multiple choice', `${XOR_Q}\n\nSolve the following:\n(a) Identify the correct option.\n(b) Prove it.\n(c) Give a working network.\n(d) Explain universal approximation.`, XOR_PARTED), null);
+  // Labels in math or code are no labels: $f(a)$, `x(b)`.
+  assert.equal(mc('**Answer.** (b) since $f(a) + f(b) \\ne f(a + b)$ and `g(c)` is linear.'), null);
+});
+
 /** A card at the models step with q2 (a multiple choice) worth 2 points and q1 (a hand calculation) worth 10. */
 const PARTED = (slug: string, over: Record<string, unknown> = {}) => ITEM(slug, ['attention'], 'easy', {
   kind: 'Multiple choice', minutes: 1,
@@ -1966,6 +2045,58 @@ test('form: items with a slot, or lettered parts on a light model question, are 
   assert.equal(stepNow(late).kind, 'finish');
 });
 
+test('answer parts: items refuses them, check blocks, the fix step hands over the answer to rewrite, and the blind solve skips the item until it is rewritten', () => {
+  const id = modelCard();
+  recordModels(id, { q: 'q1,q2,q3,q4', points: 'q1=10,q2=2,q3=8,q4=2', none: false, why: 'The practice exam: Q1 10 points, Q2 2.' }, NOW);
+  const xor = (answer: string, over: Record<string, unknown> = {}) => ITEM('causal-mask', ['attention'], 'easy', { origin: 'source', carries: 'q2', kind: 'Multiple choice', minutes: 1, question: [text(XOR_Q)], answer: [text(answer)], ...over });
+  assert.throws(() => saveItems(id, [xor(XOR_PARTED)], NOW), refusedWith(/Item "causal-mask" has an answer that labels or works parts its question does not pose: \(a\), \(b\), \(c\) and \(d\), on a question of one task \(a multiple choice: its answer names one option\)\. An answer answers what is asked: rewrite the answer to give first the option it chose \(its letter and words\), once, then the worked reasoning as prose under it \(why it is right, and why each other option is wrong\), with no part labels or part headings for parts the question does not have\..*solved again blind after the edit\./));
+  // Not only light items: a heavy one's answer may not work a part past its question's last.
+  assert.throws(() => saveItems(id, [ITEM('mlp-221-v1', ['backprop'], 'medium', { origin: 'variation', varies: 'q1', question: [text('A 2-2-1 MLP.\n(a) Forward.\n(b) Backward.')], answer: [text('**Answer.** (a) 3. (b) 2. (c) 0.8.')] })], NOW), refusedWith(/Item "mlp-221-v1" has an answer that labels or works parts its question does not pose: \(c\), past the question's last part \(b\)\. An answer answers what is asked: rewrite the answer to give first an answer to each of its parts \(a\) to \(b\) and to no other,/));
+
+  // A card built before the check, its item solved and agreed: it blocks, goes back to the fix step, and is not solved as it is.
+  const late = modelCard();
+  recordModels(late, { q: 'q1,q2,q3,q4', none: false, why: 'The practice exam.' }, NOW);
+  saveItems(late, [...SOURCE_ITEMS.map((i) => (i.slug === 'causal-mask' ? xor(XOR_ONE) : i)), ...FILL], NOW);
+  for (const q of ['q1', 'q2', 'q3', 'q4']) waiveVariations(late, q, 'Not varied in this test.', NOW);
+  recordModels(late, { points: 'q1=10,q2=2,q3=8,q4=2', none: false, why: 'The cover table.' }, NOW);
+  solveAll(late);
+  assert.equal(stepNow(late).kind, 'finish');
+  const card = cardOrRefuse(late);
+  card.items = card.items.map((i) => (i.slug === 'causal-mask' ? { ...i, answer: [text(XOR_PARTED)] as never, solved: { sig: itemSig({ question: i.question, answer: [text(XOR_PARTED)] as never }), answer: '(b)', verdict: 'agree' as const, at: NOW.toISOString() } } : i));
+  writeCard(card, NOW);
+  const report = check(late);
+  assert.deepEqual(report.form.map((f) => [f.slug, f.kind, f.where]), [['causal-mask', 'answer-parts', 'answer']]);
+  assert.equal(report.canBeReady, false);
+  assert.match(report.blocking.join('\n'), /Item "causal-mask" has an answer that labels or works parts its question does not pose/);
+  assert.equal(toSolve(cardOrRefuse(late)).some((i) => i.slug === 'causal-mask'), false);
+  const fix = stepNow(late, true) as Extract<Step, { kind: 'fix' }>;
+  assert.deepEqual([fix.kind, fix.items], ['fix', ['causal-mask']]);
+  assert.deepEqual(fix.format.map((f) => [f.slug, f.model?.id, (f.answer as { text: string }[] | undefined)?.[0]?.text]), [['causal-mask', 'q2', XOR_PARTED]]);
+  assert.match(fix.say, /Items in "format" with an "answer": the answer labels or works parts the question does not pose; rewrite the answer to answer exactly what the question asks/);
+  // A new blind solve of it is refused until it is rewritten (a run that has it from before skips it).
+  const rec = cardOrRefuse(late);
+  rec.items = rec.items.map((i) => (i.slug === 'causal-mask' ? { ...i, solved: undefined } : i));
+  writeCard(rec, NOW);
+  assert.throws(() => learnCommand('solved', ['--id', late, '--slug', 'causal-mask', '--answer', '(b)'], NOW), refusedWith(/Item "causal-mask" has a form problem the fix step rewrites first \(answer-parts\); it is solved after that\. Skip it/));
+  // Rewritten to answer what is asked: solved again blind, then the card can finish.
+  saveItems(late, [xor(XOR_ONE)], NOW);
+  assert.deepEqual([stepNow(late).kind, toSolve(cardOrRefuse(late)).map((i) => i.slug)], ['solve', ['causal-mask']]);
+  const shown = learnCommand('solved', ['--id', late, '--slug', 'causal-mask', '--answer', '(b)'], NOW) as { itemAnswer: string; next: string };
+  assert.equal(shown.itemAnswer, XOR_ONE);
+  assert.match(shown.next, /Read the item's whole answer \("itemAnswer"\), not only its first line\..*--agree\` only when its final answer is yours .* and every number and claim in its working is right/);
+  learnCommand('solved', ['--id', late, '--slug', 'causal-mask', '--agree'], NOW);
+  assert.equal(stepNow(late).kind, 'finish');
+});
+
+test('solve: the item\'s answer shown to compare is whole, cut at 4000 characters', () => {
+  const long = Array.from({ length: 120 }, (_, k) => `Step ${k}: $x_{${k}} = ${k * k}$, checked twice by code.`).join('\n');
+  const shown = answerText({ answer: [text('**Answer.** $x = 3$.'), text(long), { kind: 'table', head: ['k', 'x'], rows: [['1', '1']] }] as never });
+  assert.ok(shown.length <= SOLVE_LIMITS.shown && shown.length > 3500);
+  assert.match(shown, /^\*\*Answer\.\*\* \$x = 3\$\.\n\nStep 0:/);
+  assert.match(shown, /… \(cut here; the whole answer is in "answer"\)$/);
+  assert.equal(answerText({ answer: [text('One line.'), text('Two.')] as never }), 'One line.\n\nTwo.');
+});
+
 // ---- The blind solve.
 
 type Solve = Extract<Step, { kind: 'solve' }>;
@@ -1992,7 +2123,8 @@ test('solve: after the variations, eight items a run as questions only; the answ
   assert.throws(() => solved('matrix-shapes', '--answer'), refusedWith(/^Usage: learn solved/));
   assert.throws(() => solved('nope', '--answer', '1/4'), refusedWith(/There is no item "nope"/));
   const first = solved('matrix-shapes', '--answer', '$\\frac14$');
-  assert.deepEqual([first.solved.answer, first.solved.verdict, first.itemAnswer], ['$\\frac14$', undefined, '$$\\sigma\'(x) = \\sigma(x)(1-\\sigma(x)) = \\tfrac14$$']);
+  // The item's whole answer to compare, every block of it (a table as rows), not its first line only.
+  assert.deepEqual([first.solved.answer, first.solved.verdict, first.itemAnswer], ['$\\frac14$', undefined, '$$\\sigma\'(x) = \\sigma(x)(1-\\sigma(x)) = \\tfrac14$$\n\nx | value\n0 | $1/4$']);
   assert.equal(solveState(cardOrRefuse(id).items.find((i) => i.slug === 'matrix-shapes')!), 'pending');
   assert.equal(solved('matrix-shapes', '--agree').solved.verdict, 'agree');
   assert.throws(() => solved('matrix-shapes', '--answer', 'again'), refusedWith(/already solved against its question and answer as they are \(agree\)/));

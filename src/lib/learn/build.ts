@@ -16,7 +16,7 @@ import { prepareStep, readStepPaths, RUN_MINUTES, stepOf, warmPdfFacts } from '.
 import { recordTriage, triageBatch, verdictOf } from './triage.ts';
 import { spoilersOf } from './spoilers.ts';
 import { formOf, formSentence } from './form.ts';
-import { blockLine, currentSolve, disagreeRounds, itemSig, lastRound, SOLVE_LIMITS, solveSummary, toSolve } from './solve.ts';
+import { answerText, currentSolve, disagreeRounds, itemSig, lastRound, SOLVE_LIMITS, solveSummary, toSolve } from './solve.ts';
 import { blockingAsks, cardFile, cardFolder, cardOrRefuse, changeCard, fileInCard as fileIn, isStale, LearnError, withCardLock } from './store.ts';
 import { cardTrack, cardTrackId } from './track.ts';
 import type { LearnCard, LearnItem } from './types.ts';
@@ -184,7 +184,8 @@ function saveItemsLocked(id: string, input: unknown, now: Date) {
   if (form.length > 0) throw refusal('The items were refused.', form);
   const given = new Map(parsed.items.map((item) => [item.slug, item]));
   // An item blind solves have disagreed with DISAGREE_ROUNDS times is not rewritten again (solve.ts): it stands or goes.
-  const stuck = card.items.filter((item) => given.has(item.slug) && lastRound(item) && itemSig(given.get(item.slug)!) !== item.solved!.sig);
+  // An item with a form problem may still be rewritten for its form.
+  const stuck = card.items.filter((item) => given.has(item.slug) && lastRound(item) && itemSig(given.get(item.slug)!) !== item.solved!.sig && formOf(card, item).length === 0);
   if (stuck.length > 0) {
     throw refusal('The items were refused.', stuck.map((item) => `Item "${item.slug}": blind solves have disagreed with it ${disagreeRounds(item)} times, so its question and answer are not rewritten again. Work it out once more from its givens: when it is right, \`learn solved --id ${id} --slug ${item.slug} --item-right "<why the item's answer stands>"\`; else drop it (\`learn drop --id ${id} --slug ${item.slug}\`).`));
   }
@@ -570,13 +571,15 @@ export function recordSolved(id: string, input: SolvedInput, now = new Date()) {
       const answer = clean(input.answer);
       if (answer.length < 1 || answer.length > SOLVE_LIMITS.answer) throw new LearnError(`--answer: your own final answer in 1 to ${SOLVE_LIMITS.answer} characters: every quantity the question asks for, or the option you chose.`);
       if (cur?.verdict) throw done(cur.verdict);
+      // An item with a form problem is rewritten by the fix step before it is solved (solve.ts toSolve): skip it.
+      const form = formOf(card, item);
+      if (form.length > 0) throw new LearnError(`Item "${item.slug}" has a form problem the fix step rewrites first (${form.map((p) => p.kind).join(', ')}); it is solved after that. Skip it: record nothing for it in this run.`, 409);
       solved = { ...base, answer };
-      const first = item.answer[0] ? blockLine(item.answer[0]) : '';
       out = {
         recorded: answer,
-        itemAnswer: first,
+        itemAnswer: answerText(item),
         answer: item.answer,
-        next: `Compare yours with the item's: \`learn solved --id ${id} --slug ${item.slug} --agree\` when they agree (the same quantities, or the same option), or \`--disagree "<your final answer, and where the item's answer goes wrong>"\` when they do not. Do not change your answer now: a disagreement goes to the fix step, which works it out again.`,
+        next: `Read the item's whole answer ("itemAnswer"), not only its first line. \`learn solved --id ${id} --slug ${item.slug} --agree\` only when its final answer is yours (the same quantities, or the same option) and every number and claim in its working is right; else \`--disagree "<your final answer, and where the item's answer goes wrong: the wrong number or claim, and what it should be>"\`. Do not change your answer now: a disagreement goes to the fix step, which works it out again.`,
       };
     } else if (input.agree || input.disagree !== undefined) {
       if (cur?.verdict) throw done(cur.verdict);

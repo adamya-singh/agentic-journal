@@ -23,7 +23,7 @@ import type { ItemSolve, LearnCard, LearnItem } from './types.ts';
 
 /** Items one solve run takes. */
 export const SOLVE_BATCH = 8;
-export const SOLVE_LIMITS = { answer: 1000, disagree: 1000, notCheckable: 300, itemRight: 600 } as const;
+export const SOLVE_LIMITS = { answer: 1000, disagree: 1000, notCheckable: 300, itemRight: 600, shown: 4000 } as const;
 /** Disagreements on one item after which it is not rewritten again: it stands (`--item-right`) or is dropped. */
 export const DISAGREE_ROUNDS = 2;
 
@@ -67,6 +67,16 @@ export function blockLine(b: PostBlock): string {
   if (b.kind === 'text' || b.kind === 'listing') return b.text;
   if (b.kind === 'table') return [b.head.join(' | '), ...b.rows.map((r) => r.join(' | '))].join('\n');
   return '';
+}
+
+/**
+ * The item's whole worked answer as plain text, its blocks one after another, cut at SOLVE_LIMITS.shown characters:
+ * what `learn solved --answer` shows to compare. A solve agrees only when the whole answer is right, not its first line:
+ * the first published variations agreed on the chosen option while the working under it stated wrong numbers.
+ */
+export function answerText(item: Pick<LearnItem, 'answer'>, max: number = SOLVE_LIMITS.shown): string {
+  const all = item.answer.map(blockLine).filter((t) => t.trim() !== '').join('\n\n');
+  return all.length > max ? `${all.slice(0, max - 60).trimEnd()}\n… (cut here; the whole answer is in "answer")` : all;
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;

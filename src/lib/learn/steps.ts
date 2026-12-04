@@ -55,6 +55,7 @@ export interface VariationTask {
 /** An item the fix step rewrites for its form (form.ts): the problem, its question as it stands, and the model question it carries or varies as the material has it (its page, prepared by begin). */
 export interface FormTask {
   slug: string; kind: string; problem: string; question: PostBlock[];
+  answer?: PostBlock[];   // its answer as it stands, when the answer labels or works parts the question does not pose
   model?: { id: string; points: number; path: string; where: string; what: string; page?: number; text?: string; sheet?: string };
 }
 /**
@@ -384,7 +385,7 @@ function pickStep(card: LearnCard, allow?: Allow): Step {
       const n = batch.length;
       return {
         kind: 'solve', items: batch.map(solveTask), left: left.length - n,
-        say: `Solve ${n === 1 ? 'this item' : `these ${n} items`} blind, from the question alone, each by code in your run folder (two ways when it has numbers). Do not look at their answers (no \`show --slug\`). For each, record your final answer first: \`learn solved --id ${id} --slug <slug> --answer "<your final answer>"\` shows you the item's; then \`learn solved --id ${id} --slug <slug> --agree\`, or \`--disagree "<your final answer, and where the item's answer goes wrong>"\`. An item with no result to check (an essay): \`--not-checkable "<why>"\`. Then \`handoff\`.`,
+        say: `Solve ${n === 1 ? 'this item' : `these ${n} items`} blind, from the question alone, each by code in your run folder (two ways when it has numbers). Do not look at their answers (no \`show --slug\`). For each, record your final answer first: \`learn solved --id ${id} --slug <slug> --answer "<your final answer>"\` shows you the item's whole worked answer; read all of it. Then \`learn solved --id ${id} --slug <slug> --agree\` only when its final answer is yours and every number and claim in its working is right, or \`--disagree "<your final answer, and where the item's answer goes wrong>"\`. An item with no result to check (an essay): \`--not-checkable "<why>"\`. Then \`handoff\`.`,
       };
     }
     case 'fix': {
@@ -407,7 +408,7 @@ function pickStep(card: LearnCard, allow?: Allow): Step {
       return {
         kind: 'fix', unit: 'items', items: batch.map((f) => f.slug), problems,
         spoilers: card.items.filter((i) => slugs.has(i.slug)).flatMap(spoilersOf), format: formTasks(card, slugs), pace: paceTasks(card, slugs), disagreements: disagreeTasks(card, slugs), left,
-        say: `Fix ${n === 1 ? 'this item' : `these ${n} items`} ("items"; every problem of each is in "problems") and only ${n === 1 ? 'it' : 'them'}: other runs fix the others. Save the fixes under the same slugs, then \`handoff\`.${has('form') && batch.some((f) => f.problems.some((p) => / poses lettered parts /.test(p.text))) ? ' Items in "format" with lettered parts: rewrite each question as the test poses its model question ("model": its page in the material), one task, and move the rest to the answer and the post.' : ''}${has('pace') ? ' Items in "pace": give "minutes" in "range" (the test\'s pace for the points of the model question).' : ''}${has('disagree') ? ` Items in "disagreements": work each out again from its givens; correct the item, or say why it stands (\`learn solved --item-right\`)${batch.some((f) => lastRound(card.items.find((i) => i.slug === f.slug)!)) ? '; one marked "last" has disagreed too often to be rewritten: it stands (`--item-right`) or is dropped (`learn drop`)' : ''}.` : ''}${left > 0 ? ` ${left} other batch${left === 1 ? '' : 'es'} ${left === 1 ? 'waits' : 'wait'} for other runs.` : ''}`,
+        say: `Fix ${n === 1 ? 'this item' : `these ${n} items`} ("items"; every problem of each is in "problems") and only ${n === 1 ? 'it' : 'them'}: other runs fix the others. Save the fixes under the same slugs, then \`handoff\`.${has('form') && batch.some((f) => f.problems.some((p) => / poses lettered parts /.test(p.text))) ? ' Items in "format" with lettered parts: rewrite each question as the test poses its model question ("model": its page in the material), one task, and move the rest to the answer and the post.' : ''}${has('form') && batch.some((f) => f.problems.some((p) => / has an answer that labels or works parts /.test(p.text))) ? ' Items in "format" with an "answer": the answer labels or works parts the question does not pose; rewrite the answer to answer exactly what the question asks (the chosen option, the blanks\' values or its parts), then the worked reasoning as prose, and check again every number and claim you keep.' : ''}${has('pace') ? ' Items in "pace": give "minutes" in "range" (the test\'s pace for the points of the model question).' : ''}${has('disagree') ? ` Items in "disagreements": work each out again from its givens; correct the item, or say why it stands (\`learn solved --item-right\`)${batch.some((f) => lastRound(card.items.find((i) => i.slug === f.slug)!)) ? '; one marked "last" has disagreed too often to be rewritten: it stands (`--item-right`) or is dropped (`learn drop`)' : ''}.` : ''}${left > 0 ? ` ${left} other batch${left === 1 ? '' : 'es'} ${left === 1 ? 'waits' : 'wait'} for other runs.` : ''}`,
       };
     }
     case 'finish': {
@@ -453,6 +454,7 @@ function formTasks(card: LearnCard, slugs: Set<string>): FormTask[] {
     const q = parts ? ledger.get(parts.model.id) : undefined;
     return [{
       slug: item.slug, kind: item.kind, problem: found.map((p) => formSentence(p, item.kind)).join(' '), question: item.question,
+      ...(found.some((p) => p.kind === 'answer-parts') ? { answer: item.answer } : {}),
       ...(parts ? { model: { id: parts.model.id, points: parts.model.points, path: q?.path ?? '', where: q?.where ?? '', what: q?.what ?? '' } } : {}),
     }];
   });
