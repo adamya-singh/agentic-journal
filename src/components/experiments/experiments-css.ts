@@ -499,6 +499,19 @@ button.gq-gpu:hover,button.gq-gpu:focus-visible{border-color:#ffd2a8;outline:non
 @keyframes gq-beat{50%{box-shadow:0 0 0 6px rgba(226,89,28,0)}}
 `;
 
+// The charts band under the dark theme, written by hand rather than turned by darkCss(): the charts' colours are the
+// --xc- tokens (the canvas reads them too, so --xc-bg is the workspace's dark ground, for the halos behind its labels),
+// and the series keep one set chosen to stay apart for colour-blind eyes on dark. The band's own words, which darkCss()
+// turns a little too dim on this ground, are lifted to read.
+const CHARTS_DARK_CSS = `
+.dark .xc{--xc-bg:#11100f;--xc-ink:#ddc7bb;--xc-dim:#9c8d7f;--xc-rule:rgba(241,235,226,.11);--xc-wash:#221d19;--xc-accent:#e9a06a;
+  --xc-other:#7a7269;--xc-tip:#221d19;--xc-focus:#ffb37a;
+  --xc-s1:#338ced;--xc-s2:#e76624;--xc-s3:#00a888;--xc-s4:#d28e05;--xc-s5:#e24d8b;--xc-s6:#0aac23;--xc-s7:#9887ef;--xc-s8:#eb6263}
+.dark :is(.xw-live,.xw-top){--xa:#c46e39}
+.dark .xw-live :is(.xw-dim,.xw-foot,.xw-chart-none){color:#9c8d7f}
+.dark .xw-live .xw-stale{color:#a37e2d}
+`;
+
 // The workspace parts (the brief's head, the write-up, its post) follow the site's dark theme; the sky and the
 // history under the horizon are night already.
-export const EXPERIMENTS_CSS = DAYLIGHT_CSS + darkCss(DAYLIGHT_CSS, { under: '.dark', only: /\.(xp|xw|xo)(?![a-z])/, keep: /\.(xp-stage|look-scene|xh-pic|xw-tile|xw-cmd)(?![\w-])/ });
+export const EXPERIMENTS_CSS = DAYLIGHT_CSS + darkCss(DAYLIGHT_CSS, { under: '.dark', only: /\.(xp|xw|xo)(?![a-z])/, keep: /\.(xp-stage|look-scene|xh-pic|xw-tile|xw-cmd)(?![\w-])/ }) + CHARTS_DARK_CSS;

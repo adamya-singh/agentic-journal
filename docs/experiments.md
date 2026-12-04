@@ -253,7 +253,9 @@ baseline line is read from W&B itself (below).
   as 0.85 once it has 40 points. The key drops the words every run name shares; pressing a name hides its line. A
   chart of up to three runs has their "W&B ↗" links under it. "Adjust" offers the y axis (linear, log, × reference,
   above best), the x axis (linear, log), the lines (every run, one per setting, coloured by a setting) and the
-  smoothing. What he chose there, the view, and the lines hidden or pinned survive the 45-second reading.
+  smoothing. What he chose there, the view, and the lines hidden or pinned survive the 45-second reading. The charts
+  follow the dark theme: their colours are the `--xc-` tokens of `experiments-css.ts` (a dark set under `.dark`,
+  read by the canvas too), and a chart on screen redraws when the theme changes.
 - **Moving in a chart.** Drag pans; two fingers on a trackpad pan (sideways always, up and down once the chart is
   zoomed in y, so the page still scrolls past a chart at rest); Ctrl/⌘ + scroll or a pinch zooms at the pointer
   (over the left gutter only y, over the bottom gutter only x); Shift + drag zooms to a box; double-click, or 0,

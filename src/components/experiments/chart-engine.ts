@@ -82,6 +82,27 @@ function routeKey(e: KeyboardEvent): void {
   e.stopImmediatePropagation();
   engine.keyZoom(e.key);
 }
+// ---- The theme. The canvas reads its colours from the --xc- tokens when it draws, and the dark theme is a class on
+// <html> (ThemeProvider.tsx): one observer, while any chart is on screen, redraws them all when that class turns dark
+// or light.
+let themeWatch: MutationObserver | null = null;
+function watchTheme(): void {
+  if (themeWatch || typeof MutationObserver === 'undefined' || typeof document === 'undefined') return;
+  const html = document.documentElement;
+  let dark = html.classList.contains('dark');
+  themeWatch = new MutationObserver(() => {
+    if (html.classList.contains('dark') === dark) return;
+    dark = !dark;
+    live.forEach((c) => c.draw());
+  });
+  themeWatch.observe(html, { attributes: true, attributeFilter: ['class'] });
+}
+function unwatchTheme(): void {
+  if (live.size > 0 || !themeWatch) return;
+  themeWatch.disconnect();
+  themeWatch = null;
+}
+
 type KeyHub = { route: (e: KeyboardEvent) => void };
 if (typeof window !== 'undefined') {
   const holder = window as unknown as { __chartKeys?: KeyHub };
@@ -174,6 +195,7 @@ export class ChartEngine {
     fig.append(head, this.why, this.adjust, this.key, this.flatBox, this.none, this.plot, this.caption);
     host.append(fig);
     live.add(this);
+    watchTheme();
     group.join(this);
     this.listen();
     if (typeof ResizeObserver !== 'undefined') { this.observer = new ResizeObserver(() => this.draw()); this.observer.observe(this.plot); }
@@ -228,6 +250,7 @@ export class ChartEngine {
     cancelAnimationFrame(this.frame);
     clearTimeout(this.toastTimer);
     live.delete(this);
+    unwatchTheme();
     this.group.leave(this);
     this.group.drawAll();
     this.root.remove();
