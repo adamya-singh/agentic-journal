@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { isUsLocation, linkKey, placeOf, selectOfferedCandidates, selectWideNetCandidates, type WideNetFeedEntry, type WideNetOffer } from '../src/lib/job-wide-net';
@@ -499,4 +499,74 @@ test('a handed-in role with a country code after the state is read as where it i
   ], []);
   assert.deepEqual(outcomes, ['accepted', 'accepted', 'accepted', 'outside-us', 'outside-us', 'outside-us', 'accepted']);
   assert.deepEqual(candidates.map((c) => c.location), ['San Francisco, CA', 'New York, NY; Remote', 'San Francisco, CA', 'Austin, TX; Remote']);
+});
+
+test('while Y Combinator is paused the wide net leaves its postings where they are and takes the rest', async () => {
+  const holds = path.join(process.env.JOB_APPLICATION_JOBS_DIR!, 'review-holds.json');
+  process.env.DEPLOY_QUEUE_DIR = path.join(testRoot, 'deploy');
+  // A full queue of YC postings the worker will not start while paused.
+  const data = jobStore.readJobListings();
+  const ycListing = (n: number) => ({
+    ...data.listings[0], id: `yc-${n}`, company: `Yc Co ${n}`, track: 'wide' as const, status: 'saved' as const,
+    link: `https://www.workatastartup.com/jobs/${1000 + n}`, source: { name: 'Y Combinator', link: 'https://www.ycombinator.com/jobs' },
+  });
+  data.listings = Array.from({ length: 40 }, (_, n) => ycListing(n));
+  jobStore.writeJobListings(data);
+  wideNet.writeWideNetState({ ...wideNet.readWideNetState(), offered: {} });
+  assert.equal(wideNet.countWideNetWaiting(jobStore.readJobListings().listings), 40);
+
+  // Handed in before the pause, it waits to be judged.
+  const offer = (overrides: Partial<WideNetOffer>): WideNetOffer => ({
+    company: 'Yc Handed', title: 'Software Engineer', location: 'San Francisco, CA', link: 'https://jobs.ashbyhq.com/ychanded/1',
+    source: 'Y Combinator', ...overrides,
+  });
+  assert.deepEqual(wideNet.offerPostings([offer({})]).outcomes, ['accepted']);
+
+  writeFileSync(holds, JSON.stringify({ ycPaused: true }));
+  try {
+    assert.equal(wideNet.countWideNetWaiting(jobStore.readJobListings().listings), 0);
+    const handed = wideNet.offerPostings([
+      offer({ company: 'Yc Later', link: 'https://jobs.ashbyhq.com/yclater/1' }),
+      offer({ company: 'Waas Link', link: 'https://www.workatastartup.com/jobs/77', source: 'Jobright' }),
+      offer({ company: 'Plain Co', link: 'https://plain.example.com/1', source: 'Jobright' }),
+      offer({ company: 'Senior Co', title: 'Senior Software Engineer', link: 'https://senior.example.com/1', source: 'Jobright' }),
+    ]);
+    assert.deepEqual(handed.outcomes, ['paused', 'paused', 'accepted', 'level']);
+    assert.equal(handed.waiting, 2);
+
+    const calls: string[] = [];
+    let ycRead = false;
+    const run = await wideNet.runWideNetImport(
+      'offer',
+      async () => [entry({ company_name: 'Feed Yc', url: 'https://www.ycombinator.com/companies/feedyc/jobs/1', date_posted: Math.round(Date.now() / 1000) })],
+      judgeWith(() => false, calls),
+      async () => { ycRead = true; return [ycPosting({ companyName: 'Board Yc', url: '/companies/board-yc/jobs/1' })]; },
+    );
+    assert.equal(ycRead, false);
+    assert.doesNotMatch(calls.join('\n'), /Yc Handed|Board Yc|Feed Yc/);
+    assert.deepEqual({ added: run.added, waiting: run.waiting, error: run.error }, { added: 1, waiting: 1, error: undefined });
+    const added = jobStore.readJobListings().listings[0];
+    assert.equal(added.company, 'Plain Co');
+    const state = wideNet.readWideNetState();
+    // The YC posting handed in before the pause is still waiting, unscreened and unjudged.
+    assert.deepEqual(Object.values(state.offered ?? {}).map((candidate) => candidate.company), ['Yc Handed']);
+    assert.equal(state.screened?.['jobs.ashbyhq.com/ychanded/1'], undefined);
+    assert.equal(state.turnedDown?.['jobs.ashbyhq.com/ychanded/1'], undefined);
+
+    // Only paused YC postings are waiting: no quicker check for them.
+    wideNet.writeWideNetState({ ...state, lastRun: { ...state.lastRun!, at: new Date(Date.now() - 20 * 60 * 1000).toISOString() } });
+    await wideNet.runWideNetImportIfDue();
+    assert.equal(wideNet.readWideNetState().lastRun?.trigger, 'offer');
+    assert.ok(Date.now() - Date.parse(wideNet.readWideNetState().lastRun!.at) > 15 * 60 * 1000);
+  } finally {
+    rmSync(holds, { force: true });
+  }
+  // Unpaused, the YC postings count again, and with room the handed-in one is due for a check within
+  // minutes (OpenClaw is missing here, so that check fails at once).
+  const after = jobStore.readJobListings();
+  assert.equal(wideNet.countWideNetWaiting(after.listings), 41);
+  after.listings = after.listings.filter((listing) => !listing.id.startsWith('yc-'));
+  jobStore.writeJobListings(after);
+  await wideNet.runWideNetImportIfDue();
+  assert.match(wideNet.readWideNetState().lastRun?.error ?? '', /OpenClaw is not available/);
 });

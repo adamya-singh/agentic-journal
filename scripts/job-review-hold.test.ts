@@ -22,6 +22,29 @@ test('a finished draft is held one day, or until a later time that was asked for
   assert.equal(holdApplicationForReview(bad.store, bad.application, now, 'not a date'), '2026-12-02T12:00:00.000Z');
 });
 
+test('a paused Y Combinator draft is held with no time to send itself', () => {
+  const fresh = draft();
+  assert.equal(holdApplicationForReview(fresh.store, fresh.application, now, '2026-12-07T02:00:00.000Z', true), null);
+  assert.equal(fresh.application.status, 'awaiting-user-input');
+  assert.equal(fresh.application.reviewHoldSince, now);
+  assert.equal(fresh.application.autoSubmitEligibleAt, undefined);
+  // A send time stamped before the pause, even one already past, is taken away rather than sending it.
+  const stamped = draft();
+  stamped.application.autoSubmitEligibleAt = '2026-11-30T12:00:00.000Z';
+  stamped.application.lease = { token: 't', claimedAt: now, expiresAt: '2026-12-01T12:30:00.000Z' };
+  assert.equal(holdApplicationForReview(stamped.store, stamped.application, now, null, true), null);
+  assert.deepEqual(
+    { status: stamped.application.status, since: stamped.application.reviewHoldSince, at: stamped.application.autoSubmitEligibleAt, lease: stamped.application.lease },
+    { status: 'awaiting-user-input', since: now, at: undefined, lease: undefined },
+  );
+  // Not paused, the same stamped-and-past draft goes on to send, as before.
+  const unpaused = draft();
+  unpaused.application.autoSubmitEligibleAt = '2026-11-30T12:00:00.000Z';
+  assert.equal(holdApplicationForReview(unpaused.store, unpaused.application, now), null);
+  assert.equal(unpaused.application.status, 'in-progress');
+  assert.equal(unpaused.application.reviewHoldSince, undefined);
+});
+
 test('a Y Combinator posting is known by its link or its source', () => {
   assert.equal(isYcListing({ link: 'https://www.workatastartup.com/jobs/1' }), true);
   assert.equal(isYcListing({ link: 'https://www.ycombinator.com/companies/x/jobs/y' }), true);

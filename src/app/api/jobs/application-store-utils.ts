@@ -353,6 +353,7 @@ export function buildClaimQueuePreview(
   limit = 10,
 ): JobApplicationQueuePreviewEntry[] {
   const now = new Date();
+  const ycPaused = isYcPaused();
   return listings
     .filter(
       (listing) =>
@@ -361,7 +362,7 @@ export function buildClaimQueuePreview(
     )
     .flatMap((listing) => {
       const application = store.applications[listing.id] ?? createVirtualApplication(listing);
-      if (!isApplicationClaimable(application, now, store.candidateFacts)) {
+      if (!isClaimableByWorker(application, listing, now, store.candidateFacts, ycPaused)) {
         return [];
       }
       const priority = claimPriority(application, listing);
@@ -417,6 +418,7 @@ export async function claimNextJobApplication(): Promise<ClaimedJobApplication |
     if (activeLease) {
       return null;
     }
+    const ycPaused = isYcPaused();
     const candidates = readJobListings()
       .listings.filter(
         (listing) =>
@@ -425,7 +427,7 @@ export async function claimNextJobApplication(): Promise<ClaimedJobApplication |
       )
       .flatMap((listing) => {
         const application = store.applications[listing.id] ?? createVirtualApplication(listing);
-        if (!isApplicationClaimable(application, now, store.candidateFacts)) {
+        if (!isClaimableByWorker(application, listing, now, store.candidateFacts, ycPaused)) {
           return [];
         }
         const priority = claimPriority(application, listing);
@@ -678,6 +680,7 @@ export function hasActionableJobApplications(): boolean {
   ) {
     return false;
   }
+  const ycPaused = isYcPaused();
   return readJobListings().listings.some((listing) => {
     if (
       (listing.status !== 'saved' && listing.status !== 'starred') ||
@@ -685,10 +688,12 @@ export function hasActionableJobApplications(): boolean {
     ) {
       return false;
     }
-    return isApplicationClaimable(
+    return isClaimableByWorker(
       store.applications[listing.id] ?? createVirtualApplication(listing),
+      listing,
       now,
       store.candidateFacts,
+      ycPaused,
     );
   });
 }
@@ -761,31 +766,91 @@ export const isYcListing = (listing: { link?: string; source?: { name?: string }
   /(?:^|[/.])(?:ycombinator\.com|workatastartup\.com)(?:[/:]|$)/i.test(listing.link ?? '') || listing.source?.name === 'Y Combinator';
 
 /**
- * A longer review hold Adamya asked for, read from review-holds.json in the jobs data folder on
- * every draft, so it is changed or removed without a deploy: `{ "yc": "2026-12-07T02:00:00.000Z" }`
- * holds every Y Combinator draft finished before then until then. Drafting is untouched; only the
- * time a new draft may send itself moves. A time already past, or no file, is the usual one day.
+ * review-holds.json in the jobs data folder, read fresh on every call so Adamya changes it without
+ * a deploy. A missing or broken file holds nothing.
  */
-export function reviewHoldNotBefore(listingId: string): string | null {
+function readReviewHolds(): { yc?: unknown; ycPaused?: unknown } {
   try {
-    const holds = JSON.parse(fs.readFileSync(path.join(JOBS_DIR, 'review-holds.json'), 'utf-8')) as { yc?: unknown };
-    if (typeof holds.yc !== 'string' || Number.isNaN(Date.parse(holds.yc))) return null;
-    const listing = readJobListings().listings.find((entry) => entry.id === listingId);
-    return listing && isYcListing(listing) ? holds.yc : null;
+    const holds: unknown = JSON.parse(fs.readFileSync(path.join(JOBS_DIR, 'review-holds.json'), 'utf-8'));
+    return holds && typeof holds === 'object' ? holds : {};
   } catch {
-    return null;
+    return {};
+  }
+}
+
+/**
+ * `{ "ycPaused": true }` in review-holds.json pauses everything automatic about Y Combinator
+ * postings: the wide net takes no new ones in, the worker drafts and sends none, and a draft that
+ * finishes anyway waits in the review queue with no time to send itself. What Adamya does by hand
+ * (approving a review, answering questions) still goes through. Anything but `true` is not paused.
+ */
+export function isYcPaused(): boolean {
+  return readReviewHolds().ycPaused === true;
+}
+
+/** The ids of the Y Combinator listings, or none when YC is not paused (then listings are not read). */
+export function ycPausedListingIds(): Set<string> {
+  if (!isYcPaused()) return new Set();
+  return new Set(readJobListings().listings.filter(isYcListing).map((listing) => listing.id));
+}
+
+/**
+ * Adamya sent this application back to the worker himself (approved its review, answered its
+ * questions, asked for a redo) since it last stopped to wait for him. Retries of that run count too.
+ */
+function resumedByHand(application: Pick<JobApplicationRecord, 'resumeRequestedAt' | 'statusHistory'>): boolean {
+  if (!application.resumeRequestedAt) return false;
+  let lastWait: string | undefined;
+  for (const entry of application.statusHistory) if (entry.status === 'awaiting-user-input') lastWait = entry.changedAt;
+  return !lastWait || Date.parse(application.resumeRequestedAt) >= Date.parse(lastWait);
+}
+
+/**
+ * What the worker may claim: isApplicationClaimable, and while Y Combinator is paused
+ * (`ycPaused`, looked up once by the caller) no YC application unless Adamya resumed it by hand.
+ */
+export function isClaimableByWorker(
+  application: JobApplicationRecord,
+  listing: Pick<JobListing, 'link' | 'source'>,
+  now: Date,
+  facts: CandidateFacts | undefined,
+  ycPaused: boolean,
+): boolean {
+  if (!isApplicationClaimable(application, now, facts)) return false;
+  return !ycPaused || !isYcListing(listing) || resumedByHand(application);
+}
+
+/**
+ * How a finished draft of this listing is held, from review-holds.json. `{ "yc": "2026-12-07T02:00:00.000Z" }`
+ * holds every Y Combinator draft finished before then until then (only the time a new draft may
+ * send itself moves; a time already past, or no file, is the usual one day). `{ "ycPaused": true }`
+ * holds YC drafts with no time at all (see isYcPaused).
+ */
+export function reviewHoldFor(listingId: string): { notBefore: string | null; paused: boolean } {
+  const holds = readReviewHolds();
+  const until = typeof holds.yc === 'string' && !Number.isNaN(Date.parse(holds.yc)) ? holds.yc : null;
+  const paused = holds.ycPaused === true;
+  if (!until && !paused) return { notBefore: null, paused: false };
+  try {
+    const listing = readJobListings().listings.find((entry) => entry.id === listingId);
+    return listing && isYcListing(listing) ? { notBefore: until, paused } : { notBefore: null, paused: false };
+  } catch {
+    return { notBefore: null, paused: false };
   }
 }
 
 /**
  * Park a fully drafted application until its auto-answers are reviewed or the
- * review deadline passes. Returns the deadline when the hold was placed.
+ * review deadline passes. Returns the deadline when the hold was placed. With
+ * `paused` (a paused Y Combinator posting) the hold has no deadline: it waits for
+ * Adamya's review, and the return is null even though the hold was placed.
  */
 export function holdApplicationForReview(
   store: JobApplicationsStoreData,
   application: JobApplicationRecord,
   now: string,
   notBefore: string | null = null,
+  paused = false,
 ): string | null {
   if (
     application.questions.some((question) => question.resolution === 'pending') ||
@@ -793,19 +858,24 @@ export function holdApplicationForReview(
   ) {
     return null;
   }
-  if (!application.autoSubmitEligibleAt) {
-    application.autoSubmitEligibleAt = new Date(
-      Math.max(Date.parse(now) + JOB_APPLICATION_REVIEW_WINDOW_MS, (notBefore && Date.parse(notBefore)) || 0),
-    ).toISOString();
-  }
-  if (Date.parse(application.autoSubmitEligibleAt) <= Date.parse(now)
-    && !application.questions.some((question) => needsExplicitReview(question, store.candidateFacts))) {
-    return null;
+  if (paused) {
+    // No time to send itself, not even one stamped before the pause.
+    delete application.autoSubmitEligibleAt;
+  } else {
+    if (!application.autoSubmitEligibleAt) {
+      application.autoSubmitEligibleAt = new Date(
+        Math.max(Date.parse(now) + JOB_APPLICATION_REVIEW_WINDOW_MS, (notBefore && Date.parse(notBefore)) || 0),
+      ).toISOString();
+    }
+    if (Date.parse(application.autoSubmitEligibleAt) <= Date.parse(now)
+      && !application.questions.some((question) => needsExplicitReview(question, store.candidateFacts))) {
+      return null;
+    }
   }
   application.reviewHoldSince = now;
   setApplicationStatus(application, 'awaiting-user-input', now);
   releaseApplicationLease(application);
-  return application.autoSubmitEligibleAt;
+  return application.autoSubmitEligibleAt ?? null;
 }
 
 /** True while unreviewed auto-answers still block submission. */
@@ -1039,12 +1109,16 @@ export function answerFromMemory(
 /**
  * Applications waiting only on questions the answer bank now settles go back
  * to the worker. Runs after Adamya saves answers (one answer can unblock many
- * applications) and on the periodic reconcile.
+ * applications) and on the periodic reconcile. A paused Y Combinator application
+ * is left as it is; the reconcile after the pause lifts releases it.
  */
 export function releaseApplicationsAnsweredByBank(store: JobApplicationsStoreData, now: string): string[] {
   const released: string[] = [];
+  let paused: Set<string> | undefined;
   for (const application of Object.values(store.applications)) {
     if (application.status !== 'awaiting-user-input' || application.lease || application.reviewHoldSince) continue;
+    paused ??= ycPausedListingIds();
+    if (paused.has(application.listingId)) continue;
     const filled = application.questions.filter((question) => answerFromMemory(question, store, now));
     if (filled.length === 0) continue;
     application.updatedAt = now;

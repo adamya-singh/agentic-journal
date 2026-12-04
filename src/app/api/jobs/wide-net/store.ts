@@ -12,7 +12,7 @@ import {
 import { parseYcJobsPage, selectYcCandidates, YC_JOBS_ORIGIN, YC_JOBS_PAGES, type YcPosting } from '@/lib/job-yc-feed';
 import { deployHoldsWorker } from '@/lib/deploy-hold';
 import type { JobListing } from '@/lib/types';
-import { readJobApplicationsStore } from '../application-store-utils';
+import { isYcListing, isYcPaused, readJobApplicationsStore } from '../application-store-utils';
 import { wakeJobApplicationWorkerIfEnabled } from '../application-worker-utils';
 import { readJobListings, writeJobListings } from '../job-store-utils';
 import { cliJudgeDeps, judgeWideNetPostings, screenWideNetPostings, type JudgeDeps } from './judge';
@@ -41,16 +41,24 @@ export function writeWideNetState(state: WideNetState): void {
   writeJsonFileAtomic(stateFile(), state);
 }
 
-/** Wide-net postings the worker has not started yet. */
+/**
+ * Wide-net postings the worker has not started yet. While Y Combinator is paused its postings are
+ * not counted: the worker will not start them, and they would hold the queue full for every other source.
+ */
 export function countWideNetWaiting(listings: JobListing[]): number {
   const applications = readJobApplicationsStore().applications;
+  const ycPaused = isYcPaused();
   return listings.filter(
     (listing) =>
       listing.track === 'wide' &&
       (listing.status === 'saved' || listing.status === 'starred') &&
-      (applications[listing.id]?.status ?? 'unstarted') === 'unstarted',
+      (applications[listing.id]?.status ?? 'unstarted') === 'unstarted' &&
+      !(ycPaused && isYcListing(listing)),
   ).length;
 }
+
+/** A Y Combinator posting while YC is paused: not fetched, offered, judged or added. */
+const pausedYc = (ycPaused: boolean, posting: Parameters<typeof isYcListing>[0]) => ycPaused && isYcListing(posting);
 
 async function fetchFeed(): Promise<WideNetFeedEntry[]> {
   const response = await fetch(WIDE_NET_FEED_URL, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS), cache: 'no-store' });
@@ -130,6 +138,8 @@ export function runWideNetImport(
     let turnedDown = keptTurnedDown(readWideNetState().turnedDown, Date.now());
     const settled = new Set<string>();
     const newlyScreened: NonNullable<WideNetState['screened']> = {};
+    // While Y Combinator is paused its board is not read and its handed-in postings wait untouched.
+    const ycPaused = isYcPaused();
     try {
       if (!judge.available()) throw new Error('OpenClaw is not available to judge postings, so nothing was added');
       // A feed that is down does not hold up what the searches handed in.
@@ -139,27 +149,31 @@ export function runWideNetImport(
         return [] as WideNetFeedEntry[];
       });
       let ycError: string | undefined;
-      const ycPostings = await loadYc().catch((error) => {
+      const ycPostings = ycPaused ? [] : await loadYc().catch((error) => {
         ycError = error instanceof Error ? error.message : 'The Y Combinator jobs board could not be read';
         return [] as YcPosting[];
       });
       const before = readJobListings().listings;
       // With the wide net's queue full nothing is judged: a pass would have nowhere to go and be judged again.
       const wideHasRoom = WIDE_NET_QUEUE_TARGET - countWideNetWaiting(before) > 0;
-      const offered = wideHasRoom ? Object.values(readWideNetState().offered ?? {}) : [];
+      const allOffered = Object.values(readWideNetState().offered ?? {});
+      const offered = wideHasRoom ? allOffered.filter((candidate) => !pausedYc(ycPaused, candidate)) : [];
       if (feedError && offered.length === 0 && ycPostings.length === 0) throw new Error(feedError);
       const screened = keptScreened(readWideNetState().screened, Date.now());
       const notSoftware = new Set(Object.entries(screened).filter(([, entry]) => !entry.software).map(([key]) => key));
       const asKnown = (candidate: WideNetCandidate) => ({ company: candidate.company, positionTitle: candidate.positionTitle, link: candidate.link });
-      const alreadyKnown = known(before, turnedDown).concat(offered.map(asKnown));
+      // Paused YC postings still count as known, so the feed does not bring the same role in another way.
+      const alreadyKnown = known(before, turnedDown).concat((wideHasRoom ? allOffered : offered).map(asKnown));
       // The YC board is small and goes first, so the long SimplifyJobs feed does not crowd it out.
       const { candidates: fromYc, skipped: ycSkipped } = selectYcCandidates(
         ycPostings, alreadyKnown, { now: Date.now(), limit: wideHasRoom ? WIDE_NET_SCREEN_PER_RUN : 0, notSoftware },
       );
-      const { candidates: fromFeed, skipped } = selectWideNetCandidates(
+      const { candidates: fromFeedAll, skipped } = selectWideNetCandidates(
         feed, alreadyKnown.concat(fromYc.map(asKnown)),
         { now: Date.now(), limit: wideHasRoom ? WIDE_NET_SCREEN_PER_RUN : 0, notSoftware },
       );
+      // A feed entry that links to Y Combinator's board is a YC posting too.
+      const fromFeed = fromFeedAll.filter((candidate) => !pausedYc(ycPaused, candidate));
       for (const reason of Object.keys(skipped) as (keyof typeof skipped)[]) skipped[reason] += ycSkipped[reason];
       // Titles first: OpenClaw says which of the ones it has not seen are software or ML roles.
       const pool = [...offered, ...fromYc, ...fromFeed];
@@ -269,16 +283,24 @@ const OFFERED_MAX = 400;
 
 /**
  * A search hands in postings it found and did not keep. Each goes through the first cut and then
- * waits to be judged with everything else. Returns what became of each, in the order given.
+ * waits to be judged with everything else. Returns what became of each, in the order given:
+ * while Y Combinator is paused a YC posting is refused as `paused`.
  */
-export function offerPostings(offers: WideNetOffer[]): { outcomes: (OfferOutcome | 'queue-full')[]; waiting: number } {
+export function offerPostings(offers: WideNetOffer[]): { outcomes: (OfferOutcome | 'queue-full' | 'paused')[]; waiting: number } {
   const state = readWideNetState();
   const offered = { ...(state.offered ?? {}) };
   const waiting = Object.values(offered).map((candidate) => ({ company: candidate.company, positionTitle: candidate.positionTitle, link: candidate.link }));
   const turnedDown = keptTurnedDown(state.turnedDown, Date.now());
-  const { candidates, outcomes } = selectOfferedCandidates(offers, known(readJobListings().listings, turnedDown).concat(waiting));
+  const ycPaused = isYcPaused();
+  const isPaused = (offer: WideNetOffer) => pausedYc(ycPaused, { link: offer.link, source: { name: offer.source.trim() } });
+  const { candidates, outcomes } = selectOfferedCandidates(
+    offers.filter((offer) => !isPaused(offer)), known(readJobListings().listings, turnedDown).concat(waiting),
+  );
   const accepted = [...candidates];
-  const result = outcomes.map((outcome): OfferOutcome | 'queue-full' => {
+  const open = [...outcomes];
+  const result = offers.map((offer): OfferOutcome | 'queue-full' | 'paused' => {
+    if (isPaused(offer)) return 'paused';
+    const outcome = open.shift()!;
     if (outcome !== 'accepted') return outcome;
     const candidate = accepted.shift()!;
     if (Object.keys(offered).length >= OFFERED_MAX) return 'queue-full';
@@ -320,8 +342,11 @@ export async function runWideNetImportIfDue(): Promise<void> {
   const state = readWideNetState();
   if (!state.enabled || process.env.JOB_WIDE_NET_DISABLED === '1') return;
   // Postings a search handed in are judged within minutes; the feed alone is checked a few times a day.
+  // Paused Y Combinator postings are not waiting on a check.
+  const ycPaused = isYcPaused();
   const offersWaiting =
-    Object.keys(state.offered ?? {}).length > 0 && countWideNetWaiting(readJobListings().listings) < WIDE_NET_QUEUE_TARGET;
+    Object.values(state.offered ?? {}).some((candidate) => !pausedYc(ycPaused, candidate)) &&
+    countWideNetWaiting(readJobListings().listings) < WIDE_NET_QUEUE_TARGET;
   if (state.lastRun && Date.now() - Date.parse(state.lastRun.at) < (offersWaiting ? OFFER_RUN_AFTER_MS : RUN_EVERY_MS)) return;
   // A queued deploy is about to stop the gateway; a judging turn started now would be cut off.
   if (deployHoldsWorker()) return;
