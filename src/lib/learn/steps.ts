@@ -17,7 +17,7 @@ import { drawPdf, pdfFactsOf, type Sheet } from './pages.ts';
 import { readLedger, sourceFiles, unreadFiles, type FileKind, type SourceFile } from './reading.ts';
 import { spoilersOf, type Spoiler } from './spoilers.ts';
 import { cardFolder } from './store.ts';
-import { confirmedQuestions, mappedPoints, needsModels, paceRange, variationBatchOf, variationsLeft, type VariationWant } from './models.ts';
+import { confirmedQuestions, mappedPoints, modelCandidates, needsModels, paceRange, variationBatchOf, variationsLeft, type ModelFile, type VariationWant } from './models.ts';
 import { triageBatch, triageBatchOf, triageQuestions, type TriageQuestion } from './triage.ts';
 import type { Difficulty } from '../practice/types.ts';
 import type { PostBlock } from '../experiments/types.ts';
@@ -49,7 +49,7 @@ export type Step =
   | { kind: 'triage'; questions: TriageQuestion[]; left: number; say: string }
   | { kind: 'source-items'; questions: { id: string; path: string; where: string; what: string }[]; left: number; topics: { id: string; name: string; importance: number }[]; say: string }
   | { kind: 'topic-items'; topic: { id: string; name: string; importance: number; about: string; where: string; have: number; need: number }; write: number; has: { slug: string; title: string; difficulty: Difficulty; origin: ItemOrigin; kind: string }[]; say: string }
-  | { kind: 'models'; questions: { id: string; path: string; where: string; what: string; item: string | null }[]; pace: LearnPace | null; say: string }
+  | { kind: 'models'; target: { goal: string; request: string }; files: ModelFile[]; evidence: { path: string; gives: string }[]; pace: LearnPace | null; say: string }
   | { kind: 'variations'; questions: VariationTask[]; left: number; pace: LearnPace | null; say: string }
   | { kind: 'fix'; problems: string[]; spoilers: Spoiler[]; say: string }
   | { kind: 'finish'; points?: { total: number; mapped: number }; say: string }
@@ -221,11 +221,15 @@ function pickStep(card: LearnCard, allow?: Allow): Step {
       };
     }
     case 'models': {
-      const carrier = new Map(card.items.flatMap((i) => (i.carries ? [[i.carries, i.slug] as const] : [])));
-      const questions = confirmedQuestions(id).map((q) => ({ id: q.id, path: q.path, where: q.where, what: q.what, item: carrier.get(q.id) ?? null }));
+      const { files, evidence } = modelCandidates(card);
+      const n = files.reduce((s, f) => s + f.questions.length, 0);
+      const flagged = files.filter((f) => f.testLike);
+      const flaggedSay = flagged.length > 0
+        ? ` ${plural(flagged.length, 'file')} ${flagged.length === 1 ? 'looks' : 'look'} like a test ("testLike": ${flagged.map((f) => f.path).join(', ')}): a practice exam or past paper the test is drawn from is the model set, all of its questions. \`--none\` is refused while ${flagged.length === 1 ? 'it holds' : 'they hold'} confirmed questions, unless \`--override "..."\` names each and says why the test is not drawn from it.`
+        : '';
       return {
-        kind: 'models', questions, pace: card.pace ?? null,
-        say: `Of these ${plural(questions.length, 'confirmed question')}, name the ones the test is said to be drawn from (a practice exam, past papers, sample questions), with the points the material gives each and the test's minutes for its total points when it states them: \`learn models --id ${id} --q q1,q2 [--points q2=10] [--pace 60/100] --why "..."\`, or \`--none --why "..."\` when the test is drawn from no known questions. Then \`handoff\`.`,
+        kind: 'models', target: { goal: card.goal, request: card.request.prompt }, files, evidence, pace: card.pace ?? null,
+        say: `Where does the test come from? Of these ${plural(n, 'confirmed question')} (by file), name the ones the test is drawn from (a practice exam it varies, past papers, sample questions), judged from "target", "evidence" and notes.md, with the points the material gives each and the test's minutes for its total points when it states them: \`learn models --id ${id} --q q1,q2 [--points q2=10] [--pace 60/100] --why "..."\`, or \`--none --why "..."\` when the test is drawn from no known questions. This step is not about whether the items are enough: items that carry a model question do not replace its variations, which are always extra.${flaggedSay} Then \`handoff\`.`,
       };
     }
     case 'source-items': {

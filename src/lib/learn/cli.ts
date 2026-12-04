@@ -2,7 +2,7 @@
 // card. Output is JSON on stdout like the other Journal CLIs (scripts/learn.ts wraps it).
 import fs from 'node:fs';
 import { digest } from '../practice/cli.ts';
-import { begin, check, dropItem, failBuild, markReady, note, recordModels, recordRead, reopenCard, saveDefinition, saveItems, showCard, showItem, triage, waive, waiveVariations } from './build.ts';
+import { begin, check, clearModels, dropItem, failBuild, markReady, note, recordModels, recordRead, reopenCard, saveDefinition, saveItems, showCard, showItem, triage, waive, waiveVariations } from './build.ts';
 import { inventory } from './reading.ts';
 import { handoffCard } from './requests.ts';
 import { cardOrRefuse, LearnError, listCards } from './store.ts';
@@ -23,7 +23,8 @@ export const LEARN_USAGE = [
   'learn read --id <id> --file reading.json',
   'learn triage --id <id> --file verdicts.json',
   'learn waive --id <id> --q <q7> --why "<why it is not an item>"',
-  'learn models --id <id> (--q q1,q2 [--points q2=10] | --none) [--pace 60/100] --why "<why these>"',
+  'learn models --id <id> (--q q1,q2 [--points q2=10] | --none [--override "<why each test-like file is not the source>"]) [--pace 60/100] --why "<why these>"',
+  'learn models --id <id> --clear --why "<why they are recorded again>"',
   'learn waive-variations --id <id> --q <q7> --why "<why it cannot be varied>"',
   'learn reopen --id <id> --why "<what the build should add>"',
   'learn handoff --id <id> [--run <run id>] --note "<where it stands and what is left>"',
@@ -108,9 +109,13 @@ export function learnCommand(command: string | undefined, args: string[], now = 
       return waive(id(usage), needed(args, 'q', usage), needed(args, 'why', usage), now);
     }
     case 'models': {
-      const usage = 'learn models --id <id> (--q q1,q2,... [--points q2=10,...] | --none) [--pace <minutes>/<total points>] --why "<why these are the questions the test is drawn from>"';
-      for (const name of ['q', 'points', 'pace', 'why']) if (args.includes(`--${name}`) && flag(args, name) === undefined) throw new LearnError(`Usage: ${usage}`);
-      return recordModels(id(usage), { q: flag(args, 'q'), points: flag(args, 'points'), pace: flag(args, 'pace'), none: args.includes('--none'), why: flag(args, 'why') }, now);
+      const usage = 'learn models --id <id> (--q q1,q2,... [--points q2=10,...] | --none [--override "<for each test-like file by name, why the test is not drawn from it>"]) [--pace <minutes>/<total points>] --why "<why these are the questions the test is drawn from>"  |  learn models --id <id> --clear --why "<why>"';
+      for (const name of ['q', 'points', 'pace', 'why', 'override']) if (args.includes(`--${name}`) && flag(args, name) === undefined) throw new LearnError(`Usage: ${usage}`);
+      if (args.includes('--clear')) {
+        if (['q', 'points', 'pace', 'override', 'none'].some((name) => args.includes(`--${name}`))) throw new LearnError(`--clear takes only --why. Usage: ${usage}`);
+        return clearModels(id(usage), needed(args, 'why', usage), now);
+      }
+      return recordModels(id(usage), { q: flag(args, 'q'), points: flag(args, 'points'), pace: flag(args, 'pace'), none: args.includes('--none'), why: flag(args, 'why'), override: flag(args, 'override') }, now);
     }
     case 'waive-variations': {
       const usage = 'learn waive-variations --id <id> --q <q7> --why "<why this model question cannot be varied, 200 characters at most>"';

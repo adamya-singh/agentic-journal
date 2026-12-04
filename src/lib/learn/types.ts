@@ -45,6 +45,7 @@ export interface LearnItem {
 export interface LearnModels {
   questions: { id: string; points?: number }[];   // points: what the material says the question is worth, when it says
   why: string;                         // one line: why these are the models, or why there are none
+  override?: string;                   // with none: why each test-like file with confirmed questions is not what the test is drawn from
   unvaried?: { id: string; why: string }[];        // model questions that cannot be varied (`learn waive-variations`)
   at: string;
 }

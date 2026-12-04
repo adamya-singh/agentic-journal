@@ -634,8 +634,9 @@ test('the steps of a whole build: gather, read in batches (text, then images, th
 
   // Then which of them the test is drawn from: none here (variations have their own test).
   step = stepNow(card.id);
-  assert.deepEqual([step.kind, (step as Extract<Step, { kind: 'models' }>).questions.map((q) => q.id)], ['models', ['q1', 'q2', 'q3']]);
-  recordModels(card.id, { none: true, why: 'Weekly notes and lectures; no practice exam was given.' }, NOW);
+  const models = step as Extract<Step, { kind: 'models' }>;
+  assert.deepEqual([step.kind, models.files.map((f) => [f.path, f.testLike, f.questions.map((q) => q.id)])], ['models', [['sources/long.pdf', 'practice final', ['q2', 'q3']], ['sources/notes.md', null, ['q1']]]]);
+  recordModels(card.id, { none: true, why: 'Weekly notes and lectures; the test is not drawn from known questions.', override: 'long.pdf is last year\'s practice final for another syllabus; the test is not drawn from it.' }, NOW);
 
   // The questions of his material become items, each carrying its id.
   step = stepNow(card.id);
@@ -1181,7 +1182,7 @@ test('a card mapped before triage resumes at triage: its older ledger loads, its
   if (pdfToolsAvailable()) assert.equal((b.step as Triage).questions[0]!.page, 1);    // a blank page: its PNG, no text
   recordTriage(id, ['q1', 'q2', 'q3'].map((q) => ({ id: q, verdict: 'posed' })), NOW);
   assert.equal(stepNow(id).kind, 'models');
-  recordModels(id, { none: true, why: 'A quiz; the test is not drawn from it.' }, NOW);
+  recordModels(id, { none: true, why: 'A quiz; the test is not drawn from it.', override: 'quiz.txt is a weekly check-in the test does not draw on.' }, NOW);
   assert.deepEqual((stepNow(id) as Extract<Step, { kind: 'source-items' }>).questions.map((q) => q.id), ['q1', 'q2', 'q3']);
   assert.deepEqual(check(id).waived.map((w) => w.id), ['q4']);
 });
@@ -1449,8 +1450,10 @@ type Variations = Extract<Step, { kind: 'variations' }>;
 test('models: the step after triage; the CLI records confirmed questions with points and pace, or none with why', () => {
   const id = modelCard();
   const step = stepNow(id) as Extract<Step, { kind: 'models' }>;
-  assert.deepEqual([step.kind, step.questions.map((q) => [q.id, q.item]), step.pace], ['models', [['q1', null], ['q2', null], ['q3', null], ['q4', null]], null]);
+  assert.deepEqual([step.kind, step.files.map((f) => [f.path, f.testLike, f.questions.map((q) => [q.id, q.item])]), step.pace], ['models', [['sources/practice.md', 'practice exam', [['q1', null], ['q2', null], ['q3', null], ['q4', null]]]], null]);
   assert.match(step.say, /`learn models --id deep-learning-final --q q1,q2 \[--points q2=10\] \[--pace 60\/100\] --why "\.\.\."`, or `--none --why "\.\.\."`/);
+  assert.match(step.say, /not about whether the items are enough/);
+  assert.match(step.say, /1 file looks like a test \("testLike": sources\/practice\.md\)/);
   assert.match(check(id).blocking.join('\n'), /The model questions are not recorded: name the questions the test is drawn from with `learn models/);
 
   waive(id, 'q4', 'A duplicate of Q3.', NOW);
@@ -1471,9 +1474,101 @@ test('models: the step after triage; the CLI records confirmed questions with po
   const out = cli('--q', 'q1,q2', '--points', 'q1=10', '--pace', '60/100', '--why', 'The final is variations of the practice exam (announcement).');
   assert.deepEqual([out.models.questions, out.pace], [[{ id: 'q1', points: 10 }, { id: 'q2' }], { minutes: 60, points: 100 }]);
   assert.equal(stepNow(id).kind, 'source-items');
-  // There being none is a record too; the pace stays.
-  cli('--none', '--why', 'On a second look the test is drawn from no known questions.');
-  assert.deepEqual([cardOrRefuse(id).models!.questions, cardOrRefuse(id).pace, check(id).models!.none], [[], { minutes: 60, points: 100 }, true]);
+  // There being none is a record too, with why the practice exam is not the source; the pace stays.
+  cli('--none', '--override', 'practice.md is a warm-up sheet; the syllabus says the test is drawn from the lectures.', '--why', 'On a second look the test is drawn from no known questions.');
+  assert.deepEqual([cardOrRefuse(id).models!.questions, cardOrRefuse(id).pace, check(id).models!.none, check(id).models!.override], [[], { minutes: 60, points: 100 }, true, 'practice.md is a warm-up sheet; the syllabus says the test is drawn from the lectures.']);
+});
+
+/** A card past triage whose material is several files, a question each, all confirmed; `prompt` is his request. */
+function candidatesCard(prompt: string, only?: string[]) {
+  const card = createCard(prompt, NOW);
+  const b = begin(card.id, NOW);
+  const all: [string, string, string | null][] = [
+    ['announcements.md', 'Announcements: the final is variations of the practice exam questions, 60 minutes.', null],
+    ['exams/PRACTICE_EXAM_TRANSCRIPTION.md', 'Transcription of the review session photos.', 'Backprop through a 2-2-1 MLP.'],
+    ['hw/hw1.md', 'Homework 1: backprop by hand.', 'Gradient of a 2-layer MLP.'],
+    ['lecture-5.md', 'Lecture 5: attention, with a worked example.', 'Attention weights of a 3-token sequence.'],
+    ['week3.md', 'Week 3 review notes, past paper Q4 worked through.', 'Output size of a strided conv.'],
+  ];
+  const files = all.filter(([rel]) => !only || only.includes(rel));
+  for (const [rel] of files) {
+    fs.mkdirSync(path.dirname(path.join(b.paths.sources, rel)), { recursive: true });
+    fs.writeFileSync(path.join(b.paths.sources, rel), `# ${rel}\nQ1. A question.\n`);
+  }
+  recordRead(card.id, files.map(([rel, gives, q]) => ({ path: `sources/${rel}`, read: 'whole' as const, gives, questions: q ? [{ where: 'Q1', what: q }] : [] })), NOW);
+  saveDefinition(card.id, DEFINITION({ sources: [] }), NOW);
+  recordTriage(card.id, files.filter(([, , q]) => q).map((_, i) => ({ id: `q${i + 1}`, verdict: 'posed' as const })), NOW);
+  return card.id;
+}
+
+test('models: the step lists the confirmed questions by file, the test-like files flagged first, with the ledger lines on how the test is made', () => {
+  const id = candidatesCard('Deep learning final');
+  const step = stepNow(id) as Extract<Step, { kind: 'models' }>;
+  assert.equal(step.kind, 'models');
+  // Flagged by its path (practice exam) and by what the ledger says it gives (past paper); homework is coursework,
+  // test-like only when his request or a line on how the test is made names it.
+  assert.deepEqual(step.files.map((f) => [f.path, f.testLike, f.questions.map((q) => q.id)]), [
+    ['sources/exams/PRACTICE_EXAM_TRANSCRIPTION.md', 'practice exam', ['q1']],
+    ['sources/week3.md', 'past paper', ['q4']],
+    ['sources/hw/hw1.md', null, ['q2']],
+    ['sources/lecture-5.md', null, ['q3']],
+  ]);
+  assert.deepEqual(step.evidence, [{ path: 'sources/announcements.md', gives: 'Announcements: the final is variations of the practice exam questions, 60 minutes.' }]);
+  assert.deepEqual(step.target, { goal: 'The 60-minute final, 100 points.', request: 'Deep learning final' });
+  assert.match(step.say, /^Where does the test come from\?/);
+  assert.match(step.say, /items that carry a model question do not replace its variations, which are always extra/);
+  assert.match(step.say, /2 files look like a test \("testLike": sources\/exams\/PRACTICE_EXAM_TRANSCRIPTION\.md, sources\/week3\.md\)/);
+
+  // His request says the test reuses homework: the homework is flagged too.
+  const hw = candidatesCard('My midterm reuses homework problems');
+  assert.deepEqual((stepNow(hw) as Extract<Step, { kind: 'models' }>).files.map((f) => [f.path, f.testLike]), [
+    ['sources/exams/PRACTICE_EXAM_TRANSCRIPTION.md', 'practice exam'], ['sources/hw/hw1.md', 'homework'], ['sources/week3.md', 'past paper'], ['sources/lecture-5.md', null],
+  ]);
+});
+
+test('models: --none is refused while a test-like file holds confirmed questions, unless --override names each with why', () => {
+  const id = candidatesCard('Deep learning final');
+  const cli = (...args: string[]) => learnCommand('models', ['--id', id, ...args], NOW) as { models: { questions: unknown[]; override?: string } };
+  const why = 'The 95 existing items already cover the practice exam problems.';
+  let message = '';
+  try { cli('--none', '--why', why); } catch (e) { message = (e as Error).message; }
+  assert.match(message, /--none: these files look like what the test is drawn from: sources\/exams\/PRACTICE_EXAM_TRANSCRIPTION\.md \("practice exam"; 1 confirmed question: q1\); sources\/week3\.md \("past paper"; 1 confirmed question: q4\)\./);
+  assert.match(message, /not whether the items cover them: items that carry these questions do not replace their variations\. Name the model questions with --q \(every question of a practice exam or past paper the test is drawn from; sources\/exams\/PRACTICE_EXAM_TRANSCRIPTION\.md alone would be --q q1\), or, only when the test is not drawn from them, give --none --override "<for each of these files by name, why the test is not drawn from it>"\./);
+  // An override must name every flagged file (its path, file name or name without extension).
+  assert.throws(() => cli('--none', '--override', 'The practice exam transcription is from another course.', '--why', why), refusedWith(/--override: name each test-like file and say why the test is not drawn from it; it does not name sources\/exams\/PRACTICE_EXAM_TRANSCRIPTION\.md, sources\/week3\.md\./));
+  assert.throws(() => cli('--none', '--override', 'PRACTICE_EXAM_TRANSCRIPTION is another course.', '--why', why), refusedWith(/it does not name sources\/week3\.md\.$/m));
+  assert.throws(() => cli('--q', 'q1', '--override', 'week3 and PRACTICE_EXAM_TRANSCRIPTION.', '--why', why), refusedWith(/--override goes only with --none/));
+  assert.throws(() => cli('--none', '--override'), refusedWith(/^Usage: learn models/));
+  assert.equal(cardOrRefuse(id).models, undefined);
+
+  // The practice exam is the model set.
+  assert.deepEqual(cli('--q', 'q1,q4', '--why', 'The announcement says the final is variations of the practice exam.').models.questions, [{ id: 'q1' }, { id: 'q4' }]);
+  // Or, with a reason for each flagged file, none; the override is recorded.
+  const override = 'PRACTICE_EXAM_TRANSCRIPTION.md is from a different course; week3.md quotes a 2019 paper of another syllabus.';
+  assert.equal(cli('--none', '--override', override, '--why', 'The test is drawn from no known questions.').models.override, override);
+  assert.equal(check(id).models!.override, override);
+  // With nothing test-like, --none needs no override.
+  const plain = candidatesCard('Deep learning final', ['hw/hw1.md', 'lecture-5.md']);
+  assert.deepEqual(recordModels(plain, { none: true, why: 'Lecture examples and homework; the test is drawn from no known questions.' }, NOW).models!.questions, []);
+});
+
+test('models --clear: the recorded models forgotten while building, so the models step comes again; a ready card is reopened first', () => {
+  const id = modelCard();
+  saveItems(id, [...SOURCE_ITEMS, ...FILL], NOW);
+  recordModels(id, { none: true, why: 'The items already cover it.', override: 'practice.md is not the source.' }, NOW);
+  const card = cardOrRefuse(id);
+  card.status = 'ready';
+  writeCard(card, NOW);
+  const clear = (...args: string[]) => learnCommand('models', ['--id', id, '--clear', ...args], NOW) as { models: null; pace: unknown; step: string };
+  assert.throws(() => clear('--why', 'Recorded as none by mistake.'), refusedWith(/is ready: the model questions are cleared only while building\. Reopen it first/));
+  reopenCard(id, 'models were recorded as none although the practice exam is the test\'s source', NOW);
+  assert.throws(() => clear('--none', '--why', 'x y z'), refusedWith(/--clear takes only --why/));
+  assert.throws(() => clear(), refusedWith(/^Usage: learn models/));
+  assert.deepEqual(clear('--why', 'Recorded as none by mistake.'), { id, models: null, pace: null, step: 'models' });
+  assert.equal(cardOrRefuse(id).models, undefined);
+  assert.equal(cardOrRefuse(id).progress.at(-1)!.note, 'Model questions cleared: Recorded as none by mistake.');
+  assert.equal(check(id).step, 'models');
+  assert.throws(() => clear('--why', 'Again.'), refusedWith(/are not recorded: there is nothing to clear/));
 });
 
 test('a card built before the models step: past triage it goes to models first (even at finish), its runs at work keep their claims; a ready one is left alone', () => {
@@ -1486,7 +1581,7 @@ test('a card built before the models step: past triage it goes to models first (
   assert.deepEqual(claims.claims.map((c) => c.runId), ['r-old']);
   assert.equal(wanted(cardOrRefuse(id), claims), 0);                       // the models run waits for r-old
   assert.equal(wanted(cardOrRefuse(id), releaseRun(claims, 'r-old')), 1);  // and is launched when it hands off
-  recordModels(id, { none: true, why: 'Lecture exercises; the test is not drawn from them.' }, later(2000));
+  recordModels(id, { none: true, why: 'Lecture exercises; the test is not drawn from them.', override: 'sources/practice.md is an old sheet, not the source.' }, later(2000));
   assert.deepEqual([stepNow(id).kind, begin(id, later(3000), 'r-new').step.kind], ['topic-items', 'wait']);   // attention is still r-old's
   saveItems(id, FILL.filter((i) => i.topics[0] === 'attention'), later(4000));
   assert.equal(stepNow(id).kind, 'finish');

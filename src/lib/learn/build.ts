@@ -302,6 +302,7 @@ export function check(id: string) {
     models: card.models ? {
       why: card.models.why,
       none: card.models.questions.length === 0,
+      ...(card.models.override ? { override: card.models.override } : {}),
       questions: variationWants(card).map((w) => ({ id: w.id, points: w.points ?? null, heavy: w.heavy, want: w.want, have: w.have.length, carrier: w.carrier?.slug ?? null })),
       unvaried: card.models.unvaried ?? [],
     } : null,
@@ -431,6 +432,27 @@ export function recordModels(id: string, input: ModelsInput, now = new Date()) {
       id, models: saved.models, pace: saved.pace ?? null,
       wants: variationWants(saved).map((w) => ({ id: w.id, heavy: w.heavy, want: w.want, have: w.have.length })),
     };
+  });
+}
+
+/**
+ * The recorded model questions forgotten, so the models step comes again: for a card whose models were recorded on a
+ * wrong reading (none, though the practice exam is the test's source). Only while building (`learn reopen` a ready
+ * card first); the pace stays. Items that vary a model question keep it: recording the models again must keep it.
+ */
+export function clearModels(id: string, why: string, now = new Date()) {
+  return withCardLock(id, () => {
+    const card = cardOrRefuse(id);
+    if (card.status !== 'building') throw new LearnError(`"${id}" is ${card.status}: the model questions are cleared only while building.${card.status === 'ready' ? ` Reopen it first (learn reopen --id ${id} --why "...").` : ''}`, 409);
+    const clean = String(why ?? '').replace(/\s+/g, ' ').trim();
+    if (clean.length < 3 || clean.length > NOTE_MAX) throw new LearnError(`Say why in 3 to ${NOTE_MAX} characters: --why "<why they are recorded again>".`);
+    if (!card.models) throw new LearnError(`The model questions of "${id}" are not recorded: there is nothing to clear.`, 409);
+    const saved = changeCard(id, (c) => {
+      delete c.models;
+      c.progress = [...c.progress, { at: now.toISOString(), note: `Model questions cleared: ${clean}`.slice(0, NOTE_MAX) }].slice(-KEEP_NOTES);
+    }, now);
+    settleSaved(cardOrRefuse(id), now);
+    return { id, models: null, pace: saved.pace ?? null, step: stepOf(saved).kind };
   });
 }
 

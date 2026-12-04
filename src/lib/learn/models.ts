@@ -13,8 +13,15 @@
 // - with the pace known, an item that carries or varies a model question with known points takes about its share of
 //   the test's time: points × minutes / total, within half either way (whole minutes, at least 1).
 //
+// The models step asks where the test comes from, not whether the items are enough: the first models run on that card
+// answered `--none` because "the existing items already cover the practice exam", and the practice exam the final is
+// announced as variations of got no variations. So the step hands the run its candidates file by file, the files that
+// look like a test (a practice exam, past papers, a quiz) flagged, with the ledger lines that say how the test is made;
+// and `--none` is refused while a flagged file holds confirmed questions, unless `--override` says, file by file, why
+// the test is not drawn from it.
+//
 // Pure rules over the card and its ledger; the commands that record them are in build.ts.
-import { ledgerQuestions, readLedgerFile } from './reading.ts';
+import { ledgerQuestions, readLedger, readLedgerFile } from './reading.ts';
 import type { LearnCard, LearnItem, LearnModels, LearnPace } from './types.ts';
 
 export const VARIATIONS = {
@@ -151,9 +158,94 @@ export function mappedPoints(card: LearnCard): { total: number; mapped: number; 
   return { total, mapped, over: mapped > total, topics };
 }
 
+// ---- Where the test may come from: the candidates the models step lists.
+
+/** Words that mark a file as test-like wherever they appear in its path or what the ledger says it gives. */
+const TEST_LIKE = [
+  /\b(?:practice|sample|past|mock|old|previous|review|specimen)\s+(?:exams?|tests?|quiz(?:zes)?|papers?|finals?|midterms?|questions?|problems?|sets?|sheets?)\b/,
+  /\b(?:exams?|midterms?|quiz(?:zes)?|finals)\b/,
+  /\b(?:exam|test|question)\s+papers?\b/,
+  /\btests?\s+(?:questions?|problems?)\b/,
+];
+/** Coursework a test may be drawn from; marks a file only when the card's goal or request, or a line on how the test is made, names the same kind. */
+const COURSEWORK: [string, RegExp][] = [
+  ['problem set', /\b(?:problem\s+sets?|psets?)\b/],
+  ['homework', /\bhomeworks?\b/],
+  ['assignment', /\bassignments?\b/],
+  ['worksheet', /\bworksheets?\b/],
+  ['exercise', /\bexercises?\b/],
+  ['tutorial', /\btutorials?\b/],
+  ['recitation', /\brecitations?\b/],
+];
+/** A ledger line that says how the test is made: "variations of", "drawn from", "same format as". */
+const HOW_MADE = /\b(?:variations?|varied|vary|drawn|draws?|based on|similar|taken from|modell?ed (?:on|after)|reus(?:e|es|ed|ing)|recycl\w*|same (?:format|style|kind|type|questions?)|mirrors?|straight from|comes? from)\b/;
+
+/** Lowercase words: a path's separators and camelCase become spaces. */
+const words = (s: string) => s.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_\-./\\]+/g, ' ').replace(/\s+/g, ' ').toLowerCase();
+
+/** The words that make this path and gives line test-like ("practice exam"), or null. */
+function testLikeBy(text: string, coursework: string[]): string | null {
+  const w = words(text);
+  for (const re of TEST_LIKE) {
+    const m = re.exec(w);
+    if (m) return m[0];
+  }
+  for (const [kind, re] of COURSEWORK) {
+    if (!coursework.includes(kind)) continue;
+    const m = re.exec(w);
+    if (m) return m[0];
+  }
+  return null;
+}
+
+export interface ModelFile {
+  path: string;
+  gives: string;
+  testLike: string | null;              // the words that make it look like a test ("practice exam"), or null
+  questions: { id: string; where: string; what: string; item: string | null }[];
+}
+export interface ModelCandidates {
+  files: ModelFile[];                   // every file with confirmed questions, the test-like ones first
+  evidence: { path: string; gives: string }[];   // ledger lines on how the test is made, and test-like files that pose nothing
+}
+const EVIDENCE_MAX = 30;
+
+/** The confirmed questions grouped by file, the test-like files flagged and first, and the ledger's evidence on how the test is made. */
+export function modelCandidates(card: LearnCard): ModelCandidates {
+  const entries = readLedger(card.id).filter((e) => e.read !== 'skipped');
+  const made = entries.filter((e) => HOW_MADE.test(e.gives.toLowerCase()));
+  // Coursework counts as test-like only when what he asked or how the test is made names that kind of coursework.
+  const told = words([card.goal, card.request.prompt, ...made.map((e) => e.gives)].join(' '));
+  const coursework = COURSEWORK.filter(([, re]) => re.test(told)).map(([kind]) => kind);
+  const carrier = new Map(card.items.flatMap((i) => (i.carries ? [[i.carries, i.slug] as const] : [])));
+  const byPath = new Map<string, ModelFile['questions']>();
+  for (const q of confirmedQuestions(card.id)) {
+    const list = byPath.get(q.path) ?? [];
+    list.push({ id: q.id, where: q.where, what: q.what, item: carrier.get(q.id) ?? null });
+    byPath.set(q.path, list);
+  }
+  const all = entries.map((e) => ({ path: e.path, gives: e.gives, testLike: testLikeBy(`${e.path} ${e.gives}`, coursework), questions: byPath.get(e.path) ?? [] }));
+  const files = all.filter((f) => f.questions.length > 0);
+  const seen = new Set<string>();
+  const evidence = [...made, ...all.filter((f) => f.testLike && f.questions.length === 0)]
+    .filter((e) => !seen.has(e.path) && !!seen.add(e.path))
+    .slice(0, EVIDENCE_MAX)
+    .map((e) => ({ path: e.path, gives: e.gives }));
+  return { files: [...files.filter((f) => f.testLike), ...files.filter((f) => !f.testLike)], evidence };
+}
+
+/** A file is named in an override by its path, its file name, or its file name without the extension. */
+function namedIn(text: string, file: string): boolean {
+  const t = text.toLowerCase();
+  const base = file.split('/').at(-1)!.toLowerCase();
+  const stem = base.replace(/\.[^.]+$/, '');
+  return [file.toLowerCase(), base, stem].some((n) => n.length > 0 && t.includes(n));
+}
+
 // ---- What `learn models` takes.
 
-export interface ModelsInput { q?: string; points?: string; pace?: string; none: boolean; why?: string }
+export interface ModelsInput { q?: string; points?: string; pace?: string; none: boolean; why?: string; override?: string }
+const OVERRIDE_MAX = 1000;
 
 /**
  * The models and pace `learn models` records, checked against the card's ledger: every problem named, or the result.
@@ -175,6 +267,20 @@ export function parseModels(card: LearnCard, input: ModelsInput, now: Date): { m
   if (input.none && input.q !== undefined) problems.push('Give either --q (the model questions) or --none (there are none), not both.');
   if (!input.none && ids.length === 0) problems.push('--q: list the model questions\' ids, comma-separated ("q99,q100,q125"), or give --none --why "..." when the test is drawn from no known questions.');
   if (input.none && input.points !== undefined) problems.push('--points: with --none there are no model questions to give points.');
+  const override = input.override === undefined ? undefined : input.override.replace(/\s+/g, ' ').trim();
+  if (override !== undefined && !input.none) problems.push('--override goes only with --none: it says why the test-like files are not what the test is drawn from.');
+  if (input.none) {
+    // A test-like file with confirmed questions is where a test is usually drawn from: --none needs a reason for each.
+    const flagged = modelCandidates(card).files.filter((f) => f.testLike);
+    if (flagged.length > 0 && override === undefined) {
+      const list = flagged.map((f) => `${f.path} ("${f.testLike}"; ${plural(f.questions.length, 'confirmed question')}: ${f.questions.map((q) => q.id).join(',')})`).join('; ');
+      problems.push(`--none: ${flagged.length === 1 ? 'this file looks' : 'these files look'} like what the test is drawn from: ${list}. This step asks which questions the test is drawn from, not whether the items cover them: items that carry these questions do not replace their variations. Name the model questions with --q (every question of a practice exam or past paper the test is drawn from; ${flagged[0]!.path} alone would be --q ${flagged[0]!.questions.map((q) => q.id).join(',')}), or, only when the test is not drawn from ${flagged.length === 1 ? 'it' : 'them'}, give --none --override "<for each of these files by name, why the test is not drawn from it>".`);
+    } else if (override !== undefined) {
+      if (override.length < 10 || override.length > OVERRIDE_MAX) problems.push(`--override: say in 10 to ${OVERRIDE_MAX} characters, for each test-like file by name, why the test is not drawn from it.`);
+      const missing = flagged.filter((f) => !namedIn(override, f.path));
+      if (missing.length > 0) problems.push(`--override: name each test-like file and say why the test is not drawn from it; it does not name ${missing.map((f) => f.path).join(', ')}.`);
+    }
+  }
   if (ids.length > MODELS_MAX) problems.push(`--q: at most ${MODELS_MAX} model questions.`);
   const ledger = new Map(ledgerQuestions(card.id).map((q) => [q.id, q]));
   const confirmed = new Set(confirmedQuestions(card.id).map((q) => q.id));
@@ -206,6 +312,7 @@ export function parseModels(card: LearnCard, input: ModelsInput, now: Date): { m
     models: {
       questions: input.none ? [] : ids.map((id) => ({ id, ...(points.has(id) ? { points: points.get(id)! } : {}) })),
       why,
+      ...(input.none && override !== undefined ? { override } : {}),
       ...(unvaried.length > 0 ? { unvaried } : {}),
       at: now.toISOString(),
     },
