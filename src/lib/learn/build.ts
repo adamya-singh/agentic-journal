@@ -7,7 +7,8 @@ import path from 'node:path';
 import { readStore } from '../practice/store.ts';
 import { needOf, questionsLeft, readyProblems, structureProblems, thinTopics } from './gates.ts';
 import { dropWaivers, ledgerQuestions, recordReading, sourceFiles, unreadFiles, writeWaiver } from './reading.ts';
-import { claimStep, heldKeys, isRunId, newRunId, notHeld, readClaims, settle, settleSaved } from './claims.ts';
+import { claimStep, heldKeys, isRunId, newRunId, notHeld, readClaims, settle, settleSaved, writeClaims } from './claims.ts';
+import { mappedPoints, paceProblems, parseModels, variationWants, type ModelsInput } from './models.ts';
 import { pdfFactsOf } from './pages.ts';
 import { HANDOFFS_MAX } from './requests.ts';
 import { LIMITS, parseDefinition, parseItems } from './schema.ts';
@@ -48,6 +49,7 @@ export function begin(id: string, now = new Date(), runId?: string) {
     const card = before.status === 'ready' ? before : changeCard(id, (c) => {
       c.status = 'building';
       c.error = null;
+      delete c.reopened;              // a run has begun on a reopened card: it is no longer waiting to be continued
       c.progress = [...c.progress, { at: now.toISOString(), note: resumed ? BEGIN_NOTES[1]! : BEGIN_NOTES[0]! }].slice(-KEEP_NOTES);
     }, now);
     return { before, card, taken: claimStep(card, run, now) };
@@ -179,7 +181,10 @@ function saveItemsLocked(id: string, input: unknown, now: Date) {
   dropWaivers(id, parsed.items.flatMap((i) => (i.carries ? [i.carries] : [])));
   // Saved all the same; `ready` is refused while any stands.
   const warnings = parsed.items.flatMap(spoilersOf);
-  return { id, added: parsed.items.length - replaced.length, replaced, items: saved.items.length, warnings };
+  // Items of a model question off the test's pace: saved too; `ready` is refused while any stands.
+  const slugs = new Set(parsed.items.map((i) => i.slug));
+  const offPace = paceProblems({ ...saved, items: saved.items.filter((i) => slugs.has(i.slug)) });
+  return { id, added: parsed.items.length - replaced.length, replaced, items: saved.items.length, warnings, offPace };
 }
 
 /**
@@ -191,8 +196,16 @@ function carriesProblems(card: LearnCard, items: LearnItem[]): string[] {
   const given = new Set(items.map((i) => i.slug));
   const holder = new Map(card.items.filter((i) => i.carries && !given.has(i.slug)).map((i) => [i.carries!, i.slug]));
   const problems: string[] = [];
+  const models = new Set((card.models?.questions ?? []).map((q) => q.id));
   for (const item of items) {
     const at = `Item "${item.slug}"`;
+    if (item.varies) {
+      if (item.origin !== 'variation') problems.push(`${at}, varies: only an item of origin "variation" varies a model question.`);
+      else if (item.carries) problems.push(`${at}: a variation either carries a question it completes or varies a model question, not both. Leave "carries" out.`);
+      else if (!card.models) problems.push(`${at}, varies: the model questions are not recorded yet (\`learn models\`), so nothing can be varied.`);
+      else if (!models.has(item.varies)) problems.push(`${at}, varies: ${item.varies} is not a model question. Vary one of: ${[...models].join(', ') || 'none (the card has none)'}.`);
+      continue;
+    }
     if (!item.carries) {
       if (item.origin === 'source') problems.push(`${at}: an item of origin "source" carries the id of the question it takes ("carries": "q7"; \`begin\` or \`check\` lists them). For a question not in the ledger, use origin "new".`);
       continue;
@@ -285,6 +298,17 @@ export function check(id: string) {
     byKind: countBy(card.items.map((i) => i.kind)),
     byDifficulty: countBy(card.items.map((i) => i.difficulty)),
     byOrigin: countBy(card.items.map((i) => i.origin)),
+    // The model questions with the variations each wants and has; null until recorded.
+    models: card.models ? {
+      why: card.models.why,
+      none: card.models.questions.length === 0,
+      questions: variationWants(card).map((w) => ({ id: w.id, points: w.points ?? null, heavy: w.heavy, want: w.want, have: w.have.length, carrier: w.carrier?.slug ?? null })),
+      unvaried: card.models.unvaried ?? [],
+    } : null,
+    pace: card.pace ?? null,
+    offPace: paceProblems(card),
+    // The topics' points as the map states them, against the test's total (known from the pace).
+    points: mappedPoints(card),
     topics,
     missingSources: card.sources.filter((s) => !fileIn(id, s.path)).map((s) => s.path),
   };
@@ -382,4 +406,73 @@ export function showItem(id: string, slug: string, now = new Date()) {
   const item = card.items.find((i) => i.slug === slug);
   if (!item) throw new LearnError(`There is no item "${slug}" on "${id}". Its items are: ${card.items.map((i) => i.slug).join(', ') || 'none yet'}.`, 404);
   return { id, item, attempts: triesOf(card, now)(slug) };
+}
+
+/** The model questions and the test's pace (models.ts), recorded or corrected. While building, or to grow a ready card. */
+export function recordModels(id: string, input: ModelsInput, now = new Date()) {
+  return withCardLock(id, () => {
+    const card = cardOrRefuse(id);
+    if (card.status !== 'building' && card.status !== 'ready') throw notOpen(card, 'record the model questions');
+    if (card.topics.length === 0) throw new LearnError(`Save the map first (learn save --id ${id} --file card.json); the model questions come after triage.`, 409);
+    const parsed = parseModels(card, input, now);
+    if ('problems' in parsed) throw refusal('The model questions were refused.', parsed.problems);
+    const kept = new Set(parsed.models.questions.map((q) => q.id));
+    const orphans = card.items.filter((i) => i.varies && !kept.has(i.varies));
+    if (orphans.length > 0) {
+      throw refusal('The model questions were refused: they leave out questions that saved items vary.',
+        orphans.map((i) => `Item "${i.slug}" varies ${i.varies}: keep ${i.varies} among the model questions, or drop the item first (learn drop --id ${id} --slug ${i.slug}).`));
+    }
+    const saved = changeCard(id, (c) => {
+      c.models = parsed.models;
+      if (parsed.pace) c.pace = parsed.pace;
+    }, now);
+    settleSaved(cardOrRefuse(id), now);
+    return {
+      id, models: saved.models, pace: saved.pace ?? null,
+      wants: variationWants(saved).map((w) => ({ id: w.id, heavy: w.heavy, want: w.want, have: w.have.length })),
+    };
+  });
+}
+
+/** A model question that cannot be varied (a definition, a proof whose numbers change nothing): no variations wanted, with why. */
+export function waiveVariations(id: string, q: string, why: string, now = new Date()) {
+  return withCardLock(id, () => {
+    const card = cardOrRefuse(id);
+    if (card.status !== 'building' && card.status !== 'ready') throw notOpen(card, 'waive variations');
+    const clean = String(why ?? '').replace(/\s+/g, ' ').trim();
+    if (clean.length < 3 || clean.length > 200) throw new LearnError('Say why in 3 to 200 characters: --why "<why it cannot be varied>".');
+    if (!card.models) throw new LearnError(`The model questions of "${id}" are not recorded yet: \`learn models\` first.`, 409);
+    if (!card.models.questions.some((m) => m.id === q)) throw new LearnError(`${q} is not a model question of "${id}". Its model questions are: ${card.models.questions.map((m) => m.id).join(', ') || 'none'}.`, 404);
+    changeCard(id, (c) => {
+      const models = c.models!;
+      models.unvaried = [...(models.unvaried ?? []).filter((u) => u.id !== q), { id: q, why: clean }];
+    }, now);
+    settleSaved(cardOrRefuse(id), now);
+    return { id, unvaried: cardOrRefuse(id).models!.unvaried };
+  });
+}
+
+/**
+ * A ready card goes back to building, because he (or Claude Code for him) asked: its items, map and his record stay,
+ * and the next run picks up the steps it is missing (the model questions and their variations, a newer gate). Never
+ * done automatically. It reads as stale until a run begins, so the page offers to continue it and `continue` launches
+ * the next run.
+ */
+export function reopenCard(id: string, why: string, now = new Date()) {
+  return withCardLock(id, () => {
+    const card = cardOrRefuse(id);
+    if (card.status !== 'ready') throw new LearnError(`"${id}" is ${card.status}, not ready: only a ready card is reopened.${card.status === 'failed' ? ' Continue a failed build from the page.' : ''}`, 409);
+    const clean = String(why ?? '').replace(/\s+/g, ' ').trim();
+    if (clean.length < 3 || clean.length > NOTE_MAX) throw new LearnError(`Say why in 3 to ${NOTE_MAX} characters: --why "<what the build should add>".`);
+    const saved = changeCard(id, (c) => {
+      c.status = 'building';
+      c.error = null;
+      c.handoffs = 0;
+      delete c.tend;
+      c.reopened = { at: now.toISOString(), why: clean };
+      c.progress = [...c.progress, { at: now.toISOString(), note: `Reopened: ${clean}`.slice(0, NOTE_MAX) }].slice(-KEEP_NOTES);
+    }, now);
+    writeClaims(id, { version: 1, claims: [], scheduled: [] });
+    return { id, status: saved.status, items: saved.items.length, step: stepOf(saved).kind, next: 'Press "Continue building" on the card (POST /api/learn/<id> {action: "continue"}) to launch its next run.' };
+  });
 }

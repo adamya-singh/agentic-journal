@@ -1,5 +1,5 @@
 // Who is doing what in a build, so that several runs can work on one card at once. A parallel step (read, triage,
-// source-items, topic-items; steps.ts) comes in units: `begin` hands each run a unit nobody else holds and records a
+// source-items, topic-items, variations; steps.ts) comes in units: `begin` hands each run a unit nobody else holds and records a
 // claim on it with a 35-minute lease (longer than a run's 30-minute hard timeout). A serial step's run holds a claim too (no unit), so that no second run is
 // launched beside it. A claim is let go when the run's deliverable is recorded (the keys it holds are done), when
 // the run hands off, when its step is over, or when its lease runs out.
@@ -61,15 +61,28 @@ export function writeClaims(id: string, claims: Claims) {
 /**
  * The claims that still hold: a lease not run out, made in the step the card is at now, on keys not done yet. Takes
  * the card as saved; call it under the card's lock.
+ *
+ * One exception: a card built before the models step existed meets it in the middle of a parallel step (topic-items,
+ * say). The runs at work there keep their claims (on keys not done yet) until they hand off, so that the models run
+ * starts when they are done and no unit is handed out twice when the step comes back.
  */
 export function settle(card: LearnCard, claims: Claims, now: Date): Claims {
   const t = now.toISOString();
   const kind = card.status === 'ready' ? 'ready' : stepKind(card);
-  const open = isParallel(kind) ? openKeys(card, kind) : null;
+  const opens = new Map<string, ReturnType<typeof openKeys>>();
+  const openOf = (step: string) => {
+    if (!isParallel(step)) return null;
+    if (!opens.has(step)) opens.set(step, openKeys(card, step));
+    return opens.get(step)!;
+  };
+  const kept = (c: Claim) => c.step === kind || (kind === 'models' && isParallel(c.step));
   const held = claims.claims
-    .filter((c) => c.until > t && c.step === kind)
-    .map((c) => (open ? { ...c, unit: c.unit.filter((k) => open(k, c.want)) } : c))
-    .filter((c) => !open || c.unit.length > 0);
+    .filter((c) => c.until > t && kept(c))
+    .map((c) => {
+      const open = openOf(c.step);
+      return open ? { ...c, unit: c.unit.filter((k) => open(k, c.want)) } : c;
+    })
+    .filter((c) => !isParallel(c.step) || c.unit.length > 0);
   return { version: 1, claims: held, scheduled: claims.scheduled.filter((s) => s.until > t) };
 }
 
@@ -131,7 +144,7 @@ export function claimStep(card: LearnCard, runId: string, now: Date): Taken {
     }
   } else {
     step = stepOf(card);
-    claim = claims.claims.find((c) => c.runId === runId) ?? null;
+    claim = claims.claims.find((c) => c.runId === runId && c.step === kind) ?? null;
     if (!claim) {
       claim = { runId, step: kind, unit: [], at: now.toISOString(), until };
       claims.claims.push(claim);

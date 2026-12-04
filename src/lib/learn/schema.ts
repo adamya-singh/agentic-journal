@@ -212,6 +212,7 @@ const itemSchema = z.object({
     page: z.number().int().min(1).optional(),
   }).strict()).max(LIMITS.itemSources).default([]),
   carries: z.string().trim().regex(/^q[1-9]\d*$/, 'A question id from the reading ledger, like "q7".').optional(),
+  varies: z.string().trim().regex(/^q[1-9]\d*$/, 'The id of the model question it is a variation of, like "q125".').optional(),
 }).strict();
 
 /**

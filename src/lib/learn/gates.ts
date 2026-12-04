@@ -1,6 +1,7 @@
 // What a card needs before it is ready, as sentences that say what to do. Shared by `ready`, `check` and the step
 // a build run is handed (steps.ts), so all three always agree.
 import { ledgerQuestions, readLedgerFile, unreadFiles } from './reading.ts';
+import { modelProblems } from './models.ts';
 import { LIMITS } from './schema.ts';
 import { spoilersOf } from './spoilers.ts';
 import type { LearnCard } from './types.ts';
@@ -71,5 +72,7 @@ export function readyProblems(card: LearnCard): string[] {
     problems.push(`${plural(uncarried.length, 'question')} of his material ${uncarried.length === 1 ? 'is' : 'are'} on no item: ${ids.slice(0, 20).join(', ')}${ids.length > 20 ? ', …' : ''}. Write an item that carries each (origin source, or variation), or waive one that should not be an item (\`learn waive\`).`);
   }
   for (const item of lost) problems.push(`Item "${item.slug}" carries ${item.carries}, which the reading ledger no longer has. Carry the question's new id, or drop "carries" and make it origin "new".`);
+  // The model questions recorded, each with its variations, and their items at the test's pace (models.ts).
+  problems.push(...modelProblems(card));
   return problems;
 }

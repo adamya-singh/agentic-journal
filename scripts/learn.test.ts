@@ -7,7 +7,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { NextRequest } from 'next/server';
 import { cardGET, cardPOST, listGET, listPOST } from '../src/app/api/learn/handler.ts';
-import { begin, check, dropItem, failBuild, markReady, needOf, note, recordRead, saveDefinition, saveItems, showCard, showItem, triage, waive } from '../src/lib/learn/build.ts';
+import { begin, check, dropItem, failBuild, markReady, needOf, note, recordModels, recordRead, reopenCard, saveDefinition, saveItems, showCard, showItem, triage, waive, waiveVariations } from '../src/lib/learn/build.ts';
 import { drawPdf, pagesDir, pdfToolsAvailable } from '../src/lib/learn/pages.ts';
 import { outlinePath, stepOf, type Step } from '../src/lib/learn/steps.ts';
 import { firstPage, recordTriage, TRIAGE_BATCH } from '../src/lib/learn/triage.ts';
@@ -18,7 +18,8 @@ import { learnBrief, learnRef } from '../src/lib/learn/brief.ts';
 import { learnCommand } from '../src/lib/learn/cli.ts';
 import { mathProblem } from '../src/lib/learn/math.ts';
 import { buildMessage, continueCard, handoffCard, HANDOFF_DELAY_MS, HANDOFFS_MAX, launchArgs, requestCard, setLaunchRunner } from '../src/lib/learn/requests.ts';
-import { LEASE_MS, PARALLEL, readClaims, SCHEDULED_MS } from '../src/lib/learn/claims.ts';
+import { LEASE_MS, PARALLEL, readClaims, releaseRun, SCHEDULED_MS, settle, wanted, writeClaims } from '../src/lib/learn/claims.ts';
+import { mappedPoints, paceRange, VARIATIONS } from '../src/lib/learn/models.ts';
 import { cardIdFor, cardOrRefuse, createCard, isStale, readCard, withCardLock, writeCard } from '../src/lib/learn/store.ts';
 import { LOCK_STALE_MS } from '../src/lib/learn/lock.ts';
 import { cardTrack } from '../src/lib/learn/track.ts';
@@ -631,6 +632,11 @@ test('the steps of a whole build: gather, read in batches (text, then images, th
   assert.equal(check(card.id).step, 'triage');
   recordTriage(card.id, [{ id: 'q1', verdict: 'posed' }, { id: 'q2', verdict: 'posed' }, { id: 'q3', verdict: 'posed' }], NOW);
 
+  // Then which of them the test is drawn from: none here (variations have their own test).
+  step = stepNow(card.id);
+  assert.deepEqual([step.kind, (step as Extract<Step, { kind: 'models' }>).questions.map((q) => q.id)], ['models', ['q1', 'q2', 'q3']]);
+  recordModels(card.id, { none: true, why: 'Weekly notes and lectures; no practice exam was given.' }, NOW);
+
   // The questions of his material become items, each carrying its id.
   step = stepNow(card.id);
   assert.equal(step.kind, 'source-items');
@@ -1152,6 +1158,8 @@ test('triage verdicts: refusals all or nothing; posed confirms, the rest waive w
     recordTriage(id, more.questions.map((q) => (['q8', 'q31', 'q64'].includes(q.id) ? { id: q.id, verdict: 'posed' as const } : { id: q.id, verdict: 'content' as const, why: 'A slide that presents it.' })), NOW);
     more = stepNow(id) as Triage;
   }
+  assert.equal(stepNow(id).kind, 'models');
+  recordModels(id, { q: 'q8,q64', none: false, why: 'The exercises the test is said to vary.' }, NOW);
   const src = stepNow(id) as Extract<Step, { kind: 'source-items' }>;
   assert.deepEqual([src.kind, src.questions.map((q) => q.id), src.left], ['source-items', ['q4', 'q8', 'q31', 'q64'], 0]);
   assert.equal(check(id).untriaged, 0);
@@ -1172,6 +1180,8 @@ test('a card mapped before triage resumes at triage: its older ledger loads, its
   assert.deepEqual(check(id).waivedBy, { other: 1 });
   if (pdfToolsAvailable()) assert.equal((b.step as Triage).questions[0]!.page, 1);    // a blank page: its PNG, no text
   recordTriage(id, ['q1', 'q2', 'q3'].map((q) => ({ id: q, verdict: 'posed' })), NOW);
+  assert.equal(stepNow(id).kind, 'models');
+  recordModels(id, { none: true, why: 'A quiz; the test is not drawn from it.' }, NOW);
   assert.deepEqual((stepNow(id) as Extract<Step, { kind: 'source-items' }>).questions.map((q) => q.id), ['q1', 'q2', 'q3']);
   assert.deepEqual(check(id).waived.map((w) => w.id), ['q4']);
 });
@@ -1409,4 +1419,197 @@ test('pages: two runs drawing the same PDF at once, and two PDFs at once, leave 
   }
   // Nothing left half-drawn beside them.
   assert.deepEqual(fs.readdirSync(path.dirname(pagesDir(id, 'sources/x.pdf'))).sort(), ['x', 'y']);
+});
+
+// ---- Model questions, their variations, and the test's pace
+
+/** A card past triage: a practice exam of four questions, all confirmed, and the map saved (tiers core, then models). */
+function modelCard() {
+  const card = createCard('Deep learning final', NOW);
+  const b = begin(card.id, NOW);
+  fs.writeFileSync(path.join(b.paths.sources, 'practice.md'), '# Practice exam\nQ1. Backprop through a 2-2-1 MLP (10 points).\nQ2. Which mask is causal? (2 points)\nQ3. The softmax gradient by hand.\nQ4. Output size of a strided conv.\n');
+  recordRead(card.id, [{
+    path: 'sources/practice.md', read: 'whole', gives: 'The practice exam.',
+    questions: [{ where: 'Q1', what: 'Backprop through a 2-2-1 MLP.' }, { where: 'Q2', what: 'Which mask is causal.' }, { where: 'Q3', what: 'The softmax gradient by hand.' }, { where: 'Q4', what: 'Output size of a strided conv.' }],
+  }], NOW);
+  saveDefinition(card.id, DEFINITION({ sources: [] }), NOW);
+  recordTriage(card.id, ['q1', 'q2', 'q3', 'q4'].map((q) => ({ id: q, verdict: 'posed' as const })), NOW);
+  return card.id;
+}
+const SOURCE_ITEMS = [
+  ITEM('mlp-221', ['backprop'], 'medium', { origin: 'source', carries: 'q1', kind: 'Worked problem' }),
+  ITEM('causal-mask', ['attention'], 'easy', { origin: 'source', carries: 'q2', kind: 'Multiple choice', minutes: 1 }),
+  ITEM('softmax-by-hand', ['backprop'], 'hard', { origin: 'source', carries: 'q3' }),
+  ITEM('strided-conv', ['cnn'], 'easy', { origin: 'source', carries: 'q4', kind: 'Fill in the blank' }),
+];
+const FILL = ITEMS.filter((i) => i.slug !== 'sigmoid-grad');                  // sigmoid-grad carries q1
+const VARY = (slug: string, q: string, topics: string[], over: Record<string, unknown> = {}) => ITEM(slug, topics, 'medium', { origin: 'variation', varies: q, ...over });
+type Variations = Extract<Step, { kind: 'variations' }>;
+
+test('models: the step after triage; the CLI records confirmed questions with points and pace, or none with why', () => {
+  const id = modelCard();
+  const step = stepNow(id) as Extract<Step, { kind: 'models' }>;
+  assert.deepEqual([step.kind, step.questions.map((q) => [q.id, q.item]), step.pace], ['models', [['q1', null], ['q2', null], ['q3', null], ['q4', null]], null]);
+  assert.match(step.say, /`learn models --id deep-learning-final --q q1,q2 \[--points q2=10\] \[--pace 60\/100\] --why "\.\.\."`, or `--none --why "\.\.\."`/);
+  assert.match(check(id).blocking.join('\n'), /The model questions are not recorded: name the questions the test is drawn from with `learn models/);
+
+  waive(id, 'q4', 'A duplicate of Q3.', NOW);
+  const cli = (...args: string[]) => learnCommand('models', ['--id', id, ...args], NOW) as { models: { questions: unknown[] }; pace: unknown; wants: unknown[] };
+  let message = '';
+  try { cli('--q', 'q1,q2,q2,q4,q9,Q3', '--points', 'q1=10,q3=2,q2=x,q1=4', '--pace', '60', '--why', 'x'); } catch (e) { message = (e as Error).message; }
+  assert.match(message, /^The model questions were refused\. Nothing was saved\. Fix these:/);
+  for (const re of [
+    /--why: say in 3 to 300 characters/, /--pace: the test's minutes and its total points as the material gives them, like "60\/100"/,
+    /--q: q2 is listed twice\./, /--q: q4 is not a confirmed question/, /--q: there is no question q9 in the reading ledger\./,
+    /--q: "Q3" is not a question id/, /--points: q3 is not in --q\./, /--points: "q2=x" is not like "q125=10"\./, /--points: q1 is given twice\./,
+  ]) assert.match(message, re);
+  assert.throws(() => cli('--why', 'Nothing named.'), refusedWith(/--q: list the model questions' ids/));
+  assert.throws(() => cli('--q', 'q1', '--none', '--why', 'Both at once.'), refusedWith(/Give either --q \(the model questions\) or --none/));
+  assert.throws(() => cli('--q'), refusedWith(/^Usage: learn models/));
+  assert.equal(cardOrRefuse(id).models, undefined);
+
+  const out = cli('--q', 'q1,q2', '--points', 'q1=10', '--pace', '60/100', '--why', 'The final is variations of the practice exam (announcement).');
+  assert.deepEqual([out.models.questions, out.pace], [[{ id: 'q1', points: 10 }, { id: 'q2' }], { minutes: 60, points: 100 }]);
+  assert.equal(stepNow(id).kind, 'source-items');
+  // There being none is a record too; the pace stays.
+  cli('--none', '--why', 'On a second look the test is drawn from no known questions.');
+  assert.deepEqual([cardOrRefuse(id).models!.questions, cardOrRefuse(id).pace, check(id).models!.none], [[], { minutes: 60, points: 100 }, true]);
+});
+
+test('a card built before the models step: past triage it goes to models first (even at finish), its runs at work keep their claims; a ready one is left alone', () => {
+  const id = modelCard();
+  // Every question carried, every topic but attention full: it would be at topic-items, with a run at work on attention.
+  saveItems(id, [...SOURCE_ITEMS, ...FILL.filter((i) => i.topics[0] !== 'attention')], NOW);
+  writeClaims(id, { version: 1, claims: [{ runId: 'r-old', step: 'topic-items', unit: ['attention'], want: 3, at: NOW.toISOString(), until: later(LEASE_MS).toISOString() }], scheduled: [] });
+  assert.equal(stepNow(id).kind, 'models');
+  const claims = settle(cardOrRefuse(id), readClaims(id), later(1000));
+  assert.deepEqual(claims.claims.map((c) => c.runId), ['r-old']);
+  assert.equal(wanted(cardOrRefuse(id), claims), 0);                       // the models run waits for r-old
+  assert.equal(wanted(cardOrRefuse(id), releaseRun(claims, 'r-old')), 1);  // and is launched when it hands off
+  recordModels(id, { none: true, why: 'Lecture exercises; the test is not drawn from them.' }, later(2000));
+  assert.deepEqual([stepNow(id).kind, begin(id, later(3000), 'r-new').step.kind], ['topic-items', 'wait']);   // attention is still r-old's
+  saveItems(id, FILL.filter((i) => i.topics[0] === 'attention'), later(4000));
+  assert.equal(stepNow(id).kind, 'finish');
+
+  // At finish, before this change: models first.
+  const late = modelCard();
+  saveItems(late, [...SOURCE_ITEMS, ...FILL], NOW);
+  assert.equal(stepNow(late).kind, 'models');
+  assert.throws(() => markReady(late, NOW), refusedWith(/The model questions are not recorded/));
+
+  // A card made ready before this change stays ready, and nothing blocks it for models.
+  const old = modelCard();
+  saveItems(old, [...SOURCE_ITEMS, ...FILL], NOW);
+  const card = cardOrRefuse(old);
+  card.status = 'ready';
+  writeCard(card, NOW);
+  assert.deepEqual(stepNow(old), { kind: 'ready' });
+  const b = begin(old, NOW, 'r-grow');
+  assert.deepEqual([b.status, b.step.kind], ['ready', 'ready']);
+  assert.equal(check(old).blocking.some((p) => /model question/.test(p)), false);
+});
+
+test('variations: wanted by points or the top tier, handed out a heavy question or six light ones a run, gated for ready, waivable with why', () => {
+  const id = modelCard();
+  recordModels(id, { q: 'q1,q2,q3,q4', points: 'q1=10,q2=2', pace: '60/100', none: false, why: 'The final is variations of the practice exam.' }, NOW);
+  saveItems(id, [...SOURCE_ITEMS, ...FILL], NOW);
+  // q1 is worth 10 (heavy), q2 2 (light); q3 has no points and its item's topic is in the top tier (heavy); q4's is not (light).
+  assert.equal(VARIATIONS.heavyPoints, 8);
+  assert.deepEqual(check(id).models!.questions.map((q) => [q.id, q.heavy, q.want, q.have, q.carrier]), [
+    ['q1', true, 3, 0, 'mlp-221'], ['q2', false, 1, 0, 'causal-mask'], ['q3', true, 3, 0, 'softmax-by-hand'], ['q4', false, 1, 0, 'strided-conv'],
+  ]);
+  assert.match(check(id).blocking.join('\n'), /Model question q1 \(worth 10 points\) has 0 of the 3 variations it wants: write 3 more \(origin "variation", "varies": "q1"\), or `learn waive-variations/);
+
+  // Three runs: q1 alone, then q2 and q4 together (the next is light), then q3 alone; a fourth waits.
+  const [a, b, c, d] = ['r-a', 'r-b', 'r-c', 'r-d'].map((r) => begin(id, NOW, r));
+  const qs = (x: typeof a) => (x.step as Variations).questions;
+  assert.deepEqual([a, b, c].map((x) => qs(x).map((q) => [q.id, q.write])), [[['q1', 3]], [['q2', 1], ['q4', 1]], [['q3', 3]]]);
+  assert.equal(d!.step.kind, 'wait');
+  assert.deepEqual(readClaims(id).claims.map((cl) => [cl.runId, cl.step, cl.unit]), [['r-a', 'variations', ['q1']], ['r-b', 'variations', ['q2', 'q4']], ['r-c', 'variations', ['q3']]]);
+  // What a run is handed: the question as asked (its item and its lines in the material), the minutes it may take, what it has.
+  const q1 = qs(a)[0]!;
+  assert.deepEqual([q1.heavy, q1.points, q1.minutes, q1.carrier!.slug, q1.carrier!.question, q1.has], [true, 10, { lo: 3, hi: 9 }, 'mlp-221', SOURCE_ITEMS[0]!.question, []]);
+  assert.match(q1.text!, /Q1\. Backprop through a 2-2-1 MLP/);
+  assert.deepEqual(qs(b).map((q) => q.minutes), [{ lo: 1, hi: 2 }, undefined]);
+  assert.match((a.step as Variations).say, /^Write 3 variations of this model question/);
+
+  // What `varies` may say.
+  assert.throws(() => saveItems(id, [VARY('v-x', 'q9', ['backprop'])], NOW), refusedWith(/Item "v-x", varies: q9 is not a model question\. Vary one of: q1, q2, q3, q4\./));
+  assert.throws(() => saveItems(id, [ITEM('v-y', ['backprop'], 'easy', { varies: 'q1' })], NOW), refusedWith(/Item "v-y", varies: only an item of origin "variation" varies a model question\./));
+  assert.throws(() => saveItems(id, [VARY('v-z', 'q1', ['backprop'], { carries: 'q1' })], NOW), refusedWith(/Item "v-z": a variation either carries a question it completes or varies a model question, not both\./));
+
+  // r-a's three in: its claim goes. q3 cannot be varied: waived with why, r-c's goes.
+  const v1 = [1, 2, 3].map((n) => VARY(`mlp-221-v${n}`, 'q1', ['backprop'], { minutes: 6, kind: 'Worked problem' }));
+  assert.deepEqual(saveItems(id, v1, NOW).offPace, []);
+  assert.deepEqual(readClaims(id).claims.map((cl) => cl.runId), ['r-b', 'r-c']);
+  assert.throws(() => waiveVariations(id, 'q9', 'Not one.', NOW), refusedWith(/q9 is not a model question/));
+  assert.deepEqual(learnCommand('waive-variations', ['--id', id, '--q', 'q3', '--why', 'A derivation: new numbers change nothing.'], NOW), { id, unvaried: [{ id: 'q3', why: 'A derivation: new numbers change nothing.' }] });
+  assert.deepEqual(readClaims(id).claims.map((cl) => cl.runId), ['r-b']);
+  assert.equal(check(id).models!.questions.some((q) => q.id === 'q3'), false);
+  saveItems(id, [VARY('causal-mask-v1', 'q2', ['attention'], { kind: 'Multiple choice', minutes: 1 }), VARY('strided-conv-v1', 'q4', ['cnn'], { kind: 'Fill in the blank' })], NOW);
+
+  // Everything varied; the item that carries q1 says no minutes: fix.
+  const fix = stepNow(id) as Extract<Step, { kind: 'fix' }>;
+  assert.deepEqual([fix.kind, fix.problems], ['fix', ['Item "mlp-221" (carries q1, 10 points) says no minutes; at the test\'s pace (60 minutes for 100 points) it is worth about 6: give "minutes" 3 to 9.']]);
+  // A model question the items vary stays a model question.
+  assert.throws(() => recordModels(id, { q: 'q2,q3,q4', none: false, why: 'Without q1.' }, NOW), refusedWith(/Item "mlp-221-v1" varies q1: keep q1 among the model questions/));
+  saveItems(id, [{ ...SOURCE_ITEMS[0]!, minutes: 6 }], NOW);
+
+  // The map's points come to more than the test's total: finish says so.
+  const topics = DEFINITION().topics as { id: string; companies: string }[];
+  const over = topics.map((t) => (t.id === 'backprop' ? { ...t, companies: 'Part B: 60 of 100 points (cover page).' } : t.id === 'attention' ? { ...t, companies: 'Part C: 50 of 100 points, an estimate.' } : t));
+  saveDefinition(id, DEFINITION({ sources: [], topics: over }), NOW);
+  const finish = stepNow(id) as Extract<Step, { kind: 'finish' }>;
+  assert.deepEqual([finish.kind, finish.points], ['finish', { total: 100, mapped: 110 }]);
+  assert.match(finish.say, /the topics' points in the map come to 110 of the test's 100/);
+  assert.deepEqual(check(id).points, mappedPoints(cardOrRefuse(id)));
+  saveDefinition(id, DEFINITION({ sources: [], topics: over.map((t) => (t.id === 'attention' ? { ...t, companies: 'Part C: 40 of 100 points, an estimate.' } : t)) }), NOW);
+  assert.deepEqual(stepNow(id), { kind: 'finish', say: 'Everything `ready` needs is there: run `ready`. No handoff after it.' });
+  assert.equal(markReady(id, NOW).status, 'ready');
+});
+
+test('pace: an item of a model question takes about its share of the test\'s time; none checked without a pace', () => {
+  const pace = { minutes: 60, points: 100 };
+  assert.deepEqual(paceRange(pace, 2), { expected: 1.2, lo: 1, hi: 2 });
+  assert.deepEqual(paceRange(pace, 16), { expected: 9.6, lo: 4, hi: 15 });
+  assert.deepEqual(paceRange(pace, 1), { expected: 0.6, lo: 1, hi: 1 });
+  const id = modelCard();
+  recordModels(id, { q: 'q1,q2', points: 'q1=10,q2=2', none: false, why: 'The practice exam.' }, NOW);
+  const slow = SOURCE_ITEMS.map((i) => ({ ...i, minutes: 30 }));
+  assert.deepEqual(saveItems(id, [...slow, ITEM('slow-new', ['cnn'], 'easy', { minutes: 30 })], NOW).offPace, []);   // no pace known: no check
+  recordModels(id, { q: 'q1,q2', points: 'q1=10,q2=2', pace: '60/100', none: false, why: 'The practice exam, 60 minutes for 100 points.' }, NOW);
+  assert.deepEqual(check(id).offPace, [
+    'Item "mlp-221" (carries q1, 10 points) says 30 minutes; at the test\'s pace (60 minutes for 100 points) it is worth about 6: give "minutes" 3 to 9.',
+    'Item "causal-mask" (carries q2, 2 points) says 30 minutes; at the test\'s pace (60 minutes for 100 points) it is worth about 1.2: give "minutes" 1 to 2.',
+  ]);
+  assert.match(readyProblemsOf(id), /Item "causal-mask" \(carries q2, 2 points\) says 30 minutes/);
+});
+const readyProblemsOf = (id: string) => check(id).blocking.join('\n');
+
+test('reopen: a ready card goes back to building by hand, keeps its items, and continue launches its next run', async () => {
+  const card = builtCard();
+  assert.throws(() => learnCommand('reopen', ['--id', card.id], NOW), refusedWith(/^Usage: learn reopen --id <id> --why/));
+  assert.throws(() => reopenCard(card.id, 'x', NOW), refusedWith(/Say why in 3 to 200 characters/));
+  const out = learnCommand('reopen', ['--id', card.id, '--why', 'Add the model questions and their variations.'], NOW) as { status: string; items: number; step: string };
+  assert.deepEqual([out.status, out.items, out.step], ['building', 12, 'finish']);
+  const reopened = cardOrRefuse(card.id);
+  assert.deepEqual([reopened.reopened, reopened.progress.at(-1)!.note], [{ at: NOW.toISOString(), why: 'Add the model questions and their variations.' }, 'Reopened: Add the model questions and their variations.']);
+  assert.deepEqual([isStale(reopened, NOW), summaryOf(reopened, NOW).stale], [true, true]);   // the page offers to continue it
+  assert.throws(() => reopenCard(card.id, 'Again, please.', NOW), refusedWith(/is building, not ready: only a ready card is reopened/));
+
+  const calls: string[][] = [];
+  setLaunchRunner(async (args) => { calls.push(args); return ''; });
+  delete process.env.LEARN_BUILD_DISABLED;
+  try {
+    const res = await cardPOST(req('/x', { action: 'continue' }), card.id);
+    assert.equal(res.status, 200);
+    assert.equal(calls.length, 1);
+    const after = cardOrRefuse(card.id);
+    assert.deepEqual([after.status, after.reopened, isStale(after, NOW), after.items.length], ['building', undefined, false, 12]);
+    // A run begins on it: the build goes on to ready.
+    assert.equal(begin(card.id, NOW).step.kind, 'finish');
+    assert.equal(markReady(card.id, NOW).status, 'ready');
+  } finally {
+    setLaunchRunner(null);
+  }
 });

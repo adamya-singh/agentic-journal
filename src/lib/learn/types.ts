@@ -34,7 +34,22 @@ export interface LearnItem {
   answer: PostBlock[];                 // the worked answer, shown only when he asks to see it
   sources: ItemSource[];
   carries?: string;                    // the id of the question of his material it takes ("q7", from the reading ledger); see `learn check`
+  varies?: string;                     // origin "variation": the model question (LearnModels) it is a variation of ("q125")
 }
+
+/**
+ * The questions the real test is said to be drawn from (a practice exam, past papers, sample questions): ids of
+ * confirmed questions of the reading ledger, recorded by `learn models`. `questions` empty: there are none (a card
+ * from a prompt alone, a skill with no test), and `why` says so. Each gets variation items (models.ts).
+ */
+export interface LearnModels {
+  questions: { id: string; points?: number }[];   // points: what the material says the question is worth, when it says
+  why: string;                         // one line: why these are the models, or why there are none
+  unvaried?: { id: string; why: string }[];        // model questions that cannot be varied (`learn waive-variations`)
+  at: string;
+}
+/** The test's pace, from the material: `minutes` for `points` (60 minutes for 100 points). `points` is the test's total. */
+export interface LearnPace { minutes: number; points: number }
 
 /** A card as it is stored: learn/<id>/card.json under the backend data dir. His scores and attempts are beside it in record.json (a PracticeStore). */
 export interface LearnCard {
@@ -55,6 +70,9 @@ export interface LearnCard {
   topics: Topic[];                     // `companies` holds where the topic shows up ("Part C3, 16 of 100 points")
   items: LearnItem[];                  // grouped by main topic in study order
   sources: LearnSource[];
+  models?: LearnModels;                // missing: not recorded yet (the build's models step records it)
+  pace?: LearnPace;                    // missing: unknown
+  reopened?: { at: string; why: string };   // a ready card sent back to building (`learn reopen`), until a run begins or he continues it
   createdAt: string;
   updatedAt: string;
 }

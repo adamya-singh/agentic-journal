@@ -119,7 +119,7 @@ export async function requestCard(prompt: string, now = new Date()): Promise<{ c
   return { card: cardOrRefuse(card.id), launched };
 }
 
-/** Starts a failed build again, or one nobody has heard from in a while (stale). Refused for anything else. */
+/** Starts a failed build again, or one nobody has heard from in a while (stale, as a reopened card is). Refused for anything else. */
 export async function continueCard(id: string, now = new Date()): Promise<{ card: LearnCard; launched: boolean }> {
   const card = cardOrRefuse(id);
   if (card.status === 'ready') throw new PracticeError(`"${card.name}" is ready; there is no build to continue.`, 409);
@@ -133,6 +133,7 @@ export async function continueCard(id: string, now = new Date()): Promise<{ card
     c.error = null;
     c.handoffs = 0;                 // he asked again: the build gets its handoffs afresh
     delete c.tend;
+    delete c.reopened;
     c.progress = [...c.progress, { at: now.toISOString(), note: 'Asked OpenClaw to continue the build.' }].slice(-40);
   }, now);
   // Nothing was heard for 40 minutes (or it failed): nothing holds a claim any more.

@@ -152,5 +152,6 @@ export function lastHeard(card: LearnCard): string {
   const note = card.progress.at(-1)?.at ?? '';
   return note > card.request.at ? note : card.request.at;
 }
+/** A reopened card (`learn reopen`) counts as stale at once, until a run begins: the page offers to continue it. */
 export const isStale = (card: LearnCard, now = new Date()) =>
-  (card.status === 'requested' || card.status === 'building') && now.getTime() - Date.parse(lastHeard(card)) > STALE_MS;
+  (card.status === 'requested' || card.status === 'building') && (!!card.reopened || now.getTime() - Date.parse(lastHeard(card)) > STALE_MS);

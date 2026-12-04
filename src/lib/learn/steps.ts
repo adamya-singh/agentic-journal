@@ -1,13 +1,14 @@
 // A build is many short runs, each doing one step that the card's saved state names: gather his material, read a
 // batch of it into the ledger, write the map, judge in batches which listed questions the material itself poses
-// (triage), turn those into items, write items for one thin topic, fix what still stops `ready`, finish. Told to do
+// (triage), record which of them the test is drawn from (models), turn those into items, write items for one thin
+// topic, write variations of the model questions, fix what still stops `ready`, finish. Told to do
 // everything in one long run, OpenClaw skimmed and filled in the form; given one deliverable the CLI can check, the
 // honest path is the easy one.
 //
 // The step comes from what is saved, never from a run's memory, so a run that dies loses nothing but itself.
 //
-// Four steps are parallel (read, triage, source-items, topic-items): their work comes in units (a batch of files, a
-// batch of questions, one topic) that several runs do at once, each holding a claim on its own (claims.ts). The rest
+// Five steps are parallel (read, triage, source-items, topic-items, variations): their work comes in units (a batch of
+// files, a batch of questions, one topic, one heavy model question or a few light ones) that several runs do at once, each holding a claim on its own (claims.ts). The rest
 // are serial: one run at a time. `allow` picks a unit among those nobody holds; with none left the run is told to wait.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,9 +17,11 @@ import { drawPdf, pdfFactsOf, type Sheet } from './pages.ts';
 import { readLedger, sourceFiles, unreadFiles, type FileKind, type SourceFile } from './reading.ts';
 import { spoilersOf, type Spoiler } from './spoilers.ts';
 import { cardFolder } from './store.ts';
+import { confirmedQuestions, mappedPoints, needsModels, paceRange, variationBatchOf, variationsLeft, type VariationWant } from './models.ts';
 import { triageBatch, triageBatchOf, triageQuestions, type TriageQuestion } from './triage.ts';
 import type { Difficulty } from '../practice/types.ts';
-import type { ItemOrigin, LearnCard } from './types.ts';
+import type { PostBlock } from '../experiments/types.ts';
+import type { ItemOrigin, LearnCard, LearnPace } from './types.ts';
 
 /** How long one run should take, in minutes; its hard limit is BUILD_TIMEOUT_SECONDS (requests.ts). */
 export const RUN_MINUTES = 25;
@@ -27,6 +30,17 @@ export const READ_BATCH = { textFiles: 10, textBytes: 200 * 1024, images: 12, pd
 /** Items one run writes. */
 export const ITEMS_PER_RUN = 8;
 
+/** A model question handed to a variations run: where it is, what it is worth, the item that carries it, its variations so far. */
+export interface VariationTask {
+  id: string; path: string; where: string; what: string;
+  points?: number;
+  heavy: boolean;
+  write: number;                       // variations to write for it in this run
+  minutes?: { lo: number; hi: number }; // what each variation's "minutes" must be, with the pace and its points known
+  carrier: { slug: string; title: string; kind: string; topics: string[]; difficulty: Difficulty; minutes: number | null; question: PostBlock[]; answer: PostBlock[] } | null;
+  has: { slug: string; title: string; question: PostBlock[] }[];
+  page?: number; text?: string; sheet?: string;   // its page in the material (prepared by begin), as triage has it
+}
 export interface ReadFile { path: string; kind: FileKind; bytes: number; lines?: number; pages?: number; text?: string; sheets?: Sheet[] }
 export type Step =
   | { kind: 'gather'; say: string }
@@ -35,16 +49,18 @@ export type Step =
   | { kind: 'triage'; questions: TriageQuestion[]; left: number; say: string }
   | { kind: 'source-items'; questions: { id: string; path: string; where: string; what: string }[]; left: number; topics: { id: string; name: string; importance: number }[]; say: string }
   | { kind: 'topic-items'; topic: { id: string; name: string; importance: number; about: string; where: string; have: number; need: number }; write: number; has: { slug: string; title: string; difficulty: Difficulty; origin: ItemOrigin; kind: string }[]; say: string }
+  | { kind: 'models'; questions: { id: string; path: string; where: string; what: string; item: string | null }[]; pace: LearnPace | null; say: string }
+  | { kind: 'variations'; questions: VariationTask[]; left: number; pace: LearnPace | null; say: string }
   | { kind: 'fix'; problems: string[]; spoilers: Spoiler[]; say: string }
-  | { kind: 'finish'; say: string }
+  | { kind: 'finish'; points?: { total: number; mapped: number }; say: string }
   | { kind: 'wait'; step: ParallelKind; say: string }
   | { kind: 'ready' };
 export type StepKind = Exclude<Step['kind'], 'wait'>;
 /** The steps several runs do at once, each on its own unit. */
-export const PARALLEL_KINDS = ['read', 'triage', 'source-items', 'topic-items'] as const;
+export const PARALLEL_KINDS = ['read', 'triage', 'source-items', 'topic-items', 'variations'] as const;
 export type ParallelKind = typeof PARALLEL_KINDS[number];
 export const isParallel = (kind: string): kind is ParallelKind => (PARALLEL_KINDS as readonly string[]).includes(kind);
-/** Which units a run may take: a file path (read), a question id (triage, source-items) or a topic id (topic-items). */
+/** Which units a run may take: a file path (read), a question id (triage, source-items, variations) or a topic id (topic-items). */
 export type Allow = (key: string) => boolean;
 
 const textish = (k: FileKind) => k === 'text' || k === 'notebook' || k === 'other';
@@ -148,8 +164,11 @@ export function stepKind(card: LearnCard): StepKind {
   if (card.topics.length === 0) return 'map';
   const { untriaged, uncarried } = questionsLeft(card);
   if (untriaged.length > 0) return 'triage';
+  // A card built before this step met it wherever it was (even at fix or finish): the models come first.
+  if (needsModels(card)) return 'models';
   if (uncarried.some((q) => q.confirmed)) return 'source-items';
   if (thinTopics(card).length > 0) return 'topic-items';
+  if (variationsLeft(card).length > 0) return 'variations';
   return readyProblems(card).length > 0 ? 'fix' : 'finish';
 }
 
@@ -201,6 +220,14 @@ function pickStep(card: LearnCard, allow?: Allow): Step {
         say: `Judge ${n === 1 ? 'this question' : `these ${n} questions`} with the page in front of you: "posed" only when the material itself asks it (a practice or exam question, an exercise, an assignment task, a worked example with its own numbers), else "content", "not-askable" or "duplicate" (of a kept id), with why; save the verdicts with \`triage\`, then \`handoff\`.${triage.left > 0 ? ` ${plural(triage.left, 'question')} ${triage.left === 1 ? 'waits' : 'wait'} for later runs.` : ''}`,
       };
     }
+    case 'models': {
+      const carrier = new Map(card.items.flatMap((i) => (i.carries ? [[i.carries, i.slug] as const] : [])));
+      const questions = confirmedQuestions(id).map((q) => ({ id: q.id, path: q.path, where: q.where, what: q.what, item: carrier.get(q.id) ?? null }));
+      return {
+        kind: 'models', questions, pace: card.pace ?? null,
+        say: `Of these ${plural(questions.length, 'confirmed question')}, name the ones the test is said to be drawn from (a practice exam, past papers, sample questions), with the points the material gives each and the test's minutes for its total points when it states them: \`learn models --id ${id} --q q1,q2 [--points q2=10] [--pace 60/100] --why "..."\`, or \`--none --why "..."\` when the test is drawn from no known questions. Then \`handoff\`.`,
+      };
+    }
     case 'source-items': {
       // Only questions triage confirmed the material poses become source items.
       const confirmed = questionsLeft(card).uncarried.filter((q) => q.confirmed && ok(q.id));
@@ -227,15 +254,53 @@ function pickStep(card: LearnCard, allow?: Allow): Step {
         say: `Write ${plural(write, 'item')} whose main topic is "${t.name}" (it has ${at.have} of the ${at.need} its importance calls for), each unlike the ones it has; save them with \`items\`, then \`handoff\`.`,
       };
     }
+    case 'variations': {
+      const left = variationsLeft(card).filter((w) => ok(w.id));
+      const batch = variationBatchOf(left);
+      if (batch.length === 0) return waiting('variations');
+      const questions = variationTasks(card, batch);
+      const n = questions.reduce((s, q) => s + q.write, 0);
+      return {
+        kind: 'variations', questions, left: left.length - batch.length, pace: card.pace ?? null,
+        say: `Write ${plural(n, 'variation')} of ${questions.length === 1 ? 'this model question' : `these ${questions.length} model questions`} ("write" for each): the same kind of question in the same format and size (multiple choice keeps its options, a fill-in stays a fill-in, a hand calculation keeps its parts), with new numbers or one stated twist, each unlike the variations it "has"; origin "variation", "varies" its id, "minutes" in range when given; answers worked fully and checked twice. Save them with \`items\`, then \`handoff\`.`,
+      };
+    }
     case 'fix': {
       const problems = readyProblems(card);
       return { kind: 'fix', problems, spoilers: card.items.flatMap(spoilersOf), say: 'Fix what still stops `ready` (listed in "problems"), save the fixes, then `handoff`.' };
     }
-    case 'finish': return { kind: 'finish', say: 'Everything `ready` needs is there: run `ready`. No handoff after it.' };
+    case 'finish': {
+      const points = mappedPoints(card);
+      if (points?.over) {
+        return {
+          kind: 'finish', points: { total: points.total, mapped: points.mapped },
+          say: `Everything \`ready\` needs is there, but the topics' points in the map come to ${points.mapped} of the test's ${points.total}: correct the estimates in the topics' "companies" (and basis) with \`save\` so they add up to no more than ${points.total}, then run \`ready\`. No handoff after it.`,
+        };
+      }
+      return { kind: 'finish', say: 'Everything `ready` needs is there: run `ready`. No handoff after it.' };
+    }
   }
 }
 
-/** What a picked step needs in front of the run: the PDFs of a read step drawn, a triage step's pages, the map's outline. Slow: never under a lock. */
+/** A variations run's model questions, with the item that carries each and the variations it has. */
+function variationTasks(card: LearnCard, batch: VariationWant[]): VariationTask[] {
+  const ledger = new Map(confirmedQuestions(card.id).map((q) => [q.id, q]));
+  return batch.map((w) => {
+    const q = ledger.get(w.id);
+    const c = w.carrier;
+    return {
+      id: w.id, path: q?.path ?? '', where: q?.where ?? '', what: q?.what ?? '',
+      ...(w.points !== undefined ? { points: w.points } : {}),
+      heavy: w.heavy,
+      write: Math.min(w.want - w.have.length, ITEMS_PER_RUN),
+      ...(w.points !== undefined && card.pace ? (({ lo, hi }) => ({ minutes: { lo, hi } }))(paceRange(card.pace, w.points)) : {}),
+      carrier: c ? { slug: c.slug, title: c.title, kind: c.kind, topics: c.topics, difficulty: c.difficulty, minutes: c.minutes, question: c.question, answer: c.answer } : null,
+      has: card.items.filter((i) => i.varies === w.id).map((i) => ({ slug: i.slug, title: i.title, question: i.question })),
+    };
+  });
+}
+
+/** What a picked step needs in front of the run: the PDFs of a read step drawn, a triage or variations step's pages, the map's outline. Slow: never under a lock. */
 export function prepareStep(id: string, step: Step): Step {
   if (step.kind === 'read') {
     return {
@@ -248,6 +313,17 @@ export function prepareStep(id: string, step: Step): Step {
     };
   }
   if (step.kind === 'triage') return { ...step, questions: triageQuestions(id, step.questions, true) };
+  if (step.kind === 'variations') {
+    // Each model question's page, as triage saw it.
+    const pages = triageQuestions(id, step.questions.map((q) => ({ id: q.id, path: q.path, where: q.where, what: q.what })), true);
+    return {
+      ...step,
+      questions: step.questions.map((q, i) => {
+        const p = pages[i]!;
+        return { ...q, ...(p.page !== undefined ? { page: p.page } : {}), ...(p.text ? { text: p.text } : {}), ...(p.sheet ? { sheet: p.sheet } : {}) };
+      }),
+    };
+  }
   if (step.kind === 'map') writeOutline(id);
   return step;
 }
@@ -256,7 +332,7 @@ export function prepareStep(id: string, step: Step): Step {
 export function unitOf(step: Step): { unit: string[]; want?: number } | null {
   switch (step.kind) {
     case 'read': return { unit: step.files.map((f) => f.path) };
-    case 'triage': case 'source-items': return { unit: step.questions.map((q) => q.id) };
+    case 'triage': case 'source-items': case 'variations': return { unit: step.questions.map((q) => q.id) };
     case 'topic-items': return { unit: [step.topic.id], want: step.topic.have + step.write };
     default: return null;
   }
@@ -292,13 +368,25 @@ export function unitsLeft(card: LearnCard, allow?: Allow): number {
     }
     case 'source-items': return Math.ceil(questionsLeft(card).uncarried.filter((q) => q.confirmed && ok(q.id)).length / ITEMS_PER_RUN);
     case 'topic-items': return thinTopics(card).filter((t) => ok(t.id)).length;
+    case 'variations': {
+      let rest = variationsLeft(card).filter((w) => ok(w.id));
+      let n = 0;
+      while (rest.length > 0) {
+        const taken = new Set(variationBatchOf(rest).map((w) => w.id));
+        if (taken.size === 0) break;
+        n++;
+        rest = rest.filter((w) => !taken.has(w.id));
+      }
+      return n;
+    }
     default: return 0;
   }
 }
 
 /**
  * Which keys of a parallel step are still to do: a file unread, a question untriaged (triage) or confirmed and on no
- * item (source-items), a topic still thin and short of `want` main items (topic-items). A claim's keys that are done
+ * item (source-items), a topic still thin and short of `want` main items (topic-items), a model question short of its
+ * variations (variations). A claim's keys that are done
  * are its run's deliverable recorded, and are let go (claims.ts).
  */
 export function openKeys(card: LearnCard, kind: ParallelKind): (key: string, want?: number) => boolean {
@@ -312,6 +400,10 @@ export function openKeys(card: LearnCard, kind: ParallelKind): (key: string, wan
   }
   if (kind === 'source-items') {
     const open = new Set(questionsLeft(card).uncarried.filter((q) => q.confirmed).map((q) => q.id));
+    return (key) => open.has(key);
+  }
+  if (kind === 'variations') {
+    const open = new Set(variationsLeft(card).map((w) => w.id));
     return (key) => open.has(key);
   }
   const thin = new Map(thinTopics(card).map((t) => [t.id, t.have]));
