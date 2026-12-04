@@ -32,6 +32,9 @@ export async function register(): Promise<void> {
   // OpenClaw's early-morning pass that picks the day's LeetCode problem and writes its introduction.
   const { ensureLeetCodeCron } = await import('./lib/leetcode/cron');
   ensureLeetCodeCron().catch((error) => console.error('LeetCode cron:', error));
+  // The same for the day's TensorTonic problem, ten minutes later.
+  const { ensureTensorTonicCron } = await import('./lib/tensortonic/cron');
+  ensureTensorTonicCron().catch((error) => console.error('TensorTonic cron:', error));
 
   // OpenClaw's twice-daily pass that writes the action cards on Horizon Dawn's far side.
   const { ensureActionCardsCron } = await import('./lib/action-cards/cron');

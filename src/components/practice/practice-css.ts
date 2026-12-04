@@ -1,4 +1,4 @@
-// The daily LeetCode practice's own looks: two sheets of the daily task's workspace, in daylight on the pane's
+// The daily practice's own looks (LeetCode and TensorTonic alike): two sheets of the daily task's workspace, in daylight on the pane's
 // paper. They are written in the experiments' vocabulary (.xw page, .xw-lab, .xw-b, .xw-chip, .xw-link, .xw-step,
 // .xw-none, .xw-stale; .xo for the introduction), so EXPERIMENTS_CSS is on the page with this; what is new is here.
 import { darkCss } from '@/lib/dark-css';
@@ -17,6 +17,7 @@ const DAYLIGHT_CSS = `
 .lc-kick{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
 .lc-diff{font:600 10.5px var(--mono);letter-spacing:.08em;text-transform:uppercase;border:1px solid currentColor;border-radius:5px;padding:1px 7px}
 .lc-diff.easy{color:#2f7d4f}.lc-diff.medium{color:#9a6a08}.lc-diff.hard{color:#c2452d}
+.lc-tool{font:600 10.5px var(--mono);letter-spacing:.04em;color:var(--lc-dim);background:var(--lc-wash);border:1px solid transparent;border-radius:5px;padding:1px 7px}
 .xw .lc-title{margin:2px 0 0;font:400 36px/1.08 var(--serif);letter-spacing:-.01em;text-wrap:balance}
 .lc-title .no{color:var(--lc-dim)}
 .xw .lc-topic{font:12.5px var(--mono);color:var(--lc-dim)}
@@ -24,7 +25,7 @@ const DAYLIGHT_CSS = `
 .xw .lc-why{font-size:15.5px;color:#4a382c}
 .xw .lc-quiet{font-size:12.5px;color:var(--lc-dim)}
 
-/* The ways in: LeetCode in his own browser first and largest, then here, then the quiet ones. */
+/* The ways in: the track's site in his own browser first and largest, then here, then the quiet ones. */
 .lc-ways{display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px;padding:4px 0 2px}
 .lc-open{display:inline-flex;align-items:center;gap:9px;box-sizing:border-box;min-height:46px;padding:0 22px;border-radius:999px;background:#22130a;color:#fff6ec;font:500 15.5px var(--sans);text-decoration:none;box-shadow:0 10px 22px -12px rgba(34,19,10,.8)}
 .lc-open .arrow{color:#ffc98a}
@@ -128,10 +129,16 @@ const DAYLIGHT_CSS = `
 .lc-recent .lc-moves{margin-top:4px}
 .xw .lc-whyc{margin-top:2px;font-size:13px;color:#5b4230}
 
-/* His LeetCode account. */
+/* His account on the site. */
 .lc-user{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px}
 .lc-user input{flex:0 1 260px;font-family:var(--mono)}
 .lc-sync{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;font-size:13.5px;color:#5b4230}
+
+/* His plan on the site: one checkbox, and a line on what it means now. */
+.lc-paid{display:inline-flex;align-items:center;gap:10px;justify-self:start;font-size:14.5px;color:#22130a;cursor:pointer}
+.lc .lc-paid input{flex:none;width:18px;height:18px;min-height:0;margin:0;padding:0;accent-color:#22130a;color-scheme:light;cursor:pointer}
+.lc .lc-paid input:disabled{cursor:default}
+.lc .lc-paid input:disabled+span{opacity:.6}
 
 /* A narrow column (the phone, or a pane squeezed between the brief and the chats). */
 @container lc (max-width:560px){
@@ -152,6 +159,8 @@ const DAYLIGHT_CSS = `
 /* On a phone every control is a thumb's size, and fields are 16px so the browser does not zoom into them. */
 .cols-1 .lc .xw-b,.cols-1 .lc .xw-chip{min-height:44px;padding-left:16px;padding-right:16px}
 .cols-1 .lc input{min-height:44px;font-size:16px}
+.cols-1 .lc .lc-paid{min-height:44px}
+.cols-1 .lc .lc-paid input{width:22px;height:22px;min-height:0}
 .cols-1 .lc .lc-step{width:44px;height:44px}
 .cols-1 .lc .xw-link{display:inline-block;padding:12px 0}
 .cols-1 .lc .lc-rowb{min-height:52px}
@@ -166,5 +175,7 @@ const DAYLIGHT_CSS = `
 
 // Dark like the rest of the workspace: the same rules with every colour turned over (lib/dark-css.ts). The zoom
 // bar's paper is the surface's dark glass over the pane's night (#151311), which the turned-over light one misses.
-export const LEETCODE_CSS = DAYLIGHT_CSS + darkCss(DAYLIGHT_CSS, { under: '.dark', only: /\.lc(?![a-z])/ })
-  + '.dark .lc .xo-bar{background:#11100f}\n';
+export const PRACTICE_CSS = DAYLIGHT_CSS + darkCss(DAYLIGHT_CSS, { under: '.dark', only: /\.lc(?![a-z])/ })
+  + '.dark .lc .xo-bar{background:#11100f}\n'
+  // The plan's checkbox is the browser's own: drawn for the theme it is on, whatever the page around it says.
+  + '.dark .lc .lc-paid input{color-scheme:dark}\n';

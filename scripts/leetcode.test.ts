@@ -4,10 +4,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { register } from 'node:module';
-import { candidatesFor, rankTopics, topicRoi } from '../src/lib/leetcode/roi.ts';
-import { applyAttempt, stepFor } from '../src/lib/leetcode/score.ts';
 import { TOPICS, topicOf } from '../src/lib/leetcode/topics.ts';
-import type { Attempt, Problem, SkillState } from '../src/lib/leetcode/types.ts';
+import { PracticeError as LeetCodeError } from '../src/lib/practice/error.ts';
+import { practice } from '../src/lib/practice/practice.ts';
+import { STALE_DAYS, untriedRun } from '../src/lib/practice/store.ts';
+import type { Attempt, Problem, SkillState } from '../src/lib/practice/types.ts';
 
 // Small fixture problems of our own. The store's `./pool.ts` is swapped for them by a resolve hook, so these tests
 // never read the real pool (and pass whether or not it exists yet).
@@ -32,8 +33,12 @@ export async function resolve(specifier, context, next) {
     return { url: 'data:text/javascript,' + ${JSON.stringify(encodeURIComponent(poolModule))}, shortCircuit: true };
   return next(specifier, context);
 }`));
-const store = await import('../src/lib/leetcode/store.ts');
-const { LeetCodeError, STALE_DAYS, ensureToday, readStore, recordAccount, repick, report, setPick, setScore, setUsername, untriedRun, viewOf } = store;
+// The track is imported only now, after the hook, so that its `./pool.ts` is the fixtures.
+const { LEETCODE } = await import('../src/lib/leetcode/track.ts');
+const {
+  candidatesFor, rankTopics, topicRoi, applyAttempt, stepFor, digest,
+  ensureToday, readStore, recordAccount, repick, report, setPick, setScore, setUsername, viewOf,
+} = practice(LEETCODE);
 
 const at = (day: number, hour = 9) => new Date(2026, 11, day, hour, 0, 0);   // Dec <day> 2026, his local time
 const NOW = at(3);
@@ -274,7 +279,6 @@ test('untriedRun: a try on one of the days ends the run there', () => {
 });
 
 test('digest: yesterday\'s pick whole, its post too, and how many days with a pick in a row left it untried', async () => {
-  const { digest } = await import('../src/lib/leetcode/cli.ts');
   ensureToday(at(1));
   setPick({ slug: 'best-time-to-buy-and-sell-stock', topic: 'arrays', why: 'Arrays pay most.', post: goodPost() }, at(2));
   const seen = digest(NOW).yesterday!;

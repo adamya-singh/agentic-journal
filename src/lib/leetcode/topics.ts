@@ -2,9 +2,15 @@
 // `importance` is how much those rounds lean on a topic (10: nearly every interview touches it), `needs` is what
 // has to be solid before practice on it pays. Core topics are needed by many others, which is what makes them
 // come first (roi.ts). The weights are a judgment, written down once here so that it can be argued with.
-import type { Topic } from './types.ts';
+import type { Tier, Topic } from '../practice/types.ts';
 
 export const START_SCORE = 3;
+
+export const TIERS: readonly Tier[] = [
+  { id: 'core', name: 'Core' },
+  { id: 'pattern', name: 'Patterns' },
+  { id: 'advanced', name: 'Advanced' },
+];
 
 export const TOPICS: readonly Topic[] = [
   // Core: everything else is built out of these.

@@ -1,14 +1,15 @@
 'use client';
 
-// What both LeetCode sheets use: the words for dates and scores, the list of score moves, and the sheet as it
+// What both practice sheets use: the words for dates and scores, the list of score moves, and the sheet as it
 // stands before there is a view to show.
 import React from 'react';
-import type { LeetCodeView, ScoreChange } from '@/lib/leetcode/types';
-import type { LeetCodeHandle } from './useLeetCode';
+import { problemUrlFor, type PracticeView, type ScoreChange } from '@/lib/practice/types';
+import type { PracticeHandle } from './usePractice';
 
 export const fmt = (score: number) => score.toFixed(1);
-export const nameOf = (view: LeetCodeView, topic: string) => view.topics.find((row) => row.id === topic)?.name ?? topic;
-export const problemUrl = (slug: string) => `https://leetcode.com/problems/${slug}/`;
+export const nameOf = (view: PracticeView, topic: string) => view.topics.find((row) => row.id === topic)?.name ?? topic;
+/** A problem's address on the track's site. */
+export const problemUrl = (view: PracticeView, slug: string): string => problemUrlFor(view.track.problemUrl, slug);
 
 /** YYYY-MM-DD of an ISO time, on this device's clock. */
 export function dayOf(iso: string): string {
@@ -49,7 +50,7 @@ export function ago(iso: string): string {
 export const failure = (e: unknown) => (e instanceof Error && e.message ? e.message : 'it did not work');
 
 /** Score moves, one a line: "Hash maps & sets 3.0 → 3.4". */
-export function Moves({ view, changes }: { view: LeetCodeView; changes: ScoreChange[] }) {
+export function Moves({ view, changes }: { view: PracticeView; changes: ScoreChange[] }) {
   return (
     <ul className="lc-moves" aria-label="Score changes">
       {changes.map((change, i) => (
@@ -66,10 +67,10 @@ export function Moves({ view, changes }: { view: LeetCodeView; changes: ScoreCha
 }
 
 /** A refresh that failed while the last view is still on screen. */
-export const Stale = ({ lc }: { lc: LeetCodeHandle }) => (lc.error ? <p className="lc-stale" role="status">Could not refresh: {lc.error}</p> : null);
+export const Stale = ({ lc }: { lc: PracticeHandle }) => (lc.error ? <p className="lc-stale" role="status">Could not refresh: {lc.error}</p> : null);
 
 /** The sheet before there is a view: opening, or why it did not open. */
-export function Waiting({ lc }: { lc: LeetCodeHandle }) {
+export function Waiting({ lc }: { lc: PracticeHandle }) {
   if (!lc.error) return <div className="xw lc"><p className="xw-dim" role="status">Opening…</p></div>;
   return (
     <div className="xw lc">

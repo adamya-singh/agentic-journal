@@ -1,24 +1,24 @@
 'use client';
 
-// The daily LeetCode practice as the sheets read it: GET /api/leetcode on mount, again when he comes back to the
-// window (from LeetCode, most often) and at most once a minute while the tab is visible. A write (act) answers
-// with the new view, which wins over any read that was already on its way.
+// One track's daily practice as the sheets read it: GET /api/<track> on mount, again when he comes back to the
+// window (from the practice site, most often) and at most once a minute while the tab is visible. A write (act)
+// answers with the new view, which wins over any read that was already on its way.
 import React from 'react';
-import type { LeetCodeView } from '@/lib/leetcode/types';
+import type { PracticeView, TrackId } from '@/lib/practice/types';
 
-export interface LeetCodeHandle {
-  view: LeetCodeView | null;                             // null while loading or when it failed
+export interface PracticeHandle {
+  view: PracticeView | null;                             // null while loading or when it failed
   error: string | null;
   reload: () => void;
   act: (body: Record<string, unknown>) => Promise<string | null>;   // POSTs, takes the returned view; resolves to an error sentence or null
 }
 
-type Envelope = { success?: boolean; data?: LeetCodeView; error?: unknown };
-type Answer = { view: LeetCodeView } | { error: string };
+type Envelope = { success?: boolean; data?: PracticeView; error?: unknown };
+type Answer = { view: PracticeView } | { error: string };
 
-async function call(init?: RequestInit): Promise<Answer> {
+async function call(trackId: TrackId, init?: RequestInit): Promise<Answer> {
   try {
-    const response = await fetch('/api/leetcode', { cache: 'no-store', ...init });
+    const response = await fetch(`/api/${trackId}`, { cache: 'no-store', ...init });
     const json = (await response.json()) as Envelope;
     if (json.success && json.data) return { view: json.data };
     return { error: typeof json.error === 'string' && json.error !== '' ? json.error : `The Journal answered ${response.status}.` };
@@ -29,8 +29,8 @@ async function call(init?: RequestInit): Promise<Answer> {
 
 const EVERY = 60_000;
 
-export function useLeetCode(): LeetCodeHandle {
-  const [view, setView] = React.useState<LeetCodeView | null>(null);
+export function usePractice(trackId: TrackId): PracticeHandle {
+  const [view, setView] = React.useState<PracticeView | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const issued = React.useRef(0);     // every request takes the next number
   const shown = React.useRef(0);      // the number of the request whose answer is on screen
@@ -42,21 +42,21 @@ export function useLeetCode(): LeetCodeHandle {
     if (writing.current > 0) return;
     lastRead.current = Date.now();
     const n = ++issued.current;
-    const answer = await call();
+    const answer = await call(trackId);
     if (!alive.current || n < shown.current || writing.current > 0) return;
     shown.current = n;
     if ('view' in answer) { setView(answer.view); setError(null); } else setError(answer.error);
-  }, []);
+  }, [trackId]);
 
   const act = React.useCallback(async (body: Record<string, unknown>): Promise<string | null> => {
     writing.current += 1;
     const n = ++issued.current;
-    const answer = await call({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const answer = await call(trackId, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     writing.current -= 1;
     if ('error' in answer) return answer.error;
     if (alive.current && n > shown.current) { shown.current = n; setView(answer.view); setError(null); }
     return null;
-  }, []);
+  }, [trackId]);
 
   React.useEffect(() => {
     alive.current = true;

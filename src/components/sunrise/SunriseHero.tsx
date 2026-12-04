@@ -31,7 +31,7 @@ import { GLANCE_CSS } from './glance-css';
 import { PANE_CSS, TaskPane } from './TaskPane';
 import { DailyWorkspace } from './DailyWorkspace';
 import { EXPERIMENTS_CSS } from '@/components/experiments/experiments-css';
-import { LEETCODE_CSS } from '@/components/leetcode/LeetCodeSheets';
+import { PRACTICE_CSS } from '@/components/practice/PracticeSheets';
 import { OPENCLAW_TRAY_CSS, OpenClawTray, useWorkerOverview, workerChip } from './OpenClawTray';
 
 const serif = Instrument_Serif({ weight: '400', style: ['normal', 'italic'], subsets: ['latin'], variable: '--font-instrument-serif' });
@@ -759,7 +759,7 @@ export function SunriseHero() {
 
   return (
     <section className={`sr-hero ${serif.variable}`} aria-label="Sunrise: your tasks by how soon they are due">
-      <style dangerouslySetInnerHTML={{ __html: SUNRISE_CSS + GLANCE_CSS + SPACE_CSS + DONE_CSS + BRIEF_CSS + CHAT_CSS + PANE_CSS + OPENCLAW_TRAY_CSS + HERO_CSS + LATE_CHECK_CSS + EXPERIMENTS_CSS + LEETCODE_CSS }} />
+      <style dangerouslySetInnerHTML={{ __html: SUNRISE_CSS + GLANCE_CSS + SPACE_CSS + DONE_CSS + BRIEF_CSS + CHAT_CSS + PANE_CSS + OPENCLAW_TRAY_CSS + HERO_CSS + LATE_CHECK_CSS + EXPERIMENTS_CSS + PRACTICE_CSS }} />
       <div
         ref={skyRef}
         className="sr-sky"

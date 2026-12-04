@@ -1,11 +1,14 @@
 // A daily task opens to a workspace of its own, though it is no part of the open tasks: openTaskRefs leaves it out
 // (nothing sorts, dates or hands it to OpenClaw's task work), dailyRefs has it, and the workspace's lookups
-// (workspaceRef, loadTaskBrief) resolve it. On a data folder of its own.
+// (workspaceRef, loadTaskBrief) resolve it. The practice dailies (LeetCode, TensorTonic) are told apart by their
+// titles. On a data folder of its own.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import ts from 'typescript';
+import { dailyMark } from '../src/lib/horizon.ts';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agentic-journal-daily-workspace-'));
 const backend = path.join(root, 'backend');
@@ -50,4 +53,30 @@ test('a daily\'s workspace resolves: its ref and its brief', () => {
 test('an unknown id still resolves to nothing', () => {
   assert.equal(build.workspaceRef('no-such-task'), null);
   assert.equal(build.loadTaskBrief('no-such-task', new Date(2026, 11, 3, 9)), null);
+});
+
+// DailyWorkspace.tsx is a client component: its imports are stubbed, so only the rule is tried.
+function loadDailyKind(): (title: string) => string | null {
+  const exports: Record<string, unknown> = {};
+  const code = ts.transpileModule(fs.readFileSync(new URL('../src/components/sunrise/DailyWorkspace.tsx', import.meta.url), 'utf8'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true },
+  }).outputText;
+  new Function('require', 'exports', code)(() => ({}), exports);
+  return exports.dailyKind as (title: string) => string | null;
+}
+
+test('a practice daily is told by its title; TensorTonic first, since its daily names LeetCode too', () => {
+  const dailyKind = loadDailyKind();
+  assert.equal(dailyKind('Start doing TensorTonic like LeetCode'), 'tensortonic');
+  assert.equal(dailyKind('one tensor tonic problem'), 'tensortonic');
+  assert.equal(dailyKind('TENSORTONIC'), 'tensortonic');
+  assert.equal(dailyKind('LeetCode problem of the day'), 'leetcode');
+  assert.equal(dailyKind('do 1 leet code problem (1 hour)'), 'leetcode');
+  assert.equal(dailyKind('work out for 10 minutes'), null);
+  assert.equal(dailyKind('Tensor flow notes'), null);
+});
+
+test('the TensorTonic daily\'s bead reads TT, the LeetCode one LC', () => {
+  assert.equal(dailyMark('Start doing TensorTonic like LeetCode'), 'TT');
+  assert.equal(dailyMark('LeetCode problem of the day'), 'LC');
 });

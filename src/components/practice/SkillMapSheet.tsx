@@ -1,19 +1,19 @@
 'use client';
 
 // The map of how good he is at each topic, as the daily task's second sheet: where practice pays most now, every
-// topic by tier with its score against the score worth reaching, what moved his scores lately, and the LeetCode
-// account the Journal reads.
+// topic by tier with its score against the score worth reaching, what moved his scores lately, his plan on the site
+// (whether paid problems may be picked), and, on a track whose site has public profiles, the account the Journal reads.
 import React from 'react';
-import { OUTCOME_WORDS, TIER_WORDS, TOPIC_TIERS, type Attempt, type LeetCodeView, type ScoreChange, type TopicRow } from '@/lib/leetcode/types';
-import type { LeetCodeHandle } from './useLeetCode';
+import { OUTCOME_WORDS, type Attempt, type PracticeView, type ScoreChange, type TopicRow } from '@/lib/practice/types';
+import type { PracticeHandle } from './usePractice';
 import { ago, dayOf, dayWords, fmt, lastWords, Moves, nameOf, problemUrl, Stale, Waiting } from './parts';
 
-export function SkillMapSheet({ lc }: { lc: LeetCodeHandle }): React.ReactElement {
+export function SkillMapSheet({ lc }: { lc: PracticeHandle }): React.ReactElement {
   if (!lc.view) return <Waiting lc={lc} />;
   return <SkillMap lc={lc} view={lc.view} />;
 }
 
-function SkillMap({ lc, view }: { lc: LeetCodeHandle; view: LeetCodeView }) {
+function SkillMap({ lc, view }: { lc: PracticeHandle; view: PracticeView }) {
   const [open, setOpen] = React.useState<string[]>([]);
   const best = view.topics[0];
   const most = Math.max(0, ...view.topics.map((row) => row.roi));
@@ -38,12 +38,12 @@ function SkillMap({ lc, view }: { lc: LeetCodeHandle; view: LeetCodeView }) {
         <h4>Your map</h4>
         <p className="xw-dim">Scores out of 10. The dark line on each bar is the score worth reaching for these interviews. Press a topic for more, or to set its score yourself.</p>
         <div className="lc-cols" aria-hidden="true"><span>Topic</span><span>Score</span><span>Weight</span><span>Pays</span><span>Last practised</span></div>
-        {TOPIC_TIERS.map((tier) => {
-          const rows = view.topics.filter((row) => row.tier === tier).sort((a, b) => b.roi - a.roi);
+        {view.track.tiers.map((tier) => {
+          const rows = view.topics.filter((row) => row.tier === tier.id).sort((a, b) => b.roi - a.roi);
           if (rows.length === 0) return null;
           return (
-            <div key={tier} className="lc-tier">
-              <p className="xw-lab">{TIER_WORDS[tier]}</p>
+            <div key={tier.id} className="lc-tier">
+              <p className="xw-lab">{tier.name}</p>
               <ul className="lc-map">
                 {rows.map((row) => <TopicLine key={row.id} lc={lc} view={view} row={row} most={most} today={row.id === today} open={open.includes(row.id)} onToggle={() => toggle(row.id)} />)}
               </ul>
@@ -53,7 +53,8 @@ function SkillMap({ lc, view }: { lc: LeetCodeHandle; view: LeetCodeView }) {
       </section>
 
       <Recent view={view} />
-      <Account lc={lc} view={view} />
+      {view.track.account && <Account lc={lc} view={view} />}
+      <Plan lc={lc} view={view} />
     </div>
   );
 }
@@ -67,7 +68,7 @@ function ScoreBar({ score, target }: { score: number; target: number }) {
   );
 }
 
-function TopicLine({ lc, view, row, most, today, open, onToggle }: { lc: LeetCodeHandle; view: LeetCodeView; row: TopicRow; most: number; today: boolean; open: boolean; onToggle: () => void }) {
+function TopicLine({ lc, view, row, most, today, open, onToggle }: { lc: PracticeHandle; view: PracticeView; row: TopicRow; most: number; today: boolean; open: boolean; onToggle: () => void }) {
   const panel = React.useId();
   const share = most > 0 ? Math.max(0, row.roi) / most : 0;
   const held = row.blockedBy ? nameOf(view, row.blockedBy) : null;
@@ -92,7 +93,7 @@ function TopicLine({ lc, view, row, most, today, open, onToggle }: { lc: LeetCod
   );
 }
 
-function TopicDetail({ id, lc, row }: { id: string; lc: LeetCodeHandle; row: TopicRow }) {
+function TopicDetail({ id, lc, row }: { id: string; lc: PracticeHandle; row: TopicRow }) {
   const [draft, setDraft] = React.useState(row.score);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState('');
@@ -131,7 +132,7 @@ type Item = { at: string; attempt: Attempt } | { at: string; change: ScoreChange
 const time = (iso: string) => { const t = Date.parse(iso); return Number.isNaN(t) ? 0 : t; };
 
 /** The last tries, each with the moves it made, and between them the moves OpenClaw or he made by hand. */
-function Recent({ view }: { view: LeetCodeView }) {
+function Recent({ view }: { view: PracticeView }) {
   const items: Item[] = [
     ...view.attempts.map((attempt): Item => ({ at: attempt.at, attempt })),
     ...view.changes.filter((change) => change.by === 'openclaw' || change.by === 'you').map((change): Item => ({ at: change.at, change })),
@@ -145,12 +146,13 @@ function Recent({ view }: { view: LeetCodeView }) {
             if ('attempt' in item) {
               const a = item.attempt;
               const moves = view.changes.filter((c) => c.slug === a.slug && (c.by === 'report' || c.by === 'account') && dayOf(c.at) === a.date);
+              const url = problemUrl(view, a.slug);
               return (
                 <li key={`a|${a.at}|${i}`}>
                   <span className="lc-when">{dayWords(a.date, view.date)}</span>
                   <div>
                     <p className="lc-what">
-                      <a href={problemUrl(a.slug)} target="_blank" rel="noopener noreferrer">{a.title}</a>
+                      <a href={url} target="_blank" rel="noopener noreferrer">{a.title}</a>
                       <span className={`lc-out ${a.outcome}`}><i aria-hidden="true" />{OUTCOME_WORDS[a.outcome]}</span>
                       {a.minutes !== null && <span className="lc-min">{a.minutes} min</span>}
                       {!a.reported && <span className="lc-min">from your account</span>}
@@ -177,7 +179,38 @@ function Recent({ view }: { view: LeetCodeView }) {
   );
 }
 
-function Account({ lc, view }: { lc: LeetCodeHandle; view: LeetCodeView }) {
+/** His plan on the site: with the paid one, paid problems may be picked too. */
+function Plan({ lc, view }: { lc: PracticeHandle; view: PracticeView }) {
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState('');
+  const field = React.useId();
+  const { paidName } = view.track;
+  const flip = async (paid: boolean) => {
+    setBusy(true);
+    setError('');
+    setError(await lc.act({ action: 'plan', paid }) ?? '');
+    setBusy(false);
+  };
+  return (
+    <section className="lc-plan" aria-label={`Your ${view.track.name} plan`}>
+      <h4>Your {view.track.name} plan</h4>
+      <label className="lc-paid" htmlFor={field}>
+        <input id={field} type="checkbox" checked={view.paidToo} disabled={busy} onChange={(event) => void flip(event.target.checked)} />
+        <span>I have {paidName}</span>
+      </label>
+      <p className="xw-dim">
+        {view.paidToo
+          ? `Problems that need ${paidName} can be picked too.`
+          : view.locked > 0
+            ? `${view.locked} ${view.locked === 1 ? 'problem needs' : 'problems need'} ${paidName} and ${view.locked === 1 ? 'is' : 'are'} left out.`
+            : `Problems that need ${paidName} are left out.`}
+      </p>
+      {error !== '' && <p className="xw-err" role="alert">{error}</p>}
+    </section>
+  );
+}
+
+function Account({ lc, view }: { lc: PracticeHandle; view: PracticeView }) {
   const [name, setName] = React.useState(view.username);
   const [busy, setBusy] = React.useState<'' | 'name' | 'sync'>('');
   const [error, setError] = React.useState<{ at: 'name' | 'sync'; text: string } | null>(null);
@@ -192,12 +225,12 @@ function Account({ lc, view }: { lc: LeetCodeHandle; view: LeetCodeView }) {
   };
   const synced = view.account.syncedAt;
   return (
-    <section className="lc-acct" aria-label="Your LeetCode account">
-      <h4>Your LeetCode account</h4>
+    <section className="lc-acct" aria-label={`Your ${view.track.name} account`}>
+      <h4>Your {view.track.name} account</h4>
       <p className="xw-dim">With your username the Journal reads your public submissions, so it knows what you solved without being told.</p>
       <form className="lc-user" onSubmit={(event) => { event.preventDefault(); if (name.trim() !== view.username) void run('name', { action: 'username', username: name.trim() }); }}>
         <label className="lc-k" htmlFor={field}>Username</label>
-        <input id={field} type="text" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="your LeetCode username" value={name} onChange={(event) => setName(event.target.value)} />
+        <input id={field} type="text" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder={`your ${view.track.name} username`} value={name} onChange={(event) => setName(event.target.value)} />
         <button type="submit" className="xw-b" disabled={busy !== '' || name.trim() === view.username}>{busy === 'name' ? 'Saving…' : 'Save'}</button>
       </form>
       {error?.at === 'name' && <p className="xw-err" role="alert">{error.text}</p>}

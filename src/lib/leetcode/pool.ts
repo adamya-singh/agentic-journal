@@ -4,7 +4,7 @@
 // never picked) were read from LeetCode's GraphQL API on 2026-12-03; list membership from NeetCode's
 // .problemSiteData.json and the Grind 75 site's data (its default 75) the same day. Blind 75 follows the original
 // list, which has Combination Sum IV where NeetCode marks Combination Sum. Topics are a judgment (topics.ts).
-import type { Problem } from './types.ts';
+import type { Problem } from '../practice/types.ts';
 
 export const POOL: readonly Problem[] = [
   // Arrays & strings: walking and rewriting a sequence

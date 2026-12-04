@@ -1,4 +1,4 @@
-// How one try at a problem moves his scores. Pure.
+// How one try at a problem moves his scores. Pure; the track gives its topics, starting score and what counts as fast.
 //
 // A difficulty stands for a level (easy 3, medium 6, hard 9). How far the problem sits above or below his score on
 // its main topic sets the size of the step:
@@ -8,25 +8,23 @@
 // - could not solve it: down, from -0.2 (well above his level) to -1 (well below).
 // An attempt only his account shows (he never reported it) counts at 0.7. The main topic takes the whole step, the
 // problem's other topics half. Scores stay within 1-10, to one decimal.
-import { START_SCORE, topicOf } from './topics.ts';
+import { topicIn, type Track } from './track.ts';
 import type { Attempt, Difficulty, ScoreChange, SkillState } from './types.ts';
 
 export const LEVEL: Record<Difficulty, number> = { easy: 3, medium: 6, hard: 9 };
-/** Minutes that count as fast for each difficulty; over twice that is slow. */
-export const FAST_MINUTES: Record<Difficulty, number> = { easy: 15, medium: 25, hard: 40 };
 const UNREPORTED = 0.7;
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 const one = (n: number) => Math.round(n * 10) / 10;
-const blank = (): SkillState => ({ score: START_SCORE, tried: 0, alone: 0, last: null });
+const blank = (track: Track): SkillState => ({ score: track.startScore, tried: 0, alone: 0, last: null });
 
 /** The step on the main topic, before rounding. */
-export function stepFor(attempt: Pick<Attempt, 'difficulty' | 'outcome' | 'minutes' | 'reported' | 'wrong'>, score: number): number {
+export function stepFor(track: Track, attempt: Pick<Attempt, 'difficulty' | 'outcome' | 'minutes' | 'reported' | 'wrong'>, score: number): number {
   const above = LEVEL[attempt.difficulty] - score;          // > 0: the problem was above his level
   let step: number;
   if (attempt.outcome === 'alone') {
     step = clamp(0.6 + 0.12 * above, 0.25, 1.2);
-    const fast = FAST_MINUTES[attempt.difficulty];
+    const fast = track.fastMinutes[attempt.difficulty];
     if (attempt.minutes !== null && attempt.minutes > 0) {
       if (attempt.minutes <= fast) step *= 1.15;
       else if (attempt.minutes > 2 * fast) step *= 0.85;
@@ -40,29 +38,29 @@ export function stepFor(attempt: Pick<Attempt, 'difficulty' | 'outcome' | 'minut
   return attempt.reported ? step : step * UNREPORTED;
 }
 
-/** "Solved Two Sum (easy) alone in 12 min". */
-export function attemptWords(attempt: Attempt): string {
+/** "Solved Two Sum (easy) alone in 12 min". Names the problem by its title only, so a problem with no number reads the same. */
+export function attemptWords(track: Track, attempt: Attempt): string {
   const name = `${attempt.title} (${attempt.difficulty})`;
   const time = attempt.minutes ? ` in ${attempt.minutes} min` : '';
   const said = attempt.outcome === 'alone' ? `Solved ${name} alone${time}` : attempt.outcome === 'hint' ? `Needed a hint on ${name}${time}` : `Could not solve ${name}${time}`;
   const wrong = attempt.wrong ? `, after ${attempt.wrong} wrong submission${attempt.wrong === 1 ? '' : 's'}` : '';
-  return attempt.reported ? `${said}${wrong}` : `${said}${wrong} (your LeetCode account shows it accepted; not reported)`;
+  return attempt.reported ? `${said}${wrong}` : `${said}${wrong} (your ${track.name} account shows it accepted; not reported)`;
 }
 
 /**
  * One attempt applied to the scores: a new skills record (the given one is not changed) and the changes it made.
  * Every topic of the problem counts it as tried (and solved alone, when it was) and practised on its day.
  */
-export function applyAttempt(skills: Record<string, SkillState>, attempt: Attempt, now: Date): { skills: Record<string, SkillState>; changes: ScoreChange[] } {
+export function applyAttempt(track: Track, skills: Record<string, SkillState>, attempt: Attempt, now: Date): { skills: Record<string, SkillState>; changes: ScoreChange[] } {
   const next: Record<string, SkillState> = { ...skills };
   const changes: ScoreChange[] = [];
-  const topics = [...new Set(attempt.topics)].filter((id) => topicOf(id));
+  const topics = [...new Set(attempt.topics)].filter((id) => topicIn(track, id));
   const main = topics[0];
   if (!main) return { skills: next, changes };
-  const step = stepFor(attempt, (next[main] ?? blank()).score);
-  const why = attemptWords(attempt);
+  const step = stepFor(track, attempt, (next[main] ?? blank(track)).score);
+  const why = attemptWords(track, attempt);
   topics.forEach((id, index) => {
-    const before = next[id] ?? blank();
+    const before = next[id] ?? blank(track);
     const to = one(clamp(before.score + (index === 0 ? step : step / 2), 1, 10));
     next[id] = {
       score: to,

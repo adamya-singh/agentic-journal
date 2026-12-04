@@ -1,19 +1,20 @@
-// The daily LeetCode practice: a map of how good he is at each topic the hardest coding interviews draw on
-// (Google, Amazon, Meta, Anthropic, OpenAI), a pool of problems, and one problem picked each morning where
-// practice pays most. Shapes only: topics.ts holds the map's topics, roi.ts and score.ts the rules (pure),
-// store.ts the file, and the page (components/leetcode) reads LeetCodeView.
+// The daily practice, shared by its tracks (LeetCode, TensorTonic): a map of how good he is at each topic a kind of
+// interview draws on, a pool of problems, and one problem picked each morning where practice pays most. Shapes only:
+// each track's topics.ts holds its map, roi.ts and score.ts the rules (pure), store.ts the file, and the page reads
+// PracticeView. Everything here is safe to import from the browser.
 import type { RunPost } from '../experiments/types.ts';
 
 export type Difficulty = 'easy' | 'medium' | 'hard';
-export const TOPIC_TIERS = ['core', 'pattern', 'advanced'] as const;
-export type TopicTier = typeof TOPIC_TIERS[number];
-export const TIER_WORDS: Record<TopicTier, string> = { core: 'Core', pattern: 'Patterns', advanced: 'Advanced' };
+export type TrackId = 'leetcode' | 'tensortonic';
 
-/** One topic of the map. Fixed (topics.ts): what changes over time is his SkillState on it. */
+/** A band of a track's map ('Core', 'Foundations'); a topic names the id of its tier. */
+export interface Tier { id: string; name: string }
+
+/** One topic of a map. Fixed (the track's topics.ts): what changes over time is his SkillState on it. */
 export interface Topic {
   id: string;                          // 'hashing'
   name: string;                        // 'Hash maps & sets'
-  tier: TopicTier;
+  tier: string;                        // a tier id of its track
   importance: number;                  // 1-10: how much the target interviews lean on it
   needs: string[];                     // topics that have to be solid first; what makes a core topic unlock others
   about: string;                       // what being good at it means, in a line
@@ -33,29 +34,28 @@ export interface ScoreChange {
   topic: string;
   from: number;
   to: number;
-  why: string;                         // "Solved Two Sum alone in 12 min"
+  why: string;                         // "Solved Two Sum (easy) alone in 12 min"
   by: 'report' | 'account' | 'openclaw' | 'you';
   slug: string | null;
 }
 
-export const PROBLEM_LISTS = ['neetcode150', 'blind75', 'grind75'] as const;
-export type ProblemList = typeof PROBLEM_LISTS[number];
 export interface Problem {
-  slug: string;                        // 'two-sum': https://leetcode.com/problems/<slug>/
-  number: number;                      // LeetCode's own number
+  slug: string;                        // 'two-sum': the track's problemUrl pattern makes its address
+  number: number | null;               // the site's own number; null where the site has none (TensorTonic)
   title: string;
   difficulty: Difficulty;
   topics: string[];                    // topic ids, the main one first
-  lists: ProblemList[];                // empty for a problem OpenClaw brought from outside the lists
+  lists: string[];                     // list ids of its track; empty for a problem off the lists
   order: number;                       // its place in the usual study order within its main topic, from 0
-  paid: boolean;                       // LeetCode Premium only: never picked
+  paid: boolean;                       // the paid plan only: picked only when he has it (PracticeStore.paidToo)
+  tool?: string;                       // what it is written in, when the site says: 'NumPy', 'PyTorch', 'CUDA', ...
 }
 
 export const OUTCOMES = ['alone', 'hint', 'failed'] as const;
 export type Outcome = typeof OUTCOMES[number];
 export const OUTCOME_WORDS: Record<Outcome, string> = { alone: 'Solved it alone', hint: 'Needed a hint', failed: 'Could not solve it' };
 
-/** One try at a problem: what he said about it, and what his LeetCode account shows. */
+/** One try at a problem: what he said about it, and what his account on the site shows. */
 export interface Attempt {
   at: string;                          // ISO time it was recorded
   date: string;                        // YYYY-MM-DD, his day
@@ -74,10 +74,11 @@ export interface Attempt {
 export interface DayPick {
   date: string;                        // YYYY-MM-DD
   slug: string;
-  number: number;
+  number: number | null;
   title: string;
   difficulty: Difficulty;
-  url: string;                         // https://leetcode.com/problems/<slug>/
+  tool?: string;                       // copied from the problem when it has one
+  url: string;                         // the problem's address on the site
   topic: string;                       // the topic it was picked for
   why: string;                         // why this topic and this problem today, in a sentence or two
   by: 'openclaw' | 'journal';          // 'journal': the rule picked it because OpenClaw had not yet
@@ -86,12 +87,13 @@ export interface DayPick {
   passed?: string[];                   // slugs passed over today (he asked for another, or the rule rested a stale one); left out when none
 }
 
-/** A submission as his public LeetCode profile lists it. */
+/** A submission as his public profile lists it. */
 export interface AccountSubmission { slug: string; title: string; at: string; status: string; lang: string }
 
-export interface LeetCodeStore {
+export interface PracticeStore {
   version: 1;
-  username: string;                    // his LeetCode username, '' until he gives it
+  username: string;                    // his username on the site, '' until he gives it (always '' on a track with no account)
+  paidToo: boolean;                    // he has the paid plan, so paid problems may be picked; a file without it reads as false
   skills: Record<string, SkillState>;  // by topic id
   changes: ScoreChange[];              // newest last, the last 400
   attempts: Attempt[];                 // newest last
@@ -109,15 +111,31 @@ export interface TopicRoi {
   readiness: number;                   // 0-1: how solid the topics it needs are
   unlocks: number;                     // 1 and up: how much rests on it
   blockedBy: string | null;            // the needed topic that holds it back most, when one does
-  why: string;                         // "Importance 10, you are at 3 of 10, and 9 topics build on it."
+  why: string;                         // "Importance 10, you are at 3 of a target 10, and 17 topics build on it."
 }
 
 export interface Candidate { problem: Problem; why: string; again: boolean }   // again: tried before, due for another go
 
 export type TopicRow = Topic & SkillState & TopicRoi;
 
+/** What the page needs to know about a track, carried in every view. */
+export interface TrackInfo {
+  id: TrackId;
+  name: string;                        // 'LeetCode', 'TensorTonic'
+  tiers: Tier[];                       // the map's bands, in order
+  lists: { id: string; name: string }[];   // the study lists problems can be on; empty when the track has none
+  paidName: string;                    // 'LeetCode Premium', 'TensorTonic Pro'
+  account: boolean;                    // the Journal can read his public profile on the site
+  quickMinutes: number[];              // the minutes offered as one-press answers to "how long did it take"
+  problemUrl: string;                  // a problem's address with {slug} in it: 'https://leetcode.com/problems/{slug}/'
+}
+
+/** A problem's address on its track's site: the track's problemUrl pattern with the slug put in for {slug}. */
+export const problemUrlFor = (pattern: string, slug: string): string => pattern.split('{slug}').join(slug);
+
 /** Everything the workspace shows. */
-export interface LeetCodeView {
+export interface PracticeView {
+  track: TrackInfo;
   date: string;                        // today, his day
   pick: DayPick | null;
   attempt: Attempt | null;             // today's try at the pick, once there is one
@@ -127,7 +145,9 @@ export interface LeetCodeView {
   attempts: Attempt[];                 // the last 30, newest first
   username: string;
   account: { syncedAt: string | null; error: string | null };
+  paidToo: boolean;
   streak: number;                      // days in a row with a try, ending today or yesterday
   solved: number;                      // problems of the pool solved alone
   pool: number;                        // problems in the pool that can be picked
+  locked: number;                      // problems of the pool not pickable because they are paid and paidToo is false
 }

@@ -1,27 +1,26 @@
 'use client';
 
-// Today's problem, as the daily task's first sheet: what it is and why, the ways in (LeetCode in his own browser
-// first), OpenClaw's introduction read by zooming, and at the foot how it went, which moves his scores and checks
+// Today's problem, as the daily task's first sheet: what it is and why, the ways in (the track's site in his own
+// browser first), OpenClaw's introduction read by zooming, and at the foot how it went, which moves his scores and checks
 // the daily task off in the same press.
 import React from 'react';
 import { PostView, type PostActs } from '@/components/experiments/ExperimentPost';
-import { OUTCOMES, OUTCOME_WORDS, type DayPick, type Difficulty, type LeetCodeView, type Outcome } from '@/lib/leetcode/types';
-import type { LeetCodeHandle } from './useLeetCode';
+import { OUTCOMES, OUTCOME_WORDS, type DayPick, type Difficulty, type Outcome, type PracticeView } from '@/lib/practice/types';
+import type { PracticeHandle } from './usePractice';
 import { clock, dayOf, failure, fmt, Moves, Stale, Waiting } from './parts';
 
 export interface TodaySheetProps {
-  lc: LeetCodeHandle;
+  lc: PracticeHandle;
   doneToday: boolean;                                    // the daily task is checked off for today
   onDone: () => Promise<void>;                           // checks the daily task off for today
   onOpenHere?: (url: string) => void;                    // opens the problem as a tab inside the workspace's built-in browser
   onAsk?: (text: string) => void;                        // puts a question to OpenClaw in the workspace's chat
 }
 
-// LeetCode posts carry no follow-ups.
+// Practice posts carry no follow-ups.
 const NO_ACTS: PostActs = { follow: () => {}, plan: () => {} };
 const DIFFICULTY_WORDS: Record<Difficulty, string> = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
 const OUTCOME_HINTS: Record<Outcome, string> = { alone: 'No hints, no peeking', hint: 'A hint or a peek got me there', failed: 'Ran out of time or read the answer' };
-const QUICK_MINUTES = [15, 25, 40, 60];
 
 export function TodaySheet(props: TodaySheetProps): React.ReactElement {
   const { lc } = props;
@@ -30,7 +29,7 @@ export function TodaySheet(props: TodaySheetProps): React.ReactElement {
   return <Today key={`${lc.view.pick.date}|${lc.view.pick.slug}`} {...props} view={lc.view} pick={lc.view.pick} />;
 }
 
-function NoPick({ lc }: { lc: LeetCodeHandle }) {
+function NoPick({ lc }: { lc: PracticeHandle }) {
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState('');
   const pick = async () => { setBusy(true); setError(await lc.act({ action: 'repick' }) ?? ''); setBusy(false); };
@@ -50,11 +49,11 @@ function NoPick({ lc }: { lc: LeetCodeHandle }) {
   );
 }
 
-function Today({ lc, view, pick, doneToday, onDone, onOpenHere, onAsk }: TodaySheetProps & { view: LeetCodeView; pick: DayPick }) {
+function Today({ lc, view, pick, doneToday, onDone, onOpenHere, onAsk }: TodaySheetProps & { view: PracticeView; pick: DayPick }) {
   const topic = view.topics.find((row) => row.id === pick.topic);
   const [repicking, setRepicking] = React.useState(false);
   const [repickError, setRepickError] = React.useState('');
-  // Once he has tried it (or LeetCode shows it solved) today's problem stays today's problem.
+  // Once he has tried it (or his account on the site shows it solved) today's problem stays today's problem.
   const settled = view.attempt !== null || view.accepted !== null;
   const repick = async () => { setRepicking(true); setRepickError(await lc.act({ action: 'repick' }) ?? ''); setRepicking(false); };
 
@@ -65,8 +64,9 @@ function Today({ lc, view, pick, doneToday, onDone, onOpenHere, onAsk }: TodaySh
         <div className="lc-kick">
           <span className="xw-lab">Today’s problem</span>
           <span className={`lc-diff ${pick.difficulty}`}>{DIFFICULTY_WORDS[pick.difficulty]}</span>
+          {pick.tool && <span className="lc-tool">{pick.tool}</span>}
         </div>
-        <h2 className="lc-title"><span className="no">{pick.number}.</span> {pick.title}</h2>
+        <h2 className="lc-title">{pick.number !== null && <><span className="no">{pick.number}.</span> </>}{pick.title}</h2>
         <p className="lc-topic">Trains <b>{topic?.name ?? pick.topic}</b>{topic && <> · {fmt(topic.score)} / 10</>}</p>
         {pick.why !== '' && <p className="lc-why">{pick.why}</p>}
         {pick.by === 'journal' && <p className="lc-quiet">The Journal picked this by its rule. OpenClaw has not written the introduction yet.</p>}
@@ -74,7 +74,7 @@ function Today({ lc, view, pick, doneToday, onDone, onOpenHere, onAsk }: TodaySh
 
       <div className="lc-ways">
         <a className="lc-open" href={pick.url} target="_blank" rel="noopener noreferrer">
-          Open on LeetCode <span className="arrow" aria-hidden="true">↗</span><span className="xw-sr"> (opens in your browser)</span>
+          Open on {view.track.name} <span className="arrow" aria-hidden="true">↗</span><span className="xw-sr"> (opens in your browser)</span>
         </a>
         {onOpenHere && <button type="button" className="xw-b lc-b" onClick={() => onOpenHere(pick.url)}>Open here</button>}
         <span className="lc-more">
@@ -93,7 +93,7 @@ function Today({ lc, view, pick, doneToday, onDone, onOpenHere, onAsk }: TodaySh
   );
 }
 
-function Report({ lc, view, pick, doneToday, onDone }: { lc: LeetCodeHandle; view: LeetCodeView; pick: DayPick; doneToday: boolean; onDone: () => Promise<void> }) {
+function Report({ lc, view, pick, doneToday, onDone }: { lc: PracticeHandle; view: PracticeView; pick: DayPick; doneToday: boolean; onDone: () => Promise<void> }) {
   const attempt = view.attempt;
   const reported = attempt !== null && attempt.reported;
   const [editing, setEditing] = React.useState(false);
@@ -166,8 +166,8 @@ function Report({ lc, view, pick, doneToday, onDone }: { lc: LeetCodeHandle; vie
     <section className="lc-say" aria-label="How did it go?">
       <h4>How did it go?</h4>
       {!reported && (view.accepted
-        ? <p className="lc-seen">LeetCode shows it accepted at {clock(view.accepted.at)}.</p>
-        : attempt && <p className="lc-seen">LeetCode shows it accepted. Say how it went.</p>)}
+        ? <p className="lc-seen">{view.track.name} shows it accepted at {clock(view.accepted.at)}.</p>
+        : attempt && <p className="lc-seen">{view.track.name} shows it accepted. Say how it went.</p>)}
       <form className="lc-form" onSubmit={(event) => void save(event)}>
         <div className="lc-choices" role="group" aria-label="How it went">
           {OUTCOMES.map((one) => (
@@ -181,7 +181,7 @@ function Report({ lc, view, pick, doneToday, onDone }: { lc: LeetCodeHandle; vie
           <div className="lc-mins" role="group" aria-label="Minutes it took">
             <label className="lc-k" htmlFor={minutesId}>Minutes</label>
             <input id={minutesId} type="number" inputMode="numeric" min={1} max={600} step={1} value={minutes} onChange={(event) => setMinutes(event.target.value)} />
-            {QUICK_MINUTES.map((m) => (
+            {view.track.quickMinutes.map((m) => (
               <button key={m} type="button" className="xw-chip" aria-pressed={minutes === String(m)} aria-label={`${m} minutes`} onClick={() => setMinutes(String(m))}>{m}</button>
             ))}
           </div>
