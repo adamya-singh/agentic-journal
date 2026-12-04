@@ -20,6 +20,10 @@ import { mathProblem } from '../src/lib/learn/math.ts';
 import { buildMessage, continueCard, handoffCard, HANDOFF_DELAY_MS, HANDOFFS_MAX, launchArgs, requestCard, setLaunchRunner } from '../src/lib/learn/requests.ts';
 import { LEASE_MS, PARALLEL, readClaims, releaseRun, SCHEDULED_MS, settle, wanted, writeClaims } from '../src/lib/learn/claims.ts';
 import { mappedPoints, paceRange, VARIATIONS } from '../src/lib/learn/models.ts';
+import { itemSig, solveState, SOLVE_BATCH } from '../src/lib/learn/solve.ts';
+import { formOf, partsOf, slotsIn } from '../src/lib/learn/form.ts';
+import { parseItems } from '../src/lib/learn/schema.ts';
+import type { LearnCard } from '../src/lib/learn/types.ts';
 import { cardIdFor, cardOrRefuse, createCard, isStale, readCard, withCardLock, writeCard } from '../src/lib/learn/store.ts';
 import { LOCK_STALE_MS } from '../src/lib/learn/lock.ts';
 import { cardTrack } from '../src/lib/learn/track.ts';
@@ -114,8 +118,15 @@ function builtCard(over: Record<string, unknown> = {}, now = NOW) {
   recordRead(card.id, READ_ALL, now);
   saveDefinition(card.id, DEFINITION(over), now);
   saveItems(card.id, ITEMS, now);
+  solveAll(card.id, now);
   markReady(card.id, now);
   return cardOrRefuse(card.id);
+}
+/** Every item not solved yet, recorded as solved blind and agreeing: what the solve step's runs leave. */
+function solveAll(id: string, now = NOW) {
+  const card = cardOrRefuse(id);
+  card.items = card.items.map((i) => (solveState(i) === 'unsolved' || solveState(i) === 'pending' ? { ...i, solved: { sig: itemSig(i), answer: 'The same.', verdict: 'agree' as const, at: now.toISOString() } } : i));
+  writeCard(card, now);
 }
 const refusedWith = (re: RegExp) => (e: unknown) => e instanceof Error && re.test(e.message);
 
@@ -206,6 +217,11 @@ test('begin, save, items, check, ready', () => {
 
   const rest = saveItems(card.id, [...ITEMS.slice(6), { ...ITEMS[0]!, title: 'Matrix shapes, again' }], NOW);
   assert.deepEqual([rest.added, rest.replaced, rest.items], [5, ['matrix-shapes', 'conv-output-size'], 12]);
+  // Every item is solved again blind before the card is ready.
+  report = check(card.id);
+  assert.deepEqual([report.canBeReady, report.step, report.solve.toSolve], [false, 'solve', 12]);
+  assert.match(report.blocking.join('\n'), /^12 items are not solved blind yet: matrix-shapes, outer-product, /);
+  solveAll(card.id);
   report = check(card.id);
   assert.deepEqual([report.canBeReady, report.blocking, report.noItems, report.missingSources, report.thin, report.unread], [true, [], [], [], [], []]);
   assert.deepEqual([report.questionsInMaterial, report.sourceItems, report.spoilers, report.uncarried, report.waived, report.step], [1, 1, [], [], [], 'finish']);
@@ -661,10 +677,15 @@ test('the steps of a whole build: gather, read in batches (text, then images, th
   // An answer given away: fix.
   const leaky = ITEM('sigmoid-quarter', ['cnn'], 'easy', { post: { ...POST('x'), tldr: 'It comes to $\\tfrac14$.' } });
   saveItems(card.id, [leaky], NOW);
+  // Every item is solved again blind first, eight a run.
+  const solve = stepNow(card.id) as Extract<Step, { kind: 'solve' }>;
+  assert.deepEqual([solve.kind, solve.items.length, solve.left], ['solve', SOLVE_BATCH, cardOrRefuse(card.id).items.length - SOLVE_BATCH]);
+  solveAll(card.id);
   const fix = stepNow(card.id) as Extract<Step, { kind: 'fix' }>;
   assert.equal(fix.kind, 'fix');
   assert.deepEqual(fix.spoilers, [{ slug: 'sigmoid-quarter', where: 'tldr', found: '1/4' }]);
   assert.match(fix.problems.join('\n'), /Item "sigmoid-quarter" gives its answer away/);
+  // Its words fixed, its question and answer as they were: it stays solved.
   saveItems(card.id, [{ ...leaky, post: POST('x') }], NOW);
   assert.equal(stepNow(card.id).kind, 'finish');
   markReady(card.id, NOW);
@@ -686,6 +707,7 @@ test('no material: gather writes sources/no-material.md, read like any text file
   // Items with label-only sources, or none, are fine everywhere.
   const items = ITEMS.map((i) => (i.slug === 'sigmoid-grad' ? { ...i, origin: 'new', carries: undefined, sources: [{ label: 'His request' }] } : i));
   saveItems(card.id, items, NOW);
+  solveAll(card.id);
   const report = check(card.id);
   assert.deepEqual([report.missingSources, report.sourceItems, report.questionsInMaterial, report.canBeReady, report.step], [[], 0, 0, true, 'finish']);
   assert.equal(markReady(card.id, NOW).status, 'ready');
@@ -789,6 +811,7 @@ test('carries: a source item carries one question id, a variation may, one item 
   saveItems(id, [ITEM('shapes-completed', ['linear-algebra'], 'medium', { origin: 'variation', carries: 'q3' })], NOW);
   assert.deepEqual(check(id).uncarried.map((q) => q.id), ['q4']);
   saveItems(id, [ITEM('pooling', ['cnn'], 'easy', { origin: 'source', carries: 'q4', sources: [] })], NOW);
+  solveAll(id);
   const report = check(id);
   assert.deepEqual([report.uncarried, report.canBeReady, report.sourceItems], [[], true, 3]);
   assert.equal(markReady(id, NOW).status, 'ready');
@@ -805,12 +828,14 @@ test('waive: a listed question set aside with why; check lists it; carrying it l
   assert.throws(() => waive(id, 'q1', 'A duplicate.', NOW), refusedWith(/Item "sigmoid-grad" carries q1, so it is not waived/));
   const out = learnCommand('waive', ['--id', id, '--q', 'q2', '--why', 'The same question as q1 (B1).'], NOW) as ReturnType<typeof waive>;
   assert.deepEqual(out.waived, [{ id: 'q2', path: 'sources/old-quiz.txt', where: 'Q1', what: 'Sigmoid gradient again.', why: 'The same question as q1 (B1).' }]);
+  solveAll(id);
   const report = check(id);
   assert.deepEqual([report.uncarried, report.waived.map((w) => w.id), report.canBeReady], [[], ['q2'], true]);
   assert.throws(() => learnCommand('waive', ['--id', id, '--q', 'q2'], NOW), refusedWith(/^Usage: learn waive --id <id> --q <q7> --why/));
   // An item that carries it after all: the waiver goes.
   saveItems(id, [ITEM('quiz-again', ['backprop'], 'easy', { origin: 'source', carries: 'q2' })], NOW);
   assert.deepEqual(check(id).waived, []);
+  solveAll(id);
   assert.equal(markReady(id, NOW).status, 'ready');
 });
 
@@ -827,6 +852,7 @@ test('need = max(3, importance): a heavy topic needs as many items as its import
   assert.deepEqual(check(id).thin, [{ id: 'backprop', have: 3, need: 5 }]);
   saveItems(id, [ITEM('chain-rule', ['backprop']), ITEM('vector-jacobian', ['backprop'], 'medium')], NOW);
   assert.deepEqual(check(id).thin, []);
+  solveAll(id);
   assert.equal(markReady(id, NOW).status, 'ready');
 });
 
@@ -856,6 +882,7 @@ test('spoilers: the answer\'s own numbers may not show on the way in', () => {
   assert.throws(() => markReady(id, NOW), refusedWith(/Item "ridge-point" gives its answer away: 500 is in its tldr\. Move it to the answer or a detail block\./));
   const fixed = { ...leaky, post: { ...leaky.post, tldr: 'Compute over memory.', sections: [{ ...leaky.post.sections[0]!, gist: 'Divide one by the other.' }, { ...leaky.post.sections[1]!, story: [] }] } };
   assert.deepEqual(saveItems(id, [fixed], NOW).warnings, []);
+  solveAll(id);
   assert.equal(markReady(id, NOW).status, 'ready');
 });
 
@@ -1591,6 +1618,7 @@ test('a card built before the models step: past triage it goes to models first (
   recordModels(id, { none: true, why: 'Lecture exercises; the test is not drawn from them.', override: 'sources/practice.md is an old sheet, not the source.' }, later(2000));
   assert.deepEqual([stepNow(id).kind, begin(id, later(3000), 'r-new').step.kind], ['topic-items', 'wait']);   // attention is still r-old's
   saveItems(id, FILL.filter((i) => i.topics[0] === 'attention'), later(4000));
+  solveAll(id);
   assert.equal(stepNow(id).kind, 'finish');
 
   // At finish, before this change: models first.
@@ -1652,7 +1680,9 @@ test('variations: wanted by points or the top tier, handed out a heavy question 
   assert.equal(check(id).models!.questions.some((q) => q.id === 'q3'), false);
   saveItems(id, [VARY('causal-mask-v1', 'q2', ['attention'], { kind: 'Multiple choice', minutes: 1 }), VARY('strided-conv-v1', 'q4', ['cnn'], { kind: 'Fill in the blank', minutes: 1 })], NOW);
 
-  // Everything varied; the item that carries q1 says no minutes: fix.
+  // Everything varied and solved blind; the item that carries q1 says no minutes: fix.
+  assert.equal(stepNow(id).kind, 'solve');
+  solveAll(id);
   const fix = stepNow(id) as Extract<Step, { kind: 'fix' }>;
   assert.deepEqual([fix.kind, fix.problems], ['fix', ['Item "mlp-221" (carries q1, 10 points) says no minutes; at the test\'s pace (60 minutes for 100 points) it is worth about 6: give "minutes" 3 to 9.']]);
   // A model question the items vary stays a model question.
@@ -1815,5 +1845,206 @@ test('reopen: a ready card goes back to building by hand, keeps its items, and c
     assert.equal(markReady(card.id, NOW).status, 'ready');
   } finally {
     setLaunchRunner(null);
+  }
+});
+
+// ---- Form: unfilled template slots, and lettered parts on a light exam question.
+
+test('slots: <<name>> anywhere, {name} / {{name}} / ${name} outside math and code; nothing LaTeX is flagged', () => {
+  // LaTeX-heavy text with no slot in it.
+  for (const clean of [
+    'Compute $\\frac{a}{b} + x^{2} + \\mathbf{W}_{ij}$ and $\\sum_{k=1}^{n} e^{-z_k}$.',
+    '$$\n\\begin{bmatrix} 1 & 2 \\\\ 3 & 4 \\end{bmatrix} {n \\choose k}\n$$',
+    'The set $\\left\\{ x \\mid x > 0 \\right\\}$ and $\\{a, b\\}$, with $\\mathbf{{W}}$ and $\\text{softmax}({z})$.',
+    'Inline groups: ${n}^2$, ${x}$, ${n} \\cdot 2$ and $\\operatorname{diag}(\\mathbf{v})$.',
+    'LaTeX left outside math: \\frac{a}{b}, e^{-x}, x_{t}, \\mathrm{ReLU}{x}, \\{x\\} and money \\$5.',
+    'Code spans are code: `f"{x:.2f}"` and `{{ name }}` and `${y}`.',
+    'A set {1, 2, 3}, a dict {"a": 1}, an empty {} and {x + y}.',
+  ]) assert.deepEqual(slotsIn(clean), [], clean);
+  // A listing is code: braces are its own; only <<name>> is a slot there.
+  assert.deepEqual(slotsIn('d = {k: v for k, v in x}\nprint(f"{d}")\ns = "{{name}}"', true), []);
+  assert.deepEqual(slotsIn('n = <<n>>', true), ['<<n>>']);
+  // The slots the first variations shipped, and the leftovers of other template styles.
+  assert.deepEqual(slotsIn('For a sequence of <<m>> keys where <<k>> positions (from 1 to <<m>>) are zeroed'), ['<<m>>', '<<k>>']);
+  assert.deepEqual(slotsIn('Scores $S = [<<s1>>, <<s2>>, <<s3>>]$ and $V = << v_1 >>$'), ['<<s1>>', '<<s2>>', '<<s3>>', '<< v_1 >>']);
+  assert.deepEqual(slotsIn('The output is {out_size} pixels; weights {g.W1}, {v[0]} and {x:.2f}, {name!r}.'), ['{out_size}', '{g.W1}', '{v[0]}', '{x:.2f}', '{name!r}']);
+  assert.deepEqual(slotsIn('There are {{count}} items.'), ['{{count}}']);
+  assert.deepEqual(slotsIn('Sizes ${a} and ${b} here.'), ['{b}', '${a}']);
+});
+
+test('parts: lettered lines are parts, bulleted ones options, lettered blanks blanks; a choice question with unbulleted options keeps them', () => {
+  const q = (...texts: string[]) => texts.map(text);
+  const mc = (question: ReturnType<typeof q>) => partsOf({ kind: 'Multiple choice', question: question as never });
+  const fill = (question: ReturnType<typeof q>) => partsOf({ kind: 'Fill in the blank', question: question as never });
+  const options = '- (a) 4608\n- (b) 4640\n- (c) 544\n- (d) 4624';
+  // The first variations' shape: bulleted options, then parts in blocks of their own.
+  assert.deepEqual(mc(q(`How many parameters?\n${options}`, 'Solve the following:', '(a) Identify the correct option.', '(b) State the formula.', '(c) Compute the count.', '(d) Explain the wrong options.')), ['a', 'b', 'c', 'd']);
+  // As the test asks it: options only, bulleted or not, in either case.
+  assert.deepEqual(mc(q(`How many parameters?\n${options}`)), []);
+  assert.deepEqual(mc(q('How many parameters?\n(a) 4608\n(b) 4640\n(c) 544\n(d) 4624')), []);
+  assert.deepEqual(mc(q('How many parameters?\nA) 4608\nB) 4640\nC) 544')), []);
+  assert.deepEqual(mc(q('How many parameters?\n1. (a) 4608\n2. (b) 4640')), []);
+  // Unbulleted options and then parts: the second run is parts.
+  assert.deepEqual(mc(q('How many?\n(a) 4608\n(b) 4640', '(a) Pick one.\n(b) Prove it.')), ['a', 'b']);
+  // A fill-in: its parts are parts, its lettered blanks are blanks; parts written inline or one alone are no list.
+  assert.deepEqual(fill(q('A 3x3 conv, stride 2, on 32x32.', '(a) Determine the output shape.', '(b) Compute the weights.', '**(c)** Compute the biases.')), ['a', 'b', 'c']);
+  assert.deepEqual(fill(q('A 3x3 conv, stride 2, on 32x32.\n(a) The output is ____ by ____.\n(b) It has $\\underline{\\hspace{1cm}}$ weights.')), []);
+  assert.deepEqual(fill(q('Find (a) $V_A$; (b) $i_3$; (c) the power.')), []);
+  assert.deepEqual(fill(q('(a) The only part.')), []);
+  assert.deepEqual(partsOf({ kind: 'Worked problem', question: q('Part (a): forward.\nPart (b): backward.') as never }), ['a', 'b']);
+});
+
+/** A card at the models step with q2 (a multiple choice) worth 2 points and q1 (a hand calculation) worth 10. */
+const PARTED = (slug: string, over: Record<string, unknown> = {}) => ITEM(slug, ['attention'], 'easy', {
+  kind: 'Multiple choice', minutes: 1,
+  question: [text('Which mask is causal?\n- (a) upper\n- (b) lower'), text('(a) Identify the correct option.'), text('(b) Prove it for $n = 3$.')],
+  ...over,
+});
+
+test('form: items with a slot, or lettered parts on a light model question, are refused; heavy ones keep their parts; a card that gains points blocks and the fix step lists them with the model question', () => {
+  const id = modelCard();
+  recordModels(id, { q: 'q1,q2,q3,q4', points: 'q1=10,q2=2,q3=8,q4=2', none: false, why: 'The practice exam: Q1 10 points, Q2 2.' }, NOW);
+  let message = '';
+  try {
+    saveItems(id, [
+      PARTED('causal-mask-v1', { origin: 'variation', varies: 'q2' }),
+      ITEM('slotted', ['cnn'], 'easy', { question: [text('For a sequence of <<m>> keys, how many scores?')] }),
+    ], NOW);
+  } catch (e) { message = (e as Error).message; }
+  assert.match(message, /^The items were refused\. Nothing was saved\./);
+  assert.match(message, /Item "causal-mask-v1" \(varies q2, 2 points\) poses lettered parts \(a\) to \(b\) in its question; a question worth under 8 points is one task on the test\. Pose it as the test does \(a multiple choice asks him to pick one option\), with the same parts as the model question and no more\. Move the derivations, the checks and why the other options are wrong to the answer \(the worked solution\) and the post\./);
+  assert.match(message, /Item "slotted" has an unfilled template slot in its question: <<m>>\. Fill every value from the code that computed it/);
+  // A heavy model question (10 points) keeps the parts its original has; an item of no model question is not held to it.
+  saveItems(id, [ITEM('mlp-221-v1', ['backprop'], 'medium', { origin: 'variation', varies: 'q1', question: [text('A 2-2-1 MLP.'), text('(a) Forward.\n(b) Backward.\n(c) Update.')] }), PARTED('free-practice')], NOW);
+
+  // Recorded before the points were known: saved; once q2 has points the card blocks and the fix step lists it.
+  const late = modelCard();
+  recordModels(late, { q: 'q1,q2,q3,q4', none: false, why: 'The practice exam.' }, NOW);
+  saveItems(late, [...SOURCE_ITEMS.map((i) => (i.slug === 'causal-mask' ? PARTED('causal-mask', { origin: 'source', carries: 'q2' }) : i)), ...FILL], NOW);
+  for (const q of ['q1', 'q2', 'q3', 'q4']) waiveVariations(late, q, 'Not varied in this test.', NOW);
+  recordModels(late, { points: 'q1=10,q2=2,q3=8,q4=2', none: false, why: 'The cover table.' }, NOW);
+  assert.match(check(late).blocking.join('\n'), /Item "causal-mask" \(carries q2, 2 points\) poses lettered parts \(a\) to \(b\)/);
+  assert.deepEqual(check(late).form.map((f) => [f.slug, f.kind, f.found]), [['causal-mask', 'parts', '(a) to (b)']]);
+  // Solved after its fix, not before: the solve step leaves it out.
+  const solve = stepNow(late) as Extract<Step, { kind: 'solve' }>;
+  assert.equal(solve.kind, 'solve');
+  assert.equal([...solve.items, ...(stepOf(cardOrRefuse(late), false, (k) => !solve.items.some((i) => i.slug === k)) as Extract<Step, { kind: 'solve' }>).items].some((i) => i.slug === 'causal-mask'), false);
+  solveAll(late);
+  const fix = stepNow(late, true) as Extract<Step, { kind: 'fix' }>;
+  assert.equal(fix.kind, 'fix');
+  assert.match(fix.say, /Items in "format" with lettered parts: rewrite each question as the test poses its model question/);
+  assert.equal(fix.format.length, 1);
+  const f = fix.format[0]!;
+  assert.deepEqual([f.slug, f.kind, f.model!.id, f.model!.points, f.model!.path, f.model!.where, f.model!.what], ['causal-mask', 'Multiple choice', 'q2', 2, 'sources/practice.md', 'Q2', 'Which mask is causal.']);
+  assert.match(f.model!.text!, /Q2\. Which mask is causal\? \(2 points\)/);   // the model question as the material has it
+  assert.match(f.problem, /poses lettered parts/);
+  // Rewritten as the test asks it: its question changed, so it is solved again, then the card can finish.
+  saveItems(late, [PARTED('causal-mask', { origin: 'source', carries: 'q2', question: [text('Which mask is causal?\n- (a) upper\n- (b) lower')] })], NOW);
+  assert.deepEqual([stepNow(late).kind, (stepNow(late) as Extract<Step, { kind: 'solve' }>).items.map((i) => i.slug)], ['solve', ['causal-mask']]);
+  solveAll(late);
+  assert.equal(stepNow(late).kind, 'finish');
+});
+
+// ---- The blind solve.
+
+type Solve = Extract<Step, { kind: 'solve' }>;
+
+test('solve: after the variations, eight items a run as questions only; the answer is recorded before the item\'s is shown, then agree or disagree', () => {
+  const { id } = begun();
+  saveItems(id, [...ITEMS, ITEM('extra-a', ['cnn']), ITEM('extra-b', ['attention'], 'hard', { kind: 'Essay', question: [text('Why does attention scale by $\\sqrt{d}$? Argue it.')] })], NOW);
+  // No models on this card: past the topics it is the solve step, the items in batches of eight.
+  assert.equal(stepNow(id).kind, 'solve');
+  const [a, b, c] = ['r-s1', 'r-s2', 'r-s3'].map((r) => begin(id, NOW, r));
+  const items = (x: typeof a) => (x!.step as Solve).items;
+  assert.deepEqual([items(a).length, items(b).length, c!.step.kind], [8, 6, 'wait']);
+  assert.deepEqual(readClaims(id).claims.map((cl) => [cl.runId, cl.step, cl.unit.length]), [['r-s1', 'solve', 8], ['r-s2', 'solve', 6]]);
+  // Questions only: no answer, no post, anywhere in what begin hands the run.
+  assert.deepEqual(Object.keys(items(a)[0]!).sort(), ['kind', 'minutes', 'question', 'slug', 'title']);
+  assert.equal(JSON.stringify(a).includes('tfrac14'), false);
+  assert.equal(JSON.stringify(a).includes('Start from the definition'), false);
+  assert.match((a!.step as Solve).say, /^Solve these 8 items blind, from the question alone/);
+
+  const solved = (slug: string, ...args: string[]) => learnCommand('solved', ['--id', id, '--slug', slug, '--run', 'r-s1', ...args], NOW) as { solved: { verdict?: string; answer?: string }; itemAnswer?: string; left: number };
+  // The verdict waits for an answer of its own.
+  assert.throws(() => solved('matrix-shapes', '--agree'), refusedWith(/Record your own final answer first, before you see the item's/));
+  assert.throws(() => solved('matrix-shapes', '--answer', '1/4', '--agree'), refusedWith(/Give exactly one of --answer, --agree, --disagree, --not-checkable, --item-right/));
+  assert.throws(() => solved('matrix-shapes', '--answer'), refusedWith(/^Usage: learn solved/));
+  assert.throws(() => solved('nope', '--answer', '1/4'), refusedWith(/There is no item "nope"/));
+  const first = solved('matrix-shapes', '--answer', '$\\frac14$');
+  assert.deepEqual([first.solved.answer, first.solved.verdict, first.itemAnswer], ['$\\frac14$', undefined, '$$\\sigma\'(x) = \\sigma(x)(1-\\sigma(x)) = \\tfrac14$$']);
+  assert.equal(solveState(cardOrRefuse(id).items.find((i) => i.slug === 'matrix-shapes')!), 'pending');
+  assert.equal(solved('matrix-shapes', '--agree').solved.verdict, 'agree');
+  assert.throws(() => solved('matrix-shapes', '--answer', 'again'), refusedWith(/already solved against its question and answer as they are \(agree\)/));
+  // The run's other seven: one disagrees (too short a reason first), one has nothing to check, the rest agree.
+  const mine = items(a).map((i) => i.slug);
+  solved(mine[1]!, '--answer', '1/2');
+  assert.throws(() => solved(mine[1]!, '--disagree', 'wrong'), refusedWith(/--disagree: say in 10 to 1000 characters/));
+  solved(mine[1]!, '--disagree', 'I get 1/2: the item multiplies by sigma(0) twice.');
+  for (const s of mine.slice(2)) { solved(s, '--answer', '1/4'); solved(s, '--agree'); }
+  // Its unit done, r-s1's claim goes; r-s2's stays.
+  assert.deepEqual(readClaims(id).claims.map((cl) => cl.runId), ['r-s2']);
+  solved('extra-b', '--not-checkable', 'An argument in words; there is no single result to compare.');
+  const rest = items(b).map((i) => i.slug).filter((s) => s !== 'extra-b');
+  for (const s of rest) { solved(s, '--answer', '1/4'); solved(s, '--agree'); }
+  assert.deepEqual(readClaims(id).claims, []);
+
+  // The disagreement blocks ready and goes to the fix step with both answers.
+  const report = check(id);
+  assert.deepEqual([report.step, report.canBeReady, report.solve.agree, report.solve.disagree, report.solve.notCheckable, report.solve.toSolve], ['fix', false, 12, 1, 1, 0]);
+  assert.match(report.blocking.join('\n'), new RegExp(`Item "${mine[1]}": a blind solve disagrees with its answer\\. The solver's answer: "1/2"; where it says the item goes wrong: "I get 1/2: the item multiplies by sigma\\(0\\) twice\\."`));
+  assert.throws(() => markReady(id, NOW), refusedWith(/a blind solve disagrees with its answer/));
+  const fix = stepNow(id) as Extract<Step, { kind: 'fix' }>;
+  assert.deepEqual(fix.disagreements.map((d) => [d.slug, d.solver]), [[mine[1], { answer: '1/2', why: 'I get 1/2: the item multiplies by sigma(0) twice.' }]]);
+  assert.match(fix.say, /Items in "disagreements": work each out again from its givens/);
+  // The item is right after all: said so, with why; the disagreement is kept beside it.
+  assert.throws(() => solved('matrix-shapes', '--item-right', 'It is right, worked out again.'), refusedWith(/has no disagreement to answer/));
+  const right = learnCommand('solved', ['--id', id, '--slug', mine[1]!, '--item-right', "sigma'(0) = sigma(0)(1 - sigma(0)) = 1/4; the solver dropped the (1 - sigma) factor."], NOW) as { solved: { verdict: string; disagreed: unknown } };
+  assert.deepEqual([right.solved.verdict, right.solved.disagreed], ['item-right', { answer: '1/2', why: 'I get 1/2: the item multiplies by sigma(0) twice.' }]);
+  assert.equal(stepNow(id).kind, 'finish');
+
+  // An item saved again: unchanged in its question and answer it stays solved (its words may change); a new answer is solved again.
+  const item = cardOrRefuse(id).items.find((i) => i.slug === 'matrix-shapes')!;
+  const asGiven = { ...item };
+  delete asGiven.solved;
+  saveItems(id, [{ ...asGiven, title: 'Matrix shapes, reworded', solved: { sig: 'forged', verdict: 'agree', at: NOW.toISOString() } }], NOW);
+  assert.equal(solveState(cardOrRefuse(id).items.find((i) => i.slug === 'matrix-shapes')!), 'closed');
+  saveItems(id, [{ ...asGiven, answer: [text('$\\frac{1}{4}$, worked differently.')] }], NOW);
+  assert.equal(cardOrRefuse(id).items.find((i) => i.slug === 'matrix-shapes')!.solved, undefined);
+  assert.deepEqual([stepNow(id).kind, (stepNow(id) as Solve).items.map((i) => i.slug)], ['solve', ['matrix-shapes']]);
+  // A new item cannot bring a solve of its own.
+  saveItems(id, [{ ...ITEM('forged', ['cnn']), solved: { sig: itemSig(ITEM('forged', ['cnn']) as never), answer: 'x', verdict: 'agree', at: NOW.toISOString() } }], NOW);
+  assert.equal(cardOrRefuse(id).items.find((i) => i.slug === 'forged')!.solved, undefined);
+});
+
+test('solve: a building card goes there after its variations; a ready card is never sent back', () => {
+  const card = builtCard();
+  saveItems(card.id, [ITEM('grown', ['cnn'])], NOW);
+  assert.deepEqual([stepNow(card.id).kind, check(card.id).solve.toSolve], ['ready', 1]);
+  // A model question still short of its variations comes first; then the solve step.
+  const id = modelCard();
+  recordModels(id, { q: 'q2', points: 'q2=2', none: false, why: 'Only Q2.' }, NOW);
+  saveItems(id, [...SOURCE_ITEMS, ...FILL], NOW);
+  assert.equal(stepNow(id).kind, 'variations');
+  saveItems(id, [ITEM('causal-mask-v1', ['attention'], 'easy', { origin: 'variation', varies: 'q2', kind: 'Multiple choice', minutes: 1 })], NOW);
+  assert.equal(stepNow(id).kind, 'solve');
+});
+
+const parseItemsOf = (items: unknown, card: LearnCard) => parseItems(items, card, () => true);
+const LIVE = path.join(import.meta.dirname, '..', 'src', 'backend', 'data', 'learn', process.env.LEARN_LIVE_CARD ?? 'deep-learning-final-exam');
+test('the live card\'s data still reads: its items parse as items, check and the step run, and its slots are found', { skip: !fs.existsSync(path.join(LIVE, 'card.json')) }, () => {
+  // A copy, never the card itself.
+  const id = path.basename(LIVE);
+  fs.mkdirSync(path.join(dir, 'learn', id), { recursive: true });
+  for (const f of ['card.json', 'reading.json']) if (fs.existsSync(path.join(LIVE, f))) fs.copyFileSync(path.join(LIVE, f), path.join(dir, 'learn', id, f));
+  const card = cardOrRefuse(id);
+  const raw = card.items.map((i) => { const copy = { ...i }; delete copy.solved; return copy; });
+  const parsed = parseItemsOf(raw, card);
+  assert.ok('items' in parsed, 'problems' in parsed ? parsed.problems.slice(0, 3).join('\n') : '');
+  const report = check(id);
+  assert.equal(typeof report.step, 'string');
+  assert.equal(report.solve.unsolved + report.solve.pending + report.solve.agree + report.solve.disagree + report.solve.notCheckable + report.solve.itemRight, card.items.length);
+  // Every slot found is in an item whose text has one; nothing else is flagged.
+  for (const p of card.items.flatMap((i) => formOf(card, i))) {
+    if (p.kind === 'slot') assert.match(JSON.stringify(card.items.find((i) => i.slug === p.slug)), /<<|\{\{|\$\{|\{[A-Za-z_]/);
   }
 });

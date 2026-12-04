@@ -2,7 +2,7 @@
 // card. Output is JSON on stdout like the other Journal CLIs (scripts/learn.ts wraps it).
 import fs from 'node:fs';
 import { digest } from '../practice/cli.ts';
-import { begin, check, clearModels, dropItem, failBuild, markReady, note, recordModels, recordRead, reopenCard, saveDefinition, saveItems, showCard, showItem, triage, waive, waiveVariations } from './build.ts';
+import { begin, check, clearModels, dropItem, failBuild, markReady, note, recordModels, recordRead, recordSolved, reopenCard, saveDefinition, saveItems, showCard, showItem, triage, waive, waiveVariations } from './build.ts';
 import { inventory } from './reading.ts';
 import { handoffCard } from './requests.ts';
 import { cardOrRefuse, LearnError, listCards } from './store.ts';
@@ -27,6 +27,7 @@ export const LEARN_USAGE = [
   'learn models --id <id> --points q1=2,q2=10 [--pace 60/100] --why "<where the points come from>"',
   'learn models --id <id> --clear --why "<why they are recorded again>"',
   'learn waive-variations --id <id> --q <q7> --why "<why it cannot be varied>"',
+  'learn solved --id <id> --slug <slug> [--run <run id>] (--answer "<your own final answer>" | --agree | --disagree "<your answer, and where the item goes wrong>" | --not-checkable "<why>" | --item-right "<why the item stands>")',
   'learn reopen --id <id> --why "<what the build should add>"',
   'learn handoff --id <id> [--run <run id>] --note "<where it stands and what is left>"',
   'learn check --id <id>',
@@ -121,6 +122,17 @@ export function learnCommand(command: string | undefined, args: string[], now = 
     case 'waive-variations': {
       const usage = 'learn waive-variations --id <id> --q <q7> --why "<why this model question cannot be varied, 200 characters at most>"';
       return waiveVariations(id(usage), needed(args, 'q', usage), needed(args, 'why', usage), now);
+    }
+    case 'solved': {
+      const usage = 'learn solved --id <id> --slug <slug> [--run <run id>] (--answer "<your own final answer, recorded before you see the item\'s>" | --agree | --disagree "<your final answer, and where the item\'s answer goes wrong>" | --not-checkable "<why it has no result to check>" | --item-right "<why the item\'s answer stands>")';
+      for (const name of ['slug', 'run', 'answer', 'disagree', 'not-checkable', 'item-right']) if (args.includes(`--${name}`) && flag(args, name) === undefined) throw new LearnError(`Usage: ${usage}`);
+      const run = flag(args, 'run');
+      if (run !== undefined && !isRunId(run)) throw new LearnError(`"${run}" is not a run id: give --run as \`begin\` named it ("r-…"), or leave it out.`);
+      return recordSolved(id(usage), {
+        slug: needed(args, 'slug', usage), ...(run ? { run } : {}),
+        answer: flag(args, 'answer'), agree: args.includes('--agree'), disagree: flag(args, 'disagree'),
+        notCheckable: flag(args, 'not-checkable'), itemRight: flag(args, 'item-right'),
+      }, now);
     }
     case 'reopen': {
       const usage = 'learn reopen --id <id> --why "<what the build should add>"';

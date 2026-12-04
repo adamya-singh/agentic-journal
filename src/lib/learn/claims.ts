@@ -1,5 +1,5 @@
 // Who is doing what in a build, so that several runs can work on one card at once. A parallel step (read, triage,
-// source-items, topic-items, variations; steps.ts) comes in units: `begin` hands each run a unit nobody else holds and records a
+// source-items, topic-items, variations, solve; steps.ts) comes in units: `begin` hands each run a unit nobody else holds and records a
 // claim on it with a 35-minute lease (longer than a run's 30-minute hard timeout). A serial step's run holds a claim too (no unit), so that no second run is
 // launched beside it. A claim is let go when the run's deliverable is recorded (the keys it holds are done), when
 // the run hands off, when its step is over, or when its lease runs out.

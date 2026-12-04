@@ -35,6 +35,24 @@ export interface LearnItem {
   sources: ItemSource[];
   carries?: string;                    // the id of the question of his material it takes ("q7", from the reading ledger); see `learn check`
   varies?: string;                     // origin "variation": the model question (LearnModels) it is a variation of ("q125")
+  solved?: ItemSolve;                  // its blind solve (solve.ts): written by `learn solved`, never by `items`; holds only while `sig` is its question and answer
+}
+
+export const SOLVE_VERDICTS = ['agree', 'disagree', 'not-checkable', 'item-right'] as const;
+/** agree: a blind solve got the item's answer. disagree: it did not (blocks ready). not-checkable: no result to check. item-right: the fix step says why the item stands against a disagreement. */
+export type SolveVerdict = typeof SOLVE_VERDICTS[number];
+/**
+ * A run solved the item from its question alone: its own final answer recorded first (`answer`), then, having seen
+ * the item's, its verdict. `sig` is the item's question and answer it solved; when either changes it is unsolved.
+ */
+export interface ItemSolve {
+  sig: string;
+  answer?: string;                     // the solver's own final answer, recorded before it saw the item's
+  verdict?: SolveVerdict;              // missing: the answer is recorded, the verdict not yet
+  why?: string;                        // disagree: where the item's answer goes wrong; not-checkable: why; item-right: why the item stands
+  disagreed?: { answer?: string; why: string };   // item-right: the disagreement it answers
+  run?: string;
+  at: string;
 }
 
 /**

@@ -1,8 +1,10 @@
 // What a card needs before it is ready, as sentences that say what to do. Shared by `ready`, `check` and the step
 // a build run is handed (steps.ts), so all three always agree.
 import { ledgerQuestions, readLedgerFile, unreadFiles } from './reading.ts';
+import { formProblems } from './form.ts';
 import { modelProblems } from './models.ts';
 import { LIMITS } from './schema.ts';
+import { solveProblems } from './solve.ts';
 import { spoilersOf } from './spoilers.ts';
 import type { LearnCard } from './types.ts';
 
@@ -66,6 +68,8 @@ export function readyProblems(card: LearnCard): string[] {
   for (const sp of card.items.flatMap(spoilersOf)) {
     problems.push(`Item "${sp.slug}" gives its answer away: ${sp.found} is in its ${sp.where}. Move it to the answer or a detail block.`);
   }
+  // Unfilled template slots, and lettered parts on a light exam question (form.ts).
+  problems.push(...formProblems(card));
   const { uncarried, lost } = questionsLeft(card);
   if (uncarried.length > 0) {
     const ids = uncarried.map((q) => q.id);
@@ -74,5 +78,7 @@ export function readyProblems(card: LearnCard): string[] {
   for (const item of lost) problems.push(`Item "${item.slug}" carries ${item.carries}, which the reading ledger no longer has. Carry the question's new id, or drop "carries" and make it origin "new".`);
   // The model questions recorded, each with its variations, and their items at the test's pace (models.ts).
   problems.push(...modelProblems(card));
+  // Every item solved again blind, and no disagreement left (solve.ts).
+  problems.push(...solveProblems(card));
   return problems;
 }

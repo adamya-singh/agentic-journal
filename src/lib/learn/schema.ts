@@ -213,6 +213,8 @@ const itemSchema = z.object({
   }).strict()).max(LIMITS.itemSources).default([]),
   carries: z.string().trim().regex(/^q[1-9]\d*$/, 'A question id from the reading ledger, like "q7".').optional(),
   varies: z.string().trim().regex(/^q[1-9]\d*$/, 'The id of the model question it is a variation of, like "q125".').optional(),
+  // Written only by `learn solved`: an item read back with `show --slug` and saved again may carry it; it is dropped.
+  solved: z.unknown().optional(),
 }).strict();
 
 /**
@@ -237,7 +239,9 @@ export function parseItems(input: unknown, card: Pick<LearnCard, 'topics' | 'sou
       problems.push(...mine);
       return;
     }
-    const item = parsed.data;
+    // `solved` is the CLI's own record (`learn solved`): an item given with one is taken without it.
+    const { solved, ...item } = parsed.data;
+    void solved;
     if (seen.has(item.slug)) mine.push(`${at}: the slug is used twice in this file (items ${seen.get(item.slug)! + 1} and ${i + 1}); every item needs its own slug.`);
     seen.set(item.slug, i);
     const twice = item.topics.find((t, j) => item.topics.indexOf(t) !== j);

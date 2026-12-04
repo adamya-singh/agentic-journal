@@ -1,14 +1,16 @@
 // A build is many short runs, each doing one step that the card's saved state names: gather his material, read a
 // batch of it into the ledger, write the map, judge in batches which listed questions the material itself poses
 // (triage), record which of them the test is drawn from (models), turn those into items, write items for one thin
-// topic, write variations of the model questions, fix what still stops `ready`, finish. Told to do
+// topic, write variations of the model questions, solve every item again blind (solve.ts), fix what still stops
+// `ready`, finish. Told to do
 // everything in one long run, OpenClaw skimmed and filled in the form; given one deliverable the CLI can check, the
 // honest path is the easy one.
 //
 // The step comes from what is saved, never from a run's memory, so a run that dies loses nothing but itself.
 //
-// Five steps are parallel (read, triage, source-items, topic-items, variations): their work comes in units (a batch of
-// files, a batch of questions, one topic, one heavy model question or a few light ones) that several runs do at once, each holding a claim on its own (claims.ts). The rest
+// Six steps are parallel (read, triage, source-items, topic-items, variations, solve): their work comes in units (a batch
+// of files, a batch of questions, one topic, one heavy model question or a few light ones, a batch of items) that
+// several runs do at once, each holding a claim on its own (claims.ts). The rest
 // are serial: one run at a time. `allow` picks a unit among those nobody holds; with none left the run is told to wait.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,6 +18,8 @@ import { questionsLeft, readyProblems, thinTopics } from './gates.ts';
 import { drawPdf, pdfFactsOf, type Sheet } from './pages.ts';
 import { readLedger, sourceFiles, unreadFiles, type FileKind, type SourceFile } from './reading.ts';
 import { spoilersOf, type Spoiler } from './spoilers.ts';
+import { formOf, type FormProblem, formSentence } from './form.ts';
+import { currentSolve, SOLVE_BATCH, solveBatchOf, solveTask, toSolve, type SolveTask } from './solve.ts';
 import { cardFolder, cardOrRefuse } from './store.ts';
 import { confirmedQuestions, mappedPoints, modelCandidates, needsModels, needsPoints, paceRange, pointless, pointsEvidence, POINTS_HOW, variationBatchOf, variationsLeft, type ModelFile, type PointsEvidence, type VariationWant } from './models.ts';
 import { triageBatch, triageBatchOf, triageQuestions, type TriageQuestion } from './triage.ts';
@@ -41,6 +45,13 @@ export interface VariationTask {
   has: { slug: string; title: string; question: PostBlock[] }[];
   page?: number; text?: string; sheet?: string;   // its page in the material (prepared by begin), as triage has it
 }
+/** An item the fix step rewrites for its form (form.ts): the problem, its question as it stands, and the model question it carries or varies as the material has it (its page, prepared by begin). */
+export interface FormTask {
+  slug: string; kind: string; problem: string; question: PostBlock[];
+  model?: { id: string; points: number; path: string; where: string; what: string; page?: number; text?: string; sheet?: string };
+}
+/** An item a blind solve disagrees with: the item whole, and what the solver answered and why. */
+export interface DisagreeTask { slug: string; title: string; kind: string; question: PostBlock[]; answer: PostBlock[]; solver: { answer: string; why: string } }
 export interface ReadFile { path: string; kind: FileKind; bytes: number; lines?: number; pages?: number; text?: string; sheets?: Sheet[] }
 export type Step =
   | { kind: 'gather'; say: string }
@@ -54,16 +65,17 @@ export type Step =
   // prepareStep); `files` then holds only the questions that lack them.
   | { kind: 'models'; target: { goal: string; request: string }; files: ModelFile[]; evidence: { path: string; gives: string }[]; pace: LearnPace | null; missing?: string[]; points?: PointsEvidence[]; say: string }
   | { kind: 'variations'; questions: VariationTask[]; left: number; pace: LearnPace | null; say: string }
-  | { kind: 'fix'; problems: string[]; spoilers: Spoiler[]; say: string }
+  | { kind: 'solve'; items: SolveTask[]; left: number; say: string }
+  | { kind: 'fix'; problems: string[]; spoilers: Spoiler[]; format: FormTask[]; disagreements: DisagreeTask[]; say: string }
   | { kind: 'finish'; points?: { total: number; mapped: number }; say: string }
   | { kind: 'wait'; step: ParallelKind; say: string }
   | { kind: 'ready' };
 export type StepKind = Exclude<Step['kind'], 'wait'>;
 /** The steps several runs do at once, each on its own unit. */
-export const PARALLEL_KINDS = ['read', 'triage', 'source-items', 'topic-items', 'variations'] as const;
+export const PARALLEL_KINDS = ['read', 'triage', 'source-items', 'topic-items', 'variations', 'solve'] as const;
 export type ParallelKind = typeof PARALLEL_KINDS[number];
 export const isParallel = (kind: string): kind is ParallelKind => (PARALLEL_KINDS as readonly string[]).includes(kind);
-/** Which units a run may take: a file path (read), a question id (triage, source-items, variations) or a topic id (topic-items). */
+/** Which units a run may take: a file path (read), a question id (triage, source-items, variations), a topic id (topic-items) or an item's slug (solve). */
 export type Allow = (key: string) => boolean;
 
 const textish = (k: FileKind) => k === 'text' || k === 'notebook' || k === 'other';
@@ -175,6 +187,8 @@ export function stepKind(card: LearnCard): StepKind {
   if (uncarried.some((q) => q.confirmed)) return 'source-items';
   if (thinTopics(card).length > 0) return 'topic-items';
   if (variationsLeft(card).length > 0) return 'variations';
+  // Every item solved again from its question alone (those with a form problem after the fix rewrites them).
+  if (toSolve(card).length > 0) return 'solve';
   return readyProblems(card).length > 0 ? 'fix' : 'finish';
 }
 
@@ -289,9 +303,22 @@ function pickStep(card: LearnCard, allow?: Allow): Step {
         say: `Write ${plural(n, 'variation')} of ${questions.length === 1 ? 'this model question' : `these ${questions.length} model questions`} ("write" for each): the same kind of question in the same format and size (multiple choice keeps its options, a fill-in stays a fill-in, a hand calculation keeps its parts), with new numbers or one stated twist, each unlike the variations it "has"; origin "variation", "varies" its id, "minutes" in range when given; answers worked fully and checked twice. Save them with \`items\`, then \`handoff\`.`,
       };
     }
+    case 'solve': {
+      const left = toSolve(card).filter((i) => ok(i.slug));
+      const batch = solveBatchOf(left);
+      if (batch.length === 0) return waiting('solve');
+      const n = batch.length;
+      return {
+        kind: 'solve', items: batch.map(solveTask), left: left.length - n,
+        say: `Solve ${n === 1 ? 'this item' : `these ${n} items`} blind, from the question alone, each by code in your run folder (two ways when it has numbers). Do not look at their answers (no \`show --slug\`). For each, record your final answer first: \`learn solved --id ${id} --slug <slug> --answer "<your final answer>"\` shows you the item's; then \`learn solved --id ${id} --slug <slug> --agree\`, or \`--disagree "<your final answer, and where the item's answer goes wrong>"\`. An item with no result to check (an essay): \`--not-checkable "<why>"\`. Then \`handoff\`.`,
+      };
+    }
     case 'fix': {
       const problems = readyProblems(card);
-      return { kind: 'fix', problems, spoilers: card.items.flatMap(spoilersOf), say: 'Fix what still stops `ready` (listed in "problems"), save the fixes, then `handoff`.' };
+      return {
+        kind: 'fix', problems, spoilers: card.items.flatMap(spoilersOf), format: formTasks(card), disagreements: disagreeTasks(card),
+        say: `Fix what still stops \`ready\` (listed in "problems"), save the fixes, then \`handoff\`.${problems.some((p) => / poses lettered parts /.test(p)) ? ' Items in "format" with lettered parts: rewrite each question as the test poses its model question ("model": its page in the material), one task, and move the rest to the answer and the post.' : ''}${problems.some((p) => /a blind solve disagrees/.test(p)) ? ' Items in "disagreements": work each out again from its givens; correct the item, or say why it stands (`learn solved --item-right`).' : ''}`,
+      };
     }
     case 'finish': {
       const points = mappedPoints(card);
@@ -304,6 +331,30 @@ function pickStep(card: LearnCard, allow?: Allow): Step {
       return { kind: 'finish', say: 'Everything `ready` needs is there: run `ready`. No handoff after it.' };
     }
   }
+}
+
+/** The items the fix step rewrites for their form, each with the model question it carries or varies (its page drawn by prepareStep). */
+function formTasks(card: LearnCard): FormTask[] {
+  const ledger = new Map(confirmedQuestions(card.id).map((q) => [q.id, q]));
+  return card.items.flatMap((item) => {
+    const found = formOf(card, item);
+    if (found.length === 0) return [];
+    const parts = found.find((p): p is FormProblem & { model: NonNullable<FormProblem['model']> } => !!p.model);
+    const q = parts ? ledger.get(parts.model.id) : undefined;
+    return [{
+      slug: item.slug, kind: item.kind, problem: found.map((p) => formSentence(p, item.kind)).join(' '), question: item.question,
+      ...(parts ? { model: { id: parts.model.id, points: parts.model.points, path: q?.path ?? '', where: q?.where ?? '', what: q?.what ?? '' } } : {}),
+    }];
+  });
+}
+
+/** The items a blind solve disagrees with, whole, with the solver's answer and why. */
+function disagreeTasks(card: LearnCard): DisagreeTask[] {
+  return card.items.flatMap((item) => {
+    const s = currentSolve(item);
+    if (s?.verdict !== 'disagree') return [];
+    return [{ slug: item.slug, title: item.title, kind: item.kind, question: item.question, answer: item.answer, solver: { answer: s.answer ?? '', why: s.why ?? '' } }];
+  });
 }
 
 /** A variations run's model questions, with the item that carries each and the variations it has. */
@@ -348,6 +399,19 @@ export function prepareStep(id: string, step: Step): Step {
       }),
     };
   }
+  if (step.kind === 'fix' && step.format.some((f) => f.model?.path)) {
+    // Each model question's page, as triage saw it: what the rewritten question must look like.
+    const withModel = step.format.filter((f) => f.model?.path);
+    const pages = triageQuestions(id, withModel.map((f) => ({ id: f.model!.id, path: f.model!.path, where: f.model!.where, what: f.model!.what })), true);
+    const pageOf = new Map(withModel.map((f, i) => [f.slug, pages[i]!]));
+    return {
+      ...step,
+      format: step.format.map((f) => {
+        const p = pageOf.get(f.slug);
+        return p && f.model ? { ...f, model: { ...f.model, ...(p.page !== undefined ? { page: p.page } : {}), ...(p.text ? { text: p.text } : {}), ...(p.sheet ? { sheet: p.sheet } : {}) } } : f;
+      }),
+    };
+  }
   if (step.kind === 'models' && step.missing) return { ...step, points: pointsEvidence(cardOrRefuse(id)) };
   if (step.kind === 'map') writeOutline(id);
   return step;
@@ -358,6 +422,7 @@ export function unitOf(step: Step): { unit: string[]; want?: number } | null {
   switch (step.kind) {
     case 'read': return { unit: step.files.map((f) => f.path) };
     case 'triage': case 'source-items': case 'variations': return { unit: step.questions.map((q) => q.id) };
+    case 'solve': return { unit: step.items.map((i) => i.slug) };
     case 'topic-items': return { unit: [step.topic.id], want: step.topic.have + step.write };
     default: return null;
   }
@@ -393,6 +458,7 @@ export function unitsLeft(card: LearnCard, allow?: Allow): number {
     }
     case 'source-items': return Math.ceil(questionsLeft(card).uncarried.filter((q) => q.confirmed && ok(q.id)).length / ITEMS_PER_RUN);
     case 'topic-items': return thinTopics(card).filter((t) => ok(t.id)).length;
+    case 'solve': return Math.ceil(toSolve(card).filter((i) => ok(i.slug)).length / SOLVE_BATCH);
     case 'variations': {
       let rest = variationsLeft(card).filter((w) => ok(w.id));
       let n = 0;
@@ -411,7 +477,7 @@ export function unitsLeft(card: LearnCard, allow?: Allow): number {
 /**
  * Which keys of a parallel step are still to do: a file unread, a question untriaged (triage) or confirmed and on no
  * item (source-items), a topic still thin and short of `want` main items (topic-items), a model question short of its
- * variations (variations). A claim's keys that are done
+ * variations (variations), an item still to solve blind (solve). A claim's keys that are done
  * are its run's deliverable recorded, and are let go (claims.ts).
  */
 export function openKeys(card: LearnCard, kind: ParallelKind): (key: string, want?: number) => boolean {
@@ -429,6 +495,10 @@ export function openKeys(card: LearnCard, kind: ParallelKind): (key: string, wan
   }
   if (kind === 'variations') {
     const open = new Set(variationsLeft(card).map((w) => w.id));
+    return (key) => open.has(key);
+  }
+  if (kind === 'solve') {
+    const open = new Set(toSolve(card).map((i) => i.slug));
     return (key) => open.has(key);
   }
   const thin = new Map(thinTopics(card).map((t) => [t.id, t.have]));

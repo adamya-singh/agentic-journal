@@ -16,6 +16,7 @@ import { BEGIN_NOTES } from './build.ts';
 import { ledgerWrittenAt, readLedgerFile } from './reading.ts';
 import { settleSaved, writeClaims } from './claims.ts';
 import { buildsAvailable, fillCard, runCli } from './requests.ts';
+import { solveState } from './solve.ts';
 import { stepOf } from './steps.ts';
 import { cardOrRefuse, changeCard, lastHeard, listCards, withCardLock } from './store.ts';
 import type { LearnCard } from './types.ts';
@@ -83,11 +84,12 @@ export async function removeWatchdog(): Promise<'removed' | 'none' | 'kept' | 'd
   }
 }
 
-/** What has changed when the saved state moves on: the step, the ledger, the items, the waivers, the confirmed questions. */
+/** What has changed when the saved state moves on: the step, the ledger, the items, the waivers, the confirmed questions, the blind solves. */
 function signatureOf(card: LearnCard): string {
   const ledger = readLedgerFile(card.id);
   const confirmed = ledger.entries.reduce((n, e) => n + e.questions.filter((q) => q.confirmed).length, 0);
-  return [stepOf(card).kind, ledger.entries.length, card.topics.length, card.items.length, ledger.waived.length, confirmed].join(':');
+  const solved = card.items.filter((i) => solveState(i) !== 'unsolved').length;
+  return [stepOf(card).kind, ledger.entries.length, card.topics.length, card.items.length, ledger.waived.length, confirmed, solved].join(':');
 }
 /** A note after `since` that the build wrote itself (not a begin, not the watchdog's). */
 const progressSince = (card: LearnCard, since: string) =>

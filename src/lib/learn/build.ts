@@ -15,6 +15,8 @@ import { LIMITS, parseDefinition, parseItems } from './schema.ts';
 import { prepareStep, readStepPaths, RUN_MINUTES, stepOf, warmPdfFacts } from './steps.ts';
 import { recordTriage, triageBatch, verdictOf } from './triage.ts';
 import { spoilersOf } from './spoilers.ts';
+import { formOf, formSentence } from './form.ts';
+import { blockLine, currentSolve, itemSig, SOLVE_LIMITS, solveSummary, toSolve } from './solve.ts';
 import { cardFile, cardFolder, cardOrRefuse, changeCard, fileInCard as fileIn, isStale, LearnError, withCardLock } from './store.ts';
 import { cardTrack, cardTrackId } from './track.ts';
 import type { LearnCard, LearnItem } from './types.ts';
@@ -62,6 +64,9 @@ export function begin(id: string, now = new Date(), runId?: string) {
     step.say += ` This is run ${run}: other runs may work on this card at the same time, so keep your files in ${runDir}${path.sep} and end with \`handoff --id ${id} --run ${run} --note "..."\`.`;
   }
   const handoffs = card.handoffs ?? 0;
+  // A solve run solves blind: the card it is shown holds no item's answer or post.
+  const blind = taken.step.kind === 'solve' || (taken.step.kind === 'wait' && taken.step.step === 'solve');
+  const shown = blind ? { ...card, items: card.items.map((i) => ({ slug: i.slug, title: i.title, kind: i.kind, topics: i.topics, origin: i.origin })) } : card;
   const handedOn = [...card.progress].reverse().find((p) => p.note.startsWith('Handed on ('));
   return {
     id, run, workspaceId: cardTrackId(id), status: card.status, wasStale: isStale(before, now),
@@ -77,7 +82,7 @@ export function begin(id: string, now = new Date(), runId?: string) {
     // Cheap: the files are listed, none is opened. `learn inventory` has pages and pictures.
     inventory: { files: sourceFiles(id).length, unread: unreadFiles(id) },
     saved: { definition: card.topics.length > 0, items: card.items.length, sources: card.sources.length },
-    card,
+    card: shown,
     paths: {
       cardFile: cardFile(id), folder: folder + path.sep, sources: path.join(folder, 'sources') + path.sep, work: path.join(folder, 'work') + path.sep,
       run: runDir + path.sep,
@@ -170,10 +175,18 @@ function saveItemsLocked(id: string, input: unknown, now: Date) {
   if ('problems' in parsed) throw refusal('The items were refused.', parsed.problems);
   const carriedWrong = carriesProblems(card, parsed.items);
   if (carriedWrong.length > 0) throw refusal('The items were refused.', carriedWrong);
+  // Unfilled template slots, and lettered parts on a light exam question (form.ts): refused.
+  const form = parsed.items.flatMap((item) => formOf(card, item).map((p) => formSentence(p, item.kind)));
+  if (form.length > 0) throw refusal('The items were refused.', form);
   const given = new Map(parsed.items.map((item) => [item.slug, item]));
   const replaced = card.items.filter((item) => given.has(item.slug)).map((item) => item.slug);
   const saved = changeCard(id, (c) => {
-    const kept = c.items.map((item) => given.get(item.slug) ?? item);
+    // A blind solve stays with an item saved again unchanged in its question and answer; any change and it is solved again.
+    const kept = c.items.map((item) => {
+      const next = given.get(item.slug);
+      if (!next) return item;
+      return item.solved && item.solved.sig === itemSig(next) ? { ...next, solved: item.solved } : next;
+    });
     const added = parsed.items.filter((item) => !c.items.some((old) => old.slug === item.slug));
     c.items = inTopicOrder([...kept, ...added], c);
   }, now);
@@ -311,6 +324,10 @@ export function check(id: string) {
     } : null,
     pace: card.pace ?? null,
     offPace: paceProblems(card),
+    // Unfilled template slots and lettered parts on a light exam question, item by item (form.ts).
+    form: card.items.flatMap((i) => formOf(card, i)),
+    // The blind solves: counted, and each disagreement (solve.ts).
+    solve: solveSummary(card),
     // The topics' points as the map states them, against the test's total (known from the pace).
     points: mappedPoints(card),
     topics,
@@ -503,5 +520,68 @@ export function reopenCard(id: string, why: string, now = new Date()) {
     }, now);
     writeClaims(id, { version: 1, claims: [], scheduled: [] });
     return { id, status: saved.status, items: saved.items.length, step: stepOf(saved).kind, next: 'Press "Continue building" on the card (POST /api/learn/<id> {action: "continue"}) to launch its next run.' };
+  });
+}
+
+export interface SolvedInput { slug: string; run?: string; answer?: string; agree?: boolean; disagree?: string; notCheckable?: string; itemRight?: string }
+const SOLVED_USAGE = 'learn solved --id <id> --slug <slug> [--run <run id>] (--answer "<your own final answer>" | --agree | --disagree "<your final answer, and where the item\'s answer goes wrong>" | --not-checkable "<why it has no result to check>" | --item-right "<why the item\'s answer stands>")';
+
+/**
+ * A blind solve of one item, recorded in two calls so that the solver's answer is its own (solve.ts): `--answer`
+ * records it and only then shows the item's answer; `--agree` or `--disagree` follows. `--not-checkable` for an item
+ * with no result to check. `--item-right` answers a disagreement (the fix step), keeping it. While building or ready.
+ */
+export function recordSolved(id: string, input: SolvedInput, now = new Date()) {
+  return withCardLock(id, () => {
+    const card = cardOrRefuse(id);
+    if (card.status !== 'building' && card.status !== 'ready') throw notOpen(card, 'record a solve');
+    const item = card.items.find((i) => i.slug === input.slug);
+    if (!item) throw new LearnError(`There is no item "${input.slug}" on "${id}".`, 404);
+    const actions = [input.answer !== undefined, !!input.agree, input.disagree !== undefined, input.notCheckable !== undefined, input.itemRight !== undefined].filter(Boolean).length;
+    if (actions !== 1) throw new LearnError(`Give exactly one of --answer, --agree, --disagree, --not-checkable, --item-right. Usage: ${SOLVED_USAGE}`);
+    const clean = (s: string | undefined) => String(s ?? '').replace(/\s+/g, ' ').trim();
+    const sig = itemSig(item);
+    const cur = currentSolve(item);
+    const base = { sig, ...(input.run ? { run: input.run } : {}), at: now.toISOString() };
+    const done = (what: string) => new LearnError(`Item "${item.slug}" is already solved against its question and answer as they are (${what}). It is solved again when its question or answer changes.`, 409);
+    let solved: LearnItem['solved'];
+    let out: Record<string, unknown> = {};
+    if (input.answer !== undefined) {
+      const answer = clean(input.answer);
+      if (answer.length < 1 || answer.length > SOLVE_LIMITS.answer) throw new LearnError(`--answer: your own final answer in 1 to ${SOLVE_LIMITS.answer} characters: every quantity the question asks for, or the option you chose.`);
+      if (cur?.verdict) throw done(cur.verdict);
+      solved = { ...base, answer };
+      const first = item.answer[0] ? blockLine(item.answer[0]) : '';
+      out = {
+        recorded: answer,
+        itemAnswer: first,
+        answer: item.answer,
+        next: `Compare yours with the item's: \`learn solved --id ${id} --slug ${item.slug} --agree\` when they agree (the same quantities, or the same option), or \`--disagree "<your final answer, and where the item's answer goes wrong>"\` when they do not. Do not change your answer now: a disagreement goes to the fix step, which works it out again.`,
+      };
+    } else if (input.agree || input.disagree !== undefined) {
+      if (cur?.verdict) throw done(cur.verdict);
+      if (!cur?.answer) throw new LearnError(`Record your own final answer first, before you see the item's: \`learn solved --id ${id} --slug ${item.slug} --answer "<your final answer>"\`. Then --agree or --disagree.`, 409);
+      if (input.agree) solved = { ...base, answer: cur.answer, verdict: 'agree' };
+      else {
+        const why = clean(input.disagree);
+        if (why.length < 10 || why.length > SOLVE_LIMITS.disagree) throw new LearnError(`--disagree: say in 10 to ${SOLVE_LIMITS.disagree} characters your final answer and where the item's answer goes wrong.`);
+        solved = { ...base, answer: cur.answer, verdict: 'disagree', why };
+      }
+    } else if (input.notCheckable !== undefined) {
+      const why = clean(input.notCheckable);
+      if (why.length < 10 || why.length > SOLVE_LIMITS.notCheckable) throw new LearnError(`--not-checkable: say in 10 to ${SOLVE_LIMITS.notCheckable} characters why the item has no result to check (an essay, an open explanation).`);
+      if (cur?.verdict) throw done(cur.verdict);
+      solved = { ...base, ...(cur?.answer ? { answer: cur.answer } : {}), verdict: 'not-checkable', why };
+    } else {
+      const why = clean(input.itemRight);
+      if (cur?.verdict !== 'disagree') throw new LearnError(`Item "${item.slug}" has no disagreement to answer: --item-right answers a blind solve that disagrees with the item${cur?.verdict ? ` (its solve says ${cur.verdict})` : ''}.`, 409);
+      if (why.length < 10 || why.length > SOLVE_LIMITS.itemRight) throw new LearnError(`--item-right: say in 10 to ${SOLVE_LIMITS.itemRight} characters why the item's answer stands against the solver's (worked out again from the givens).`);
+      solved = { ...base, ...(cur.answer ? { answer: cur.answer } : {}), verdict: 'item-right', why, disagreed: { ...(cur.answer ? { answer: cur.answer } : {}), why: cur.why ?? '' } };
+    }
+    const saved = changeCard(id, (c) => {
+      c.items = c.items.map((i) => (i.slug === item.slug ? { ...i, solved } : i));
+    }, now);
+    settleSaved(saved, now);
+    return { id, slug: item.slug, solved, ...out, left: toSolve(saved).length };
   });
 }
