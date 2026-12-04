@@ -7,9 +7,11 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { NextRequest } from 'next/server';
 import { cardGET, cardPOST, listGET, listPOST } from '../src/app/api/learn/handler.ts';
-import { begin, check, dropItem, failBuild, markReady, needOf, note, recordModels, recordRead, reopenCard, saveDefinition, saveItems, showCard, showItem, triage, waive, waiveVariations } from '../src/lib/learn/build.ts';
+import { begin, check, dropItem, failBuild, markReady, needOf, note, recordModels, recordRead, recordSolved, reopenCard, saveDefinition, saveItems, showCard, showItem, triage, waive, waiveVariations } from '../src/lib/learn/build.ts';
+import { answerAsk, askQuestion, recordIntake, recordResearched, saveWebPage } from '../src/lib/learn/asks.ts';
+import { RESEARCH, urlProblem } from '../src/lib/learn/intake.ts';
 import { drawPdf, pagesDir, pdfToolsAvailable } from '../src/lib/learn/pages.ts';
-import { outlinePath, stepOf, type Step } from '../src/lib/learn/steps.ts';
+import { outlinePath, stepKind, stepOf, unitOf, unitsLeft, type Step } from '../src/lib/learn/steps.ts';
 import { firstPage, recordTriage, TRIAGE_BATCH } from '../src/lib/learn/triage.ts';
 import { ensureWatchdog, removeWatchdog, tend, WATCHDOG_NAME } from '../src/lib/learn/watchdog.ts';
 import { inventory, THIN_PAGE_CHARS } from '../src/lib/learn/reading.ts';
@@ -18,7 +20,7 @@ import { learnBrief, learnRef } from '../src/lib/learn/brief.ts';
 import { learnCommand } from '../src/lib/learn/cli.ts';
 import { mathProblem } from '../src/lib/learn/math.ts';
 import { buildMessage, continueCard, handoffCard, HANDOFF_DELAY_MS, HANDOFFS_MAX, launchArgs, requestCard, setLaunchRunner } from '../src/lib/learn/requests.ts';
-import { LEASE_MS, PARALLEL, readClaims, releaseRun, SCHEDULED_MS, settle, wanted, writeClaims } from '../src/lib/learn/claims.ts';
+import { LEASE_MS, notHeld, PARALLEL, readClaims, releaseRun, SCHEDULED_MS, settle, wanted, writeClaims } from '../src/lib/learn/claims.ts';
 import { mappedPoints, paceRange, VARIATIONS } from '../src/lib/learn/models.ts';
 import { itemSig, solveState, SOLVE_BATCH } from '../src/lib/learn/solve.ts';
 import { formOf, partsOf, slotsIn } from '../src/lib/learn/form.ts';
@@ -92,6 +94,25 @@ function tinyPdf(pages = 1): Buffer {
   const kids = Array.from({ length: pages }, (_, i) => `${i + 3} 0 R`).join(' ');
   const objects = ['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [${kids}] /Count ${pages} >>`,
     ...Array.from({ length: pages }, () => '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >>')];
+  let out = '%PDF-1.4\n';
+  const offsets: number[] = [];
+  objects.forEach((o, i) => { offsets.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const xref = out.length;
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`;
+  out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, 'latin1');
+}
+
+/** A real PDF whose pages carry these words (Helvetica, one line each, cut at 90 characters a line); '' is a blank page. */
+function wordsPdf(pages: string[]): Buffer {
+  const n = pages.length;
+  const objects: string[] = ['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [${pages.map((_, i) => `${4 + 2 * i} 0 R`).join(' ')}] /Count ${n} >>`, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
+  pages.forEach((words, i) => {
+    const lines = words.match(/.{1,90}/g) ?? [];
+    const stream = lines.length ? `BT /F1 8 Tf 10 380 Td 10 TL ${lines.map((l) => `(${l.replace(/[()\\]/g, '')}) '`).join(' ')} ET` : '';
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 420 400] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + 2 * i} 0 R >>`);
+    objects.push(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
+  });
   let out = '%PDF-1.4\n';
   const offsets: number[] = [];
   objects.forEach((o, i) => { offsets.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
@@ -481,7 +502,7 @@ test('the API: request, view, practise, archive', async () => {
   assert.notEqual(next.data.pick.slug, view.data.pick.slug);
   assert.equal(next.data.today, 1);
   const unknown = await (await cardPOST(req('/x', { action: 'plan', paid: true }), card.id)).json();
-  assert.equal(unknown.error, 'Unknown change. Use report {outcome, minutes, note}, score {topic, score, why}, repick, next, continue or archive.');
+  assert.equal(unknown.error, 'Unknown change. Use report {outcome, minutes, note}, score {topic, score, why}, repick, next, continue, answer {ask, answer} or archive.');
   assert.equal((await cardPOST(req('/x', { action: 'continue' }), card.id)).status, 409);
 
   assert.equal((await cardPOST(req('/x', { action: 'archive' }), card.id)).status, 200);
@@ -2047,4 +2068,293 @@ test('the live card\'s data still reads: its items parse as items, check and the
   for (const p of card.items.flatMap((i) => formOf(card, i))) {
     if (p.kind === 'slot') assert.match(JSON.stringify(card.items.find((i) => i.slug === p.slug)), /<<|\{\{|\$\{|\{[A-Za-z_]/);
   }
+});
+
+// ---- Intake, questions to him, research: a card from a prompt alone, or from a folder of his material.
+
+/** An intake as a run gives it: a card from a prompt alone, two things to look up on the web. */
+const INTAKE = (over: Record<string, unknown> = {}) => ({
+  name: 'Probability for quant interviews', goal: 'Solve the probability questions of a quant trading first round in 10 minutes each.',
+  deadline: null, purpose: 'interview', material: null,
+  plan: 'No material of his: the published interview guides and a standard problem collection, from the web.',
+  research: [{ ask: 'What quant firms ask in first-round probability interviews' }, { ask: 'Standard brainteaser problems with worked answers' }],
+  assumptions: ['A phone screen, no calculator.'],
+  ...over,
+});
+/** A page a research run fetched into its run folder. */
+function fetched(name: string, body = '# A page\nThe expected number of rolls until a six is 6.\n'): string {
+  const file = path.join(ws, 'fetched', name);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, body);
+  return file;
+}
+
+test('intake: a card asked for on the page starts with its intake; a prompt-only card goes intake, research, read of the saved pages, map, never gather', async () => {
+  const { card } = await requestCard('Probability brainteasers for quant interviews, I have no material', NOW);
+  const id = card.id;
+  assert.equal(card.intake, null);
+  assert.equal(stepKind(card), 'intake');
+  // A card made before intake (no intake field) starts at gather, as before.
+  assert.equal(stepKind(createCard('Statistics midterm', NOW)), 'gather');
+
+  const b = begin(id, NOW, 'r-intake');
+  assert.equal(b.step.kind, 'intake');
+  assert.equal((b.step as Extract<Step, { kind: 'intake' }>).request, 'Probability brainteasers for quant interviews, I have no material');
+  assert.match((b.step as { say: string }).say, /learn intake --id .* --file intake\.json/);
+  assert.equal(b.intake, null);
+  assert.deepEqual(b.claim, { step: 'intake', unit: [], until: new Date(NOW.getTime() + LEASE_MS).toISOString() });
+  assert.throws(() => recordIntake(id, { goal: 'x' }, NOW), refusedWith(/The intake was refused\. Nothing was saved\.[\s\S]*goal: What he is preparing for[\s\S]*purpose: Missing/));
+  assert.throws(() => recordIntake(id, INTAKE({ research: Array.from({ length: 9 }, (_, i) => ({ ask: `Thing number ${i}` })) }), NOW), refusedWith(/At most 8 things to look up/));
+  const out = learnCommand('intake', ['--id', id, '--file', (() => { const f = path.join(ws, 'intake.json'); fs.writeFileSync(f, JSON.stringify(INTAKE())); return f; })()], NOW) as ReturnType<typeof recordIntake>;
+  assert.deepEqual(out.intake!.research.map((r) => r.id), ['r1', 'r2']);
+  const after = cardOrRefuse(id);
+  assert.deepEqual([after.name, after.goal, after.deadline], ['Probability for quant interviews', INTAKE().goal, null]);
+  assert.match(after.progress.at(-1)!.note, /^Intake: interview; no material of his, 2 things to look up on the web\.$/);
+  // No gather: his request names no material. Research is parallel, one thing to look up a run.
+  assert.equal(stepKind(after), 'research');
+  assert.equal(readClaims(id).claims.length, 0);                          // the intake run's claim is let go
+  const r1 = begin(id, NOW, 'r-one'), r2 = begin(id, NOW, 'r-two'), r3 = begin(id, NOW, 'r-three');
+  assert.deepEqual([r1.step.kind, r1.claim?.unit, r2.claim?.unit, r3.step.kind], ['research', ['r1'], ['r2'], 'wait']);
+  const step = r1.step as Extract<Step, { kind: 'research' }>;
+  assert.deepEqual([step.unit, step.cap, step.saved], [{ id: 'r1', ask: 'What quant firms ask in first-round probability interviews' }, { unit: RESEARCH.perUnit, total: RESEARCH.total, savedTotal: 0 }, []]);
+  assert.match(step.say, /never with his material or anything private/);
+  assert.equal(wanted(cardOrRefuse(id), settle(cardOrRefuse(id), readClaims(id), NOW)), 0);
+
+  // A page is saved with its sidecar, from a public address only.
+  const saved = saveWebPage(id, { unit: 'r1', url: 'https://example.org/quant-guide', title: 'A quant interview guide', file: fetched('guide.md') }, NOW);
+  assert.equal(saved.saved, 'sources/web/r1/a-quant-interview-guide.md');
+  const sidecar = JSON.parse(fs.readFileSync(path.join(ws, 'learn', id, 'sources/web/r1/a-quant-interview-guide.md.source.json'), 'utf8'));
+  assert.deepEqual(sidecar, { url: 'https://example.org/quant-guide', title: 'A quant interview guide', fetched: NOW.toISOString(), unit: 'r1' });
+  assert.deepEqual(inventory(id).files.map((f) => f.path), ['sources/web/r1/a-quant-interview-guide.md']);   // the sidecar is not material
+  assert.throws(() => saveWebPage(id, { unit: 'r1', url: 'https://example.org/quant-guide', title: 'Again', file: fetched('again.md') }, NOW), refusedWith(/that page is saved already/));
+  assert.throws(() => saveWebPage(id, { unit: 'r1', url: 'http://localhost:3000/api/learn', title: 'His journal', file: fetched('j.md') }, NOW), refusedWith(/localhost is not a public site/));
+  assert.throws(() => saveWebPage(id, { unit: 'r1', url: 'https://example.org/p', title: 'An html page', file: fetched('p.html', '<html></html>') }, NOW), refusedWith(/save the page as text/));
+  assert.throws(() => saveWebPage(id, { unit: 'r9', url: 'https://example.org/q', title: 'Nowhere', file: fetched('q.md') }, NOW), refusedWith(/"r9" is not one of its research units \(r1, r2\)/));
+  for (let i = 2; i <= RESEARCH.perUnit; i++) saveWebPage(id, { unit: 'r1', url: `https://example.org/p${i}`, title: `Page number ${i}`, file: fetched(`p${i}.md`) }, NOW);
+  assert.throws(() => saveWebPage(id, { unit: 'r1', url: 'https://example.org/one-more', title: 'One more', file: fetched('more.md') }, NOW), refusedWith(new RegExp(`r1 has ${RESEARCH.perUnit} pages, the most`)));
+  assert.equal(stepKind(cardOrRefuse(id)), 'research');                  // saved pages wait until research is done
+  recordResearched(id, 'r1', 'Two guides and three problem sets; nothing on market-making.', NOW, 'r-one');
+  assert.deepEqual(readClaims(id).claims.map((c) => c.unit), [['r2']]);  // r1's claim is let go with its unit done
+  assert.throws(() => recordResearched(id, 'r1', 'Again, the same thing.', NOW), refusedWith(/r1 is done already/));
+  assert.throws(() => saveWebPage(id, { unit: 'r1', url: 'https://example.org/late', title: 'Late page', file: fetched('late.md') }, NOW), refusedWith(/r1 is done already/));
+  learnCommand('researched', ['--id', id, '--unit', 'r2', '--note', 'Nothing public worth saving beyond r1.'], NOW);
+
+  // The saved pages are read like his files: the read step says where each came from, the ledger keeps it.
+  assert.equal(stepKind(cardOrRefuse(id)), 'read');
+  const read = begin(id, NOW, 'r-read').step as Extract<Step, { kind: 'read' }>;
+  assert.equal(read.files.length, RESEARCH.perUnit);
+  assert.deepEqual(read.files[0]!.web, { url: 'https://example.org/quant-guide', title: 'A quant interview guide', fetched: NOW.toISOString(), unit: 'r1' });
+  recordRead(id, read.files.map((f) => ({ path: f.path, read: 'whole', gives: 'Probability problems with answers.' })), NOW);
+  const entry = inventory(id).files[0]!.entry!;
+  assert.deepEqual(entry.web, { url: 'https://example.org/quant-guide', title: 'A quant interview guide' });
+  assert.equal(stepKind(cardOrRefuse(id)), 'map');
+  stepOf(cardOrRefuse(id), true);
+  assert.match(fs.readFileSync(outlinePath(id), 'utf8'), /Web page: A quant interview guide <https:\/\/example\.org\/quant-guide>/);
+  // The intake is recorded before the map, not after.
+  saveDefinition(id, DEFINITION({ sources: [] }), NOW);
+  assert.throws(() => recordIntake(id, INTAKE(), NOW), refusedWith(/the intake is recorded before the map/));
+});
+
+test('intake: with his material named, gather comes first; with no material and nothing to look up, the map comes straight after', async () => {
+  const folder = (await requestCard('My stats midterm, slides on the MacBook in ~/stats', NOW)).card.id;
+  begin(folder, NOW);
+  recordIntake(folder, INTAKE({ material: 'macbook:~/stats', research: [{ ask: 'The course syllabus' }] }), NOW);
+  const g = stepOf(cardOrRefuse(folder)) as Extract<Step, { kind: 'gather' }>;
+  assert.deepEqual([g.kind, g.material], ['gather', 'macbook:~/stats']);
+  assert.match(g.say, /His material \("material": macbook:~\/stats\) is not in/);
+  // A saved web page is not his material: gather is still due.
+  fs.mkdirSync(path.join(ws, 'learn', folder, 'sources', 'web', 'r1'), { recursive: true });
+  fs.writeFileSync(path.join(ws, 'learn', folder, 'sources', 'web', 'r1', 'x.md'), 'x');
+  assert.equal(stepKind(cardOrRefuse(folder)), 'gather');
+  fs.writeFileSync(path.join(ws, 'learn', folder, 'sources', 'slides.md'), '# Slides\n');
+  assert.equal(stepKind(cardOrRefuse(folder)), 'research');
+
+  const bare = (await requestCard('Teach me the basics of options pricing', NOW)).card.id;
+  begin(bare, NOW);
+  recordIntake(bare, INTAKE({ research: [] }), NOW);
+  const map = stepOf(cardOrRefuse(bare)) as Extract<Step, { kind: 'map' }>;
+  assert.deepEqual([map.kind, map.questions], ['map', 0]);
+  assert.match(map.say, /There is no material: write the map from his request, the intake/);
+});
+
+test('asks: a blocking question holds the build at wait-answer (no run launched, not stale, the watchdog waits); his answer launches the next run', async () => {
+  const T = (hour: number, minute: number) => at(20, hour, minute);
+  const calls: string[][] = [];
+  setLaunchRunner(async (args) => { calls.push(args); return args[1] === 'list' ? '{"jobs":[]}' : '{}'; });
+  const launches = () => calls.filter((c) => c[1] === 'add' && c.includes('--message')).length;
+  try {
+    const { card } = await requestCard('Help me prepare for the actuarial exam P', T(8, 0));
+    const id = card.id;
+    const b = begin(id, T(8, 1), 'r-in');
+    assert.equal(b.step.kind, 'intake');
+    assert.throws(() => askQuestion(id, { text: 'When is the exam?', why: 'The deadline.' }, T(8, 2)), refusedWith(/--assume: what the build assumes until he answers/));
+    assert.throws(() => askQuestion(id, { text: 'When?', why: 'The deadline.', blocking: true, assume: 'May' }, T(8, 2)), refusedWith(/--blocking or --assume, not both/));
+    assert.throws(() => learnCommand('ask', ['--id', id, '--text', 'Which sitting?', '--why', 'It sets the deadline.', '--options', 'only one', '--blocking'], T(8, 2)), refusedWith(/--options: 2 to 6 answers/));
+    const asked = learnCommand('ask', ['--id', id, '--text', 'Which sitting are you taking?', '--why', 'It sets the deadline and the syllabus version.', '--options', 'January|March|May', '--blocking', '--run', 'r-in'], T(8, 2)) as ReturnType<typeof askQuestion>;
+    assert.deepEqual([asked.ask.id, asked.ask.blocking, asked.ask.options, asked.waiting], ['a1', true, ['January', 'March', 'May'], true]);
+    let now = cardOrRefuse(id);
+    assert.equal(stepKind(now), 'wait-answer');
+    assert.match(now.progress.at(-1)!.note, /^Waiting for your answer: Which sitting are you taking\?$/);
+    // The run hands off: nothing is launched.
+    delete process.env.LEARN_BUILD_DISABLED;
+    const handed = await handoffCard(id, 'Asked which sitting; waiting.', T(8, 3), 'r-in');
+    assert.equal(handed.launched, 0);
+    assert.equal(launches(), 0);
+    // A run that begins meanwhile is told to hand off at once, and holds nothing.
+    const w = begin(id, T(8, 4), 'r-stray');
+    assert.deepEqual([w.step.kind, w.claim], ['wait-answer', null]);
+    assert.deepEqual((w.step as Extract<Step, { kind: 'wait-answer' }>).asks.map((a) => a.id), ['a1']);
+    // The page shows it; it is never stale, never relaunched, and cannot be made ready.
+    now = cardOrRefuse(id);
+    const summary = summaryOf(now, T(12, 0));
+    assert.deepEqual([summary.needsYou, summary.stale, summary.asks.map((a) => [a.id, a.blocking, a.options])], [true, false, [['a1', true, ['January', 'March', 'May']]]]);
+    await assert.rejects(continueCard(id, T(12, 0)), refusedWith(/waits for your answer to a question on the card/));
+    const tended = await tend(T(12, 0));
+    assert.deepEqual([tended.relaunched, tended.waiting.map((x) => [x.id, x.why])], [[], [[id, 'it waits for his answer']]]);
+    assert.throws(() => markReady(id, T(12, 0)), refusedWith(/Question a1 \("Which sitting are you taking\?"\) waits for his answer/));
+
+    // He answers on the page: recorded, a line in the progress, and the next run launched (the intake again).
+    const res = await cardPOST(req(`/api/learn/${id}`, { action: 'answer', ask: 'a1', answer: 'May' }), id);
+    assert.equal(res.status, 200);
+    now = cardOrRefuse(id);
+    assert.deepEqual([now.asks![0]!.answer, now.asks![0]!.answeredAt], ['May', now.updatedAt]);
+    assert.match(now.progress.at(-1)!.note, /^You answered "Which sitting are you taking\?": May$/);
+    assert.equal(stepKind(now), 'intake');
+    assert.equal(launches(), 1);
+    assert.equal(summaryOf(now, T(12, 1)).needsYou, false);
+    // Every later run is handed his answer.
+    const next = begin(id, T(12, 2));
+    assert.deepEqual(next.asks, [{ id: 'a1', text: 'Which sitting are you taking?', blocking: true, answer: 'May', answeredAt: now.asks![0]!.answeredAt }]);
+    // The API: an unknown question, an empty answer, another origin.
+    assert.equal((await cardPOST(req(`/api/learn/${id}`, { action: 'answer', ask: 'a9', answer: 'x' }), id)).status, 404);
+    assert.equal((await cardPOST(req(`/api/learn/${id}`, { action: 'answer', ask: 'a1', answer: '  ' }), id)).status, 400);
+    const foreign = new NextRequest(`http://127.0.0.1:3000/api/learn/${id}`, { method: 'POST', body: '{"action":"answer","ask":"a1","answer":"x"}', headers: { origin: 'https://evil.example' } });
+    assert.equal((await cardPOST(foreign, id)).status, 403);
+  } finally {
+    setLaunchRunner(null);
+  }
+});
+
+test('asks: a non-blocking question goes on with its assumption; a later answer is handed to every run; the runs at work keep their parts while the build waits', async () => {
+  const { card } = await requestCard('Probability brainteasers for quant interviews', NOW);
+  const id = card.id;
+  begin(id, NOW, 'r-in');
+  recordIntake(id, INTAKE(), NOW);
+  const asked = askQuestion(id, { text: 'Is this for a trading or a research role?', why: 'Research rounds go deeper into stochastic processes.', assume: 'A trading role: fast mental probability.' }, NOW);
+  assert.equal(asked.waiting, false);
+  assert.equal(stepKind(cardOrRefuse(id)), 'research');                  // the build goes on
+  const r1 = begin(id, NOW, 'r-one');
+  assert.deepEqual(r1.asks, [{ id: 'a1', text: 'Is this for a trading or a research role?', blocking: false, open: true, assume: 'A trading role: fast mental probability.' }]);
+  assert.deepEqual(summaryOf(cardOrRefuse(id), NOW).asks.map((a) => [a.id, a.blocking, a.assume]), [['a1', false, 'A trading role: fast mental probability.']]);
+  assert.equal(summaryOf(cardOrRefuse(id), NOW).needsYou, false);
+  // A blocking question asked while r-one holds r1: the build waits, and r-one keeps its unit.
+  askQuestion(id, { text: 'Do you want market-making games too?', why: 'They need a topic of their own.', blocking: true }, NOW);
+  assert.equal(stepKind(cardOrRefuse(id)), 'wait-answer');
+  assert.deepEqual(settle(cardOrRefuse(id), readClaims(id), NOW).claims.map((c) => [c.runId, c.unit]), [['r-one', ['r1']]]);
+  // Answered (builds off: nothing launched, all the same recorded): research again, r1 still held by r-one.
+  const out = await answerAsk(id, 'a2', 'Yes', NOW);
+  assert.equal(out.launched, 0);
+  const r2 = begin(id, NOW, 'r-two');
+  assert.deepEqual([r2.step.kind, r2.claim?.unit], ['research', ['r2']]);
+  await answerAsk(id, 'a1', 'Trading', NOW);
+  assert.deepEqual(begin(id, NOW, 'r-three').asks.map((a) => [a.id, 'answer' in a ? a.answer : null]), [['a1', 'Trading'], ['a2', 'Yes']]);
+  assert.deepEqual(summaryOf(cardOrRefuse(id), NOW).asks, []);
+  // At most five open at once; a ready card does not wait.
+  for (let i = 0; i < 5; i++) askQuestion(id, { text: `Question number ${i}?`, why: 'To know more.', assume: 'The usual.' }, NOW);
+  assert.throws(() => askQuestion(id, { text: 'One more question?', why: 'To know more.', assume: 'The usual.' }, NOW), refusedWith(/5 questions wait for his answer already/));
+  const ready = builtCard();
+  assert.throws(() => askQuestion(ready.id, { text: 'Which week next?', why: 'To add items.', blocking: true }, NOW), refusedWith(/A ready card does not wait/));
+});
+
+test('research addresses: public http(s) pages only', () => {
+  for (const ok of ['https://example.org/a', 'http://www.fcc.gov/x', 'https://fdic.gov', 'https://[2606:4700::1111]/']) assert.equal(urlProblem(ok), null, ok);
+  for (const bad of ['file:///home/me/notes.md', 'http://localhost:3000', 'http://127.0.0.1/', 'http://10.0.0.5/', 'http://192.168.1.2/', 'http://100.101.1.1/', 'https://laptop.tail1234.ts.net/x', 'http://[::1]/', 'https://user:pw@example.org/', 'http://intranet/', 'not a url']) {
+    assert.notEqual(urlProblem(bad), null, bad);
+  }
+});
+
+test('reading lighter: a PDF with a text layer is read from its text, and only sheets with a page of little text are in front of the run', { skip: !pdfToolsAvailable() }, () => {
+  process.env.LEARN_MONTAGE_DISABLED = '1';
+  const card = createCard('Deep learning final', NOW);
+  const b = begin(card.id, NOW);
+  // Pages 1 and 3 have a good text layer, page 2 none (a figure, a scan).
+  const words = 'The softmax of a vector is its exponentials divided by their sum; subtract the maximum first so that nothing overflows. '.repeat(3);
+  fs.writeFileSync(path.join(b.paths.sources, 'slides.pdf'), wordsPdf([words, '', words]));
+  const step = begin(card.id, NOW).step as Extract<Step, { kind: 'read' }>;
+  const f = step.files.find((x) => x.path === 'sources/slides.pdf')!;
+  assert.deepEqual([f.pages, f.look, f.sheets?.map((sh) => sh.pages)], [3, [2], [[2, 2]]]);
+  assert.match(fs.readFileSync(f.text!, 'utf8'), /--- page 3 ---\nThe softmax of a vector/);
+  assert.match(step.say, /read all of its text, one outline line per page, and look at every sheet given: the pages with little text/);
+  // Still read whole: an outline line for nearly every page, from the text.
+  assert.throws(() => recordRead(card.id, [{ path: 'sources/slides.pdf', read: 'whole', gives: 'Softmax.', outline: [{ page: 2, says: 'A figure of the softmax curve.' }] }], NOW), refusedWith(/outline: lines for 1 of its 3 pages/));
+});
+
+// A card made before intake, built through every step with several runs at once: the steps, the units handed out,
+// the runs wanted and the claims, exactly as before intake, asks and research existed (recorded from that code).
+test('a card made before intake (the live card\'s shape) is routed exactly as before', () => {
+  const D = { ...DEFINITION({ sources: [] }), basis: 'Cover page.' };
+  const trace: unknown[] = [];
+  const card0 = createCard('Deep learning final', NOW);
+  const id = card0.id;
+  const snap = (label: string) => {
+    const card = cardOrRefuse(id);
+    const claims = settle(card, readClaims(id), NOW);
+    const s = stepOf(card, false, notHeld(claims));
+    trace.push([label, stepKind(card), s.kind, unitOf(s)?.unit ?? null, unitsLeft(card), wanted(card, claims), claims.claims.map((c) => [c.step, c.unit.length])]);
+  };
+  const I = (slug: string, topics: string[], difficulty = 'easy', over: Record<string, unknown> = {}) => ({ ...ITEM(slug, topics, difficulty, over), title: slug, answer: [text('$$\\sigma\'(x) = \\sigma(x)(1-\\sigma(x)) = \\tfrac14$$')] });
+  const FILL11 = [
+    I('matrix-shapes', ['linear-algebra']), I('outer-product', ['linear-algebra']), I('rank-one', ['linear-algebra'], 'medium'),
+    I('mlp-backprop', ['backprop', 'linear-algebra'], 'medium'), I('softmax-grad', ['backprop'], 'hard'),
+    I('conv-output-size', ['cnn'], 'easy', { kind: 'Multiple choice' }), I('conv-params', ['cnn']), I('pooling-grad', ['cnn', 'backprop'], 'medium'),
+    I('attention-shapes', ['attention'], 'easy', { kind: 'Multiple choice' }), I('scaled-dot', ['attention']), I('mask-softmax', ['attention', 'backprop'], 'medium'),
+  ];
+  const SOURCE4 = [
+    I('mlp-221', ['backprop'], 'medium', { origin: 'source', carries: 'q1', kind: 'Worked problem' }),
+    I('causal-mask', ['attention'], 'easy', { origin: 'source', carries: 'q2', kind: 'Multiple choice', minutes: 1 }),
+    I('softmax-by-hand', ['backprop'], 'hard', { origin: 'source', carries: 'q3' }),
+    I('strided-conv', ['cnn'], 'easy', { origin: 'source', carries: 'q4', kind: 'Fill in the blank' }),
+  ];
+  snap('new');
+  const b = begin(id, NOW, 'r-a1');
+  snap('begun');
+  fs.writeFileSync(path.join(b.paths.sources, 'practice.md'), '# Practice exam\nQ1. Backprop.\nQ2. Mask.\nQ3. Softmax.\nQ4. Conv.\n');
+  fs.writeFileSync(path.join(b.paths.sources, 'notes.md'), '# Notes\n');
+  snap('gathered');
+  begin(id, NOW, 'r-a2');
+  snap('read-claimed');
+  recordRead(id, [{ path: 'sources/notes.md', read: 'whole', gives: 'Notes.' }, { path: 'sources/practice.md', read: 'whole', gives: 'The practice exam.', questions: ['Q1', 'Q2', 'Q3', 'Q4'].map((w) => ({ where: w, what: `Question ${w}.` })) }], NOW);
+  snap('read');
+  saveDefinition(id, D, NOW);
+  snap('mapped');
+  begin(id, NOW, 'r-a3');
+  snap('triage-claimed');
+  recordTriage(id, ['q1', 'q2', 'q3', 'q4'].map((q) => ({ id: q, verdict: 'posed' as const })), NOW);
+  snap('triaged');
+  recordModels(id, { q: 'q1,q2', points: 'q1=10,q2=2', pace: '60/100', none: false, why: 'The practice exam.' }, NOW);
+  snap('models');
+  saveItems(id, [...SOURCE4, ...FILL11], NOW);
+  snap('items');
+  saveItems(id, [I('mlp-v1', ['backprop'], 'medium', { origin: 'variation', varies: 'q1', kind: 'Worked problem', minutes: 6 }), I('mlp-v2', ['backprop'], 'medium', { origin: 'variation', varies: 'q1', kind: 'Worked problem', minutes: 6 }), I('mlp-v3', ['backprop'], 'medium', { origin: 'variation', varies: 'q1', kind: 'Worked problem', minutes: 6 }), I('mask-v1', ['attention'], 'easy', { origin: 'variation', varies: 'q2', kind: 'Multiple choice', minutes: 1 })], NOW);
+  snap('varied');
+  for (const r of ['r-s1', 'r-s2', 'r-s3', 'r-s4']) { const x = begin(id, NOW, r); trace.push(['begin', r, x.step.kind, x.claim?.unit.length ?? null]); }
+  snap('solve-claimed');
+  const card = cardOrRefuse(id);
+  card.items = card.items.map((i, n) => ({ ...i, solved: { sig: itemSig(i), answer: 'x', verdict: n === 0 ? 'disagree' as const : 'agree' as const, why: 'Because it is not.', at: NOW.toISOString() } }));
+  writeCard(card, NOW);
+  snap('solved');
+  recordSolved(id, { slug: card.items[0]!.slug, itemRight: 'The item stands, worked again.' }, NOW);
+  snap('fixed');
+  assert.equal(cardOrRefuse(id).intake, undefined);
+  assert.deepEqual(trace, [
+    ['new', 'gather', 'gather', null, 0, 1, []], ['begun', 'gather', 'gather', null, 0, 0, [['gather', 0]]],
+    ['gathered', 'read', 'read', ['sources/notes.md', 'sources/practice.md'], 1, 1, []], ['read-claimed', 'read', 'wait', null, 1, 0, [['read', 2]]],
+    ['read', 'map', 'map', null, 0, 1, []], ['mapped', 'triage', 'triage', ['q1', 'q2', 'q3', 'q4'], 1, 1, []],
+    ['triage-claimed', 'triage', 'wait', null, 1, 0, [['triage', 4]]], ['triaged', 'models', 'models', null, 0, 1, []],
+    ['models', 'source-items', 'source-items', ['q1', 'q2', 'q3', 'q4'], 1, 1, []], ['items', 'variations', 'variations', ['q1'], 2, 2, []],
+    ['varied', 'solve', 'solve', ['matrix-shapes', 'outer-product', 'rank-one', 'mlp-221', 'softmax-by-hand', 'mlp-backprop', 'softmax-grad', 'mlp-v1'], 3, 3, []],
+    ['begin', 'r-s1', 'solve', 8], ['begin', 'r-s2', 'solve', 8], ['begin', 'r-s3', 'solve', 3], ['begin', 'r-s4', 'wait', null],
+    ['solve-claimed', 'solve', 'wait', null, 3, 0, [['solve', 8], ['solve', 8], ['solve', 3]]],
+    ['solved', 'fix', 'fix', null, 0, 1, []], ['fixed', 'fix', 'fix', null, 0, 1, []],
+  ]);
 });

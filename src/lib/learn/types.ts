@@ -71,6 +71,47 @@ export interface LearnModels {
 /** The test's pace, from the material: `minutes` for `points` (60 minutes for 100 points). `points` is the test's total. */
 export interface LearnPace { minutes: number; points: number }
 
+/**
+ * What the first run of a new card decides from his request (`learn intake`): what the card is for, by when, and where
+ * its material comes from. `material`: where his material is (a host and path he named, files he attached); null when
+ * there is none. `research`: what to look up on the web (public pages only), one unit of the parallel research step
+ * each; empty when the web is not needed. A card made before intake existed has no intake (undefined) and is built as
+ * it always was; a new one is made with `intake: null` (due).
+ */
+export interface LearnIntake {
+  goal: string;
+  deadline: string | null;             // YYYY-MM-DD, or null when there is none
+  purpose: string;                     // what the card is for, in a few words: "exam", "interview", "a skill"
+  material: string | null;
+  plan: string;                        // the source plan in a sentence or two: what comes from where, and why
+  research: LearnResearch[];
+  assumptions: string[];               // what the build assumes where his request says nothing
+  at: string;
+}
+/** One thing to look up on the web; `done` once a run has searched it and saved what it found under sources/web/<id>/. */
+export interface LearnResearch { id: string; ask: string; done?: { at: string; note: string; saved: number; run?: string } }
+/** A public page a research run saved (sources/web/<unit>/<file>), as its sidecar (<file>.source.json) records it. */
+export interface WebSource { url: string; title: string; fetched: string; unit: string }
+
+/**
+ * A question a run asks him (`learn ask`). A blocking one stops the build (the step is `wait-answer`) until he
+ * answers; a non-blocking one goes on with `assume`, which later runs read beside his answer when it comes.
+ */
+export interface LearnAsk {
+  id: string;                          // 'a1'
+  text: string;
+  why: string;
+  options?: string[];                  // answers he can press; he may still write his own
+  blocking: boolean;
+  assume?: string;                     // non-blocking: what the build assumes until he answers
+  answer?: string;
+  answeredAt?: string;
+  askedAt: string;
+  run?: string;
+}
+/** An ask as the page shows it. */
+export type LearnAskView = Pick<LearnAsk, 'id' | 'text' | 'why' | 'options' | 'blocking' | 'assume' | 'askedAt'>;
+
 /** A card as it is stored: learn/<id>/card.json under the backend data dir. His scores and attempts are beside it in record.json (a PracticeStore). */
 export interface LearnCard {
   version: 1;
@@ -93,6 +134,8 @@ export interface LearnCard {
   models?: LearnModels;                // missing: not recorded yet (the build's models step records it)
   pace?: LearnPace;                    // missing: unknown
   reopened?: { at: string; why: string };   // a ready card sent back to building (`learn reopen`), until a run begins or he continues it
+  intake?: LearnIntake | null;         // null: due (a new card's first step); missing: a card made before intake, built as before
+  asks?: LearnAsk[];                   // questions runs asked him, answered or not, oldest first
   createdAt: string;
   updatedAt: string;
 }
@@ -119,6 +162,8 @@ export interface LearnCardSummary {
   streak: number;                      // days in a row with a try, ending today or yesterday
   next: { title: string; topic: string; kind: string } | null;   // what the rule would give him now
   weakest: { name: string; score: number; target: number }[];    // up to three topics where practice pays most
+  asks: LearnAskView[];                // questions he has not answered, oldest first
+  needsYou: boolean;                   // a blocking one among them: the build waits for him
 }
 
 /** Everything a card's workspace shows: the practice view, and what a card adds to it. */
@@ -126,6 +171,7 @@ export interface LearnView extends PracticeView {
   card: {
     id: string; name: string; goal: string; deadline: string | null; daysLeft: number | null;
     basis: string; status: CardStatus; sources: LearnSource[]; readiness: number | null;
+    asks: LearnAskView[];              // questions he has not answered
   };
   /** What the current pick's item adds to the pick; null when there is no pick. */
   item: { kind: string; origin: ItemOrigin; minutes: number | null; question: PostBlock[]; answer: PostBlock[]; sources: ItemSource[] } | null;

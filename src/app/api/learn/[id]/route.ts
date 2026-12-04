@@ -8,7 +8,7 @@ type Context = { params: Promise<{ id: string }> };
 
 /**
  * /api/learn/[id]: one learning card's workspace (../handler.ts). GET: the LearnView. POST: report · score ·
- * repick · next · continue · archive.
+ * repick · next · continue · answer · archive.
  */
 export async function GET(_req: NextRequest, { params }: Context) {
   return cardGET((await params).id);

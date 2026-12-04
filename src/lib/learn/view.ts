@@ -5,7 +5,8 @@ import { practice } from '../practice/practice.ts';
 import { rankTopics, targetOf } from '../practice/roi.ts';
 import { attemptAt, pickOf, readStore, streakOf, todayOf, triesOn, upNext } from '../practice/store.ts';
 import type { PracticeStore, SkillState } from '../practice/types.ts';
-import { isStale } from './store.ts';
+import { askView } from './intake.ts';
+import { blockingAsks, isStale, openAsks } from './store.ts';
 import { cardTrack, daysLeft } from './track.ts';
 import type { LearnCard, LearnCardSummary, LearnView } from './types.ts';
 
@@ -59,6 +60,8 @@ export function summaryOf(card: LearnCard, now = new Date()): LearnCardSummary {
         name: card.topics.find((t) => t.id === roi.topic)?.name ?? roi.topic, score: store.skills[roi.topic]?.score ?? track.startScore, target: roi.target,
       }))
       : [],
+    asks: openAsks(card).map(askView),
+    needsYou: card.status !== 'ready' && blockingAsks(card).length > 0,
   };
 }
 
@@ -91,6 +94,7 @@ export function learnView(card: LearnCard, now = new Date()): LearnView {
     card: {
       id: card.id, name: card.name, goal: card.goal, deadline: card.deadline, daysLeft: daysLeft(card, now),
       basis: card.basis, status: card.status, sources: card.sources.map((s) => ({ ...s })), readiness: readinessOf(card, store.skills),
+      asks: openAsks(card).map(askView),
     },
     item: item ? { kind: item.kind, origin: item.origin, minutes: item.minutes, question: item.question, answer: item.answer, sources: item.sources } : null,
     today: view.today,

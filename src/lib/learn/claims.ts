@@ -1,5 +1,5 @@
-// Who is doing what in a build, so that several runs can work on one card at once. A parallel step (read, triage,
-// source-items, topic-items, variations, solve; steps.ts) comes in units: `begin` hands each run a unit nobody else holds and records a
+// Who is doing what in a build, so that several runs can work on one card at once. A parallel step (research, read,
+// triage, source-items, topic-items, variations, solve; steps.ts) comes in units: `begin` hands each run a unit nobody else holds and records a
 // claim on it with a 35-minute lease (longer than a run's 30-minute hard timeout). A serial step's run holds a claim too (no unit), so that no second run is
 // launched beside it. A claim is let go when the run's deliverable is recorded (the keys it holds are done), when
 // the run hands off, when its step is over, or when its lease runs out.
@@ -64,7 +64,8 @@ export function writeClaims(id: string, claims: Claims) {
  *
  * One exception: a card built before the models step existed meets it in the middle of a parallel step (topic-items,
  * say). The runs at work there keep their claims (on keys not done yet) until they hand off, so that the models run
- * starts when they are done and no unit is handed out twice when the step comes back.
+ * starts when they are done and no unit is handed out twice when the step comes back. The same while the build waits
+ * for his answer (`wait-answer`): every run at work keeps what it holds, so his answer launches no run beside them.
  */
 export function settle(card: LearnCard, claims: Claims, now: Date): Claims {
   const t = now.toISOString();
@@ -75,7 +76,7 @@ export function settle(card: LearnCard, claims: Claims, now: Date): Claims {
     if (!opens.has(step)) opens.set(step, openKeys(card, step));
     return opens.get(step)!;
   };
-  const kept = (c: Claim) => c.step === kind || (kind === 'models' && isParallel(c.step));
+  const kept = (c: Claim) => c.step === kind || kind === 'wait-answer' || (kind === 'models' && isParallel(c.step));
   const held = claims.claims
     .filter((c) => c.until > t && kept(c))
     .map((c) => {
@@ -97,11 +98,12 @@ export const notHeld = (claims: Claims) => {
 /**
  * How many runs to launch now: in a parallel step, enough to fill PARALLEL with the units nobody holds (never more
  * runs than such units, counting runs launched and not begun); in a serial step one, only when nothing else holds a
- * claim or is about to begin. `claims` settled.
+ * claim or is about to begin; none while the build waits for his answer. `claims` settled.
  */
 export function wanted(card: LearnCard, claims: Claims): number {
   if (card.status === 'ready') return 0;
   const kind = stepKind(card);
+  if (kind === 'wait-answer') return 0;
   const live = claims.claims.length, scheduled = claims.scheduled.length;
   if (!isParallel(kind)) return live === 0 && scheduled === 0 ? 1 : 0;
   return Math.max(0, Math.min(PARALLEL - live - scheduled, unitsLeft(card, notHeld(claims)) - scheduled));
@@ -129,6 +131,9 @@ export function claimStep(card: LearnCard, runId: string, now: Date): Taken {
   const until = new Date(now.getTime() + LEASE_MS).toISOString();
   if (kind === 'ready') {
     step = { kind: 'ready' };
+  } else if (kind === 'wait-answer') {
+    // Nothing to hold: the run hands off at once.
+    step = stepOf(card);
   } else if (isParallel(kind)) {
     const mine = claims.claims.find((c) => c.runId === runId);
     if (mine) {

@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { writeJsonFileAtomic } from '../backend-data.ts';
 import { pdfFactsOf, pdfToolsAvailable, THIN_PAGE_CHARS } from './pages.ts';
 import { cardFolder, learnDataDir, LearnError, withCardLock } from './store.ts';
+import type { WebSource } from './types.ts';
 
 export { pdfToolsAvailable, THIN_PAGE_CHARS };
 
@@ -26,6 +27,7 @@ export interface ReadingEntry {
   outline?: { page: number; says: string }[];
   questions: LedgerQuestion[];         // the questions in it the target could ask, not listed under another file
   copyOf?: string;                     // a skipped file: the file it is a copy of
+  web?: { url: string; title: string }; // a public page a research run saved (its sidecar), so the map can cite it
   at: string;                          // ISO time it was recorded
 }
 export interface Waiver { id: string; why: string; at: string }
@@ -68,8 +70,26 @@ export function ledgerWrittenAt(id: string): number {
   try { return fs.statSync(readingFile(id)).mtimeMs; } catch { return 0; }
 }
 
+// ---- Public pages a research run saved: sources/web/<unit>/<file>, each with a sidecar <file>.source.json saying
+// where it came from. The sidecar is not material: it is left out of the files, and read beside its page.
+
+export const WEB_DIR = 'sources/web';
+export const SIDECAR = '.source.json';
+export const isWebPath = (rel: string) => rel.startsWith(`${WEB_DIR}/`);
+/** The sidecar of a saved page: where it came from, and when; null for a file that is not one or has none. */
+export function webSourceOf(id: string, rel: string): WebSource | null {
+  if (!isWebPath(rel)) return null;
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(cardFolder(id), `${rel}${SIDECAR}`), 'utf8')) as Partial<WebSource>;
+    if (typeof raw.url !== 'string' || typeof raw.title !== 'string') return null;
+    return { url: raw.url, title: raw.title, fetched: typeof raw.fetched === 'string' ? raw.fetched : '', unit: typeof raw.unit === 'string' ? raw.unit : '' };
+  } catch {
+    return null;
+  }
+}
+
 export interface SourceFile { path: string; abs: string; bytes: number; mtime: number; kind: FileKind }
-/** Every file under the card's sources/, as paths relative to the card's folder; hidden and empty files are left out. */
+/** Every file under the card's sources/, as paths relative to the card's folder; hidden and empty files, and web pages' sidecars, are left out. */
 export function sourceFiles(id: string): SourceFile[] {
   const folder = cardFolder(id);
   const out: SourceFile[] = [];
@@ -78,6 +98,7 @@ export function sourceFiles(id: string): SourceFile[] {
     try { names = fs.readdirSync(path.join(folder, rel), { withFileTypes: true }); } catch { return; }
     for (const d of names) {
       if (d.name.startsWith('.')) continue;
+      if (d.isFile() && d.name.endsWith(SIDECAR)) continue;
       const child = `${rel}/${d.name}`;
       if (d.isDirectory()) walk(child);
       else if (d.isFile()) {
@@ -108,6 +129,7 @@ export function inventory(id: string) {
       path: f.path, bytes: f.bytes, kind: f.kind,
       ...(pdf ? { pages: pdf.pages, thinPages: pdf.thinPages } : {}),
       ...(f.kind === 'text' ? { lines: lineCount(f.abs) } : {}),
+      ...(isWebPath(f.path) ? { web: webSourceOf(id, f.path) } : {}),
       entry: ledger.get(f.path) ?? null,
     };
   });
@@ -210,6 +232,8 @@ function recordReadingLocked(id: string, input: unknown[], allowed: ReadonlySet<
 
   let nextQ = ledger.nextQ;
   const entries: ReadingEntry[] = parsed.map((e) => {
+    // A saved web page is read like his files; its entry keeps where it came from.
+    const web = webSourceOf(id, e.path);
     // A question keeps its id when its file is recorded again with the same `where`.
     const old = [...(recorded.get(e.path)?.questions ?? [])];
     const questions = (e.questions ?? []).map((q) => {
@@ -223,6 +247,7 @@ function recordReadingLocked(id: string, input: unknown[], allowed: ReadonlySet<
       ...(e.outline?.length ? { outline: [...e.outline].sort((a, b) => a.page - b.page) } : {}),
       questions,
       ...(e.copyOf ? { copyOf: e.copyOf } : {}),
+      ...(web ? { web: { url: web.url, title: web.title } } : {}),
       at: now.toISOString(),
     };
   });

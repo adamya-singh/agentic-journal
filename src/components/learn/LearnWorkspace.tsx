@@ -15,6 +15,7 @@ import { learnOf } from '@/components/practice/parts';
 import type { LearnCardSummary, LearnView } from '@/lib/learn/types';
 import type { SunriseData } from '@/lib/sunrise/data';
 import { deadlineWords, readinessPercent, readinessWords } from './words';
+import { Asks } from './Asks';
 
 /** The workspace's styles: Sunrise's (nested under .sr-hero), the pane's, and the practice sheets'. */
 export const WORKSPACE_CSS = SUNRISE_CSS + BRIEF_CSS + CHAT_CSS + PANE_CSS + EXPERIMENTS_CSS + PRACTICE_CSS;
@@ -39,10 +40,10 @@ function useNarrow(): boolean {
   return narrow;
 }
 
-type CardFacts = Pick<LearnView['card'], 'name' | 'goal' | 'deadline' | 'daysLeft' | 'readiness'> & { basis: string; sources: LearnView['card']['sources'] };
+type CardFacts = Pick<LearnView['card'], 'id' | 'name' | 'goal' | 'deadline' | 'daysLeft' | 'readiness'> & { basis: string; sources: LearnView['card']['sources']; asks: LearnView['card']['asks'] };
 
-/** The card in a few lines, at the head of the brief. */
-function CardBrief({ card }: { card: CardFacts }) {
+/** The card in a few lines, at the head of the brief, with any question OpenClaw has for him. */
+function CardBrief({ card, onAnswered }: { card: CardFacts; onAnswered: () => void }) {
   const due = deadlineWords(card.deadline, card.daysLeft);
   const ready = readinessPercent(card.readiness);
   return (
@@ -50,6 +51,7 @@ function CardBrief({ card }: { card: CardFacts }) {
       <span className="lb-k">Learning card</span>
       <h2 className="lb-name">{card.name}</h2>
       {card.goal !== '' && <p className="lb-goal">{card.goal}</p>}
+      <Asks cardId={card.id} asks={card.asks ?? []} onAnswered={onAnswered} />
       <p className="lb-facts">
         {due && <span className={`lb-due ${due.tone}`}>{due.text}</span>}
         <span className="lb-ready">
@@ -111,7 +113,7 @@ export function LearnWorkspace({ summary, onClose, onOpen, onChanged }: {
               taskId={trackId}
               data={NO_SKY}
               record
-              briefHead={<CardBrief card={facts} />}
+              briefHead={<CardBrief card={facts} onAnswered={changed} />}
               sheets={[
                 { id: 'learn-today', label: 'Today’s problem', title: pick?.title, node: <TodaySheet lc={lc} onOpenHere={(url) => pager.current?.(url)} onAsk={(text) => asker.current?.(text)} /> },
                 { id: 'learn-map', label: 'Skill map', node: <SkillMapSheet lc={lc} /> },

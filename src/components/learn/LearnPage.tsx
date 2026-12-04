@@ -9,6 +9,7 @@ import type { LearnCardSummary } from '@/lib/learn/types';
 import { ago } from '@/components/practice/parts';
 import { LEARN_CSS } from './learn-css';
 import { LearnWorkspace, WORKSPACE_CSS } from './LearnWorkspace';
+import { Asks } from './Asks';
 import { deadlineWords, readinessPercent, readinessWords, solvedWords } from './words';
 
 const serif = Instrument_Serif({ weight: '400', style: ['normal', 'italic'], subsets: ['latin'], variable: '--font-instrument-serif' });
@@ -143,7 +144,7 @@ function Ask({ empty, building, onAsked }: { empty: boolean; building: boolean; 
         onChange={(event) => setPrompt(event.target.value)}
         onKeyDown={(event) => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) void send(); }}
       />
-      <p className="ln-hint" id={hint}>It helps to say what it is for, by when, and where the material is.</p>
+      <p className="ln-hint" id={hint}>It helps to say what it is for, by when, and where the material is, if there is any. OpenClaw asks on the card when it needs to know more.</p>
       <div className="ln-row">
         <button type="submit" className="ln-go" disabled={busy || prompt.trim() === ''}>{busy ? 'Asking…' : 'Ask OpenClaw'}</button>
         {!building && <p className="ln-warn">OpenClaw cannot be reached from the Journal right now. Your request will be kept and will wait until it can.</p>}
@@ -168,6 +169,7 @@ function Card({ card, reachable, onOpen, onChanged }: { card: LearnCardSummary; 
   return (
     <li className={`ln-card ${ready ? 'ready' : card.stale ? 'stale' : card.status}`}>
       <div className="ln-top">
+        {card.needsYou && <span className="ln-due needs">needs you</span>}
         {due && <span className={`ln-due ${due.tone}`}>{due.text}</span>}
         {ready && card.streak > 1 && <span className="ln-streak">{card.streak} days in a row</span>}
         {archiving === '' && <button type="button" className="ln-x" onClick={() => setArchiving('ask')} aria-label={`Archive ${card.name}`}>Archive</button>}
@@ -176,6 +178,7 @@ function Card({ card, reachable, onOpen, onChanged }: { card: LearnCardSummary; 
         ? <h2 className="ln-name"><button type="button" className="ln-open" onClick={onOpen}>{card.name}</button></h2>
         : !namedFromPrompt(card) && <h2 className="ln-name">{card.name}</h2>}
       {ready ? <ReadyBody card={card} /> : <BuildBody card={card} reachable={reachable} onContinue={() => void act('continue')} />}
+      <Asks cardId={card.id} asks={card.asks ?? []} onAnswered={onChanged} />
       {archiving !== '' && (
         <div className="ln-confirm" role="group" aria-label="Archive this card">
           <p>Archive it? It leaves this page; its files and your scores are kept.</p>
@@ -240,6 +243,10 @@ function BuildBody({ card, reachable, onContinue }: { card: LearnCardSummary; re
           <p className="ln-st"><b>The build stopped.</b></p>
           {card.error && <p className="ln-why">{card.error}</p>}
           <button type="button" className="ln-b" disabled={busy} onClick={again}>{busy ? 'Starting…' : 'Try again'}</button>
+        </div>
+      ) : card.needsYou ? (
+        <div className="ln-state quiet" role="status">
+          <p className="ln-st"><b>Waiting for you.</b> OpenClaw asked something it cannot go on without; your answer below continues the build.</p>
         </div>
       ) : card.stale ? (
         <div className="ln-state quiet">

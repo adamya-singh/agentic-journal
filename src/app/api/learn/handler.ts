@@ -7,6 +7,7 @@ import { applyPracticeChange, PracticeBody, practiceRefusal } from '@/app/api/pr
 import { PracticeError } from '@/lib/practice/error';
 import { practice } from '@/lib/practice/practice';
 import { buildsAvailable, continueCard, requestCard } from '@/lib/learn/requests';
+import { answerAsk } from '@/lib/learn/asks';
 import { archiveCard, cardOrRefuse, listCards, PROMPT_MAX, PROMPT_MIN } from '@/lib/learn/store';
 import { cardTrack } from '@/lib/learn/track';
 import { learnView, summaryOf } from '@/lib/learn/view';
@@ -52,12 +53,14 @@ export async function cardGET(id: string) {
 
 /** The practice changes a card takes. A card has no paid plan and no profile on a site. */
 const CARD_PRACTICE = new Set(['report', 'score', 'repick', 'next']);
-const CHANGES = 'report {outcome, minutes, note}, score {topic, score, why}, repick, next, continue or archive';
+const CHANGES = 'report {outcome, minutes, note}, score {topic, score, why}, repick, next, continue, answer {ask, answer} or archive';
+const AnswerBody = z.object({ action: z.literal('answer'), ask: z.string().trim().min(1).max(20), answer: z.string() }).strict();
 
 /**
  * POST /api/learn/[id]: one change, then the view.
  * {action: 'report', outcome, minutes?, note?} · {action: 'score', topic, score, why?} · {action: 'repick'} ·
  * {action: 'next'} (practice, a ready card only) · {action: 'continue'} (relaunch a failed or stale build) ·
+ * {action: 'answer', ask, answer} (his answer to a question a run asked; the build goes on when none blocks it) ·
  * {action: 'archive'} (off the grid; GET then answers 404)
  */
 export async function cardPOST(req: NextRequest, id: string) {
@@ -71,6 +74,10 @@ export async function cardPOST(req: NextRequest, id: string) {
       archiveCard(id, now);
     } else if (action === 'continue') {
       await continueCard(id, now);
+    } else if (action === 'answer') {
+      const parsed = AnswerBody.safeParse(body);
+      if (!parsed.success) throw new PracticeError('Send {action: "answer", ask: "<its id>", answer: "<your answer>"}.');
+      await answerAsk(id, parsed.data.ask, parsed.data.answer, now);
     } else if (typeof action === 'string' && CARD_PRACTICE.has(action)) {
       const parsed = PracticeBody.safeParse(body);
       if (!parsed.success) throw new PracticeError(`That change is missing something. Use ${CHANGES}.`);

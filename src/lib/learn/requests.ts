@@ -9,7 +9,7 @@ import { isOpenClawCliAvailable, runOpenClawCli } from '../openclaw-cron.ts';
 import { PracticeError } from '../practice/error.ts';
 import { newRunId, PARALLEL, readClaims, releaseRun, schedule, settle, wanted, writeClaims } from './claims.ts';
 import { warmPdfFacts } from './steps.ts';
-import { cardOrRefuse, changeCard, createCard, isStale, lastHeard, withCardLock } from './store.ts';
+import { blockingAsks, cardOrRefuse, changeCard, createCard, isStale, lastHeard, withCardLock } from './store.ts';
 import type { LearnCard } from './types.ts';
 
 export const LEARN_SKILL = 'agentic-journal-learning-card';
@@ -112,9 +112,9 @@ export async function fillCard(id: string, now = new Date(), delayMs = HANDOFF_D
   return launchRuns(id, runIds, now, delayMs, false);
 }
 
-/** He asks for a card: it is made (status requested) and its build launched when that is possible. */
+/** He asks for a card: it is made (status requested, its intake due) and its build launched when that is possible. */
 export async function requestCard(prompt: string, now = new Date()): Promise<{ card: LearnCard; launched: boolean }> {
-  const card = createCard(prompt, now);
+  const card = createCard(prompt, now, { intake: true });
   const launched = (await fillCard(card.id, now)).length > 0;
   return { card: cardOrRefuse(card.id), launched };
 }
@@ -123,6 +123,7 @@ export async function requestCard(prompt: string, now = new Date()): Promise<{ c
 export async function continueCard(id: string, now = new Date()): Promise<{ card: LearnCard; launched: boolean }> {
   const card = cardOrRefuse(id);
   if (card.status === 'ready') throw new PracticeError(`"${card.name}" is ready; there is no build to continue.`, 409);
+  if (card.status !== 'failed' && blockingAsks(card).length > 0) throw new PracticeError(`"${card.name}" waits for your answer to a question on the card; answering it continues the build.`, 409);
   if (card.status !== 'failed' && !isStale(card, now)) {
     const minutes = Math.max(0, Math.round((now.getTime() - Date.parse(lastHeard(card))) / 60_000));
     throw new PracticeError(`"${card.name}" is still being built (last heard from ${minutes} min ago); it can be continued once nothing has been heard for 40 minutes.`, 409);

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { digest } from '../practice/cli.ts';
 import { begin, check, clearModels, dropItem, failBuild, markReady, note, recordModels, recordRead, recordSolved, reopenCard, saveDefinition, saveItems, showCard, showItem, triage, waive, waiveVariations } from './build.ts';
 import { inventory } from './reading.ts';
+import { askQuestion, recordIntake, recordResearched, saveWebPage } from './asks.ts';
 import { handoffCard } from './requests.ts';
 import { cardOrRefuse, LearnError, listCards } from './store.ts';
 import { isRunId } from './claims.ts';
@@ -15,6 +16,10 @@ export const LEARN_USAGE = [
   'learn list',
   'learn begin --id <id> [--run <run id>]',
   'learn note --id <id> --text "<what I am doing now>"',
+  'learn intake --id <id> --file intake.json',
+  'learn ask --id <id> --text "<question>" --why "<what the answer changes>" [--options "a|b|c"] (--blocking | --assume "<what the build assumes until he answers>") [--run <run id>]',
+  'learn web --id <id> --unit <r1> --url <url> --title "<title>" --file <page.md|page.pdf> [--run <run id>]',
+  'learn researched --id <id> --unit <r1> --note "<what was found, what is missing>" [--run <run id>]',
   'learn save --id <id> --file card.json',
   'learn items --id <id> --file items.json',
   'learn drop --id <id> --slug <slug>',
@@ -77,6 +82,28 @@ export function learnCommand(command: string | undefined, args: string[], now = 
     case 'note': {
       const usage = 'learn note --id <id> --text "<what I am doing now>"';
       return note(id(usage), needed(args, 'text', usage), now);
+    }
+    case 'intake': {
+      const usage = 'learn intake --id <id> --file intake.json  ({name?, goal, deadline, purpose, material, plan, research: [{id?, ask}], assumptions})';
+      return recordIntake(id(usage), readJson(needed(args, 'file', usage)), now);
+    }
+    case 'ask': {
+      const usage = 'learn ask --id <id> --text "<the question, as he reads it>" --why "<what the answer changes>" [--options "a|b|c"] (--blocking | --assume "<what the build assumes until he answers>") [--run <run id>]';
+      for (const name of ['text', 'why', 'options', 'assume', 'run']) if (args.includes(`--${name}`) && flag(args, name) === undefined) throw new LearnError(`Usage: ${usage}`);
+      return askQuestion(id(usage), {
+        text: needed(args, 'text', usage), why: needed(args, 'why', usage), options: flag(args, 'options'),
+        blocking: args.includes('--blocking'), assume: flag(args, 'assume'), run: flag(args, 'run'),
+      }, now);
+    }
+    case 'web': {
+      const usage = 'learn web --id <id> --unit <r1> --url <url> --title "<the page\'s title>" --file <the page saved as .md text, or its PDF> [--run <run id>]';
+      if (args.includes('--run') && !flag(args, 'run')) throw new LearnError(`Usage: ${usage}`);
+      return saveWebPage(id(usage), { unit: needed(args, 'unit', usage), url: needed(args, 'url', usage), title: needed(args, 'title', usage), file: needed(args, 'file', usage), run: flag(args, 'run') }, now);
+    }
+    case 'researched': {
+      const usage = 'learn researched --id <id> --unit <r1> --note "<what you found and what is missing>" [--run <run id>]';
+      if (args.includes('--run') && !flag(args, 'run')) throw new LearnError(`Usage: ${usage}`);
+      return recordResearched(id(usage), needed(args, 'unit', usage), needed(args, 'note', usage), now, flag(args, 'run'));
     }
     case 'save': {
       const usage = 'learn save --id <id> --file card.json  ({name, goal, deadline, basis, tiers, topics, sources})';

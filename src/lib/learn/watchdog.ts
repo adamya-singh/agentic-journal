@@ -10,14 +10,15 @@
 //
 // Several runs may work on one card at once (claims.ts): quiet means nothing heard from any of them, and a relaunch
 // fills the step as a handoff does (up to PARALLEL runs). `tend` also lets go of claims whose lease has run out, and
-// of every claim of a quiet card none of whose runs is scheduled or running: those runs are dead.
+// of every claim of a quiet card none of whose runs is scheduled or running: those runs are dead. A card waiting for
+// his answer to a blocking question (`wait-answer`) is left alone.
 import { parseJsonObjectOutput } from '../openclaw-cron.ts';
 import { BEGIN_NOTES } from './build.ts';
 import { ledgerWrittenAt, readLedgerFile } from './reading.ts';
 import { settleSaved, writeClaims } from './claims.ts';
 import { buildsAvailable, fillCard, runCli } from './requests.ts';
 import { solveState } from './solve.ts';
-import { stepOf } from './steps.ts';
+import { stepKind, stepOf } from './steps.ts';
 import { cardOrRefuse, changeCard, lastHeard, listCards, withCardLock } from './store.ts';
 import type { LearnCard } from './types.ts';
 
@@ -133,6 +134,11 @@ export async function tend(now = new Date()): Promise<TendResult> {
     const heard = Math.max(Date.parse(lastHeard(card)) || 0, Date.parse(card.updatedAt ?? '') || 0, ledgerWrittenAt(card.id), Date.parse(card.tend?.at ?? '') || 0);
     const quietMinutes = Math.round((now.getTime() - heard) / 60_000);
     if (now.getTime() - heard < QUIET_MS) continue;
+    // Waiting for his answer is not dead: no run is launched until he answers.
+    if (stepKind(card) === 'wait-answer') {
+      out.waiting.push({ id: card.id, quietMinutes, why: 'it waits for his answer' });
+      continue;
+    }
     // A run of its own still scheduled or running (a one-shot job is deleted after it runs): it is not dead, only quiet.
     try { listed ??= await jobs(); } catch { listed = []; }
     if (listed.some((j) => j.name === `Agentic Journal Learning Card ${card.id}` && (j.running || j.enabled))) {

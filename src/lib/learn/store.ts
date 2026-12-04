@@ -11,7 +11,7 @@ import { backendDataDir, writeJsonFileAtomic } from '../backend-data.ts';
 import { workspaceRoot } from '../openclaw-workspace.ts';
 import { PracticeError } from '../practice/error.ts';
 import { withFileLock, type LockOptions } from './lock.ts';
-import type { LearnCard } from './types.ts';
+import type { LearnAsk, LearnCard } from './types.ts';
 
 export { PracticeError as LearnError };
 
@@ -126,8 +126,12 @@ export function provisionalName(prompt: string): string {
 export const PROMPT_MIN = 3;
 export const PROMPT_MAX = 2000;
 
-/** Makes the card for a request: status `requested`, nothing in it yet. Does not launch the build (see requests.ts). */
-export function createCard(prompt: string, now = new Date()): LearnCard {
+/**
+ * Makes the card for a request: status `requested`, nothing in it yet. Does not launch the build (see requests.ts).
+ * `intake`: its first step is intake (a request from the page); without it the card starts at gather, as cards did
+ * before intake existed.
+ */
+export function createCard(prompt: string, now = new Date(), opts: { intake?: boolean } = {}): LearnCard {
   const text = typeof prompt === 'string' ? prompt.trim() : '';
   if (text.length < PROMPT_MIN || text.length > PROMPT_MAX) throw new PracticeError(`Say what you want to learn in ${PROMPT_MIN} to ${PROMPT_MAX} characters.`);
   const id = cardIdFor(text, (candidate) => fs.existsSync(path.join(learnDataDir(), candidate)));
@@ -135,6 +139,7 @@ export function createCard(prompt: string, now = new Date()): LearnCard {
   const card: LearnCard = {
     version: 1, id, name: provisionalName(text), goal: '', deadline: null, request: { prompt: text, at },
     status: 'requested', progress: [], error: null, archived: false, basis: '', tiers: [], topics: [], items: [], sources: [],
+    ...(opts.intake ? { intake: null } : {}),
     createdAt: at, updatedAt: at,
   };
   return writeCard(card, now);
@@ -152,6 +157,16 @@ export function lastHeard(card: LearnCard): string {
   const note = card.progress.at(-1)?.at ?? '';
   return note > card.request.at ? note : card.request.at;
 }
-/** A reopened card (`learn reopen`) counts as stale at once, until a run begins: the page offers to continue it. */
+/**
+ * A reopened card (`learn reopen`) counts as stale at once, until a run begins: the page offers to continue it. A
+ * card waiting for his answer to a blocking question is not stale: it waits for him, not for OpenClaw.
+ */
 export const isStale = (card: LearnCard, now = new Date()) =>
-  (card.status === 'requested' || card.status === 'building') && (!!card.reopened || now.getTime() - Date.parse(lastHeard(card)) > STALE_MS);
+  (card.status === 'requested' || card.status === 'building') && blockingAsks(card).length === 0 && (!!card.reopened || now.getTime() - Date.parse(lastHeard(card)) > STALE_MS);
+
+// ---- Questions to him (asks.ts writes them).
+
+/** The questions he has not answered, oldest first. */
+export const openAsks = (card: LearnCard): LearnAsk[] => (card.asks ?? []).filter((a) => a.answer === undefined);
+/** The unanswered questions the build waits on. */
+export const blockingAsks = (card: LearnCard): LearnAsk[] => openAsks(card).filter((a) => a.blocking);

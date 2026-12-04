@@ -17,7 +17,7 @@ import { recordTriage, triageBatch, verdictOf } from './triage.ts';
 import { spoilersOf } from './spoilers.ts';
 import { formOf, formSentence } from './form.ts';
 import { blockLine, currentSolve, itemSig, SOLVE_LIMITS, solveSummary, toSolve } from './solve.ts';
-import { cardFile, cardFolder, cardOrRefuse, changeCard, fileInCard as fileIn, isStale, LearnError, withCardLock } from './store.ts';
+import { blockingAsks, cardFile, cardFolder, cardOrRefuse, changeCard, fileInCard as fileIn, isStale, LearnError, withCardLock } from './store.ts';
 import { cardTrack, cardTrackId } from './track.ts';
 import type { LearnCard, LearnItem } from './types.ts';
 
@@ -76,6 +76,10 @@ export function begin(id: string, now = new Date(), runId?: string) {
     parallel: taken.parallel,
     runMinutes: RUN_MINUTES,
     request: card.request,
+    // What the intake decided (null: this run's step is the intake; missing on a card made before intake), and every
+    // question asked of him: his answers (and the assumptions of those not answered yet) bind every run.
+    intake: card.intake,
+    asks: (card.asks ?? []).map((a) => ({ id: a.id, text: a.text, blocking: a.blocking, ...(a.answer !== undefined ? { answer: a.answer, answeredAt: a.answeredAt } : { open: true, ...(a.assume ? { assume: a.assume } : {}) }) })),
     handoffs, handoffsLeft: Math.max(0, HANDOFFS_MAX - handoffs),
     // What the run that handed this one on said is left, when one did.
     lastHandoff: handedOn ? { at: handedOn.at, note: handedOn.note } : null,
@@ -381,6 +385,8 @@ function markReadyLocked(id: string, now: Date) {
   const card = cardOrRefuse(id);
   if (card.status === 'ready') return { id, status: card.status, items: card.items.length };
   if (card.status !== 'building') throw notOpen(card, 'mark it ready');
+  const waiting = blockingAsks(card);
+  if (waiting.length > 0) throw refusal('The card is not ready yet.', waiting.map((a) => `Question ${a.id} ("${a.text}") waits for his answer; the build goes on once he answers.`));
   const problems = readyProblems(card);
   if (problems.length > 0) throw refusal('The card is not ready yet.', problems);
   const saved = changeCard(id, (c) => {

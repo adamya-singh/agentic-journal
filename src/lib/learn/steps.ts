@@ -1,4 +1,6 @@
-// A build is many short runs, each doing one step that the card's saved state names: gather his material, read a
+// A build is many short runs, each doing one step that the card's saved state names: take in his request (intake:
+// what the card is for, where its material comes from, what to ask him), gather his material, look things up on the
+// web (research), read a
 // batch of it into the ledger, write the map, judge in batches which listed questions the material itself poses
 // (triage), record which of them the test is drawn from (models), turn those into items, write items for one thin
 // topic, write variations of the model questions, solve every item again blind (solve.ts), fix what still stops
@@ -8,24 +10,27 @@
 //
 // The step comes from what is saved, never from a run's memory, so a run that dies loses nothing but itself.
 //
-// Six steps are parallel (read, triage, source-items, topic-items, variations, solve): their work comes in units (a batch
-// of files, a batch of questions, one topic, one heavy model question or a few light ones, a batch of items) that
+// Seven steps are parallel (research, read, triage, source-items, topic-items, variations, solve): their work comes in
+// units (one thing to look up, a batch of files, a batch of questions, one topic, one heavy model question or a few
+// light ones, a batch of items) that
 // several runs do at once, each holding a claim on its own (claims.ts). The rest
 // are serial: one run at a time. `allow` picks a unit among those nobody holds; with none left the run is told to wait.
+// While a question to him that the build cannot go on without is open, the step is `wait-answer`: no run is launched.
 import fs from 'node:fs';
 import path from 'node:path';
 import { questionsLeft, readyProblems, thinTopics } from './gates.ts';
 import { drawPdf, pdfFactsOf, type Sheet } from './pages.ts';
-import { readLedger, sourceFiles, unreadFiles, type FileKind, type SourceFile } from './reading.ts';
+import { isWebPath, readLedger, sourceFiles, unreadFiles, webSourceOf, type FileKind, type SourceFile } from './reading.ts';
+import { askView, gatherDue, intakeDue, RESEARCH, researchLeft, webPages } from './intake.ts';
 import { spoilersOf, type Spoiler } from './spoilers.ts';
 import { formOf, type FormProblem, formSentence } from './form.ts';
 import { currentSolve, SOLVE_BATCH, solveBatchOf, solveTask, toSolve, type SolveTask } from './solve.ts';
-import { cardFolder, cardOrRefuse } from './store.ts';
+import { blockingAsks, cardFolder, cardOrRefuse } from './store.ts';
 import { confirmedQuestions, mappedPoints, modelCandidates, needsModels, needsPoints, paceRange, pointless, pointsEvidence, POINTS_HOW, variationBatchOf, variationsLeft, type ModelFile, type PointsEvidence, type VariationWant } from './models.ts';
 import { triageBatch, triageBatchOf, triageQuestions, type TriageQuestion } from './triage.ts';
 import type { Difficulty } from '../practice/types.ts';
 import type { PostBlock } from '../experiments/types.ts';
-import type { ItemOrigin, LearnCard, LearnPace } from './types.ts';
+import type { ItemOrigin, LearnAskView, LearnCard, LearnPace, WebSource } from './types.ts';
 
 /** How long one run should take, in minutes; its hard limit is BUILD_TIMEOUT_SECONDS (requests.ts). */
 export const RUN_MINUTES = 25;
@@ -52,9 +57,16 @@ export interface FormTask {
 }
 /** An item a blind solve disagrees with: the item whole, and what the solver answered and why. */
 export interface DisagreeTask { slug: string; title: string; kind: string; question: PostBlock[]; answer: PostBlock[]; solver: { answer: string; why: string } }
-export interface ReadFile { path: string; kind: FileKind; bytes: number; lines?: number; pages?: number; text?: string; sheets?: Sheet[] }
+/**
+ * A file of a read step. A PDF with a text layer is read from `text`; `sheets` are drawn only for its pages with
+ * little text (`look`), every page when it has none. `web`: a public page research saved, and where it came from.
+ */
+export interface ReadFile { path: string; kind: FileKind; bytes: number; lines?: number; pages?: number; text?: string; sheets?: Sheet[]; look?: number[]; web?: WebSource }
 export type Step =
-  | { kind: 'gather'; say: string }
+  | { kind: 'intake'; request: string; say: string }
+  | { kind: 'gather'; material?: string; say: string }
+  | { kind: 'research'; unit: { id: string; ask: string }; plan: string; saved: { path: string; url: string; title: string }[]; cap: { unit: number; total: number; savedTotal: number }; left: number; say: string }
+  | { kind: 'wait-answer'; asks: LearnAskView[]; say: string }
   | { kind: 'read'; files: ReadFile[]; left: number; say: string }
   | { kind: 'map'; outline: string; questions: number; say: string }
   | { kind: 'triage'; questions: TriageQuestion[]; left: number; say: string }
@@ -72,10 +84,10 @@ export type Step =
   | { kind: 'ready' };
 export type StepKind = Exclude<Step['kind'], 'wait'>;
 /** The steps several runs do at once, each on its own unit. */
-export const PARALLEL_KINDS = ['read', 'triage', 'source-items', 'topic-items', 'variations', 'solve'] as const;
+export const PARALLEL_KINDS = ['research', 'read', 'triage', 'source-items', 'topic-items', 'variations', 'solve'] as const;
 export type ParallelKind = typeof PARALLEL_KINDS[number];
 export const isParallel = (kind: string): kind is ParallelKind => (PARALLEL_KINDS as readonly string[]).includes(kind);
-/** Which units a run may take: a file path (read), a question id (triage, source-items, variations), a topic id (topic-items) or an item's slug (solve). */
+/** Which units a run may take: a research id (research), a file path (read), a question id (triage, source-items, variations), a topic id (topic-items) or an item's slug (solve). */
 export type Allow = (key: string) => boolean;
 
 const textish = (k: FileKind) => k === 'text' || k === 'notebook' || k === 'other';
@@ -134,9 +146,13 @@ export const readStepPaths = (id: string, allow?: Allow): Set<string> => new Set
 const lineCount = (abs: string) => { try { return fs.readFileSync(abs, 'utf8').split('\n').length; } catch { return undefined; } };
 
 /** What a run reads, before it is prepared (prepareStep draws the PDFs onto sheets, their text marked by page). */
-function readFiles(batch: ReturnType<typeof readBatch>): ReadFile[] {
+function readFiles(id: string, batch: ReturnType<typeof readBatch>): ReadFile[] {
   return batch.files.map((f) => {
     const base: ReadFile = { path: f.path, kind: f.kind, bytes: f.bytes };
+    if (isWebPath(f.path)) {
+      const web = webSourceOf(id, f.path);
+      if (web) base.web = web;
+    }
     if (f.kind === 'text' || f.kind === 'notebook') {
       const lines = lineCount(f.abs);
       if (lines !== undefined) base.lines = lines;
@@ -160,6 +176,7 @@ export function writeOutline(id: string): string {
       lines.push(`Skipped: a copy of ${e.copyOf ?? '(nothing named)'}. ${e.gives}`, '');
       continue;
     }
+    if (e.web) lines.push(`Web page: ${e.web.title} <${e.web.url}>`, '');
     lines.push(`Gives: ${e.gives}`, '');
     if (e.outline?.length) lines.push('Pages:', ...e.outline.map((o) => `- p${o.page}: ${o.says}`), '');
     if (e.questions.length) lines.push('Questions:', ...e.questions.map((q) => `- ${q.id} (${q.where}): ${q.what}`), '');
@@ -173,8 +190,18 @@ export function writeOutline(id: string): string {
 /** The kind of step the card is at, from what is saved. Cheap: nothing is drawn and no unit is picked. */
 export function stepKind(card: LearnCard): StepKind {
   if (card.status === 'ready') return 'ready';
+  // A question he must answer first holds the build wherever it is.
+  if (blockingAsks(card).length > 0) return 'wait-answer';
+  if (intakeDue(card)) return 'intake';
   const id = card.id;
-  if (sourceFiles(id).length === 0) return 'gather';
+  if (card.intake) {
+    // Gather only when the intake names his material; research what it listed. With neither, straight on: a card
+    // from a prompt alone, with nothing found, is mapped from the request, the intake and his answers.
+    if (gatherDue(card)) return 'gather';
+    if (researchLeft(card).length > 0) return 'research';
+  } else if (sourceFiles(id).length === 0) {
+    return 'gather';
+  }
   if (unreadFiles(id).length > 0) return 'read';
   if (card.topics.length === 0) return 'map';
   const { untriaged, uncarried } = questionsLeft(card);
@@ -213,22 +240,53 @@ function pickStep(card: LearnCard, allow?: Allow): Step {
   const ok = (key: string) => !allow || allow(key);
   switch (kind) {
     case 'ready': return { kind: 'ready' };
+    case 'wait-answer': {
+      const asks = blockingAsks(card).map(askView);
+      return { kind: 'wait-answer', asks, say: `The build waits for his answer to ${asks.length === 1 ? 'a question' : `${asks.length} questions`} (in "asks"). Do nothing else: end with \`handoff\` now. His answer launches the next run.` };
+    }
+    case 'intake': {
+      return {
+        kind: 'intake', request: card.request.prompt,
+        say: `Take in his request ("request"). Decide what the card is for, by when, where its material comes from (a host and path he names, files he attached, the web, or nothing) and what to look up on the web, and record it with \`learn intake --id ${id} --file intake.json\`. Ask him what you cannot decide well without him: \`learn ask --id ${id} --text "..." --why "..." --blocking\` only when the build cannot sensibly go on without the answer, else with \`--assume "<what you assume until he answers>"\`. Then \`handoff\`.`,
+      };
+    }
     case 'gather': {
       const folder = cardFolder(id);
+      const material = card.intake?.material;
+      if (material) {
+        return { kind: 'gather', material, say: `His material ("material": ${material}) is not in ${folder}/sources/ yet. Copy in every file of it, keeping its folders (with nothing there after all, write sources/no-material.md saying what you looked for and where), then \`handoff\`.` };
+      }
       return { kind: 'gather', say: `His material is not in ${folder}/sources/ yet. Copy in every file he pointed to (or save the public pages as text files; with nothing to find, write sources/no-material.md saying so), then \`handoff\`.` };
+    }
+    case 'research': {
+      const left = researchLeft(card).filter((r) => ok(r.id));
+      const r = left[0];
+      if (!r) return waiting('research');
+      const all = webPages(id);
+      const mine = all.filter((p) => p.unit === r.id);
+      const room = Math.max(0, Math.min(RESEARCH.perUnit - mine.length, RESEARCH.total - all.length));
+      return {
+        kind: 'research', unit: { id: r.id, ask: r.ask }, plan: card.intake?.plan ?? '',
+        saved: mine.map((p) => ({ path: p.path, url: p.url, title: p.title })),
+        cap: { unit: RESEARCH.perUnit, total: RESEARCH.total, savedTotal: all.length }, left: left.length - 1,
+        say: `Look up "${r.ask}" on the web: search, open the best public pages (an official syllabus or exam guide, a published sample paper, a standard text or course notes), and save ${room === 0 ? 'no more pages (the cap is reached)' : `up to ${room} of them`} with \`learn web --id ${id} --unit ${r.id} --url <url> --title "<title>" --file <the page saved as .md text, or its PDF>\`. Search with words about the subject only, never with his material or anything private. Then \`learn researched --id ${id} --unit ${r.id} --note "<what you found and what is missing>"\` and \`handoff\`.${left.length > 1 ? ` ${plural(left.length - 1, 'other thing')} to look up ${left.length === 2 ? 'waits' : 'wait'} for other runs.` : ''}`,
+      };
     }
     case 'read': {
       const batch = readBatch(id, allow);
       if (batch.files.length === 0) return waiting('read');
       const n = batch.files.length;
       return {
-        kind: 'read', files: readFiles(batch), left: batch.left,
-        say: `Read ${n === 1 ? 'this file' : `these ${n} files`} (a PDF: look at every sheet, one outline line per page; list every question it holds) and record ${n === 1 ? 'it' : 'them'} with \`read\`, then \`handoff\`.${batch.left > 0 ? ` ${plural(batch.left, 'file')} ${batch.left === 1 ? 'waits' : 'wait'} for later runs.` : ''}`,
+        kind: 'read', files: readFiles(id, batch), left: batch.left,
+        say: `Read ${n === 1 ? 'this file' : `these ${n} files`} (a PDF: read all of its text, one outline line per page, and look at every sheet given: the pages with little text; list every question it holds) and record ${n === 1 ? 'it' : 'them'} with \`read\`, then \`handoff\`.${batch.left > 0 ? ` ${plural(batch.left, 'file')} ${batch.left === 1 ? 'waits' : 'wait'} for later runs.` : ''}`,
       };
     }
     case 'map': {
       const { all } = questionsLeft(card);
       const outline = outlinePath(id);
+      if (sourceFiles(id).length === 0) {
+        return { kind: 'map', outline, questions: 0, say: `There is no material: write the map from his request, the intake ("card".intake), his answers ("asks") and what you know of the subject, calling every weight an estimate, and save it with \`save\`, then \`handoff\`.` };
+      }
       return { kind: 'map', outline, questions: all.length, say: `Every file is read. Write the map from ${outline} (${plural(all.length, 'question')} listed) and save it with \`save\`, then \`handoff\`.` };
     }
     case 'triage': {
@@ -383,7 +441,13 @@ export function prepareStep(id: string, step: Step): Step {
       files: step.files.map((f) => {
         if (f.kind !== 'pdf') return f;
         const drawn = drawPdf(id, f.path);
-        return drawn ? { ...f, text: drawn.text, sheets: drawn.sheets } : f;
+        if (!drawn) return f;
+        // A page with a good text layer is read from the text; the sheets in front of the run are those holding a
+        // page with little text (a figure, a scan, a photo of a board). Triage shows each question's page drawn.
+        const thin = thinPagesOf(id, f.path);
+        if (thin === null) return { ...f, text: drawn.text, sheets: drawn.sheets };
+        const sheets = drawn.sheets.filter((s) => thin.some((p) => p >= s.pages[0] && p <= s.pages[1]));
+        return { ...f, text: drawn.text, sheets, look: thin };
       }),
     };
   }
@@ -417,9 +481,17 @@ export function prepareStep(id: string, step: Step): Step {
   return step;
 }
 
+/** A PDF's pages with little text, from its facts (pdf-facts.json); null when they are not known. */
+function thinPagesOf(id: string, rel: string): number[] | null {
+  const file = sourceFiles(id).find((f) => f.path === rel);
+  const facts = file ? pdfFactsOf(id, [file]).get(rel) : null;
+  return facts ? facts.thinPages : null;
+}
+
 /** The unit a step hands a run: its keys, and for a topic how many main items the topic has when the run's items are in. */
 export function unitOf(step: Step): { unit: string[]; want?: number } | null {
   switch (step.kind) {
+    case 'research': return { unit: [step.unit.id] };
     case 'read': return { unit: step.files.map((f) => f.path) };
     case 'triage': case 'source-items': case 'variations': return { unit: step.questions.map((q) => q.id) };
     case 'solve': return { unit: step.items.map((i) => i.slug) };
@@ -433,6 +505,7 @@ export function unitsLeft(card: LearnCard, allow?: Allow): number {
   const ok = (key: string) => !allow || allow(key);
   const id = card.id;
   switch (stepKind(card)) {
+    case 'research': return researchLeft(card).filter((r) => ok(r.id)).length;
     case 'read': {
       const unread = new Set(unreadFiles(id));
       let rest = sourceFiles(id).filter((f) => unread.has(f.path) && ok(f.path));
@@ -475,12 +548,16 @@ export function unitsLeft(card: LearnCard, allow?: Allow): number {
 }
 
 /**
- * Which keys of a parallel step are still to do: a file unread, a question untriaged (triage) or confirmed and on no
+ * Which keys of a parallel step are still to do: a research unit not done (research), a file unread, a question untriaged (triage) or confirmed and on no
  * item (source-items), a topic still thin and short of `want` main items (topic-items), a model question short of its
  * variations (variations), an item still to solve blind (solve). A claim's keys that are done
  * are its run's deliverable recorded, and are let go (claims.ts).
  */
 export function openKeys(card: LearnCard, kind: ParallelKind): (key: string, want?: number) => boolean {
+  if (kind === 'research') {
+    const open = new Set(researchLeft(card).map((r) => r.id));
+    return (key) => open.has(key);
+  }
   if (kind === 'read') {
     const unread = new Set(unreadFiles(card.id));
     return (key) => unread.has(key);

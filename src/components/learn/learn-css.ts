@@ -91,6 +91,23 @@ const DAYLIGHT_CSS = `
 .ln-notes li:last-child{color:#4a382c}
 .ln-confirm{position:relative;z-index:2;display:grid;gap:8px;padding:10px 12px;border-radius:10px;background:#f6ece0;font-size:13px}
 
+/* Questions OpenClaw asked him: above the card's notes (and the workspace's brief), each with its answers. */
+.ln-due.needs{background:#22130a;color:#fff6ec}
+.ln-qs{list-style:none;margin:0;padding:0;display:grid;gap:8px;position:relative;z-index:2}
+.ln-qa{display:grid;gap:6px;padding:10px 12px;border:1px solid rgba(34,19,10,.14);border-radius:12px;background:#fff}
+.ln-qa.blocking{border-color:rgba(194,85,27,.55);box-shadow:0 10px 22px -20px rgba(194,85,27,.9)}
+.ln-qa p{margin:0}
+.ln-qa-q{font:400 18px/1.3 var(--serif);color:#22130a}
+.ln-qa-why{font-size:12.5px;color:#7a6656}
+.ln-qa-opts{gap:6px}
+.ln-qa-opts .ln-b{min-height:32px;padding:0 12px}
+.ln-qa-own{display:flex;gap:6px;align-items:center}
+.ln-qa-own input{flex:1;min-width:0;min-height:34px;padding:0 12px;border:1px solid rgba(34,19,10,.22);border-radius:999px;background:#fffdfa;color:#22130a;font:13.5px var(--sans)}
+.ln-qa-own input::placeholder{color:#a8968a}
+.ln-qa-own input:focus-visible,.ln-qa button:focus-visible{outline:2px solid #c2551b;outline-offset:2px}
+.ln-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.lb .ln-qs{margin-top:4px}
+
 /* A phone: one column, thumb-sized controls, 16px fields so the browser does not zoom into them. */
 @media (max-width:699px){
   .ln-in{padding-top:18px;gap:18px}
@@ -101,6 +118,7 @@ const DAYLIGHT_CSS = `
   .ln-x{min-height:40px}
   .ln-card{padding:14px 16px 16px}
   .ln-name{font-size:24px}
+  .ln-qa-own input{min-height:44px;font-size:16px}
 }
 
 /* A learning card in its workspace's brief. */

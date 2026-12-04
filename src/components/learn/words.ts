@@ -1,6 +1,6 @@
 // The words a learning card is read in: its deadline as he would say it, how ready he is, where an item comes
 // from and how long it should take. Pure, so the tests read them too (scripts/learn-words.test.ts).
-import type { ItemOrigin, ItemSource } from '../../lib/learn/types.ts';
+import type { ItemOrigin, ItemSource, LearnAskView } from '../../lib/learn/types.ts';
 
 const utc = (day: string) => { const [y, m, d] = day.split('-').map(Number); return Date.UTC(y ?? 0, (m ?? 1) - 1, d ?? 1); };
 /** "Tue Dec 15". */
@@ -54,6 +54,13 @@ export function sourcesWords(sources: ItemSource[]): string {
 /** "3 tried today · 41 left". */
 export function countWords(today: number, left: number): string {
   return `${today} tried today · ${left} left`;
+}
+
+/** A question OpenClaw asked: its label, and what the build assumes meanwhile when it does not wait. */
+export function askWords(ask: Pick<LearnAskView, 'blocking' | 'assume'>): { head: string; assume: string } {
+  return ask.blocking
+    ? { head: 'OpenClaw needs your answer to go on', assume: '' }
+    : { head: 'A question for you', assume: ask.assume ? `Until you answer, it assumes: ${ask.assume}` : '' };
 }
 
 /** "N of M solved · K today", the card's progress line on the grid. */
