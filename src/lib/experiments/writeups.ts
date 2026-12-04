@@ -57,12 +57,12 @@ const block = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('checks'), items: z.array(z.object({ text: named(400), ok: z.boolean() }).strict()).min(1).max(16) }).strict(),
   z.object({ kind: z.literal('next'), items: z.array(z.object({ title: named(200), why: text(400) }).strict()).min(1).max(6) }).strict(),
 ]);
-const post = z.object({
+export const post = z.object({
   title: text(200), tldr: text(500),
   sections: z.array(z.object({ name: named(60), gist: named(320), story: z.array(block).max(8).default([]), detail: z.array(block).max(8).default([]) }).strict()).min(1).max(12),
 }).strict();
 /** What is wrong inside a post that its shape alone does not say, or ''. */
-function postProblem(p: z.infer<typeof post>): string {
+export function postProblem(p: z.infer<typeof post>): string {
   for (const section of p.sections) for (const b of [...section.story, ...section.detail]) {
     const at = `In "${section.name}",`;
     if (b.kind === 'table') {

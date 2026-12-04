@@ -176,8 +176,23 @@ input.need{border-color:#e0572a!important;box-shadow:0 0 0 3px rgba(224,87,42,.2
 .sr-streak small{font:9.5px var(--mono);letter-spacing:.06em;color:rgba(42,29,20,.75)}
 .sr-arcs{position:absolute;inset:0;z-index:6;pointer-events:none}
 .sr-arcs[hidden]{display:none}
-.arc{position:absolute;left:0;top:0;width:26px;height:14px;border:0;border-radius:8px;background:transparent;pointer-events:auto;cursor:pointer}
-.arc:hover{background:rgba(255,246,236,.35)}
+/* A daily is a bead on the sun's rim: press it for its workspace, press the check on it to check it off. */
+.bead{position:absolute;left:0;top:0;width:var(--d,28px);height:var(--d,28px);pointer-events:auto}
+.bead:hover,.bead:focus-within{z-index:1}
+.bead-open{position:absolute;inset:0;display:grid;place-items:center;padding:0;border-radius:50%;border:1.5px solid rgba(255,214,170,.75);background:rgba(46,24,12,.8);color:#ffe9d2;font:600 calc(var(--d,28px)*.36)/1 var(--mono);letter-spacing:.02em;cursor:pointer;box-shadow:0 2px 8px -2px rgba(40,14,0,.65);transition:transform .15s ease,background .15s ease,border-color .15s ease}
+.bead-open::after{content:"";position:absolute;inset:-4px;border-radius:50%}
+.bead-open:hover,.bead-open:focus-visible{transform:scale(1.14);border-color:#fff6ec;outline:none}
+.bead.did .bead-open{background:#fff6ec;border-color:#fff6ec;color:#7a3a10;box-shadow:0 0 14px 2px rgba(255,190,120,.75)}
+.bead-tick{position:absolute;right:-8px;top:-8px;width:17px;height:17px;display:grid;place-items:center;padding:0;border-radius:50%;border:1.5px solid rgba(255,236,214,.85);background:rgba(30,16,8,.94);color:rgba(255,233,210,.35);font:700 10px/1 var(--sans);cursor:pointer;transition:transform .15s ease,color .15s ease}
+.bead-tick::before{content:"✓"}
+.bead-tick::after{content:"";position:absolute;inset:-4px;border-radius:50%}
+.bead.left .bead-tick{right:auto;left:-8px}
+.bead-tick:hover,.bead-tick:focus-visible{color:#fff;border-color:#fff;transform:scale(1.2);outline:none}
+.bead.did .bead-tick{background:#2f7d4f;border-color:#eafff1;color:#fff}
+.bead-tip{position:absolute;top:50%;left:calc(100% + 14px);transform:translateY(-50%);white-space:nowrap;pointer-events:none;opacity:0;font:500 12px var(--sans);color:#fff3e2;background:rgba(10,14,24,.88);border:1px solid rgba(255,210,168,.5);border-radius:999px;padding:4px 11px;transition:opacity .12s ease}
+.bead.left .bead-tip{left:auto;right:calc(100% + 14px)}
+.bead.mid .bead-tip{left:50%;top:auto;bottom:calc(100% + 14px);transform:translateX(-50%)}
+.bead:hover .bead-tip,.bead:focus-within .bead-tip{opacity:1}
 .sr-sunbtn{position:absolute;left:0;top:0;z-index:5;border:0;padding:0;background:none;border-radius:50%;cursor:pointer;clip-path:inset(0 0 50% 0)}
 .sr-sunbtn:hover{box-shadow:0 0 0 1.5px rgba(255,246,232,.6),0 0 36px 12px rgba(255,186,110,.3)}
 .sr-sunbtn[hidden]{display:none}
@@ -437,8 +452,9 @@ input.need{border-color:#e0572a!important;box-shadow:0 0 0 3px rgba(224,87,42,.2
 .turn-in .sr-labels,.turn-in .sr-threads,.turn-in .sr-motes{transform-origin:50% var(--hy,90%);animation:sr-turn-in .44s cubic-bezier(.2,.8,.2,1) both}
 .turn-out .sr-flat{opacity:.55;transition:opacity .3s ease}
 .sr-flat{transition:opacity .3s ease}
-.sr-sunbtn{clip-path:inset(-40px -120px 50% -120px)}
-.sr-sunbtn .l{position:absolute;left:50%;bottom:calc(100% + 10px);transform:translateX(-50%);font:500 10px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:#fff3e2;white-space:nowrap;opacity:0;text-shadow:0 1px 6px rgba(0,0,0,.55);pointer-events:none;transition:opacity .2s ease}
+/* --lift (engine.ts renderGround): how far a phone's beads reach over the sun's top; its name rises over them. */
+.sr-sunbtn{clip-path:inset(calc(-40px - var(--lift,0px)) -120px 50% -120px)}
+.sr-sunbtn .l{position:absolute;left:50%;bottom:calc(100% + 10px + var(--lift,0px));transform:translateX(-50%);font:500 10px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:#fff3e2;white-space:nowrap;opacity:0;text-shadow:0 1px 6px rgba(0,0,0,.55);pointer-events:none;transition:opacity .2s ease}
 .sr-sunbtn:hover .l,.sr-sunbtn:focus-visible .l{opacity:1}
 .sr-sunbtn:focus-visible{outline:none;box-shadow:0 0 0 1.5px rgba(255,246,232,.6),0 0 36px 12px rgba(255,186,110,.3)}
 .farside .zl{color:#f6e6ee}
@@ -549,8 +565,8 @@ button{touch-action:manipulation}
 .narrow :is(.thing.hook,.measure.hook) .shape.full .hd{font-size:20px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .narrow .thing:not(.hook)::before{content:"";position:absolute;inset:-8px -2px}
 .narrow :is(.sl-track,.sl-subject)::after{content:"";position:absolute;inset:-13px -4px}
-/* The chips share their line with the chat button in the corner; the dailies open from the headline's count. The
-   arcs on the sun are drawn, not pressed: there a finger means the sun. */
+/* The chips share their line with the chat button in the corner; the dailies' list opens from the headline's
+   count, and each daily's bead over the sun opens its workspace. */
 .narrow .sr-ground{right:auto;max-width:calc(100% - 84px);gap:6px}
 /* The ground's strip under the horizon has room for one line of chips: on a phone they stay on it and slide
    sideways when there are more than fit, fading out at the edge that has more. The padding keeps each chip's
@@ -564,7 +580,10 @@ button{touch-action:manipulation}
 .narrow .chip{position:relative;padding:5px 11px;font-size:12px}
 .narrow .chip::after{content:"";position:absolute;inset:-8px -3px}
 .narrow .sr-streak{display:none}
-.narrow .arc{pointer-events:none}
+/* A finger has no hover and no room for a second target on a bead: there a press opens the daily, and its
+   workspace has the Done for today. */
+.narrow .bead-tick,.narrow .bead-tip{display:none}
+.narrow .bead-open{font-weight:700}
 /* Pulled back, the names grow back toward their own size (--lk), each only as far as it has room to (--k): engine.ts
    setView and roomToGrow. */
 .narrow.zoomed .thing:not(.hook),.narrow.zoomed .sr-ground{scale:min(var(--lk,1),var(--k,1))}
@@ -582,7 +601,7 @@ button{touch-action:manipulation}
 .narrow .sr-tray .letgo input{height:40px}
 /* A finger cannot hover: the sun's name is always there, small, just over it (a phone keeps its bubbles clear of it). */
 @media (pointer:coarse){
-  .sr-sunbtn .l{bottom:calc(100% + 3px);opacity:.8;font-size:9px;letter-spacing:.1em}
+  .sr-sunbtn .l{bottom:calc(100% + 3px + var(--lift,0px));opacity:.8;font-size:9px;letter-spacing:.1em}
   /* On the far side the sun already says TODAY. */
   .farside .sr-sunbtn .l{display:none}
 }

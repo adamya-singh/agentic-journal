@@ -71,12 +71,24 @@ export function openTaskRefs(): BriefTaskRef[] {
 }
 
 /**
- * What a workspace is opened on: an open task, an experiment (lib/experiments/brief.ts) or a job's thread
- * (jobs/thread/brief.ts). The workspace's own stores (its work, its tabs) ask this; everything about lists,
- * dates and OpenClaw's task work asks openTaskRefs.
+ * The daily tasks. They never come due and are never finished, so they are no part of openTaskRefs (nothing
+ * sorts, dates or hands them to OpenClaw's task work); each still opens to a workspace of its own.
+ */
+export function dailyRefs(): BriefTaskRef[] {
+  const daily = (t: Task) => t.isDaily === true;
+  return [
+    ...flatten(readGeneralTasks('have-to-do').tasks).filter(daily).map((task) => ({ task, listType: 'have-to-do' as const })),
+    ...flatten(readGeneralTasks('want-to-do').tasks).filter(daily).map((task) => ({ task, listType: 'want-to-do' as const })),
+  ];
+}
+
+/**
+ * What a workspace is opened on: an open task, a daily task, an experiment (lib/experiments/brief.ts) or a job's
+ * thread (jobs/thread/brief.ts). The workspace's own stores (its work, its tabs) ask this; everything about
+ * lists, dates and OpenClaw's task work asks openTaskRefs.
  */
 export function workspaceRef(taskId: string): BriefTaskRef | null {
-  return openTaskRefs().find((r) => r.task.id === taskId) ?? experimentRef(taskId) ?? jobRef(taskId);
+  return openTaskRefs().find((r) => r.task.id === taskId) ?? dailyRefs().find((r) => r.task.id === taskId) ?? experimentRef(taskId) ?? jobRef(taskId);
 }
 
 /**
@@ -139,7 +151,12 @@ export function loadTaskBrief(taskId: string, now = new Date()): TaskBrief | nul
   // So does a job's thread; its brief comes from the casebook.
   const job = jobBrief(taskId, now);
   if (job) return job;
-  const tasks = openTaskRefs();
+  let tasks = openTaskRefs();
+  // A daily task is not among the open ones; its workspace still gets the rules' brief of it.
+  if (!tasks.some((r) => r.task.id === taskId)) {
+    const daily = dailyRefs().find((r) => r.task.id === taskId);
+    if (daily) tasks = [...tasks, daily];
+  }
   const brief = loadRuleBrief(taskId, now, tasks);
   if (!brief) return null;
   return mergeAgentLayer(brief, readAgentRecord(taskId), { tasks: new Map(tasks.map((r) => [r.task.id, r])), now });

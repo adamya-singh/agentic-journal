@@ -8,7 +8,7 @@
 // One element per task grows and shrinks between its small form, its opened form and the workspace; nothing is torn
 // down. The engine owns every position, including where the workspace and the trays go. What they hold, and
 // everything that talks to the journal, is React's (SunriseHero.tsx), through `slots` and the host's callbacks.
-import {GROUP_OTHER, type HorizonDaily, type HorizonItem} from '@/lib/horizon'
+import {GROUP_OTHER, dailyMark, fmtMinutes, type HorizonDaily, type HorizonItem} from '@/lib/horizon'
 import {createAttention, salienceSteps, thingCount} from '@/lib/sunrise/attention'
 import type {SunriseData} from '@/lib/sunrise/data'
 import {coreWithDailies, coreWithoutDailies, dailyRadius, rings} from '@/lib/sunrise/geometry'
@@ -44,7 +44,7 @@ export type EngineHost = {
   onOpen(taskId: string | null): void
   /** A tray opened, or closed (null). A section's tray under the sun also names its section. */
   onTray(kind: TrayKind | null, track?: string): void
-  /** A daily's arc was pressed. */
+  /** The check on a daily's bead was pressed. */
   onToggleDaily(daily: HorizonDaily): void
   /** The sky was laid out again (new data, a new size, time passing). */
   onLayout?(): void
@@ -101,6 +101,28 @@ export function loadPrograms(): Promise<Programs> {
 const SKY: [number, string][] = [[0, '#05070d'], [0.3, '#0b1730'], [0.58, '#1b3f6e'], [0.8, '#5b7aa6'], [0.92, '#c9a08a'], [1, '#e39a5f']]
 const BANDS = ['rgba(255,196,128,.17)', 'rgba(255,196,128,.07)', 'rgba(170,200,240,.05)', 'rgba(170,200,240,.02)']
 const SUN = ['#fff6d8', '#ffd27a', '#ff9a3c', '#ff7a2f']
+// ---- The dailies' beads. With a mouse they sit on the sun's rim. A phone's sun is too small for a finger to tell
+// five things on it apart, so there they fan out over it, a finger's width (48px) from one to the next.
+const beadEdge = (narrow: boolean) => (narrow ? 22 : 16) // degrees kept free at each end of the half circle, clear of the ground
+/** The angle of a bead, in degrees: left to right over the sun. */
+function beadAngle(index: number, count: number, narrow: boolean) {
+  const edge = beadEdge(narrow)
+  return count > 1 ? 180 - edge - index * (180 - 2 * edge) / (count - 1) : 90
+}
+/** How far from the sun's centre the beads sit, in px. */
+function beadRing(count: number, sunScale: number, narrow: boolean) {
+  const rim = (rings[0] + 3) * sunScale
+  if (!narrow) return rim
+  const span = (180 - 2 * beadEdge(true)) * Math.PI / 180
+  return Math.max(rim + 24, Math.min(104, Math.max(1, count - 1) * 48 / span))
+}
+/** How wide a bead is drawn, in px: as big as the space to the next one allows. */
+function beadSize(count: number, sunScale: number, narrow: boolean) {
+  const r = beadRing(count, sunScale, narrow)
+  const step = count > 1 ? (180 - 2 * beadEdge(narrow)) / (count - 1) : 180
+  const pitch = 2 * r * Math.sin(Math.min(180, step) * Math.PI / 360)
+  return Math.max(14, Math.min(narrow ? 40 : 28 * Math.min(1, sunScale + 0.1), pitch - (narrow ? 6 : 9)))
+}
 // Deterministic stars over a stretch of sky, thinning toward `fadeY` (as dawn-svg.ts's starField does toward the horizon).
 function starField(left: number, top: number, width: number, height: number, count: number, fadeY: number) {
   let seed = 7
@@ -273,7 +295,7 @@ export class SunriseEngine {
 
   private stage = {width: 1, height: 1, horizonY: 1}
   private narrow = false
-  private last = {x: 0, sunR: 0, ss: 1, kx: 1, ky: 1}
+  private last = {x: 0, sunR: 0, clearR: 0, ss: 1, kx: 1, ky: 1} // clearR: the sun with its dailies' beads, which on a phone reach past it
   private workBox: Box | null = null
   private paneFrom: Box | null = null
   private restCorners: {key: string, topLeft: {width: number, height: number}, topRight: {width: number, height: number}} | null = null
@@ -518,10 +540,14 @@ export class SunriseEngine {
       if (this.trayKind === kind) this.closeTray()
       else this.openTray(kind, chip)
     }, {signal})
+    // A daily's bead opens its workspace; the small check on it checks it off for today without opening it.
     this.arcsEl.addEventListener('click', event => {
-      const arc = event.target instanceof Element ? event.target.closest<HTMLElement>('.arc') : null
-      const daily = arc === null ? undefined : this.data?.horizon.dailies[Number(arc.dataset['daily'])]
-      if (daily !== undefined) this.toggleDaily(daily)
+      const hit = event.target instanceof Element ? event.target.closest<HTMLElement>('.bead-open,.bead-tick') : null
+      const daily = hit === null ? undefined : this.dailies()[Number(hit.dataset['daily'])]
+      if (hit === null || daily === undefined) return
+      event.stopPropagation()
+      if (hit.classList.contains('bead-tick')) this.toggleDaily(daily)
+      else this.openTask(daily.id)
     }, {signal})
     // Press the sun and the sky turns over to its far side, where the tasks with no deadline are. Press it
     // again to come back. The dailies list is under the sun: press the week's streak.
@@ -887,7 +913,7 @@ export class SunriseEngine {
     this.openWhenUp = null
     if (this.open !== null) this.open = null
     const thing = this.things.find(candidate => candidate.id === taskId)
-    const at = thing?.at ?? this.motes.get(taskId)?.at ?? null
+    const at = thing?.at ?? this.motes.get(taskId)?.at ?? this.beadBox(taskId)
     const from = at === null ? null : this.toScreen(at)
     this.open = taskId
     this.startedHere.add(taskId)
@@ -1760,12 +1786,17 @@ export class SunriseEngine {
       // the sun's own name over it (a finger cannot hover to see it, sunrise-css), and `further` past that when
       // another bubble was in its way.
       const further = new Map<number, number>()
-      const sunClear = (dailyRadius + 8) * ring.sunScale + 20
+      // A phone's beads are fanned out past the sun, a finger apart (beadRing): bubbles keep clear of them too.
+      const beadReach = horizon.dailies.length > 0 && !this.farSide ? beadRing(horizon.dailies.length, ring.sunScale, narrow) + beadSize(horizon.dailies.length, ring.sunScale, narrow) / 2 : 0
+      const sunClear = Math.max((dailyRadius + 8) * ring.sunScale + 20, narrow ? beadReach + 8 : 0)
+      // Over a phone's beads the sun's name rises into the box roomToGrow keeps for it (renderGround's --lift).
+      const nameTop = narrow && beadReach > 0 ? Y - Math.max((dailyRadius + 8) * ring.sunScale, beadReach + 4) - 16 : null
       const pillAt = (index: number, extra = further.get(index) ?? 0) => {
         const out = ring.pills[index]!, width = input.slots[index]!.width
         const vx = out.x - W / 2, vy = out.y - Y, r = Math.hypot(vx, vy) || 1
         const at = (more: number) => { const x = out.x + vx / r * more, y = out.y + vy / r * more; return {left: x - width / 2, right: x + width / 2, top: y - 14, bottom: y + 14, x} }
         const clear = (box: ReturnType<typeof at>) => Math.hypot(Math.max(box.left - W / 2, 0, W / 2 - box.right), Math.max(box.top - Y, 0, Y - box.bottom - 16)) >= sunClear
+          && (nameTop === null || box.right < W / 2 - 52 || box.left > W / 2 + 52 || box.bottom + 16 < nameTop - 2 || box.top > nameTop + 16)
         let more = 0
         while (more < 80 && !clear(at(more))) more += 4
         return at(more + extra)
@@ -1797,7 +1828,7 @@ export class SunriseEngine {
       const kxNow = ring.kx * S
       const kyNow = ring.ky * S
       const ss = boxed ? Math.max(0.6, Math.min(kxNow, (ring.core * S - 2) / (dailyRadius + 8))) : ring.sunScale
-      this.last = {x: W / 2, sunR: (dailyRadius + 8) * ss, ss, kx: kxNow, ky: kyNow}
+      this.last = {x: W / 2, sunR: (dailyRadius + 8) * ss, clearR: Math.max((dailyRadius + 8) * ss, narrow ? beadReach + 4 : 0), ss, kx: kxNow, ky: kyNow}
       this.moteFrom = this.farSide ? rings[4] * kxNow + farLightsPast : 0
       const dx = (W - Math.floor(W / S) * S) / 2
       const dy = Y - Math.floor(Y / S) * S
@@ -1817,7 +1848,7 @@ export class SunriseEngine {
       })
 
       // 3. The lead, lifted into the nearest free sky, clear of everything on the rings.
-      const sunBox: GrowBox = {left: Math.floor(W / 2 - this.last.sunR), top: Math.floor(Y - this.last.sunR), right: Math.ceil(W / 2 + this.last.sunR), bottom: Y + 4}
+      const sunBox: GrowBox = {left: Math.floor(W / 2 - this.last.clearR), top: Math.floor(Y - this.last.clearR), right: Math.ceil(W / 2 + this.last.clearR), bottom: Y + 4}
       const cornerBoxes: GrowBox[] = [
         {left: 0, top: 0, right: cornersAsDrawn.topLeft.width, bottom: cornersAsDrawn.topLeft.height},
         {left: W - cornersAsDrawn.topRight.width, top: 0, right: W, bottom: cornersAsDrawn.topRight.height},
@@ -1844,7 +1875,7 @@ export class SunriseEngine {
       }
       // What is overdue is on no ring: its time has come. Each takes the free place nearest the sun, on its
       // subject's side (straight above for a subject with no slice today), and stays there while that place is free.
-      const lateStage = {cx: W / 2, cy: Y, sunR: this.last.sunR, bounds: {...growBounds, top: boxed ? growBounds.top : corners.topLeft.height + 4}, gap: narrow ? 8 : 12}
+      const lateStage = {cx: W / 2, cy: Y, sunR: this.last.clearR, bounds: {...growBounds, top: boxed ? growBounds.top : corners.topLeft.height + 4}, gap: narrow ? 8 : 12}
       const lateTaken = [...cornerBoxes, ...[...pillBoxes].filter(([other]) => other.level !== 3 && !other.outer && !other.under).map(([, box]) => growBox(box))]
       for (const thing of lateThings) {
         thing.look = 'ignition late'
@@ -2317,19 +2348,11 @@ export class SunriseEngine {
     const count = dailies.length
     if (count > 0) s += `<circle cx="${X}" cy="${Y}" r="${((doneCount === count ? 104 : 72) * ss).toFixed(1)}" fill="#ffc26b" opacity="${(0.12 + 0.5 * doneCount / count).toFixed(2)}" filter="url(#sr-bloom)"/>`
     s += `<circle cx="${X}" cy="${Y}" r="${(rings[0] * ss).toFixed(1)}" fill="url(#sr-sun)"/></g>`
-    const gap = 4
-    const segment = (180 - gap * (count + 1)) / Math.max(1, count)
-    dailies.forEach((daily, index) => {
-      const a0 = 180 - gap - index * (segment + gap)
-      const r = dailyRadius * ss
-      const [x0, y0] = point(r, r, a0)
-      const [x1, y1] = point(r, r, a0 - segment)
-      const path = `M ${x0.toFixed(1)} ${y0.toFixed(1)} A ${r.toFixed(1)} ${r.toFixed(1)} 0 0 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`
-      if (daily.done) s += `<path d="${path}" fill="none" stroke="#ffb37a" stroke-width="7" stroke-linecap="round" opacity=".8" filter="url(#sr-dglow)"/>`
-      s += `<path d="${path}" fill="none" stroke="${daily.done ? '#fff6ec' : 'rgba(255,236,214,.38)'}" stroke-width="${(4.5 * Math.min(1, ss + 0.2)).toFixed(1)}" stroke-linecap="round"/>`
-    })
-    s += `<text x="${X}" y="${Y - (count > 0 ? 29 : 20) * ss}" text-anchor="middle" class="you" font-size="${ss > 0.8 ? 10 : 8}">${this.farSide ? 'TODAY' : escapeText(this.options.sunWord ?? 'YOU')}</text>`
-    if (count > 0 && ss > 0.8) s += `<text x="${X}" y="${Y - 12 * ss}" text-anchor="middle" class="dcount">${doneCount === count ? 'ALL DONE' : `${doneCount} OF ${count} DAILY`}</text>`
+    // The dailies themselves are beads on the sun's rim, drawn with the things a finger presses (renderGround).
+    // The beads say which dailies are done, and the headline how many; the sun itself only says when all are.
+    const allDone = count > 0 && doneCount === count && ss > 0.8
+    s += `<text x="${X}" y="${Y - (allDone ? 29 : 20) * ss}" text-anchor="middle" class="you" font-size="${ss > 0.8 ? 10 : 8}">${this.farSide ? 'TODAY' : escapeText(this.options.sunWord ?? 'YOU')}</text>`
+    if (allDone) s += `<text x="${X}" y="${Y - 12 * ss}" text-anchor="middle" class="dcount">ALL DONE</text>`
     // Under the sun: the ground going down, the rings carried on below the horizon, and the sun's glow in it.
     const under = this.underK > 0 ? this.underK : kx
     let below = `<rect x="${left}" y="${Y}" width="${wide}" height="${deep - Y}" fill="url(#sr-gr)"/>`
@@ -2378,13 +2401,20 @@ export class SunriseEngine {
 
   // ---- The ground: what is overdue, what has no date, Today. The week's dailies under the sun; arcs and the sun
   // you can press.
-  private dailyAnchor(index: number, count: number) {
+  /** A daily's bead: its centre on the stage and how wide it is drawn. */
+  private beadAt(index: number, count: number) {
     const {width: W, horizonY: Y} = this.stage
-    const gap = 4
-    const segment = (180 - gap * (count + 1)) / Math.max(1, count)
-    const angle = (180 - gap - index * (segment + gap) - segment / 2) * Math.PI / 180
-    const r = dailyRadius * this.last.ss
-    return {x: W / 2 + r * Math.cos(angle), y: Y - r * Math.sin(angle) - 6}
+    const angle = beadAngle(index, count, this.narrow) * Math.PI / 180
+    const r = beadRing(count, this.last.ss, this.narrow)
+    return {x: W / 2 + r * Math.cos(angle), y: Y - r * Math.sin(angle), d: beadSize(count, this.last.ss, this.narrow)}
+  }
+  /** Where a daily's bead is on the stage, for its workspace to grow out of. Null for anything that is not a daily. */
+  private beadBox(taskId: string): Box | null {
+    const dailies = this.data?.horizon.dailies ?? []
+    const index = dailies.findIndex(daily => daily.id === taskId)
+    if (index < 0 || this.farSide) return null
+    const at = this.beadAt(index, dailies.length)
+    return {left: at.x - at.d / 2, top: at.y - at.d / 2, width: at.d, height: at.d}
   }
   private renderGround(short = this.narrow) {
     const data = this.data!
@@ -2453,17 +2483,39 @@ export class SunriseEngine {
     if (this.sunButton.dataset['label'] !== sunLabel) { this.sunButton.dataset['label'] = sunLabel; this.sunButton.innerHTML = `<span class="l">${sunLabel}</span>` }
     this.sunButton.style.transform = `translate(${(W / 2 - r).toFixed(1)}px,${(Y - r).toFixed(1)}px)`
     this.sunButton.style.width = this.sunButton.style.height = `${(2 * r).toFixed(0)}px`
+    // A phone's beads fan out over the sun, where its name would be: the name rises over them (sunrise-css .l),
+    // into the box roomToGrow keeps for it just above clearR, and never lower than the top bead.
+    let lift = 0
+    if (this.narrow && !this.farSide && dailies.length > 0) {
+      lift = this.last.clearR - r
+      dailies.forEach((_, index) => { const at = this.beadAt(index, dailies.length); lift = Math.max(lift, (Y - r) - (at.y - at.d / 2) + 1) })
+    }
+    this.sunButton.style.setProperty('--lift', `${Math.max(0, lift).toFixed(1)}px`)
     this.arcsEl.hidden = dailies.length === 0 || this.open !== null || this.farSide
+    // One bead per daily: press it for its workspace, press the check on it to check it off for today.
     const arcsKey = dailies.map(daily => daily.id).join()
     if (this.arcsEl.dataset['key'] !== arcsKey) {
       this.arcsEl.dataset['key'] = arcsKey
-      this.arcsEl.innerHTML = dailies.map((daily, index) => `<button type="button" class="arc" data-daily="${index}" title="${escapeText(daily.short)}" aria-label="Check off ${escapeText(daily.short)}"></button>`).join('')
+      this.arcsEl.innerHTML = dailies.map((daily, index) => {
+        const name = escapeText(trimDots(daily.short)), length = daily.minutes === null ? '' : ` · ${fmtMinutes(daily.minutes)}`
+        return `<span class="bead"><button type="button" class="bead-open" data-daily="${index}" aria-label="Open ${name}">${escapeText(dailyMark(daily.title))}</button>`
+          + `<button type="button" class="bead-tick" data-daily="${index}"></button><span class="bead-tip" aria-hidden="true">${name}${length}</span></span>`
+      }).join('')
     }
     dailies.forEach((daily, index) => {
-      const at = this.dailyAnchor(index, dailies.length)
+      const at = this.beadAt(index, dailies.length)
       const el = this.arcsEl.children[index] as HTMLElement
-      el.style.transform = `translate(${(at.x - 13).toFixed(1)}px,${(at.y - 7).toFixed(1)}px)`
+      el.style.transform = `translate(${(at.x - at.d / 2).toFixed(1)}px,${(at.y - at.d / 2).toFixed(1)}px)`
+      el.style.setProperty('--d', `${at.d.toFixed(1)}px`)
       el.classList.toggle('did', daily.done)
+      // The name goes on the side of the sun the bead is on, so it never lies over the sun's own words.
+      el.classList.toggle('left', at.x < W / 2 - 1)
+      el.classList.toggle('mid', Math.abs(at.x - W / 2) <= 1)
+      const tick = el.children[1] as HTMLElement
+      const name = trimDots(daily.short)
+      tick.setAttribute('aria-label', daily.done ? `${name}: done today. Take the check back off` : `Check off ${name} for today`)
+      tick.setAttribute('aria-pressed', String(daily.done))
+      tick.title = daily.done ? 'Done today: press to undo' : 'Check off for today'
     })
   }
   /** A phone's chips slide sideways on one line (sunrise-css): the edge with more beyond it fades. */
@@ -2639,7 +2691,7 @@ export class SunriseEngine {
    */
   private roomToGrow() {
     const {width: W, horizonY: Y} = this.stage
-    const r = this.last.sunR
+    const r = this.last.clearR
     const items: {el: HTMLElement | null, box: Box}[] = [
       {el: null, box: {left: W / 2 - r, top: Y - r, width: 2 * r, height: r}},
       {el: null, box: {left: W / 2 - 50, top: Y - r - 16, width: 100, height: 14}},

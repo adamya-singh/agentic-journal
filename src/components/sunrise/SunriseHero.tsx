@@ -29,6 +29,9 @@ import { LATE_CHECK_CSS, LateCheck, startLateCheck } from './LateCheck';
 import { SUNRISE_CSS } from './sunrise-css';
 import { GLANCE_CSS } from './glance-css';
 import { PANE_CSS, TaskPane } from './TaskPane';
+import { DailyWorkspace } from './DailyWorkspace';
+import { EXPERIMENTS_CSS } from '@/components/experiments/experiments-css';
+import { LEETCODE_CSS } from '@/components/leetcode/LeetCodeSheets';
 import { OPENCLAW_TRAY_CSS, OpenClawTray, useWorkerOverview, workerChip } from './OpenClawTray';
 
 const serif = Instrument_Serif({ weight: '400', style: ['normal', 'italic'], subsets: ['latin'], variable: '--font-instrument-serif' });
@@ -63,6 +66,9 @@ html[data-sr-workspace] [aria-label="Open Cedar chat (collapsed)"]{display:none!
 .sr-tray .sr-list{margin:8px 0 0;padding:0;list-style:none;display:grid;gap:4px}
 .sr-tray .sr-list li.did{text-decoration:line-through;color:#9a8676}
 .sr-tray label.daily{display:flex;gap:8px;align-items:center;padding:5px 0;cursor:pointer}
+.sr-tray .sr-dailyrow{display:flex;align-items:center;gap:10px}
+.sr-tray .sr-dailyrow label{flex:1;min-width:0}
+.sr-tray .sr-dailyrow .sr-b{flex:none;padding:3px 10px;font-size:11.5px}
 .sr-tray label.daily.did span{color:#9a8676}
 .sr-tray .sr-err{margin:8px 0 0;color:#a3361a}
 .sr-tray[data-kind=holds],.sr-tray[data-kind=theirs]{max-height:min(660px,var(--room,560px));overflow:auto;overscroll-behavior:contain;touch-action:pan-y}
@@ -141,6 +147,7 @@ html.sr-held{overflow:hidden}
 .sr-sky.narrow .sr-tray .sr-u input[type=date]{height:38px;padding:0 10px;font-size:16px}
 .sr-sky.narrow .sr-tray .sr-card{min-height:44px;padding:9px 2px}
 .sr-sky.narrow .sr-tray label.daily{min-height:44px}
+.sr-sky.narrow .sr-tray .sr-dailyrow .sr-b{min-height:40px;padding:6px 14px;font-size:13px}
 .sr-sky.narrow .sr-tray label.daily input{width:20px;height:20px}
 .sr-sky.narrow .sr-tray .sr-hold .sr-open{min-height:36px}
 .sr-sky.narrow .sr-tray .hz-ask input{min-width:0;flex-basis:100%;height:40px;font-size:16px}
@@ -727,9 +734,12 @@ export function SunriseHero() {
     <>
       <p className="sr-t">Dailies</p>
       {horizon.dailies.map((d) => (
-        <label key={d.id} className={`daily${d.done ? ' did' : ''}`}>
-          <input type="checkbox" checked={d.done} onChange={() => void toggleDaily(d)} /> <span>{d.short}</span>
-        </label>
+        <div key={d.id} className="sr-dailyrow">
+          <label className={`daily${d.done ? ' did' : ''}`}>
+            <input type="checkbox" checked={d.done} onChange={() => void toggleDaily(d)} /> <span>{d.short}</span>
+          </label>
+          <button type="button" className="sr-b" title={`Open the workspace of ${d.short}`} onClick={() => openTask(d.id)}>Open</button>
+        </div>
       ))}
     </>
   );
@@ -741,13 +751,15 @@ export function SunriseHero() {
   if (open === null) paneOf.current = null;
   else if (data && paneOf.current?.open !== open) paneOf.current = { open, id: data.threads?.[open] ?? open };
   const paneId = paneOf.current?.id ?? open;
+  // A daily opens to its own kind of workspace: done for today, never let go or dated.
+  const openDaily = open ? data?.horizon.dailies.find((d) => d.id === open) ?? null : null;
 
   // A "done, but when?" conversation whose task is no longer overdue on the ground still needs an answer.
   const waiting = horizon ? proposals.filter((p) => !horizon.holds.some((h) => h.id === p.taskId)) : [];
 
   return (
     <section className={`sr-hero ${serif.variable}`} aria-label="Sunrise: your tasks by how soon they are due">
-      <style dangerouslySetInnerHTML={{ __html: SUNRISE_CSS + GLANCE_CSS + SPACE_CSS + DONE_CSS + BRIEF_CSS + CHAT_CSS + PANE_CSS + OPENCLAW_TRAY_CSS + HERO_CSS + LATE_CHECK_CSS }} />
+      <style dangerouslySetInnerHTML={{ __html: SUNRISE_CSS + GLANCE_CSS + SPACE_CSS + DONE_CSS + BRIEF_CSS + CHAT_CSS + PANE_CSS + OPENCLAW_TRAY_CSS + HERO_CSS + LATE_CHECK_CSS + EXPERIMENTS_CSS + LEETCODE_CSS }} />
       <div
         ref={skyRef}
         className="sr-sky"
@@ -800,7 +812,23 @@ export function SunriseHero() {
         </>,
         engine.slots.tray,
       )}
-      {engine && open && data && createPortal(
+      {engine && open && data && openDaily && createPortal(
+        <DailyWorkspace
+          key={open}
+          daily={openDaily}
+          data={data}
+          onClose={() => engineRef.current?.closeTask()}
+          onGoto={openTask}
+          onChanged={refreshTasks}
+          onLetGo={(target) => setLetGoAsk(target)}
+          onUndo={offerUndo}
+          startTab={startTab.current ?? undefined}
+          startThread={startThread.current ?? undefined}
+          onTab={followTab}
+        />,
+        engine.slots.pane,
+      )}
+      {engine && open && data && !openDaily && createPortal(
         <TaskPane
           key={paneId ?? open}
           taskId={paneId ?? open}

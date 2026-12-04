@@ -524,6 +524,8 @@ const WORKSPACE_CSS = `
 .cols-1>.srw-top{grid-row:1;display:flex;align-items:center;gap:2px;min-width:0;padding:env(safe-area-inset-top) max(14px,env(safe-area-inset-right)) 0 max(2px,env(safe-area-inset-left));border-bottom:1px solid rgba(60,30,10,.1);background:rgba(255,255,255,.55);touch-action:none}
 .srp .srw-back{flex:none;width:46px;height:48px;display:grid;place-items:center;padding:0 0 4px;border:0;background:none;color:#22130a;font:300 36px/1 var(--sans);cursor:pointer}
 .srw-top b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 16px var(--sans);color:#22130a}
+.srw-top .srw-daily{margin-left:8px}
+.srp.cols-1 .srw-daily button{min-height:44px;padding:0 15px;font-size:14px;white-space:nowrap}
 .cols-1>.srw-brief,.cols-1>.srw-mid,.cols-1>.srw-chats{grid-row:2;grid-column:1;min-height:0;visibility:hidden}
 .cols-1.on-brief>.srw-brief,.cols-1.on-work>.srw-mid,.cols-1.on-chat>.srw-chats{visibility:visible}
 .cols-1>.srw-brief{position:relative;width:auto;border-right:0}
@@ -1478,7 +1480,7 @@ interface PaneSheet { id: string; label: string; tag?: string; node: React.React
 // A phone shows one part of the workspace at a time; these are the tabs at its foot.
 const PHONE_TABS = [['brief', 'Brief'], ['work', 'Work'], ['chat', 'Chat']] as const;
 
-export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, onUndo, startTab, startThread, onTab, briefHead, record = false, sheets, asker, step }: {
+export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, onUndo, startTab, startThread, onTab, briefHead, record = false, sheets, asker, pager, daily, step }: {
   /** A task's id, or a job's thread ("job-<listingId>", lib/interviews/thread.ts): its steps are tabs of it. */
   taskId: string;
   data: SunriseData;
@@ -1502,6 +1504,10 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
   sheets?: PaneSheet[];
   /** Filled with a way to put a question to OpenClaw in a new chat of this workspace, for buttons inside `sheets`. */
   asker?: React.MutableRefObject<((text: string) => void) | null>;
+  /** Filled with a way to show a web page as a tab of this workspace, for buttons inside `sheets`. */
+  pager?: React.MutableRefObject<((url: string) => void) | null>;
+  /** The workspace is on a daily task: it is done for today and comes back tomorrow, and is never let go, dated or handed over. */
+  daily?: { done: boolean };
   /** A job's workspace opened from one of its steps: that step's tab shows first. */
   step?: string;
 }) {
@@ -1733,7 +1739,8 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
   const short = (brief?.short ?? item?.short ?? form?.name ?? farTask?.short ?? 'the task').replace(/[.…]+$/, '');
   const undated = brief ? brief.when.zone === 'undated' : !item;
   const when = brief?.when;
-  const due = undated ? '' : when ? [when.day, when.waiting ? 'waiting' : when.left].filter(Boolean).join(' · ') : item ? [item.day, item.left].filter(Boolean).join(' · ') : '';
+  // A daily has no date: its chip says what it is, and whether today's is done.
+  const due = daily ? (daily.done ? 'Daily · done today' : 'Daily') : undated ? '' : when ? [when.day, when.waiting ? 'waiting' : when.left].filter(Boolean).join(' · ') : item ? [item.day, item.left].filter(Boolean).join(' · ') : '';
   const zone = when?.zone ?? item?.zone;
   const next = form?.next || brief?.next?.label || '';
   const parts = React.useMemo(() => form?.parts ?? [], [form]);
@@ -1958,6 +1965,12 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
     asker.current = (text) => { showChats(true); chats.startNew(); chats.setDraft(text); };
     return () => { asker.current = null; };
   });
+  // A button in one of the page's own tabs opens a web page here, as a tab of the workspace.
+  React.useEffect(() => {
+    if (!pager) return;
+    pager.current = (url) => { if (showPage(url) !== null && phone) setTab('work'); };
+    return () => { pager.current = null; };
+  });
   // The task's Codex and Claude Code sessions, in the same list (an action card's workspace has none).
   const code = useCodeSessions(taskId, phone ? tab === 'chat' : chatsOpen, !taskId.startsWith('card:'));
   // Opened from the bubble under the task: that chat (or coding session) is the one showing.
@@ -2060,11 +2073,19 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
     setBusy(true);
     setError(null);
     const body = { taskId, listType, date: getCurrentDateISO() };
+    // A daily that is already done today is taken back, and its workspace stays open.
+    if (daily?.done) {
+      const json = await post('/api/tasks/today/complete', { ...body, completed: false }).catch(() => null);
+      setBusy(false);
+      if (!json?.success) { setError(json?.error || 'That did not save. Try again.'); return false; }
+      onChanged();
+      return true;
+    }
     const json = await post('/api/tasks/today/complete', { ...body, completed: true }).catch(() => null);
     setBusy(false);
     if (!json?.success) { setError(json?.error || 'That did not save. Try again.'); return false; }
     onClose();
-    onUndo(`Done: ${short}.`, () => post('/api/tasks/today/complete', { ...body, completed: false }));
+    onUndo(daily ? `Done for today: ${short}.` : `Done: ${short}.`, () => post('/api/tasks/today/complete', { ...body, completed: false }));
     onChanged();
     return true;
   };
@@ -2210,6 +2231,10 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
   // The Chat tab says when a chat waits on him (OpenClaw answered and he has not looked) or has a turn out.
   const chatBusy = chats.working > 0 || !!chats.thread?.pending || code.working > 0;
   const chatWaits = chats.waiting + code.waiting;
+  // A daily's one button: done for today, or taken back.
+  const dailyActs = !daily ? null : daily.done
+    ? <button type="button" onClick={() => void done()} disabled={busy} title="Take today's check back off">{busy ? 'Saving…' : 'Done today ✓ · Undo'}</button>
+    : <button type="button" className="doneb" onClick={() => void done()} disabled={busy}>{busy ? 'Saving…' : 'Done for today'}</button>;
 
   return (
     <div ref={root} className={`srp ws cols-${cols} scene-${scene}${rest.length === 2 ? ' desk' : ''}${phone ? ` on-${tab}${keyboard ? ' kb' : ''}` : ` wide${briefOpen ? ' brief-on' : ''}${chatsOpen ? ' chats-on' : ''}`}`} style={{ '--a': hue.a, '--glow': hue.glow, '--sky': hue.sky } as React.CSSProperties}>
@@ -2217,6 +2242,14 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
         <header className="srw-top">
           <button type="button" className="srw-back" onClick={onClose} aria-label="Close the task, back to Sunrise">‹</button>
           <b>{title || short}</b>
+          {/* A daily is checked off from wherever he is: its one button rides in the bar, on every tab. */}
+          {daily && (
+            <span className="srp-acts srw-daily">
+              {daily.done
+                ? <button type="button" onClick={() => void done()} disabled={busy} title="Take today's check back off">{busy ? 'Saving…' : 'Done ✓ · Undo'}</button>
+                : <button type="button" className="doneb" onClick={() => void done()} disabled={busy}>{busy ? 'Saving…' : 'Done for today'}</button>}
+            </span>
+          )}
         </header>
       )}
       {!phone && (
@@ -2235,7 +2268,8 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
           <span className="sp" />
           {error && <p className="srp-err" role="alert">{error}</p>}
           {jobMode && <span className="srp-acts">{jobActs}</span>}
-          {!record && !jobMode && (
+          {daily && <span className="srp-acts">{dailyActs}</span>}
+          {!record && !jobMode && !daily && (
             <span className="srp-acts">
               {theirs && <span className="srp-theirs" title="OpenClaw added this task on its own. Approve it to keep it as yours, or let it go.">OpenClaw added this</span>}
               {theirs && <button type="button" className="approveb" onClick={() => void approve()} disabled={busy}>Approve</button>}
@@ -2282,7 +2316,7 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
                     {a?.status === 'failed' && <em>couldn’t look at this{a.error ? `: ${a.error}` : ''}</em>}
                     {a && !filling && <button type="button" onClick={() => void refresh()}>{a.status === 'failed' ? 'Retry' : 'Look again'}</button>}
                   </span>
-                  {phone && !taskId.startsWith('card:') && <TaskWorkStrip taskId={taskId} work={taskWork} onMarkDone={done} onStepDone={stepUndo} />}
+                  {phone && !daily && !taskId.startsWith('card:') && <TaskWorkStrip taskId={taskId} work={taskWork} onMarkDone={done} onStepDone={stepUndo} />}
                   {phone && <h2>{headline}</h2>}
                   {says && form && form.name !== headline && <p className="srp-note">{form.name}</p>}
                   {why && !record && <p className="why">{why}</p>}
@@ -2303,7 +2337,7 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
                       </span>
                     </div>
                   )}
-                  {undated && !record && !jobMode && (
+                  {undated && !record && !jobMode && !daily && (
                     <div className="srp-when">
                       No date yet. When?
                       <button type="button" className="srp-chip" onClick={() => void setWhen(dayFrom(0))}>Today</button>
@@ -2325,7 +2359,13 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
             </div>
           </div>
           {phone && jobMode && thread && <footer className="srw-foot srp-acts">{jobActs}</footer>}
-          {phone && !record && !jobMode && (
+          {/* A daily's button is in the bar on top; a save that failed still says so here. */}
+          {phone && daily && error && (
+            <footer className="srw-foot">
+              <p className="srp-err" role="alert" style={{ margin: 0 }}>{error}</p>
+            </footer>
+          )}
+          {phone && !record && !jobMode && !daily && (
             <footer className="srw-foot srp-acts">
               {error && <p className="srp-err" role="alert" style={{ margin: '0 auto 0 0' }}>{error}</p>}
               {theirs && <span className="srp-theirs">OpenClaw added this</span>}
@@ -2473,7 +2513,7 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
         <aside className="srw-chats" style={phone ? undefined : { width: chatW }} aria-label="OpenClaw: what it waits on you for, and your chats">
           <div className="srw-claw">
             {/* A record is not a task: it can't be handed to OpenClaw's task work. */}
-            {!phone && !record && !taskId.startsWith('card:') && (
+            {!phone && !record && !daily && !taskId.startsWith('card:') && (
               <div className="srw-needs">
                 <TaskWorkStrip taskId={taskId} work={taskWork} onMarkDone={done} onStepDone={stepUndo} folded={needsFolded}
                   extra={waitsOnYou > 0 && (

@@ -1,0 +1,202 @@
+'use client';
+
+// Today's problem, as the daily task's first sheet: what it is and why, the ways in (LeetCode in his own browser
+// first), OpenClaw's introduction read by zooming, and at the foot how it went, which moves his scores and checks
+// the daily task off in the same press.
+import React from 'react';
+import { PostView, type PostActs } from '@/components/experiments/ExperimentPost';
+import { OUTCOMES, OUTCOME_WORDS, type DayPick, type Difficulty, type LeetCodeView, type Outcome } from '@/lib/leetcode/types';
+import type { LeetCodeHandle } from './useLeetCode';
+import { clock, dayOf, failure, fmt, Moves, Stale, Waiting } from './parts';
+
+export interface TodaySheetProps {
+  lc: LeetCodeHandle;
+  doneToday: boolean;                                    // the daily task is checked off for today
+  onDone: () => Promise<void>;                           // checks the daily task off for today
+  onOpenHere?: (url: string) => void;                    // opens the problem as a tab inside the workspace's built-in browser
+  onAsk?: (text: string) => void;                        // puts a question to OpenClaw in the workspace's chat
+}
+
+// LeetCode posts carry no follow-ups.
+const NO_ACTS: PostActs = { follow: () => {}, plan: () => {} };
+const DIFFICULTY_WORDS: Record<Difficulty, string> = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
+const OUTCOME_HINTS: Record<Outcome, string> = { alone: 'No hints, no peeking', hint: 'A hint or a peek got me there', failed: 'Ran out of time or read the answer' };
+const QUICK_MINUTES = [15, 25, 40, 60];
+
+export function TodaySheet(props: TodaySheetProps): React.ReactElement {
+  const { lc } = props;
+  if (!lc.view) return <Waiting lc={lc} />;
+  if (!lc.view.pick) return <NoPick lc={lc} />;
+  return <Today key={`${lc.view.pick.date}|${lc.view.pick.slug}`} {...props} view={lc.view} pick={lc.view.pick} />;
+}
+
+function NoPick({ lc }: { lc: LeetCodeHandle }) {
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState('');
+  const pick = async () => { setBusy(true); setError(await lc.act({ action: 'repick' }) ?? ''); setBusy(false); };
+  return (
+    <div className="xw lc">
+      <Stale lc={lc} />
+      <div className="xw-none">
+        <b>Nothing is picked for today yet.</b>
+        <p>OpenClaw picks one each morning. The Journal can pick one now by its rule.</p>
+        <div className="xw-acts">
+          <button type="button" className="xw-b go lc-b" disabled={busy} onClick={() => void pick()}>{busy ? 'Picking…' : 'Pick one now'}</button>
+          <button type="button" className="xw-b lc-b" onClick={lc.reload}>Look again</button>
+        </div>
+        {error !== '' && <p className="xw-err" role="alert">{error}</p>}
+      </div>
+    </div>
+  );
+}
+
+function Today({ lc, view, pick, doneToday, onDone, onOpenHere, onAsk }: TodaySheetProps & { view: LeetCodeView; pick: DayPick }) {
+  const topic = view.topics.find((row) => row.id === pick.topic);
+  const [repicking, setRepicking] = React.useState(false);
+  const [repickError, setRepickError] = React.useState('');
+  // Once he has tried it (or LeetCode shows it solved) today's problem stays today's problem.
+  const settled = view.attempt !== null || view.accepted !== null;
+  const repick = async () => { setRepicking(true); setRepickError(await lc.act({ action: 'repick' }) ?? ''); setRepicking(false); };
+
+  return (
+    <div className="xw lc">
+      <Stale lc={lc} />
+      <header className="lc-head">
+        <div className="lc-kick">
+          <span className="xw-lab">Today’s problem</span>
+          <span className={`lc-diff ${pick.difficulty}`}>{DIFFICULTY_WORDS[pick.difficulty]}</span>
+        </div>
+        <h2 className="lc-title"><span className="no">{pick.number}.</span> {pick.title}</h2>
+        <p className="lc-topic">Trains <b>{topic?.name ?? pick.topic}</b>{topic && <> · {fmt(topic.score)} / 10</>}</p>
+        {pick.why !== '' && <p className="lc-why">{pick.why}</p>}
+        {pick.by === 'journal' && <p className="lc-quiet">The Journal picked this by its rule. OpenClaw has not written the introduction yet.</p>}
+      </header>
+
+      <div className="lc-ways">
+        <a className="lc-open" href={pick.url} target="_blank" rel="noopener noreferrer">
+          Open on LeetCode <span className="arrow" aria-hidden="true">↗</span><span className="xw-sr"> (opens in your browser)</span>
+        </a>
+        {onOpenHere && <button type="button" className="xw-b lc-b" onClick={() => onOpenHere(pick.url)}>Open here</button>}
+        <span className="lc-more">
+          <button type="button" className="xw-link" disabled={settled || repicking} title={settled ? 'Today’s try is already under way' : undefined} onClick={() => void repick()}>
+            {repicking ? 'Picking another…' : 'Another problem'}
+          </button>
+          {onAsk && <button type="button" className="xw-link" onClick={() => onAsk(`I'm stuck on "${pick.title}". Give me one small nudge, not the answer.`)}>Ask for a nudge</button>}
+        </span>
+      </div>
+      {repickError !== '' && <p className="xw-err" role="alert">{repickError}</p>}
+
+      {pick.post && pick.post.sections.length > 0 && <PostView post={pick.post} acts={NO_ACTS} />}
+
+      <Report lc={lc} view={view} pick={pick} doneToday={doneToday} onDone={onDone} />
+    </div>
+  );
+}
+
+function Report({ lc, view, pick, doneToday, onDone }: { lc: LeetCodeHandle; view: LeetCodeView; pick: DayPick; doneToday: boolean; onDone: () => Promise<void> }) {
+  const attempt = view.attempt;
+  const reported = attempt !== null && attempt.reported;
+  const [editing, setEditing] = React.useState(false);
+  const [outcome, setOutcome] = React.useState<Outcome | null>(null);
+  const [minutes, setMinutes] = React.useState('');
+  const [note, setNote] = React.useState('');
+  const [busy, setBusy] = React.useState<'' | 'save' | 'tick'>('');
+  const [error, setError] = React.useState('');
+  const minutesId = React.useId();
+
+  const tick = async (): Promise<string> => {
+    try { await onDone(); return ''; } catch (e) { return failure(e); }
+  };
+  const change = () => {
+    if (attempt) { setOutcome(attempt.outcome); setMinutes(attempt.minutes === null ? '' : String(attempt.minutes)); setNote(attempt.note); }
+    setError('');
+    setEditing(true);
+  };
+  const save = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!outcome || busy !== '') return;
+    const n = Number(minutes);
+    const spent = minutes.trim() !== '' && Number.isFinite(n) && n > 0 ? Math.round(n) : null;
+    setBusy('save');
+    setError('');
+    const problem = await lc.act({ action: 'report', outcome, minutes: spent, note: note.trim() });
+    if (problem) { setError(problem); setBusy(''); return; }
+    setEditing(false);
+    if (!doneToday) {
+      const missed = await tick();
+      if (missed) setError(`Saved, but the task did not check off: ${missed}`);
+    }
+    setBusy('');
+  };
+  const checkOff = async () => {
+    setBusy('tick');
+    setError('');
+    const missed = await tick();
+    if (missed) setError(`It did not check off: ${missed}`);
+    setBusy('');
+  };
+
+  if (attempt && reported && !editing) {
+    // The moves today's report (or his account) made on this problem.
+    const moves = view.changes.filter((c) => c.slug === pick.slug && (c.by === 'report' || c.by === 'account') && dayOf(c.at) === view.date);
+    return (
+      <section className="lc-say" aria-label="How it went">
+        <h4>How it went</h4>
+        <div className="lc-said">
+          <p>
+            <span className={`lc-out ${attempt.outcome}`}><i aria-hidden="true" />{OUTCOME_WORDS[attempt.outcome]}</span>
+            {attempt.minutes !== null && <span className="lc-min">{attempt.minutes} min</span>}
+            {attempt.wrong !== null && attempt.wrong > 0 && <span className="lc-min">{attempt.wrong} wrong {attempt.wrong === 1 ? 'submission' : 'submissions'} first</span>}
+          </p>
+          {attempt.note !== '' && <p className="lc-note">{attempt.note}</p>}
+        </div>
+        {moves.length > 0 ? <Moves view={view} changes={moves} /> : <p className="xw-dim">Your scores have not moved for it yet.</p>}
+        <div className="xw-acts lc-row">
+          {doneToday
+            ? <span className="lc-ok"><i aria-hidden="true">✓</i>Checked off for today</span>
+            : <button type="button" className="xw-b go lc-b" disabled={busy !== ''} onClick={() => void checkOff()}>{busy === 'tick' ? 'Checking it off…' : 'Check it off'}</button>}
+          <button type="button" className="xw-link" onClick={change}>Change</button>
+        </div>
+        {error !== '' && <p className="xw-err" role="alert">{error}</p>}
+      </section>
+    );
+  }
+
+  return (
+    <section className="lc-say" aria-label="How did it go?">
+      <h4>How did it go?</h4>
+      {!reported && (view.accepted
+        ? <p className="lc-seen">LeetCode shows it accepted at {clock(view.accepted.at)}.</p>
+        : attempt && <p className="lc-seen">LeetCode shows it accepted. Say how it went.</p>)}
+      <form className="lc-form" onSubmit={(event) => void save(event)}>
+        <div className="lc-choices" role="group" aria-label="How it went">
+          {OUTCOMES.map((one) => (
+            <button key={one} type="button" className={`lc-choice ${one}`} aria-pressed={outcome === one} onClick={() => setOutcome(one)}>
+              <b><i aria-hidden="true" />{OUTCOME_WORDS[one]}</b>
+              <small>{OUTCOME_HINTS[one]}</small>
+            </button>
+          ))}
+        </div>
+        <div className="lc-fields">
+          <div className="lc-mins" role="group" aria-label="Minutes it took">
+            <label className="lc-k" htmlFor={minutesId}>Minutes</label>
+            <input id={minutesId} type="number" inputMode="numeric" min={1} max={600} step={1} value={minutes} onChange={(event) => setMinutes(event.target.value)} />
+            {QUICK_MINUTES.map((m) => (
+              <button key={m} type="button" className="xw-chip" aria-pressed={minutes === String(m)} aria-label={`${m} minutes`} onClick={() => setMinutes(String(m))}>{m}</button>
+            ))}
+          </div>
+          <label className="lc-notef">
+            <span className="lc-k">Note</span>
+            <input type="text" maxLength={240} placeholder="Optional, one line" value={note} onChange={(event) => setNote(event.target.value)} />
+          </label>
+        </div>
+        <div className="xw-acts lc-row">
+          <button type="submit" className="xw-b go lc-b" disabled={!outcome || busy !== ''}>{busy === 'save' ? 'Saving…' : 'Save'}</button>
+          {editing && <button type="button" className="xw-link" onClick={() => { setEditing(false); setError(''); }}>Cancel</button>}
+          <span className="xw-dim">{!outcome ? 'Pick one of the three, then save.' : doneToday ? 'Your scores move when you save.' : 'Saving also checks off today’s task.'}</span>
+        </div>
+        {error !== '' && <p className="xw-err" role="alert">{error}</p>}
+      </form>
+    </section>
+  );
+}

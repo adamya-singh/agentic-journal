@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { buildHorizon, fmtMinutes, shortenDaily } from '../src/lib/horizon';
+import { buildHorizon, dailyMark, fmtMinutes, shortenDaily } from '../src/lib/horizon';
 import type { Task } from '../src/lib/types';
 
 describe('Horizon dailies', () => {
@@ -46,6 +46,16 @@ describe('Horizon dailies', () => {
     assert.equal(fmtMinutes(120), '2h');
     assert.equal(fmtMinutes(90), '1h 30m');
     assert.equal(fmtMinutes(40), '40m');
+  });
+
+  test('marks a daily with two letters for its bead on the sun', () => {
+    assert.equal(dailyMark('do 1 leetcode problem (1 hour)'), 'LC');
+    assert.equal(dailyMark('apply to jobs (5 apps or 30 minutes)'), 'AJ');
+    assert.equal(dailyMark('work out for 10 minutes'), 'WO');
+    assert.equal(dailyMark('do 30 minutes of karpathy videos or Stanford CS336'), 'KV');
+    assert.equal(dailyMark('Start doing TensorTonic like LeetCode'), 'TT');
+    assert.equal(dailyMark('stretch'), 'ST');
+    assert.equal(dailyMark('1'), '·');
   });
 });
 

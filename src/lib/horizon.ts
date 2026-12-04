@@ -211,6 +211,19 @@ export function shortenDaily(text: string): { short: string; minutes: number | n
   return { short: short.charAt(0).toUpperCase() + short.slice(1), minutes };
 }
 
+// The two letters on a daily's bead: "do 1 leetcode problem (1 hour)" -> "LC", "work out for 10 minutes" -> "WO",
+// "Start doing TensorTonic like LeetCode" -> "TT", "apply to jobs" -> "AJ".
+const MARK_SKIP = /^(do|start|doing|a|an|the|to|of|or|and|for|on|with|like|my|some)$/i;
+export function dailyMark(text: string): string {
+  const words = shortenDaily(text).short.split(/[^A-Za-z]+/).filter((w) => w && !MARK_SKIP.test(w));
+  const first = words[0];
+  if (!first) return '·';
+  if (/^leetcode$/i.test(first)) return 'LC';
+  const inner = /[A-Z]/.exec(first.slice(1));   // a name written in two capitals: TensorTonic
+  if (inner) return (first[0] + inner[0]).toUpperCase();
+  return (first[0] + (words[1]?.[0] ?? first[1] ?? '')).toUpperCase();
+}
+
 // "1h 30m", "40m".
 export function fmtMinutes(total: number): string {
   const h = Math.floor(total / 60), m = total % 60;
