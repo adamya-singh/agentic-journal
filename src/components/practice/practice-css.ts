@@ -37,6 +37,36 @@ const DAYLIGHT_CSS = `
 .lc .lc-more .xw-link:not(:disabled):hover{color:#22130a}
 @media (prefers-reduced-motion:no-preference){.lc-open{transition:transform .15s ease,background .15s ease}.lc-open:hover{transform:translateY(-1px)}}
 
+/* A learning card's item: where it comes from under the title, then the question itself, whole, set apart as the
+   thing to do (it is what the problem's page is on a site). Its math scrolls sideways inside its block on a phone. */
+.xw .lc-from{font-size:12.5px;color:var(--lc-dim)}
+.xw section.lc-q{gap:8px;margin-top:4px;padding:16px 20px 18px;border:1px solid var(--lc-rule);border-left:3px solid var(--a,#c2551b);border-radius:12px;background:#fff;box-shadow:0 14px 30px -26px rgba(34,19,10,.5)}
+.lc-q .xo,.lc-ansin .xo{max-width:none;margin:0;gap:12px;font-size:16px;line-height:1.6}
+.lc-q .xo p,.lc-ansin .xo p{max-width:72ch}
+.lc .katex{font-size:1.08em}
+.lc .katex-display{margin:.3em 0;padding:4px 2px;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:thin}
+.lc .katex-display>.katex{text-align:left}
+.lc-q .xw-tw td,.lc-ansin .xw-tw td{font-family:var(--sans);font-size:14px;white-space:normal}
+.lc-q .xw-tw th,.lc-ansin .xw-tw th{white-space:normal}
+.lc-more.alone{margin-left:0}
+.xw section.lc-ans{gap:12px;margin-top:6px}
+.lc .lc-ansb{justify-self:start}
+.lc-ansin{display:grid;gap:8px;padding:14px 18px 16px;border-radius:12px;background:var(--lc-card);border-left:3px solid #2f7d4f}
+.lc-count{font:12px var(--mono);color:var(--lc-dim);margin-left:auto}
+.lc-it{font-weight:500}
+
+/* A learning card's map: its goal, deadline and readiness over the topics, and how OpenClaw weighted them. */
+.lc-card{display:grid;gap:8px;padding:4px 0 10px;border-bottom:1px solid var(--lc-rule)}
+.xw .lc-goal{font:400 19px/1.3 var(--serif);text-wrap:pretty}
+.lc-due{font:600 11px var(--mono);letter-spacing:.03em;border-radius:999px;padding:2px 10px;background:var(--lc-wash);color:#5b4230}
+.lc-due.near,.lc-due.today{background:#fde3cc;color:#9a3d0c}
+.lc-due.past{color:var(--lc-dim)}
+.lc-ready{display:inline-flex;align-items:center;gap:8px}
+.lc-meter{display:inline-block;width:90px;height:6px;border-radius:3px;background:var(--lc-wash);overflow:hidden}
+.lc-meter i{display:block;height:100%;border-radius:3px;background:var(--a,#c2551b)}
+.xw .lc-basis{font-size:13.5px;color:#5b4230;max-width:78ch}
+.lc-basis .lc-k{display:block;margin-bottom:2px}
+
 /* How it went: at the foot of the sheet, always open. */
 .xw section.lc-say{gap:14px;margin-top:18px;background:var(--lc-card);border-radius:14px;padding:16px 18px 18px}
 .lc-seen{display:flex;align-items:center;gap:9px;font-size:14.5px}
@@ -155,6 +185,10 @@ const DAYLIGHT_CSS = `
   .lc-recent>li{grid-template-columns:minmax(0,1fr)}
   .lc-when{line-height:1.4}
   .xw section.lc-say{padding:14px 14px 16px}
+  .xw section.lc-q{padding:14px 14px 16px}
+  .lc-ansin{padding:12px 14px 14px}
+  .lc-count{flex-basis:100%;margin-left:0}
+  .xw .lc-goal{font-size:19px}
 }
 /* On a phone every control is a thumb's size, and fields are 16px so the browser does not zoom into them. */
 .cols-1 .lc .xw-b,.cols-1 .lc .xw-chip{min-height:44px;padding-left:16px;padding-right:16px}

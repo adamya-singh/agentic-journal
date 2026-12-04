@@ -27,9 +27,10 @@ export interface Track {
   lists: readonly { id: string; name: string }[];
   problemUrl: string;                              // the one source of a problem's address: 'https://leetcode.com/problems/{slug}/'
   numbered: boolean;                               // the site numbers its problems, so one brought from outside the pool needs its number
-  fastMinutes: Record<Difficulty, number>;         // minutes that count as fast for each difficulty; over twice that is slow
+  fastMinutes: Record<Difficulty, number>;         // minutes that count as fast for each difficulty; over twice that is slow (a problem's own `minutes` wins)
+  againAfter: { failed: number; hint: number };    // days before a problem he failed, or needed a hint on, comes back
   quickMinutes: readonly number[];
-  paidName: string;                                // 'LeetCode Premium'
+  paidName: string;                                // 'LeetCode Premium'; '' when the track has no paid problems
   account: TrackAccount | null;                    // null: the site has no public profile the Journal can read
 }
 
@@ -42,6 +43,8 @@ export const trackInfo = (track: Track): TrackInfo => ({
   account: track.account !== null,
   quickMinutes: [...track.quickMinutes],
   problemUrl: track.problemUrl,
+  // Every track lets him take another problem once he has reported the current one.
+  more: true,
 });
 
 /** A problem's address on the track's site. */

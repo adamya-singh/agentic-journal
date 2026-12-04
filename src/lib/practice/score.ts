@@ -9,7 +9,7 @@
 // An attempt only his account shows (he never reported it) counts at 0.7. The main topic takes the whole step, the
 // problem's other topics half. Scores stay within 1-10, to one decimal.
 import { topicIn, type Track } from './track.ts';
-import type { Attempt, Difficulty, ScoreChange, SkillState } from './types.ts';
+import type { Attempt, Difficulty, Problem, ScoreChange, SkillState } from './types.ts';
 
 export const LEVEL: Record<Difficulty, number> = { easy: 3, medium: 6, hard: 9 };
 const UNREPORTED = 0.7;
@@ -18,13 +18,21 @@ const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n
 const one = (n: number) => Math.round(n * 10) / 10;
 const blank = (track: Track): SkillState => ({ score: track.startScore, tried: 0, alone: 0, last: null });
 
-/** The step on the main topic, before rounding. */
-export function stepFor(track: Track, attempt: Pick<Attempt, 'difficulty' | 'outcome' | 'minutes' | 'reported' | 'wrong'>, score: number): number {
+/** The minutes that count as fast on a problem: its own (an exam item's budget) when it has them, else the track's for its difficulty. */
+const poolBySlug = new WeakMap<Track, Map<string, Problem>>();
+export function fastFor(track: Track, slug: string, difficulty: Difficulty): number {
+  let map = poolBySlug.get(track);
+  if (!map) poolBySlug.set(track, map = new Map(track.pool.map((p) => [p.slug, p])));
+  return map.get(slug)?.minutes ?? track.fastMinutes[difficulty];
+}
+
+/** The step on the main topic, before rounding. `fast` overrides the track's fast minutes for the difficulty. */
+export function stepFor(track: Track, attempt: Pick<Attempt, 'difficulty' | 'outcome' | 'minutes' | 'reported' | 'wrong'>, score: number, fast?: number): number {
   const above = LEVEL[attempt.difficulty] - score;          // > 0: the problem was above his level
   let step: number;
   if (attempt.outcome === 'alone') {
     step = clamp(0.6 + 0.12 * above, 0.25, 1.2);
-    const fast = track.fastMinutes[attempt.difficulty];
+    fast ??= track.fastMinutes[attempt.difficulty];
     if (attempt.minutes !== null && attempt.minutes > 0) {
       if (attempt.minutes <= fast) step *= 1.15;
       else if (attempt.minutes > 2 * fast) step *= 0.85;
@@ -57,7 +65,7 @@ export function applyAttempt(track: Track, skills: Record<string, SkillState>, a
   const topics = [...new Set(attempt.topics)].filter((id) => topicIn(track, id));
   const main = topics[0];
   if (!main) return { skills: next, changes };
-  const step = stepFor(track, attempt, (next[main] ?? blank(track)).score);
+  const step = stepFor(track, attempt, (next[main] ?? blank(track)).score, fastFor(track, attempt.slug, attempt.difficulty));
   const why = attemptWords(track, attempt);
   topics.forEach((id, index) => {
     const before = next[id] ?? blank(track);

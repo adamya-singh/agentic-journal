@@ -5,7 +5,8 @@
 import type { RunPost } from '../experiments/types.ts';
 
 export type Difficulty = 'easy' | 'medium' | 'hard';
-export type TrackId = 'leetcode' | 'tensortonic';
+/** 'leetcode', 'tensortonic', and `learn-<card id>` for a learning card. */
+export type TrackId = string;
 
 /** A band of a track's map ('Core', 'Foundations'); a topic names the id of its tier. */
 export interface Tier { id: string; name: string }
@@ -49,6 +50,8 @@ export interface Problem {
   order: number;                       // its place in the usual study order within its main topic, from 0
   paid: boolean;                       // the paid plan only: picked only when he has it (PracticeStore.paidToo)
   tool?: string;                       // what it is written in, when the site says: 'NumPy', 'PyTorch', 'CUDA', ...
+  kind?: string;                       // what sort of question it is, on a learning card: 'Multiple choice', 'Hand calculation'
+  minutes?: number;                    // minutes that count as fast on this one (an exam item's budget); the track's fastMinutes otherwise
 }
 
 export const OUTCOMES = ['alone', 'hint', 'failed'] as const;
@@ -78,7 +81,8 @@ export interface DayPick {
   title: string;
   difficulty: Difficulty;
   tool?: string;                       // copied from the problem when it has one
-  url: string;                         // the problem's address on the site
+  kind?: string;                       // copied from the problem when it has one
+  url: string;                         // the problem's address on the site; '' on a learning card (its items live in the Journal)
   topic: string;                       // the topic it was picked for
   why: string;                         // why this topic and this problem today, in a sentence or two
   by: 'openclaw' | 'journal';          // 'journal': the rule picked it because OpenClaw had not yet
@@ -97,7 +101,7 @@ export interface PracticeStore {
   skills: Record<string, SkillState>;  // by topic id
   changes: ScoreChange[];              // newest last, the last 400
   attempts: Attempt[];                 // newest last
-  days: DayPick[];                     // newest last, the last 90
+  days: DayPick[];                     // newest last, every pick of the last 90 days with one (a day may hold several)
   extra: Problem[];                    // problems picked from outside the pool
   account: { syncedAt: string | null; error: string | null; submissions: AccountSubmission[] };
 }
@@ -124,21 +128,23 @@ export interface TrackInfo {
   name: string;                        // 'LeetCode', 'TensorTonic'
   tiers: Tier[];                       // the map's bands, in order
   lists: { id: string; name: string }[];   // the study lists problems can be on; empty when the track has none
-  paidName: string;                    // 'LeetCode Premium', 'TensorTonic Pro'
+  paidName: string;                    // 'LeetCode Premium', 'TensorTonic Pro'; '' when the track has no paid problems (no plan control)
   account: boolean;                    // the Journal can read his public profile on the site
   quickMinutes: number[];              // the minutes offered as one-press answers to "how long did it take"
-  problemUrl: string;                  // a problem's address with {slug} in it: 'https://leetcode.com/problems/{slug}/'
+  problemUrl: string;                  // a problem's address with {slug} in it: 'https://leetcode.com/problems/{slug}/'; '' when there is no site
+  more: boolean;                       // after reporting, he may take another problem the same day (action 'next')
 }
 
 /** A problem's address on its track's site: the track's problemUrl pattern with the slug put in for {slug}. */
-export const problemUrlFor = (pattern: string, slug: string): string => pattern.split('{slug}').join(slug);
+export const problemUrlFor = (pattern: string, slug: string): string => (pattern ? pattern.split('{slug}').join(slug) : '');
 
 /** Everything the workspace shows. */
 export interface PracticeView {
   track: TrackInfo;
   date: string;                        // today, his day
-  pick: DayPick | null;
-  attempt: Attempt | null;             // today's try at the pick, once there is one
+  pick: DayPick | null;                // today's current pick (the latest, when he has taken more than one)
+  attempt: Attempt | null;             // his try at the current pick, once there is one
+  today: number;                       // tries today
   accepted: AccountSubmission | null;  // his account shows today's pick accepted, and he has not reported it yet
   topics: TopicRow[];                  // highest ROI first
   changes: ScoreChange[];              // the last 30, newest first

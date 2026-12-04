@@ -1,0 +1,80 @@
+// `npm run -s learn -- <command>`: how OpenClaw (skill agentic-journal-learning-card) builds and grows a learning
+// card. Output is JSON on stdout like the other Journal CLIs (scripts/learn.ts wraps it).
+import fs from 'node:fs';
+import { digest } from '../practice/cli.ts';
+import { begin, check, dropItem, failBuild, markReady, note, saveDefinition, saveItems, showCard, showItem } from './build.ts';
+import { cardOrRefuse, LearnError, listCards } from './store.ts';
+import { cardTrack } from './track.ts';
+import { learnView, summaryOf } from './view.ts';
+
+export const LEARN_USAGE = [
+  'learn list',
+  'learn begin --id <id>',
+  'learn note --id <id> --text "<what I am doing now>"',
+  'learn save --id <id> --file card.json',
+  'learn items --id <id> --file items.json',
+  'learn drop --id <id> --slug <slug>',
+  'learn show --id <id> [--slug <slug>]',
+  'learn check --id <id>',
+  'learn ready --id <id>',
+  'learn fail --id <id> --why "<one sentence>"',
+  'learn view --id <id>',
+  'learn digest --id <id>',
+].join(' | ');
+
+const flag = (args: string[], name: string) => {
+  const at = args.indexOf(`--${name}`);
+  const value = at >= 0 ? args[at + 1] : undefined;
+  return value !== undefined && !value.startsWith('--') ? value : undefined;
+};
+const needed = (args: string[], name: string, usage: string) => {
+  const value = flag(args, name);
+  if (value === undefined || value.trim() === '') throw new LearnError(`Usage: ${usage}`);
+  return value;
+};
+function readJson(file: string): unknown {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (e) {
+    throw new LearnError(`Could not read ${file} as JSON: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+export function learnCommand(command: string | undefined, args: string[], now = new Date()): unknown {
+  const id = (usage: string) => needed(args, 'id', usage);
+  switch (command) {
+    case 'list': return listCards().filter((c) => !c.archived).map((c) => summaryOf(c, now));
+    case 'begin': return begin(id('learn begin --id <id>'), now);
+    case 'note': {
+      const usage = 'learn note --id <id> --text "<what I am doing now>"';
+      return note(id(usage), needed(args, 'text', usage), now);
+    }
+    case 'save': {
+      const usage = 'learn save --id <id> --file card.json  ({name, goal, deadline, basis, tiers, topics, sources})';
+      return saveDefinition(id(usage), readJson(needed(args, 'file', usage)), now);
+    }
+    case 'items': {
+      const usage = 'learn items --id <id> --file items.json  ([LearnItem, ...])';
+      return saveItems(id(usage), readJson(needed(args, 'file', usage)), now);
+    }
+    case 'drop': {
+      const usage = 'learn drop --id <id> --slug <slug>';
+      return dropItem(id(usage), needed(args, 'slug', usage), now);
+    }
+    case 'show': {
+      const usage = 'learn show --id <id> [--slug <slug>]';
+      const slug = flag(args, 'slug');
+      if (args.includes('--slug') && !slug) throw new LearnError(`Usage: ${usage}`);
+      return slug === undefined ? showCard(id(usage), now) : showItem(id(usage), slug, now);
+    }
+    case 'check': return check(id('learn check --id <id>'));
+    case 'ready': return markReady(id('learn ready --id <id>'), now);
+    case 'fail': {
+      const usage = 'learn fail --id <id> --why "<one sentence>"';
+      return failBuild(id(usage), needed(args, 'why', usage), now);
+    }
+    case 'view': return learnView(cardOrRefuse(id('learn view --id <id>')), now);
+    case 'digest': return digest(cardTrack(cardOrRefuse(id('learn digest --id <id>')), now), now);
+  }
+  throw new LearnError(`Usage: ${LEARN_USAGE}`);
+}

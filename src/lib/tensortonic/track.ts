@@ -18,6 +18,7 @@ export const TENSORTONIC: Track = {
   numbered: false,
   // Writing an ML piece from scratch takes longer than the LeetCode problem of the same difficulty.
   fastMinutes: { easy: 15, medium: 30, hard: 50 },
+  againAfter: { failed: 4, hint: 7 },
   quickMinutes: [15, 30, 45, 60],
   paidName: 'TensorTonic Pro',
   account: null,

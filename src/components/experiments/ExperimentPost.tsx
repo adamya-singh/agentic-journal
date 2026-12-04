@@ -6,18 +6,37 @@
 import React from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
+import rehypeKatex from 'rehype-katex';
+import 'katex/dist/katex.min.css';
 import { PREDICTION_WORDS, type PostBlock, type PostFigure, type PostSection, type PostTone, type RunPost } from '@/lib/experiments/types';
 
 const TONE: Record<PostTone, string> = { accent: '#a8541c', blue: '#3d6fa3', soft: '#d9a57e', grey: '#7b8798', good: '#2f7d4f', bad: '#c2452d', warn: '#c98a1a' };
 const LEVELS = ['Gist', 'Story', 'Everything'] as const;
 const depth = (section: PostSection) => (section.detail.length > 0 ? 3 : section.story.length > 0 ? 2 : 1);
 
-const Md = ({ text, inline }: { text: string; inline?: boolean }) => (
-  <ReactMarkdown remarkPlugins={[remarkGfm]} components={{
-    p: ({ children }) => (inline ? <>{children}</> : <p>{children}</p>),
-    a: ({ href, children }) => <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>,
-  }}>{text}</ReactMarkdown>
-);
+// Math ($…$ inline, $$…$$ on its own line) is read only where a post asks for it (a practice post, a learning
+// card's question and answer): an experiment's write-up has plain dollar amounts in it.
+const MathOn = React.createContext(false);
+const PLAIN = [remarkGfm];
+const MATH = [remarkGfm, remarkMath];
+const KATEX = [[rehypeKatex, { throwOnError: false, strict: false }]] as React.ComponentProps<typeof ReactMarkdown>['rehypePlugins'];
+
+/** A line that is only `$$…$$` is display math, as `$$` fenced on lines of their own is (remark-math reads it as inline). */
+const displayLines = (text: string) => text.replace(/(^|\n)[ \t]*\$\$([^\n]+?)\$\$[ \t]*(?=\n|$)/g, (_, lead: string, tex: string) => `${lead}$$\n${tex.trim()}\n$$`);
+
+const Md = ({ text: given, inline }: { text: string; inline?: boolean }) => {
+  const math = React.useContext(MathOn);
+  const text = math && !inline ? displayLines(given) : given;
+  return (
+    <ReactMarkdown remarkPlugins={math ? MATH : PLAIN} rehypePlugins={math ? KATEX : undefined} components={{
+      p: ({ children }) => (inline ? <>{children}</> : <p>{children}</p>),
+      a: ({ href, children }) => <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>,
+    }}>{text}</ReactMarkdown>
+  );
+};
+/** A table's cell: as written, or read as markdown with its math where math is on. */
+const Cell = ({ text }: { text: string }) => (React.useContext(MathOn) ? <Md text={text} inline /> : <>{text}</>);
 
 // ---- Scales shared by the charts
 const short = (v: number) => (Math.abs(v) >= 1000 ? `${+(v / 1000).toFixed(1)}k` : `${+v.toFixed(2)}`);
@@ -193,8 +212,8 @@ function Block({ block: b, acts }: { block: PostBlock; acts: PostActs }) {
   if (b.kind === 'table') {
     return (
       <div className="xw-tw"><table>
-        {b.head.some(Boolean) && <thead><tr>{b.head.map((cell, i) => <th key={i}>{cell}</th>)}</tr></thead>}
-        <tbody>{b.rows.map((row, i) => <tr key={i}>{row.map((cell, j) => (j === 0 ? <th key={j} scope="row">{cell}</th> : <td key={j}>{cell}</td>))}</tr>)}</tbody>
+        {b.head.some(Boolean) && <thead><tr>{b.head.map((cell, i) => <th key={i}><Cell text={cell} /></th>)}</tr></thead>}
+        <tbody>{b.rows.map((row, i) => <tr key={i}>{row.map((cell, j) => (j === 0 ? <th key={j} scope="row"><Cell text={cell} /></th> : <td key={j}><Cell text={cell} /></td>))}</tr>)}</tbody>
       </table></div>
     );
   }
@@ -207,7 +226,16 @@ function scroller(from: HTMLElement): HTMLElement | Window {
   return window;
 }
 
-export function PostView({ post, acts }: { post: RunPost; acts: PostActs }) {
+// Blocks that ask nothing of the page (a practice question or worked answer) are given these.
+const NO_ACTS: PostActs = { follow: () => {}, plan: () => {} };
+
+/** Blocks on their own, outside a post: a learning card's question, its worked answer. `math` reads $…$ as math. */
+export function PostBlocks({ blocks, math = false, acts = NO_ACTS }: { blocks: PostBlock[]; math?: boolean; acts?: PostActs }) {
+  return <MathOn.Provider value={math}><div className="xo xo-blocks">{blocks.map((block, i) => <Block key={i} block={block} acts={acts} />)}</div></MathOn.Provider>;
+}
+
+/** A post. `math`: its text blocks may carry LaTeX ($…$, $$…$$); off for write-ups, whose dollars are dollars. */
+export function PostView({ post, acts, math = false }: { post: RunPost; acts: PostActs; math?: boolean }) {
   const [levels, setLevels] = React.useState<number[]>(() => post.sections.map(() => 1));
   const root = React.useRef<HTMLDivElement>(null);
   const keep = React.useRef<{ el: HTMLElement; top: number } | null>(null);
@@ -234,6 +262,7 @@ export function PostView({ post, acts }: { post: RunPost; acts: PostActs }) {
   const chosen = [3, 2, 1].find((to) => all(to) && post.sections.some((section) => depth(section) >= to || to === 1));
 
   return (
+    <MathOn.Provider value={math}>
     <div className="xo" ref={root}>
       <div className="xo-bar" role="group" aria-label="Zoom every section">
         <span>Zoom</span>
@@ -265,5 +294,6 @@ export function PostView({ post, acts }: { post: RunPost; acts: PostActs }) {
         );
       })}
     </div>
+    </MathOn.Provider>
   );
 }

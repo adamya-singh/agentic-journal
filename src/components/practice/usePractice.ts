@@ -1,6 +1,7 @@
 'use client';
 
-// One track's daily practice as the sheets read it: GET /api/<track> on mount, again when he comes back to the
+// One track's daily practice as the sheets read it (LeetCode, TensorTonic, or a learning card, whose track is
+// `learn-<card id>` and whose view is a LearnView): GET its address on mount, again when he comes back to the
 // window (from the practice site, most often) and at most once a minute while the tab is visible. A write (act)
 // answers with the new view, which wins over any read that was already on its way.
 import React from 'react';
@@ -16,9 +17,14 @@ export interface PracticeHandle {
 type Envelope = { success?: boolean; data?: PracticeView; error?: unknown };
 type Answer = { view: PracticeView } | { error: string };
 
+/** Where a track's view is read and written: /api/leetcode, /api/tensortonic, /api/learn/<card id>. */
+export function practiceAddress(trackId: TrackId): string {
+  return trackId.startsWith('learn-') ? `/api/learn/${encodeURIComponent(trackId.slice('learn-'.length))}` : `/api/${trackId}`;
+}
+
 async function call(trackId: TrackId, init?: RequestInit): Promise<Answer> {
   try {
-    const response = await fetch(`/api/${trackId}`, { cache: 'no-store', ...init });
+    const response = await fetch(practiceAddress(trackId), { cache: 'no-store', ...init });
     const json = (await response.json()) as Envelope;
     if (json.success && json.data) return { view: json.data };
     return { error: typeof json.error === 'string' && json.error !== '' ? json.error : `The Journal answered ${response.status}.` };

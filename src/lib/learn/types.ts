@@ -1,0 +1,93 @@
+// Learning cards: the LeetCode / TensorTonic way of practising, for anything he asks for (an exam, a subject, a
+// skill). A card is a practice track made from data instead of code: OpenClaw reads his material, writes the map
+// (topics, how much each matters, what each needs) and the items to practise on, each with its question and worked
+// answer; the shared engine (lib/practice) then ranks where practice pays most and moves his scores as he reports.
+// Shapes only. The card is written through the CLI (scripts/learn.ts), which validates it; the page reads
+// LearnCardSummary (the grid) and LearnView (a card's workspace).
+import type { PostBlock, RunPost } from '../experiments/types.ts';
+import type { Difficulty, PracticeView, Tier, Topic } from '../practice/types.ts';
+
+export const CARD_STATUSES = ['requested', 'building', 'ready', 'failed'] as const;
+/** requested: asked for, OpenClaw has not started. building: OpenClaw is making it. ready: can be practised. failed: the build stopped; `error` says why. */
+export type CardStatus = typeof CARD_STATUSES[number];
+
+/** A file of his material, copied beside the card: `path` is relative to the card's folder in OpenClaw's workspace (learn/<id>/). */
+export interface LearnSource { path: string; label: string }
+/** Where an item comes from: "Practice exam, PC2(a)", "Lecture 7, slide 12". `path` as LearnSource.path when it is one of the card's files. */
+export interface ItemSource { label: string; path?: string; page?: number }
+
+export const ITEM_ORIGINS = ['source', 'variation', 'new'] as const;
+/** source: a question taken from his material as it stands. variation: one of those with the numbers or setting changed. new: written for the card. */
+export type ItemOrigin = typeof ITEM_ORIGINS[number];
+
+/** One thing to practise: a question he can do without leaving the Journal. */
+export interface LearnItem {
+  slug: string;                        // 'pc2a-mlp-backprop', unique within the card
+  title: string;
+  difficulty: Difficulty;
+  topics: string[];                    // topic ids of the card, the main one first
+  kind: string;                        // 'Multiple choice', 'Fill in the blank', 'Hand calculation', 'Concept': shown as a chip
+  origin: ItemOrigin;
+  minutes: number | null;              // minutes it should take once he is good at it (an exam's time budget); null when time does not matter
+  question: PostBlock[];               // the question exactly as it would be asked, with everything needed to answer it; always shown whole
+  post: RunPost;                       // the way into it, read by zooming (why this one, nudges, how it is marked); never gives the answer away
+  answer: PostBlock[];                 // the worked answer, shown only when he asks to see it
+  sources: ItemSource[];
+}
+
+/** A card as it is stored: learn/<id>/card.json under the backend data dir. His scores and attempts are beside it in record.json (a PracticeStore). */
+export interface LearnCard {
+  version: 1;
+  id: string;                          // 'deep-learning-final': the folder, the address, and the workspace id `learn-<id>`
+  name: string;                        // 'Deep learning final'
+  goal: string;                        // what he is preparing for and what good looks like, in a sentence or two
+  deadline: string | null;             // YYYY-MM-DD it has to be ready by (the exam's day); null when there is none
+  request: { prompt: string; at: string };   // what he asked for, as he typed it
+  status: CardStatus;
+  progress: { at: string; note: string }[];  // what OpenClaw says it is doing, newest last
+  error: string | null;
+  archived: boolean;                   // off the page, kept on disk
+  basis: string;                       // how the map was weighted, in a few sentences ("the cover page gives the points of each part…")
+  tiers: Tier[];
+  topics: Topic[];                     // `companies` holds where the topic shows up ("Part C3, 16 of 100 points")
+  items: LearnItem[];                  // grouped by main topic in study order
+  sources: LearnSource[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** A card on the page's grid. */
+export interface LearnCardSummary {
+  id: string;
+  name: string;                        // the request's first words until OpenClaw has named it
+  goal: string;
+  deadline: string | null;
+  daysLeft: number | null;             // whole days to the deadline (0 on the day, negative after); null with no deadline
+  status: CardStatus;
+  stale: boolean;                      // requested or building, and nothing heard from the build for too long: offer to continue it
+  progress: { at: string; note: string }[];  // the last few notes, newest last
+  error: string | null;
+  prompt: string;
+  requestedAt: string;
+  topics: number;
+  items: number;
+  tried: number;                       // items he has tried at least once
+  alone: number;                       // items solved alone
+  readiness: number | null;            // 0-100: how far his scores are to their targets, weighted by importance; null until ready
+  today: number;                       // tries today
+  streak: number;                      // days in a row with a try, ending today or yesterday
+  next: { title: string; topic: string; kind: string } | null;   // what the rule would give him now
+  weakest: { name: string; score: number; target: number }[];    // up to three topics where practice pays most
+}
+
+/** Everything a card's workspace shows: the practice view, and what a card adds to it. */
+export interface LearnView extends PracticeView {
+  card: {
+    id: string; name: string; goal: string; deadline: string | null; daysLeft: number | null;
+    basis: string; status: CardStatus; sources: LearnSource[]; readiness: number | null;
+  };
+  /** What the current pick's item adds to the pick; null when there is no pick. */
+  item: { kind: string; origin: ItemOrigin; minutes: number | null; question: PostBlock[]; answer: PostBlock[]; sources: ItemSource[] } | null;
+  today: number;                       // tries today
+  left: number;                        // items not yet solved alone
+}

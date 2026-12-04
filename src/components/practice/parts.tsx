@@ -4,8 +4,11 @@
 // stands before there is a view to show.
 import React from 'react';
 import { problemUrlFor, type PracticeView, type ScoreChange } from '@/lib/practice/types';
+import type { LearnView } from '@/lib/learn/types';
 import type { PracticeHandle } from './usePractice';
 
+/** The view as a learning card's, when it is one (its address was /api/learn/<id>). */
+export const learnOf = (view: PracticeView): LearnView | null => ('card' in view && 'item' in view ? (view as LearnView) : null);
 export const fmt = (score: number) => score.toFixed(1);
 export const nameOf = (view: PracticeView, topic: string) => view.topics.find((row) => row.id === topic)?.name ?? topic;
 /** A problem's address on the track's site. */

@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import { timelinesFor } from '../project/load';
 import { experimentBrief, experimentRef } from '@/lib/experiments/brief';
+import { learnBrief, learnRef } from '@/lib/learn/brief';
 import * as path from 'path';
 import type { Task } from '@/lib/types';
 import { journalDataDir } from '@/lib/backend-data';
@@ -83,12 +84,12 @@ export function dailyRefs(): BriefTaskRef[] {
 }
 
 /**
- * What a workspace is opened on: an open task, a daily task, an experiment (lib/experiments/brief.ts) or a job's
- * thread (jobs/thread/brief.ts). The workspace's own stores (its work, its tabs) ask this; everything about
+ * What a workspace is opened on: an open task, a daily task, an experiment (lib/experiments/brief.ts), a learning
+ * card (lib/learn/brief.ts) or a job's thread (jobs/thread/brief.ts). The workspace's own stores (its work, its tabs) ask this; everything about
  * lists, dates and OpenClaw's task work asks openTaskRefs.
  */
 export function workspaceRef(taskId: string): BriefTaskRef | null {
-  return openTaskRefs().find((r) => r.task.id === taskId) ?? dailyRefs().find((r) => r.task.id === taskId) ?? experimentRef(taskId) ?? jobRef(taskId);
+  return openTaskRefs().find((r) => r.task.id === taskId) ?? dailyRefs().find((r) => r.task.id === taskId) ?? experimentRef(taskId) ?? learnRef(taskId) ?? jobRef(taskId);
 }
 
 /**
@@ -148,6 +149,9 @@ export function loadTaskBrief(taskId: string, now = new Date()): TaskBrief | nul
   // An experiment opens to the same workspace as a task; its brief comes from the experiment record.
   const experiment = experimentBrief(taskId, now);
   if (experiment) return experiment;
+  // So does a learning card; its brief comes from the card.
+  const card = learnBrief(taskId, now);
+  if (card) return card;
   // So does a job's thread; its brief comes from the casebook.
   const job = jobBrief(taskId, now);
   if (job) return job;

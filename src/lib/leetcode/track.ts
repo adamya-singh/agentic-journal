@@ -21,6 +21,7 @@ export const LEETCODE: Track = {
   problemUrl: 'https://leetcode.com/problems/{slug}/',
   numbered: true,
   fastMinutes: { easy: 15, medium: 25, hard: 40 },
+  againAfter: { failed: 4, hint: 7 },
   quickMinutes: [15, 25, 40, 60],
   paidName: 'LeetCode Premium',
   account: LEETCODE_ACCOUNT,

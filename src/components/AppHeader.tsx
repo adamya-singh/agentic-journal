@@ -15,6 +15,7 @@ const NAV_LINKS = [
   { href: '/bookmarks', label: 'Bookmarks' },
   { href: '/media', label: 'Media' },
   { href: '/experiments', label: 'Experiments' },
+  { href: '/learn', label: 'Learn' },
   { href: '/compass', label: 'Compass' },
   { href: '/jobs', label: 'Jobs' },
   { href: '/omi-transcripts', label: 'Transcripts' },

@@ -51,9 +51,15 @@ export function readStore(track: Track): PracticeStore {
   for (const topic of track.topics) store.skills[topic.id] ??= blankSkill(track);
   return store;
 }
+/** The picks of the last KEEP_DAYS days that have one: a busy day holds several, so this counts days, not entries. */
+function keepDays(days: DayPick[]): DayPick[] {
+  const dates = [...new Set(days.map((d) => d.date))].sort();
+  const from = dates[dates.length - KEEP_DAYS];
+  return from ? days.filter((d) => d.date >= from) : days;
+}
 function writeStore(track: Track, store: PracticeStore) {
   store.changes = store.changes.slice(-KEEP_CHANGES);
-  store.days = store.days.slice(-KEEP_DAYS);
+  store.days = keepDays(store.days);
   store.account.submissions = store.account.submissions.slice(0, KEEP_SUBMISSIONS);
   writeJsonFileAtomic(storeFile(track), store);
 }
@@ -64,9 +70,17 @@ export function problemsOf(track: Track, store: PracticeStore): Problem[] {
   return [...track.pool, ...store.extra.filter((p) => !inPool.has(p.slug))];
 }
 const findProblem = (track: Track, store: PracticeStore, slug: string) => problemsOf(track, store).find((p) => p.slug === slug);
-const pickOf = (store: PracticeStore, date: string) => store.days.find((d) => d.date === date) ?? null;
+/**
+ * A day's current pick: its latest. He may take another problem once he has tried the current one (`next`), so a day
+ * can hold several picks, oldest first; every one before the latest was tried.
+ */
+export const pickOf = (store: PracticeStore, date: string): DayPick | null => store.days.findLast((d) => d.date === date) ?? null;
+/** Every pick of a day, oldest first. */
+export const picksOf = (store: PracticeStore, date: string): DayPick[] => store.days.filter((d) => d.date === date);
+/** Tries on a day. */
+export const triesOn = (store: PracticeStore, date: string): number => store.attempts.filter((a) => a.date === date).length;
 /** His try at a day's pick, once there is one. */
-const attemptAt = (store: PracticeStore, pick: DayPick | null) =>
+export const attemptAt = (store: PracticeStore, pick: DayPick | null) =>
   pick ? store.attempts.find((a) => a.date === pick.date && a.slug === pick.slug) ?? null : null;
 const sortAttempts = (store: PracticeStore) => store.attempts.sort((a, b) => a.date.localeCompare(b.date) || a.at.localeCompare(b.at));
 /** A problem he can open: free, or paid while he has the paid plan. */
@@ -74,7 +88,7 @@ const openable = (store: PracticeStore, p: Problem) => !p.paid || store.paidToo;
 
 /** The day's pick of a problem: what the page needs of it, its tool when the site names one. */
 const dayPickOf = (track: Track, p: Problem, fields: Pick<DayPick, 'date' | 'topic' | 'why' | 'by' | 'pickedAt' | 'post'>): DayPick => ({
-  date: fields.date, slug: p.slug, number: p.number, title: p.title, difficulty: p.difficulty, ...(p.tool ? { tool: p.tool } : {}),
+  date: fields.date, slug: p.slug, number: p.number, title: p.title, difficulty: p.difficulty, ...(p.tool ? { tool: p.tool } : {}), ...(p.kind ? { kind: p.kind } : {}),
   url: problemUrl(track, p.slug), topic: fields.topic, why: fields.why, by: fields.by, pickedAt: fields.pickedAt, post: fields.post,
 });
 
@@ -90,10 +104,12 @@ function rulePick(track: Track, store: PracticeStore, now: Date, skip: Set<strin
   }
   return null;
 }
-function placePick(store: PracticeStore, pick: DayPick) {
-  store.days = store.days.filter((d) => d.date !== pick.date);
-  store.days.push(pick);
-  store.days.sort((a, b) => a.date.localeCompare(b.date));
+/** Puts a pick in as its day's current one: in place of the day's latest pick when `replace` (it was untried), else after it. */
+function placePick(store: PracticeStore, pick: DayPick, replace: boolean) {
+  const at = replace ? store.days.findLastIndex((d) => d.date === pick.date) : -1;
+  if (at >= 0) store.days[at] = pick;
+  else store.days.push(pick);
+  store.days.sort((a, b) => a.date.localeCompare(b.date));   // stable: a day's picks keep their order
 }
 
 /** A problem picked this many days running with no try at it is given a rest: a fresh one is easier to start. */
@@ -103,7 +119,10 @@ export const STALE_DAYS = 3;
  * picked it with no try at it that day. Null when there is no earlier pick, or the latest was tried.
  */
 export function untriedRun(store: PracticeStore, today: string): { slug: string; title: string; days: number } | null {
-  const before = store.days.filter((d) => d.date < today).sort((a, b) => b.date.localeCompare(a.date));
+  // Each day by its latest pick: the ones before it were tried, so only the latest can have been left untried.
+  const latestOf = new Map<string, DayPick>();
+  for (const d of store.days) if (d.date < today) latestOf.set(d.date, d);
+  const before = [...latestOf.values()].sort((a, b) => b.date.localeCompare(a.date));
   const latest = before[0];
   if (!latest) return null;
   let days = 0;
@@ -135,7 +154,7 @@ export function ensureToday(track: Track, now = new Date()): DayPick | null {
   if (had) return had;
   const pick = rulePickToday(track, store, now);
   if (!pick) return null;
-  placePick(store, pick);
+  placePick(store, pick, false);
   writeStore(track, store);
   return pick;
 }
@@ -171,9 +190,21 @@ function pickSchemaOf(track: Track) {
     problem: problemSchema.optional(),
   }).strict();
 }
+/** What is wrong with a pick's introduction (a post of text, listing and table blocks only), or ''. Learning cards' items use the same rule. */
+export function introProblem(post: z.infer<typeof postSchema>): string {
+  const wrong = postProblem(post);
+  if (wrong) return wrong;
+  for (const section of post.sections) for (const b of [...section.story, ...section.detail]) {
+    if (!ONLY_BLOCKS.has(b.kind)) return `In "${section.name}", a "${b.kind}" block: the introduction uses only text, listing and table blocks.`;
+  }
+  return '';
+}
 const fail = (error: z.ZodError) => new PracticeError(error.issues.map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`).join(' '));
 
-/** OpenClaw's pick for today, with its introduction. Refused once he has tried today's problem. */
+/**
+ * OpenClaw's pick for today, with its introduction. It replaces the day's current pick while that is untried; once he
+ * has tried it, it is refused (he takes the next one himself with `next`).
+ */
 export function setPick(track: Track, input: unknown, now = new Date()): DayPick {
   const parsed = pickSchemaOf(track).safeParse(input);
   if (!parsed.success) throw fail(parsed.error);
@@ -183,6 +214,8 @@ export function setPick(track: Track, input: unknown, now = new Date()): DayPick
   const before = pickOf(store, today);
   const tried = attemptAt(store, before);
   if (tried) throw new PracticeError(`He has already tried today's problem (${tried.title}), so today's pick stays. Pick again tomorrow.`, 409);
+  const done = picksOf(store, today).find((d) => d.slug === slug && attemptAt(store, d));
+  if (done) throw new PracticeError(`He already tried "${done.title}" today; pick another.`, 409);
 
   if (given && given.slug !== slug) throw new PracticeError(`The problem's slug "${given.slug}" is not the pick's slug "${slug}".`);
   let problem = findProblem(track, store, slug);
@@ -195,11 +228,8 @@ export function setPick(track: Track, input: unknown, now = new Date()): DayPick
   if (!openable(store, problem)) throw new PracticeError(`"${problem.title}" needs ${track.paidName}; pick a free problem.`);
   if (!problem.topics.includes(topic)) throw new PracticeError(`"${problem.title}" does not train "${topic}": its topics are ${problem.topics.join(', ')}.`);
   if (post) {
-    const wrong = postProblem(post);
+    const wrong = introProblem(post);
     if (wrong) throw new PracticeError(wrong);
-    for (const section of post.sections) for (const b of [...section.story, ...section.detail]) {
-      if (!ONLY_BLOCKS.has(b.kind)) throw new PracticeError(`In "${section.name}", a "${b.kind}" block: the introduction uses only text, listing and table blocks.`);
-    }
   }
 
   if (added) store.extra.push(added);
@@ -208,10 +238,13 @@ export function setPick(track: Track, input: unknown, now = new Date()): DayPick
     ...dayPickOf(track, problem, { date: today, topic, why, by: 'openclaw', pickedAt: now.toISOString(), post }),
     ...(passed.length > 0 ? { passed } : {}),
   };
-  placePick(store, pick);
+  placePick(store, pick, true);
   writeStore(track, store);
   return pick;
 }
+
+/** Every problem picked today, and every one passed over today: none of them is picked again today. */
+const pickedToday = (store: PracticeStore, today: string) => new Set(picksOf(store, today).flatMap((d) => [d.slug, ...(d.passed ?? [])]));
 
 /** He asks for another problem: the rule's next pick, skipping what was already picked today. Refused once he has tried today's. */
 export function repick(track: Track, now = new Date()): DayPick {
@@ -221,18 +254,48 @@ export function repick(track: Track, now = new Date()): DayPick {
   if (!before) {
     const first = rulePickToday(track, store, now);
     if (!first) throw new PracticeError('There is no problem left to pick.', 409);
-    placePick(store, first);
+    placePick(store, first, false);
     writeStore(track, store);
     return first;
   }
-  if (attemptAt(store, before)) throw new PracticeError(`You have already tried today's problem (${before.title}); a new one comes tomorrow.`, 409);
-  const skip = new Set([...(before.passed ?? []), before.slug]);
-  const next = rulePick(track, store, now, skip);
+  if (attemptAt(store, before)) throw new PracticeError(`You have already tried this one (${before.title}); take the next one instead.`, 409);
+  const next = rulePick(track, store, now, pickedToday(store, today));
   if (!next) throw new PracticeError('There is no other problem left to pick today.', 409);
-  next.passed = [...skip];
-  placePick(store, next);
+  next.passed = [...new Set([...(before.passed ?? []), before.slug])];
+  placePick(store, next, true);
   writeStore(track, store);
   return next;
+}
+
+/**
+ * Another problem the same day, once he has tried the current one: the rule's next pick, skipping everything picked
+ * today. The earlier pick and his try at it stay in the record; the new one becomes the current pick. With no pick
+ * yet today, it is the rule's first.
+ */
+export function next(track: Track, now = new Date()): DayPick {
+  const store = readStore(track);
+  const today = todayOf(now);
+  const before = pickOf(store, today);
+  if (before && !attemptAt(store, before)) {
+    throw new PracticeError(`Say how "${before.title}" went first, or ask for a different one instead.`, 409);
+  }
+  const pick = before ? rulePick(track, store, now, pickedToday(store, today)) : rulePickToday(track, store, now);
+  if (!pick) throw new PracticeError(before ? 'There is no other problem left to pick today.' : 'There is no problem left to pick.', 409);
+  placePick(store, pick, false);
+  writeStore(track, store);
+  return pick;
+}
+
+/**
+ * What the rule would give him now, without writing anything: the current pick while it is untried, else the next
+ * problem `next` would pick. Null when nothing is left.
+ */
+export function upNext(track: Track, now = new Date()): DayPick | null {
+  const store = readStore(track);
+  const today = todayOf(now);
+  const current = pickOf(store, today);
+  if (current && !attemptAt(store, current)) return current;
+  return current ? rulePick(track, store, now, pickedToday(store, today)) : rulePickToday(track, store, now);
 }
 
 /** Whether he has the paid plan, so paid problems may be picked from now on. Today's pick stays as it is. */
@@ -282,7 +345,7 @@ const reportSchema = z.object({
 }).strict();
 
 /**
- * He says how today's problem went. A second report the same day replaces the first: the scores are taken back to
+ * He says how today's current problem went (the latest pick, when he took more than one). A second report on it replaces the first: the scores are taken back to
  * where they were before it, then moved by the new one, so correcting a mis-press does not count twice.
  */
 export function report(track: Track, input: { outcome: Outcome; minutes?: number | null; note?: string } | unknown, now = new Date()): Attempt {
@@ -294,7 +357,7 @@ export function report(track: Track, input: { outcome: Outcome; minutes?: number
   if (!pick) {
     pick = rulePickToday(track, store, now);
     if (!pick) throw new PracticeError('There is no problem for today to report on.', 409);
-    placePick(store, pick);
+    placePick(store, pick, false);
   }
   const earlier = attemptAt(store, pick);
   if (earlier) removeAttempt(store, earlier);
@@ -368,12 +431,12 @@ export function recordAccount(track: Track, submissions: AccountSubmission[] | n
     store.account.submissions = [...merged.values()].sort((a, b) => b.at.localeCompare(a.at));
 
     const today = todayOf(now);
-    const todays = pickOf(store, today);
+    const todays = new Set(picksOf(store, today).map((d) => d.slug));
     const oldestFirst = [...submissions].sort((a, b) => a.at.localeCompare(b.at));
     for (const s of oldestFirst) {
       if (s.status !== 'Accepted') continue;
       const day = localDay(new Date(s.at));
-      if (todays && s.slug === todays.slug && day === today) continue;
+      if (todays.has(s.slug) && day === today) continue;
       if (store.attempts.some((a) => a.slug === s.slug && (a.date >= day || a.outcome === 'alone' || !a.reported))) continue;
       const problem = findProblem(track, store, s.slug);
       if (!problem) continue;
@@ -396,7 +459,7 @@ export function recordAccount(track: Track, submissions: AccountSubmission[] | n
 // ---- What the page shows
 
 /** Days in a row with a try, ending today or yesterday. */
-function streakOf(attempts: Attempt[], today: string): number {
+export function streakOf(attempts: Attempt[], today: string): number {
   const days = new Set(attempts.map((a) => a.date));
   const back = (date: string) => localDay(new Date(Date.parse(`${date}T12:00:00`) - 86_400_000));
   let at = days.has(today) ? today : back(today);
@@ -420,6 +483,7 @@ export function viewOf(track: Track, now = new Date()): PracticeView {
   return {
     track: trackInfo(track),
     date, pick, attempt, accepted, topics,
+    today: triesOn(store, date),
     changes: store.changes.slice(-30).reverse(),
     attempts: store.attempts.slice(-30).reverse(),
     // A track with no profile to read shows no account at all, whatever an old file holds.

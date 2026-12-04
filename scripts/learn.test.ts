@@ -1,0 +1,495 @@
+import test, { beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { NextRequest } from 'next/server';
+import { cardGET, cardPOST, listGET, listPOST } from '../src/app/api/learn/handler.ts';
+import { begin, check, dropItem, failBuild, markReady, note, saveDefinition, saveItems, showCard, showItem } from '../src/lib/learn/build.ts';
+import { learnBrief, learnRef } from '../src/lib/learn/brief.ts';
+import { learnCommand } from '../src/lib/learn/cli.ts';
+import { mathProblem } from '../src/lib/learn/math.ts';
+import { buildMessage, continueCard, launchArgs, requestCard } from '../src/lib/learn/requests.ts';
+import { cardIdFor, cardOrRefuse, createCard, isStale, readCard, writeCard } from '../src/lib/learn/store.ts';
+import { cardTrack } from '../src/lib/learn/track.ts';
+import { learnView, readinessOf, summaryOf } from '../src/lib/learn/view.ts';
+import { practice } from '../src/lib/practice/practice.ts';
+import { targetOf } from '../src/lib/practice/roi.ts';
+
+// Every test gets its own data dir and its own OpenClaw workspace; builds are never launched.
+let dir: string, ws: string;
+const saved: Record<string, string | undefined> = {};
+beforeEach(() => {
+  for (const k of ['BACKEND_DATA_DIR', 'OPENCLAW_WORKSPACE_DIR', 'LEARN_BUILD_DISABLED']) saved[k] = process.env[k];
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'learn-test-data-'));
+  ws = fs.mkdtempSync(path.join(os.tmpdir(), 'learn-test-ws-'));
+  process.env.BACKEND_DATA_DIR = dir;
+  process.env.OPENCLAW_WORKSPACE_DIR = ws;
+  process.env.LEARN_BUILD_DISABLED = '1';
+});
+afterEach(() => {
+  for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.rmSync(ws, { recursive: true, force: true });
+});
+
+const at = (day: number, hour = 9, minute = 0) => new Date(2026, 11, day, hour, minute, 0);   // Dec <day> 2026, his local time
+const NOW = at(4);
+
+// ---- A small card: 4 topics, 12 items (3 on each).
+
+const text = (t: string) => ({ kind: 'text', text: t });
+const POST = (title: string) => ({
+  title, tldr: 'Why this one today.',
+  sections: [{ name: 'Way in', gist: 'Start from the definition of $\\sigma$.', story: [text('Write $\\sigma(x) = 1/(1+e^{-x})$ first.')], detail: [] }],
+});
+const ITEM = (slug: string, topics: string[], difficulty = 'easy', over: Record<string, unknown> = {}) => ({
+  slug, title: slug.split('-').map((w) => w[0]!.toUpperCase() + w.slice(1)).join(' '), difficulty, topics,
+  kind: 'Hand calculation', origin: 'new', minutes: null,
+  question: [text('Compute $\\frac{d}{dx}\\sigma(x)$ at $x = 0$.')],
+  post: POST(slug),
+  answer: [text('$$\\sigma\'(x) = \\sigma(x)(1-\\sigma(x)) = \\tfrac14$$'), { kind: 'table', head: ['x', 'value'], rows: [['0', '$1/4$']] }],
+  sources: [], ...over,
+});
+const DEFINITION = (over: Record<string, unknown> = {}) => ({
+  name: 'Deep learning final', goal: 'The 60-minute final, 100 points.', deadline: '2026-12-15',
+  basis: 'The cover page gives the points of each part.',
+  tiers: [{ id: 'core', name: 'Core' }, { id: 'models', name: 'Models' }],
+  topics: [
+    { id: 'linear-algebra', name: 'Linear algebra', tier: 'core', importance: 6, needs: [], about: 'Shapes and products.', companies: 'Part A, 10 points' },
+    { id: 'backprop', name: 'Backpropagation', tier: 'core', importance: 10, needs: ['linear-algebra'], about: 'Gradients by hand.', companies: 'Part B, 30 points' },
+    { id: 'cnn', name: 'Convolutions', tier: 'models', importance: 8, needs: ['backprop'], about: '', companies: '' },
+    { id: 'attention', name: 'Attention', tier: 'models', importance: 9, needs: ['backprop'], about: '', companies: '' },
+  ],
+  sources: [{ path: 'sources/final-2025.pdf', label: 'Final exam 2025' }],
+  ...over,
+});
+const ITEMS = [
+  ITEM('matrix-shapes', ['linear-algebra']), ITEM('outer-product', ['linear-algebra']), ITEM('rank-one', ['linear-algebra'], 'medium'),
+  ITEM('sigmoid-grad', ['backprop'], 'easy', { minutes: 4, origin: 'source', sources: [{ label: 'Final 2025, B1', path: 'sources/final-2025.pdf', page: 2 }] }),
+  ITEM('mlp-backprop', ['backprop', 'linear-algebra'], 'medium'), ITEM('softmax-grad', ['backprop'], 'hard'),
+  ITEM('conv-output-size', ['cnn'], 'easy', { kind: 'Multiple choice' }), ITEM('conv-params', ['cnn']), ITEM('pooling-grad', ['cnn', 'backprop'], 'medium'),
+  ITEM('attention-shapes', ['attention'], 'easy', { kind: 'Multiple choice' }), ITEM('scaled-dot', ['attention']), ITEM('mask-softmax', ['attention', 'backprop'], 'medium'),
+];
+
+/** A tiny real PDF of one page, written by hand with a correct cross-reference table. */
+function tinyPdf(): Buffer {
+  const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>', '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >>'];
+  let out = '%PDF-1.4\n';
+  const offsets: number[] = [];
+  objects.forEach((o, i) => { offsets.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const xref = out.length;
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`;
+  out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, 'latin1');
+}
+
+/** A card built the way OpenClaw builds it: request, begin, the file copied over, save, items, ready. */
+function builtCard(over: Record<string, unknown> = {}, now = NOW) {
+  const card = createCard('I want to prepare for my deep learning final exam on Dec 15', new Date(now.getTime() - 3_600_000));
+  const b = begin(card.id, now);
+  fs.writeFileSync(path.join(b.paths.sources, 'final-2025.pdf'), tinyPdf());
+  saveDefinition(card.id, DEFINITION(over), now);
+  saveItems(card.id, ITEMS, now);
+  markReady(card.id, now);
+  return cardOrRefuse(card.id);
+}
+const refusedWith = (re: RegExp) => (e: unknown) => e instanceof Error && re.test(e.message);
+
+// ---- Validation
+
+test('refusals say where the problem is and what to do', () => {
+  const card = createCard('Learn deep learning', NOW);
+  begin(card.id, NOW);
+  fs.writeFileSync(path.join(ws, 'learn', card.id, 'sources', 'final-2025.pdf'), tinyPdf());
+
+  const badId = DEFINITION();
+  (badId.topics as { id: string }[])[0]!.id = 'Linear Algebra';
+  assert.throws(() => saveDefinition(card.id, badId, NOW), refusedWith(/topics\[0\]\.id: Use lowercase words and digits joined by hyphens/));
+
+  const cycle = DEFINITION();
+  (cycle.topics as { needs: string[] }[])[0]!.needs = ['attention'];
+  assert.throws(() => saveDefinition(card.id, cycle, NOW), refusedWith(/the needs go round in a circle \((linear-algebra|backprop|attention) -> .* -> \1\)/));
+
+  const noFile = DEFINITION({ sources: [{ path: 'sources/missing.pdf', label: 'x' }] });
+  assert.throws(() => saveDefinition(card.id, noFile, NOW), refusedWith(/no file "sources\/missing\.pdf" in the card's folder\. Copy it there first/));
+  assert.throws(() => saveDefinition(card.id, DEFINITION({ deadline: '2026-02-30' }), NOW), refusedWith(/deadline: A real day, YYYY-MM-DD/));
+  assert.throws(() => saveDefinition(card.id, DEFINITION({ topics: DEFINITION().topics.slice(0, 2) }), NOW), refusedWith(/Give 3 to 30 topics/));
+
+  assert.throws(() => saveItems(card.id, ITEMS, NOW), refusedWith(/Save the definition first/));
+  saveDefinition(card.id, DEFINITION(), NOW);
+
+  // All or nothing, every problem named by its item.
+  const wrong = [
+    ITEM('rnn-unroll', ['rnn']),
+    ITEM('broken-math', ['backprop'], 'easy', { answer: [text('So $\\frac{1}{ is the answer.')] }),
+    ITEM('money', ['backprop'], 'easy', { question: [text('It costs $5 to run.')] }),
+    ITEM('no-answer', ['backprop'], 'easy', { answer: [] }),
+    ITEM('figure-answer', ['backprop'], 'easy', { answer: [{ kind: 'command', text: 'ls' }] }),
+    ITEM('fine-one', ['cnn']),
+  ];
+  let message = '';
+  try { saveItems(card.id, wrong, NOW); } catch (e) { message = (e as Error).message; }
+  assert.match(message, /^The items were refused\. Nothing was saved\. Fix these:/);
+  assert.match(message, /Item "rnn-unroll", topics: there is no topic "rnn" on this card\. Use one of: linear-algebra, backprop, cnn, attention\./);
+  assert.match(message, /Item "broken-math", answer, block 1 \(text\): the math \$\\frac\{1\}\{ is the answer\.\$|Item "broken-math", answer, block 1 \(text\): .*opens math/);
+  assert.match(message, /Item "money", question, block 1 \(text\): .*A \$ that means money is written \\\$\./);
+  assert.match(message, /Item "no-answer", answer: Give the worked answer: at least one block\./);
+  assert.match(message, /Item "figure-answer", answer\[0\]: A "command" block: use only text, listing and table blocks here\./);
+  assert.doesNotMatch(message, /fine-one/);
+  assert.equal(cardOrRefuse(card.id).items.length, 0);
+
+  // KaTeX's own words come back for LaTeX that is closed but broken.
+  assert.match(mathProblem('Then $\\frac{1}{2$ follows.'), /does not parse \(KaTeX: .*\)\. Fix the LaTeX\./);
+  assert.match(mathProblem('Use $\\foo{x}$.'), /Undefined control sequence: \\foo/);
+  assert.equal(mathProblem('Costs \\$5, and $x^2$ and $$\\sum_i x_i$$ and `$HOME`.'), '');
+});
+
+// ---- The build
+
+test('begin, save, items, check, ready', () => {
+  const card = createCard('I want to prepare for my deep learning final exam on Dec 15', NOW);
+  assert.equal(card.status, 'requested');
+  assert.throws(() => saveDefinition(card.id, DEFINITION(), NOW), refusedWith(/is requested: run `learn begin --id deep-learning-final-exam` first/));
+
+  const b = begin(card.id, NOW);
+  assert.equal(b.status, 'building');
+  assert.equal(b.workspaceId, `learn-${card.id}`);
+  assert.equal(b.request.prompt, 'I want to prepare for my deep learning final exam on Dec 15');
+  assert.equal(b.paths.folder, path.join(ws, 'learn', card.id) + path.sep);
+  assert.ok(fs.statSync(path.join(ws, 'learn', card.id, 'sources')).isDirectory());
+  assert.ok(fs.statSync(path.join(ws, 'learn', card.id, 'work')).isDirectory());
+  assert.equal(b.paths.cardFile, path.join(dir, 'learn', card.id, 'card.json'));
+  assert.equal(b.limits.readyItems, 10);
+  assert.equal(begin(card.id, NOW).status, 'building');                     // fine to call again
+
+  fs.writeFileSync(path.join(b.paths.sources, 'final-2025.pdf'), tinyPdf());
+  assert.deepEqual(saveDefinition(card.id, DEFINITION(), NOW).saved, { topics: 4, tiers: 2, sources: 1, items: 0 });
+  assert.equal(cardOrRefuse(card.id).name, 'Deep learning final');
+
+  assert.throws(() => markReady(card.id, NOW), refusedWith(/Topic "linear-algebra" has 0 items; every topic needs at least 2\.[\s\S]*The card has 0 items; it needs at least 10\./));
+  const first = saveItems(card.id, ITEMS.slice(0, 7), NOW);
+  assert.deepEqual([first.added, first.replaced, first.items], [7, [], 7]);
+  let report = check(card.id);
+  assert.equal(report.canBeReady, false);
+  assert.deepEqual(report.noItems, ['attention']);
+  assert.deepEqual(report.thin, ['cnn']);
+  assert.deepEqual(report.topics.map((t) => t.id), ['backprop', 'attention', 'cnn', 'linear-algebra']);   // by importance
+  assert.deepEqual(report.byKind, { 'Hand calculation': 6, 'Multiple choice': 1 });
+
+  const rest = saveItems(card.id, [...ITEMS.slice(6), { ...ITEMS[0]!, title: 'Matrix shapes, again' }], NOW);
+  assert.deepEqual([rest.added, rest.replaced, rest.items], [5, ['matrix-shapes', 'conv-output-size'], 12]);
+  report = check(card.id);
+  assert.deepEqual([report.canBeReady, report.blocking, report.noItems, report.missingSources], [true, [], [], []]);
+  // Items stay grouped by main topic in the map's order.
+  assert.deepEqual(cardOrRefuse(card.id).items.map((i) => i.topics[0]), ['linear-algebra', 'linear-algebra', 'linear-algebra', 'backprop', 'backprop', 'backprop', 'cnn', 'cnn', 'cnn', 'attention', 'attention', 'attention']);
+
+  // A definition that drops a topic saved items train is refused, naming them.
+  const without = DEFINITION({ topics: DEFINITION().topics.filter((t) => t.id !== 'cnn') });
+  assert.throws(() => saveDefinition(card.id, without, NOW), refusedWith(/Item "conv-output-size" trains "cnn": keep the topic, or drop the item first/));
+
+  assert.equal(note(card.id, 'Writing the attention items now.', NOW).progress.at(-1)!.note, 'Writing the attention items now.');
+  assert.equal(markReady(card.id, NOW).status, 'ready');
+  assert.equal(begin(card.id, NOW).status, 'ready');                        // growing a ready card does not reopen it
+  assert.equal(saveItems(card.id, [ITEM('extra-attention', ['attention'], 'hard')], NOW).items, 13);   // cards grow
+  assert.equal(dropItem(card.id, 'extra-attention', NOW).items, 12);
+  assert.throws(() => failBuild(card.id, 'x', NOW), refusedWith(/a ready card does not fail/));
+
+  // The CLI's envelope reads the same commands.
+  assert.equal((learnCommand('list', [], NOW) as unknown[]).length, 1);
+  assert.throws(() => learnCommand('note', ['--id', card.id], NOW), refusedWith(/^Usage: learn note --id <id> --text/));
+  assert.throws(() => learnCommand('nope', [], NOW), refusedWith(/^Usage: learn list \| learn begin/));
+});
+
+test('save on a ready card: weights, needs and words may change; it must stay ready and keep topics his record names', () => {
+  const card = builtCard();
+  // A weight, a need and a name corrected: saved, items kept.
+  const fixed = DEFINITION();
+  (fixed.topics as { id: string; importance: number; needs: string[]; name: string }[])[2]!.importance = 4;
+  (fixed.topics as { needs: string[] }[])[3]!.needs = ['backprop', 'linear-algebra'];
+  (fixed.topics as { name: string }[])[0]!.name = 'Linear algebra (shapes)';
+  assert.equal(saveDefinition(card.id, fixed, NOW).saved.items, 12);
+  assert.equal(cardOrRefuse(card.id).topics[2]!.importance, 4);
+  assert.equal(cardOrRefuse(card.id).status, 'ready');
+
+  // A new topic with no items would leave the card not ready.
+  const grown = DEFINITION({ topics: [...DEFINITION().topics, { id: 'rnn', name: 'Recurrent nets', tier: 'models', importance: 5, needs: [], about: '', companies: '' }] });
+  assert.throws(() => saveDefinition(card.id, grown, NOW), refusedWith(/the card is ready and would not be after it[\s\S]*Topic "rnn" has 0 items; every topic needs at least 2\./));
+
+  // A topic he has practised keeps its id; one his record never names may go (with its items dropped first).
+  const p = practice(cardTrack(cardOrRefuse(card.id), NOW));
+  p.setScore('attention', 5, 'He argued it well.', 'you', NOW);
+  for (const slug of ['attention-shapes', 'scaled-dot', 'mask-softmax']) dropItem(card.id, slug, NOW);
+  const noAttention = DEFINITION({ topics: DEFINITION().topics.filter((t) => t.id !== 'attention') });
+  assert.throws(() => saveDefinition(card.id, noAttention, NOW), refusedWith(/his record speaks of topics it removes[\s\S]*Topic "attention" stays: his score on it has changed, and his score on it is 5, not the starting 3\. Keep its id/));
+  saveItems(card.id, [ITEM('conv-stride', ['cnn'])], NOW);                     // back to 10 items without attention
+  const noLinearAlgebra = DEFINITION({ topics: DEFINITION().topics.filter((t) => t.id !== 'linear-algebra').map((t) => ({ ...t, needs: t.needs.filter((n) => n !== 'linear-algebra') })) });
+  for (const slug of ['matrix-shapes', 'outer-product', 'rank-one']) dropItem(card.id, slug, NOW);
+  assert.throws(() => saveDefinition(card.id, noLinearAlgebra, NOW), refusedWith(/Item "mlp-backprop" trains "linear-algebra"/));
+});
+
+test('show: the definition and an index of items with his tries, or one item whole', () => {
+  const card = builtCard();
+  const p = practice(cardTrack(card, NOW));
+  const pick = learnView(card, NOW).pick!;
+  p.report({ outcome: 'failed', minutes: null, note: '' }, NOW);
+  const all = showCard(card.id, NOW);
+  assert.equal(all.definition.name, 'Deep learning final');
+  assert.equal(all.definition.topics.length, 4);
+  assert.equal(all.status, 'ready');
+  assert.equal(all.items.length, 12);
+  assert.deepEqual(Object.keys(all.items[0]!), ['slug', 'title', 'topics', 'difficulty', 'kind', 'origin', 'minutes', 'attempts']);
+  assert.equal(all.items.find((i) => i.slug === pick.slug)!.attempts, 1);
+  assert.equal(all.items.filter((i) => i.attempts === 0).length, 11);
+  const one = learnCommand('show', ['--id', card.id, '--slug', 'sigmoid-grad'], NOW) as ReturnType<typeof showItem>;
+  assert.ok(one.item.question.length > 0 && one.item.answer.length > 0 && one.item.post.sections.length > 0);
+  assert.deepEqual(one.item.sources, [{ label: 'Final 2025, B1', path: 'sources/final-2025.pdf', page: 2 }]);
+  assert.throws(() => showItem(card.id, 'nope', NOW), refusedWith(/There is no item "nope" on "deep-learning-final-exam"\. Its items are: matrix-shapes, /));
+  assert.throws(() => learnCommand('show', ['--id', card.id, '--slug'], NOW), refusedWith(/^Usage: learn show --id <id> \[--slug <slug>\]/));
+});
+
+test('fail, then continue only when builds can be launched', async () => {
+  const card = createCard('Organic chemistry midterm', NOW);
+  begin(card.id, NOW);
+  assert.equal(failBuild(card.id, 'The folder had no readable files.', NOW).status, 'failed');
+  assert.equal(summaryOf(cardOrRefuse(card.id), NOW).error, 'The folder had no readable files.');
+  await assert.rejects(continueCard(card.id, NOW), refusedWith(/builds are turned off/));
+  assert.equal(begin(card.id, at(5)).status, 'building');                   // a failed build can be begun again
+});
+
+// ---- The card as a practice track
+
+test('the track ranks and picks; report moves scores and next gives another the same day', () => {
+  const card = builtCard();
+  const track = cardTrack(card, NOW);
+  assert.equal(track.id, `learn-${card.id}`);
+  assert.deepEqual(track.againAfter, { failed: 1, hint: 2 });                // the exam is 11 days off
+  assert.deepEqual(cardTrack({ ...card, deadline: null }, NOW).againAfter, { failed: 3, hint: 5 });
+  assert.equal(track.pool.find((p) => p.slug === 'sigmoid-grad')!.minutes, 4);
+  assert.deepEqual(track.pool.filter((p) => p.topics[0] === 'cnn').map((p) => p.order), [0, 1, 2]);
+
+  const view = learnView(card, NOW);
+  assert.ok(view.pick);
+  assert.equal(view.pick.url, '');
+  assert.equal(view.pick.topic, view.topics[0]!.topic);
+  assert.equal(view.pick.kind, card.items.find((i) => i.slug === view.pick!.slug)!.kind);
+  assert.deepEqual(view.pick.post, card.items.find((i) => i.slug === view.pick!.slug)!.post);   // the item's post, read live
+  assert.ok(view.item && view.item.question.length > 0 && view.item.answer.length > 0);
+  assert.deepEqual([view.track.paidName, view.track.problemUrl, view.track.more, view.track.account], ['', '', true, false]);
+  assert.deepEqual([view.today, view.left, view.attempt, view.card.readiness !== null], [0, 12, null, true]);
+
+  const p = practice(cardTrack(card, NOW));
+  assert.throws(() => p.next(NOW), refusedWith(/Say how ".*" went first, or ask for a different one instead\./));
+  const before = p.readStore().skills[view.pick.topic]!.score;
+  p.report({ outcome: 'alone', minutes: 3, note: '' }, NOW);
+  assert.ok(p.readStore().skills[view.pick.topic]!.score > before);
+  assert.throws(() => p.repick(NOW), refusedWith(/take the next one instead/));
+  const second = p.next(NOW);
+  assert.notEqual(second.slug, view.pick.slug);
+  const after = learnView(cardOrRefuse(card.id), NOW);
+  assert.equal(after.pick!.slug, second.slug);
+  assert.equal(after.attempt, null);                                         // the new pick is untried
+  assert.equal(after.today, 1);
+  p.report({ outcome: 'hint', minutes: null, note: '' }, NOW);
+  const third = p.next(NOW);
+  assert.ok(![view.pick.slug, second.slug].includes(third.slug));
+  assert.equal(p.readStore().days.filter((d) => d.date === '2026-12-04').length, 3);   // every pick of the day is kept
+  assert.equal(learnView(cardOrRefuse(card.id), NOW).today, 2);
+  assert.equal(summaryOf(cardOrRefuse(card.id), NOW).today, 2);
+  assert.equal(p.digest(NOW).today.picks, 3);
+  // Tomorrow's digest reads yesterday by its latest pick.
+  assert.equal(p.digest(at(5)).yesterday!.pick.slug, third.slug);
+  assert.equal(p.digest(at(5)).yesterday!.picks, 3);
+});
+
+test('several picks a day: the record keeps 90 days of picks, not 90 picks, and a day is judged by its latest', () => {
+  const card = builtCard();
+  const p = practice(cardTrack(card, NOW));
+  p.ensureToday(NOW);
+  p.report({ outcome: 'alone', minutes: 3, note: '' }, NOW);
+  const second = p.next(NOW);                                               // left untried: the day's latest
+  assert.deepEqual(p.untriedRun(p.readStore(), '2026-12-05'), { slug: second.slug, title: second.title, days: 1 });
+  p.report({ outcome: 'hint', minutes: null, note: '' }, NOW);
+  assert.equal(p.untriedRun(p.readStore(), '2026-12-05'), null);           // its latest was tried
+  // OpenClaw's pick replaces only an untried current pick, and never brings back one he tried today.
+  assert.throws(() => p.setPick({ slug: 'conv-params', topic: 'cnn', why: 'x', post: null }, NOW), refusedWith(/already tried today's problem/));
+  const third = p.next(NOW);
+  assert.throws(() => p.setPick({ slug: second.slug, topic: second.topic, why: 'x', post: null }, NOW), refusedWith(/already tried ".*" today; pick another/));
+  const other = card.items.find((i) => ![second.slug, third.slug].includes(i.slug) && !p.readStore().attempts.some((a) => a.slug === i.slug))!;
+  assert.equal(p.setPick({ slug: other.slug, topic: other.topics[0]!, why: 'OpenClaw thinks this one.', post: null }, NOW).slug, other.slug);
+  assert.equal(p.readStore().days.filter((d) => d.date === '2026-12-04').length, 3);   // it took the third's place
+  for (let i = 1; i <= 95; i++) p.ensureToday(at(4 + i));
+  const days = p.readStore().days;
+  assert.equal(new Set(days.map((d) => d.date)).size, 90);
+  assert.equal(days.length, 90);                                            // Dec 4's three picks fell off together
+});
+
+test('a failed item comes back the next day when the exam is near, not when it is far', () => {
+  const near = builtCard();
+  const p = practice(cardTrack(near, NOW));
+  const pick = learnView(near, NOW).pick!;
+  p.report({ outcome: 'failed', minutes: null, note: '' }, NOW);
+  const tomorrow = practice(cardTrack(near, at(5)));
+  const back = tomorrow.candidatesFor(pick.topic, tomorrow.readStore().skills, tomorrow.readStore().attempts, tomorrow.track.pool, at(5));
+  assert.equal(back[0]!.problem.slug, pick.slug);
+  assert.equal(back[0]!.again, true);
+  assert.match(back[0]!.why, /^Could not solve it on 2026-12-04: due another go\./);
+
+  // The same card with no deadline waits three days.
+  const far = { ...near, deadline: null };
+  const later = practice(cardTrack(far, at(5)));
+  assert.ok(!later.candidatesFor(pick.topic, later.readStore().skills, later.readStore().attempts, later.track.pool, at(5)).some((c) => c.problem.slug === pick.slug));
+  const third = practice(cardTrack(far, at(7)));
+  assert.equal(third.candidatesFor(pick.topic, third.readStore().skills, third.readStore().attempts, third.track.pool, at(7))[0]!.problem.slug, pick.slug);
+});
+
+test('an item\'s own minutes decide what counts as fast', () => {
+  const card = builtCard();
+  const p = practice(cardTrack(card, NOW));
+  const tried = { difficulty: 'easy' as const, outcome: 'alone' as const, reported: true, wrong: null };
+  // 5 minutes is fast for an easy item (5), not for one budgeted at 4: twice the budget is slow.
+  assert.ok(p.stepFor({ ...tried, minutes: 5 }, 3) > p.stepFor({ ...tried, minutes: 5 }, 3, 4));
+  assert.ok(p.stepFor({ ...tried, minutes: 9 }, 3, 4) < p.stepFor({ ...tried, minutes: 4 }, 3, 4));
+  const attempt = { at: NOW.toISOString(), date: '2026-12-04', slug: 'sigmoid-grad', title: 'x', difficulty: 'easy' as const, topics: ['backprop'], outcome: 'alone' as const, minutes: 9, note: '', reported: true, wrong: null };
+  const skills = p.readStore().skills;
+  const slow = p.applyAttempt(skills, attempt, NOW).skills.backprop!.score;
+  const easyDefault = p.applyAttempt(skills, { ...attempt, slug: 'conv-params', topics: ['backprop'] }, NOW).skills.backprop!.score;
+  assert.ok(slow < easyDefault, `${slow} < ${easyDefault}`);
+});
+
+test('readiness: importance-weighted progress to the targets, null until ready', () => {
+  const card = builtCard();
+  const skills = practice(cardTrack(card, NOW)).readStore().skills;
+  const expected = Math.round(100 * card.topics.reduce((s, t) => s + t.importance * Math.min(1, 3 / targetOf(t)), 0) / card.topics.reduce((s, t) => s + t.importance, 0));
+  assert.equal(readinessOf(card, skills), expected);
+  const p = practice(cardTrack(card, NOW));
+  for (const t of card.topics) p.setScore(t.id, 10, 'Aced the practice exam.', 'you', NOW);
+  assert.equal(summaryOf(card, NOW).readiness, 100);
+  assert.equal(readinessOf({ ...card, status: 'building' }, skills), null);
+  const s = summaryOf(card, NOW);
+  assert.equal(s.weakest.length, 3);
+  assert.deepEqual([s.items, s.topics, s.status, s.daysLeft], [12, 4, 'ready', 11]);
+  assert.ok(s.next && s.next.title && s.next.kind);
+});
+
+test('stale: requested or building with nothing heard for over 40 minutes', () => {
+  const card = createCard('Linear algebra for the quals', at(4, 9));
+  assert.equal(isStale(card, at(4, 9, 40)), false);
+  assert.equal(isStale(card, at(4, 9, 41)), true);
+  begin(card.id, at(4, 9, 30));                                              // begin leaves a note: heard from at 9:30
+  assert.equal(isStale(cardOrRefuse(card.id), at(4, 10, 5)), false);
+  note(card.id, 'Reading lecture 7.', at(4, 10, 0));
+  assert.equal(summaryOf(cardOrRefuse(card.id), at(4, 10, 39)).stale, false);
+  assert.equal(summaryOf(cardOrRefuse(card.id), at(4, 10, 41)).stale, true);
+  const ready = builtCard();
+  assert.equal(isStale(ready, at(9)), false);
+});
+
+test('requestCard: a unique id, the request kept, nothing launched when builds are off', async () => {
+  const one = await requestCard('I want to prepare for my Deep Learning final!', NOW);
+  const two = await requestCard('I want to prepare for my Deep Learning final!', NOW);
+  assert.deepEqual([one.card.id, two.card.id], ['deep-learning-final', 'deep-learning-final-2']);
+  assert.deepEqual([one.launched, two.launched], [false, false]);
+  assert.equal(one.card.status, 'requested');
+  assert.equal(one.card.name, 'I want to prepare for my Deep Learning final!');
+  assert.equal(cardIdFor('Help me learn to', () => false), 'help-me-learn-to'.split('-').filter(Boolean).slice(0, 4).join('-'));
+  assert.equal(cardIdFor('Échecs: ouvertures', () => false), 'echecs-ouvertures');
+  assert.equal(createCard('x'.repeat(120), NOW).name.length <= 61, true);
+  await assert.rejects(requestCard('hi', NOW), refusedWith(/in 3 to 2000 characters/));
+  // The launch: his words never go in it; the run reads them from begin.
+  const args = launchArgs('deep-learning-final', NOW);
+  assert.deepEqual(args.slice(0, 2), ['cron', 'add']);
+  assert.equal(args[args.indexOf('--timeout-seconds') + 1], '3600');
+  assert.equal(args[args.indexOf('--session') + 1], 'isolated');
+  assert.ok(args.includes('--delete-after-run') && args.includes('--no-deliver'));
+  assert.doesNotMatch(args.join(' '), /Deep Learning final!/);
+  assert.match(buildMessage('deep-learning-final', '/repo'), /^Use the agentic-journal-learning-card skill and build learning card deep-learning-final: run `npm run -s learn -- begin --id deep-learning-final` in \/repo first;/);
+});
+
+// ---- The API
+
+const req = (url: string, body: unknown) => new NextRequest(`http://127.0.0.1:3000${url}`, {
+  method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json', host: '127.0.0.1:3000', origin: 'http://127.0.0.1:3000' },
+});
+
+test('the API: request, view, practise, archive', async () => {
+  const made = await (await listPOST(req('/api/learn', { prompt: 'Probability for the quant interview' }))).json();
+  assert.equal(made.success, true);
+  assert.equal(made.data.id, 'probability-quant-interview');
+  assert.equal(made.data.building, false);
+  assert.equal(made.data.cards[0].status, 'requested');
+  assert.equal((await listPOST(req('/api/learn', { prompt: 'x' }))).status, 400);
+  const foreign = new NextRequest('http://127.0.0.1:3000/api/learn', { method: 'POST', body: '{"prompt":"abcd"}', headers: { origin: 'https://evil.example' } });
+  assert.equal((await listPOST(foreign)).status, 403);
+
+  // A card that is not ready answers with no pick and refuses practice.
+  const waiting = await (await cardGET(made.data.id)).json();
+  assert.equal(waiting.data.pick, null);
+  assert.equal(waiting.data.card.status, 'requested');
+  assert.equal((await cardPOST(req('/x', { action: 'next' }), made.data.id)).status, 409);
+
+  const card = builtCard();
+  const view = await (await cardGET(card.id)).json();
+  assert.ok(view.data.pick.slug);
+  const reported = await (await cardPOST(req('/x', { action: 'report', outcome: 'alone', minutes: 5 }), card.id)).json();
+  assert.equal(reported.data.attempt.outcome, 'alone');
+  const next = await (await cardPOST(req('/x', { action: 'next' }), card.id)).json();
+  assert.notEqual(next.data.pick.slug, view.data.pick.slug);
+  assert.equal(next.data.today, 1);
+  const unknown = await (await cardPOST(req('/x', { action: 'plan', paid: true }), card.id)).json();
+  assert.equal(unknown.error, 'Unknown change. Use report {outcome, minutes, note}, score {topic, score, why}, repick, next, continue or archive.');
+  assert.equal((await cardPOST(req('/x', { action: 'continue' }), card.id)).status, 409);
+
+  assert.equal((await cardPOST(req('/x', { action: 'archive' }), card.id)).status, 200);
+  assert.equal(readCard(card.id)!.archived, true);
+  const gone = await cardGET(card.id);
+  assert.equal(gone.status, 404);
+  assert.match((await gone.json()).error, /There is no learning card/);
+  const list = await (await listGET()).json();
+  assert.deepEqual(list.data.cards.map((c: { id: string }) => c.id), [made.data.id]);
+  assert.equal((await cardGET('../etc')).status, 404);
+});
+
+// ---- The workspace "learn-<id>"
+
+test('the learn-<id> workspace: its brief resolves, and a file of the card shows as a tab', async () => {
+  const card = builtCard();
+  const taskId = `learn-${card.id}`;
+  assert.deepEqual(learnRef(taskId), { task: { id: taskId, text: 'Deep learning final' }, listType: 'want-to-do' });
+  assert.equal(learnRef('learn-nope'), null);
+  assert.equal(learnRef('exp-1'), null);
+  const brief = learnBrief(taskId, NOW)!;
+  assert.match(brief.notesMarkdown!, new RegExp(`^This is learning card ${card.id}: "Deep learning final", deadline 2026-12-15\\.`));
+  assert.match(brief.notesMarkdown!, /npm run -s learn -- view --id/);
+  assert.match(brief.notesMarkdown!, /smallest nudge that unblocks him, not the answer, unless he asks for the answer/);
+  assert.match(brief.notesMarkdown!, /agentic-journal-learning-card skill/);
+
+  const { workspaceRef, loadTaskBrief } = await import('../src/app/api/tasks/brief/build.ts');
+  assert.equal(workspaceRef(taskId)?.task.text, 'Deep learning final');
+  assert.equal(loadTaskBrief(taskId, NOW)?.title, 'Deep learning final');
+
+  // OpenClaw adds the card's PDF as a tab through the task-workspace API, and the files route serves it.
+  const { POST: workspacePOST } = await import('../src/app/api/tasks/workspace/route.ts');
+  const { GET: filesGET } = await import('../src/app/api/tasks/files/route.ts');
+  const block = { kind: 'file', id: 'final-2025', path: `learn/${card.id}/sources/final-2025.pdf`, label: 'Final exam 2025' };
+  const added = await workspacePOST(new NextRequest('http://127.0.0.1:3000/api/tasks/workspace', {
+    method: 'POST', body: JSON.stringify({ taskId, action: 'block', block }), headers: { 'content-type': 'application/json' },
+  }));
+  const addedJson = await added.json();
+  assert.equal(added.status, 200, JSON.stringify(addedJson));
+  assert.ok(addedJson.data.work.blocks.some((b: { kind: string; path?: string }) => b.kind === 'file' && b.path === block.path));
+  const meta = await (await filesGET(new NextRequest(`http://127.0.0.1:3000/api/tasks/files?id=${taskId}&block=final-2025`))).json();
+  assert.equal(meta.success, true, JSON.stringify(meta));
+  assert.deepEqual([meta.data.name, meta.data.kind, meta.data.pages], ['final-2025.pdf', 'pdf', 1]);
+  const raw = await filesGET(new NextRequest(`http://127.0.0.1:3000/api/tasks/files?id=${taskId}&block=final-2025&raw=1`));
+  assert.equal(raw.headers.get('content-type'), 'application/pdf');
+  assert.equal(Buffer.from(await raw.arrayBuffer()).subarray(0, 8).toString(), '%PDF-1.4');
+});
+
+test('writeCard keeps what is written; an unreadable id is no card', () => {
+  const card = createCard('Rust ownership', NOW);
+  writeCard({ ...card, goal: 'Borrow checker' }, NOW);
+  assert.equal(readCard(card.id)!.goal, 'Borrow checker');
+  assert.equal(readCard('Not An Id'), null);
+  assert.throws(() => cardOrRefuse('Not An Id'), refusedWith(/is not a card id/));
+});

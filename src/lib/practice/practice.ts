@@ -4,7 +4,7 @@ import { digest, practiceCommand, usageOf } from './cli.ts';
 import { candidatesFor, rankTopics, restingOn, topicRoi, weightResting } from './roi.ts';
 import { applyAttempt, attemptWords, stepFor } from './score.ts';
 import {
-  ensureToday, problemsOf, readStore, recordAccount, repick, report, setPaidToo, setPick, setScore, setUsername, syncAccount, untriedRun, viewOf,
+  ensureToday, next, problemsOf, readStore, recordAccount, repick, report, setPaidToo, setPick, setScore, setUsername, syncAccount, untriedRun, viewOf,
 } from './store.ts';
 import { topicIn, trackInfo, type Track } from './track.ts';
 
@@ -31,6 +31,7 @@ export function practice(track: Track) {
     ensureToday: bind(ensureToday),
     setPick: bind(setPick),
     repick: bind(repick),
+    next: bind(next),
     setPaidToo: bind(setPaidToo),
     report: bind(report),
     setScore: bind(setScore),

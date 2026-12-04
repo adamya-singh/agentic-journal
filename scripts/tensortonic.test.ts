@@ -157,7 +157,7 @@ test('TensorTonic has no profile to read: username and sync are refused, and not
   assert.match(lc.usage, /^leetcode\.ts digest \| sync \| pick/);
   const view = tt.viewOf(NOW);
   assert.deepEqual([view.track.account, view.username, view.account, view.accepted], [false, '', { syncedAt: null, error: null }, null]);
-  assert.deepEqual(view.track, { id: 'tensortonic', name: 'TensorTonic', tiers: [...TT.tiers], lists: [], paidName: 'TensorTonic Pro', account: false, quickMinutes: [15, 30, 45, 60], problemUrl: 'https://www.tensortonic.com/problems/{slug}' });
+  assert.deepEqual(view.track, { id: 'tensortonic', name: 'TensorTonic', tiers: [...TT.tiers], lists: [], paidName: 'TensorTonic Pro', account: false, quickMinutes: [15, 30, 45, 60], problemUrl: 'https://www.tensortonic.com/problems/{slug}', more: true });
   assert.equal(tt.digest(NOW).account, null);
   assert.equal(fs.existsSync(ttFile()), false);
   assert.equal(trackOf('tensortonic'), TENSORTONIC);
@@ -175,7 +175,7 @@ test('the API: username and sync refused, plan sets paidToo, GET carries the tra
     assert.match((await res.json()).error, /^TensorTonic has no public profile/);
   }
   const unknown = await (await post({ action: 'nope' })).json();
-  assert.equal(unknown.error, 'Unknown change. Use report {outcome, minutes, note}, score {topic, score, why}, plan {paid}, repick.');
+  assert.equal(unknown.error, 'Unknown change. Use report {outcome, minutes, note}, score {topic, score, why}, plan {paid}, repick, next.');
   const plan = await (await post({ action: 'plan', paid: true })).json();
   assert.equal(plan.data.paidToo, true);
   const got = await (await GET()).json();

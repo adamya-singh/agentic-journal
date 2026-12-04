@@ -115,7 +115,6 @@ export function rankTopics(track: Track, skills: Record<string, SkillState>, now
 const LEVELS: Difficulty[] = ['easy', 'medium', 'hard'];
 /** The difficulty that fits a score. */
 export const fittingDifficulty = (score: number): Difficulty => (score < 4.5 ? 'easy' : score < 7.5 ? 'medium' : 'hard');
-const AGAIN_AFTER: Partial<Record<Attempt['outcome'], number>> = { failed: 4, hint: 7 };
 const LIST_WORDS = (n: number) => (n === 3 ? 'on all three lists' : n === 2 ? 'on two lists' : n === 1 ? 'on one list' : n === 0 ? 'off the lists' : `on ${n} lists`);
 /** The site's number breaks the last tie; problems without one keep the pool's order, after those with one. */
 const byNumber = (a: Problem, b: Problem) =>
@@ -124,7 +123,8 @@ const byNumber = (a: Problem, b: Problem) =>
 /**
  * The problems worth doing next in a topic, best first. Those whose main topic it is (else those that list it at
  * all); paid ones only when he has the paid plan (`paidToo`); not ones he solved alone. One he failed comes back
- * after 4 days, one he needed a hint on after 7, ahead of new ones. Then the difficulty that fits his score (or the
+ * after the track's againAfter.failed days (4 on LeetCode), one he needed a hint on after againAfter.hint (7), ahead
+ * of new ones. Then the difficulty that fits his score (or the
  * nearest left, the harder on a tie), problems on more lists, and the usual study order.
  */
 export function candidatesFor(track: Track, topicId: string, skills: Record<string, SkillState>, attempts: Attempt[], problems: readonly Problem[], now: Date, paidToo = false): Candidate[] {
@@ -138,7 +138,7 @@ export function candidatesFor(track: Track, topicId: string, skills: Record<stri
     if (p.paid && !paidToo) return null;
     const last = lastBySlug.get(p.slug);
     if (!last) return { again: false, last };
-    const wait = AGAIN_AFTER[last.outcome];
+    const wait = last.outcome === 'failed' ? track.againAfter.failed : last.outcome === 'hint' ? track.againAfter.hint : undefined;
     if (wait === undefined || daysBetween(last.date, today) < wait) return null;
     return { again: true, last };
   };

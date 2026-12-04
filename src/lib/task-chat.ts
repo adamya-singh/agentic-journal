@@ -391,7 +391,7 @@ function progressRule(taskId: string): string[] {
  * OpenClaw keeps them as one timeline, which each of those tasks then shows. A job's thread has its own rail.
  */
 function projectRule(brief: TaskBrief): string[] {
-  if (brief.id.startsWith('job-') || brief.id.startsWith('exp-')) return [];
+  if (brief.id.startsWith('job-') || brief.id.startsWith('exp-') || brief.id.startsWith('learn-')) return [];
   const body = JSON.stringify({ action: 'set', name: '<the whole thing, in a few words>', stops: [{ label: '<2 or 3 words>', taskId: '<journal task id>' }, { label: '<a date nobody has to act on>', date: 'YYYY-MM-DD' }] });
   return [
     brief.project

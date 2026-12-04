@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import { PracticeError } from './error.ts';
 import { candidatesFor, localDay, rankTopics } from './roi.ts';
-import { problemsOf, readStore, setPick, setScore, syncAccount, untriedRun, viewOf } from './store.ts';
+import { attemptAt, pickOf, picksOf, problemsOf, readStore, setPick, setScore, syncAccount, triesOn, untriedRun, viewOf } from './store.ts';
 import { problemUrl, topicIn, type Track } from './track.ts';
 
 /** The commands a track's CLI takes; `sync` only where the Journal can read his profile. */
@@ -35,19 +35,25 @@ export function digest(track: Track, now = new Date()) {
       candidates: found.slice(0, 6).map((c) => ({ ...c.problem, url: problemUrl(track, c.problem.slug), why: c.why, again: c.again })),
     });
   }
-  const before = store.days.find((d) => d.date === yesterday) ?? null;
-  const yesterdayAttempt = before ? store.attempts.find((a) => a.slug === before.slug && a.date >= before.date) ?? null : null;
+  // A day may hold several picks (he takes another once he has tried one); yesterday is read by its latest.
+  const before = pickOf(store, yesterday);
+  const yesterdayAttempt = before ? attemptAt(store, before) ?? store.attempts.find((a) => a.slug === before.slug && a.date >= before.date) ?? null : null;
   const run = untriedRun(store, today);
   return {
     date: today,
-    pick: store.days.find((d) => d.date === today) ?? null,
+    pick: pickOf(store, today),
+    // Tries today, and how many problems today has had (more than one once he took another after reporting).
+    today: { tries: triesOn(store, today), picks: picksOf(store, today).length },
     paidToo: store.paidToo,
     topics,
     candidates,
     attempts: store.attempts.slice(-14).reverse(),
     // Yesterday's pick whole, its post too, to reuse when the same problem is picked again; and how many days with a
     // pick in a row, up to yesterday, left this problem untried (at STALE_DAYS the rule moves on, and so does the skill).
-    yesterday: before ? { pick: before, done: Boolean(yesterdayAttempt), attempt: yesterdayAttempt, untriedDays: run?.slug === before.slug ? run.days : 0 } : null,
+    yesterday: before ? {
+      pick: before, done: Boolean(yesterdayAttempt), attempt: yesterdayAttempt, untriedDays: run?.slug === before.slug ? run.days : 0,
+      picks: picksOf(store, yesterday).length, tries: triesOn(store, yesterday),
+    } : null,
     // Null on a track whose site has no public profile the Journal can read.
     account: track.account
       ? { username: store.username, syncedAt: store.account.syncedAt, error: store.account.error, submissions: store.account.submissions.slice(0, 20) }

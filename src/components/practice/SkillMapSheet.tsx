@@ -3,10 +3,14 @@
 // The map of how good he is at each topic, as the daily task's second sheet: where practice pays most now, every
 // topic by tier with its score against the score worth reaching, what moved his scores lately, his plan on the site
 // (whether paid problems may be picked), and, on a track whose site has public profiles, the account the Journal reads.
+// A learning card's map heads with what the card is for: its goal, its deadline, how ready he is, and how OpenClaw
+// weighted the map.
 import React from 'react';
 import { OUTCOME_WORDS, type Attempt, type PracticeView, type ScoreChange, type TopicRow } from '@/lib/practice/types';
 import type { PracticeHandle } from './usePractice';
-import { ago, dayOf, dayWords, fmt, lastWords, Moves, nameOf, problemUrl, Stale, Waiting } from './parts';
+import type { LearnView } from '@/lib/learn/types';
+import { deadlineWords, readinessPercent, readinessWords } from '@/components/learn/words';
+import { ago, dayOf, dayWords, fmt, lastWords, learnOf, Moves, nameOf, problemUrl, Stale, Waiting } from './parts';
 
 export function SkillMapSheet({ lc }: { lc: PracticeHandle }): React.ReactElement {
   if (!lc.view) return <Waiting lc={lc} />;
@@ -19,24 +23,26 @@ function SkillMap({ lc, view }: { lc: PracticeHandle; view: PracticeView }) {
   const most = Math.max(0, ...view.topics.map((row) => row.roi));
   const today = view.pick?.topic ?? null;
   const toggle = (id: string) => setOpen((was) => (was.includes(id) ? was.filter((one) => one !== id) : [...was, id]));
+  const card = learnOf(view);
 
   return (
     <div className="xw lc">
       <Stale lc={lc} />
+      {card && <CardHead card={card} />}
       {best && (
         <header className="lc-lead">
           <p className="lc-best">Practice pays most on <b>{best.name}</b> now.</p>
           {best.why !== '' && <p className="lc-why">{best.why}</p>}
           <p className="lc-facts">
             <span>{view.streak === 0 ? 'No streak yet' : <><b>{view.streak}</b> {view.streak === 1 ? 'day' : 'days'} in a row</>}</span>
-            <span><b>{view.solved}</b> of {view.pool} problems solved alone</span>
+            <span><b>{view.solved}</b> of {view.pool} {card ? 'items' : 'problems'} solved alone</span>
           </p>
         </header>
       )}
 
       <section aria-label="Your map">
         <h4>Your map</h4>
-        <p className="xw-dim">Scores out of 10. The dark line on each bar is the score worth reaching for these interviews. Press a topic for more, or to set its score yourself.</p>
+        <p className="xw-dim">Scores out of 10. The dark line on each bar is the score worth reaching {card ? 'for this goal' : 'for these interviews'}. Press a topic for more, or to set its score yourself.</p>
         <div className="lc-cols" aria-hidden="true"><span>Topic</span><span>Score</span><span>Weight</span><span>Pays</span><span>Last practised</span></div>
         {view.track.tiers.map((tier) => {
           const rows = view.topics.filter((row) => row.tier === tier.id).sort((a, b) => b.roi - a.roi);
@@ -45,7 +51,7 @@ function SkillMap({ lc, view }: { lc: PracticeHandle; view: PracticeView }) {
             <div key={tier.id} className="lc-tier">
               <p className="xw-lab">{tier.name}</p>
               <ul className="lc-map">
-                {rows.map((row) => <TopicLine key={row.id} lc={lc} view={view} row={row} most={most} today={row.id === today} open={open.includes(row.id)} onToggle={() => toggle(row.id)} />)}
+                {rows.map((row) => <TopicLine key={row.id} lc={lc} view={view} row={row} most={most} today={row.id === today} open={open.includes(row.id)} onToggle={() => toggle(row.id)} where={card !== null} />)}
               </ul>
             </div>
           );
@@ -54,7 +60,7 @@ function SkillMap({ lc, view }: { lc: PracticeHandle; view: PracticeView }) {
 
       <Recent view={view} />
       {view.track.account && <Account lc={lc} view={view} />}
-      <Plan lc={lc} view={view} />
+      {view.track.paidName !== '' && <Plan lc={lc} view={view} />}
     </div>
   );
 }
@@ -68,7 +74,27 @@ function ScoreBar({ score, target }: { score: number; target: number }) {
   );
 }
 
-function TopicLine({ lc, view, row, most, today, open, onToggle }: { lc: PracticeHandle; view: PracticeView; row: TopicRow; most: number; today: boolean; open: boolean; onToggle: () => void }) {
+/** What a learning card is for, over its map. */
+function CardHead({ card: view }: { card: LearnView }) {
+  const { card } = view;
+  const due = deadlineWords(card.deadline, card.daysLeft);
+  const ready = readinessPercent(card.readiness);
+  return (
+    <header className="lc-card">
+      <p className="lc-goal">{card.goal}</p>
+      <p className="lc-facts">
+        {due && <span className={`lc-due ${due.tone}`}>{due.text}</span>}
+        <span className="lc-ready">
+          <span className="lc-meter" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={ready} aria-label="Readiness"><i style={{ width: `${ready}%` }} /></span>
+          <b>{card.readiness === null ? '–' : `${ready}%`}</b> ready, {readinessWords(card.readiness)}
+        </span>
+      </p>
+      {card.basis !== '' && <p className="lc-basis"><span className="lc-k">How the map was weighted</span> {card.basis}</p>}
+    </header>
+  );
+}
+
+function TopicLine({ lc, view, row, most, today, open, onToggle, where }: { lc: PracticeHandle; view: PracticeView; row: TopicRow; most: number; today: boolean; open: boolean; onToggle: () => void; where: boolean }) {
   const panel = React.useId();
   const share = most > 0 ? Math.max(0, row.roi) / most : 0;
   const held = row.blockedBy ? nameOf(view, row.blockedBy) : null;
@@ -79,6 +105,7 @@ function TopicLine({ lc, view, row, most, today, open, onToggle }: { lc: Practic
           <span className="nm">{row.name}</span>
           {today && <em className="lc-tag">today</em>}
           {held && <small>held back by {held}</small>}
+          {where && row.companies !== '' && <small>{row.companies}</small>}
         </span>
         <span className="lc-score"><ScoreBar score={row.score} target={row.target} /><b aria-hidden="true">{fmt(row.score)}</b></span>
         <span className="lc-w">weight {row.importance}</span>
@@ -88,12 +115,12 @@ function TopicLine({ lc, view, row, most, today, open, onToggle }: { lc: Practic
         </span>
         <span className="lc-last"><span className="xw-sr">last practised </span>{lastWords(row.last, view.date)}</span>
       </button>
-      {open && <TopicDetail id={panel} lc={lc} row={row} />}
+      {open && <TopicDetail id={panel} lc={lc} row={row} where={where} />}
     </li>
   );
 }
 
-function TopicDetail({ id, lc, row }: { id: string; lc: PracticeHandle; row: TopicRow }) {
+function TopicDetail({ id, lc, row, where }: { id: string; lc: PracticeHandle; row: TopicRow; where: boolean }) {
   const [draft, setDraft] = React.useState(row.score);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState('');
@@ -109,7 +136,7 @@ function TopicDetail({ id, lc, row }: { id: string; lc: PracticeHandle; row: Top
     <div id={id} className="lc-detail">
       <dl className="xw-step">
         <dt>What it is</dt><dd>{row.about}</dd>
-        {row.companies !== '' && <><dt>Who asks it</dt><dd>{row.companies}</dd></>}
+        {row.companies !== '' && <><dt>{where ? 'Where it shows up' : 'Who asks it'}</dt><dd>{row.companies}</dd></>}
         {row.why !== '' && <><dt>Why it pays</dt><dd>{row.why}</dd></>}
         <dt>So far</dt><dd>{row.tried === 0 ? 'Not tried yet' : `${row.tried} tried, ${row.alone} solved alone`}</dd>
         <dt>Your score</dt>
@@ -152,7 +179,7 @@ function Recent({ view }: { view: PracticeView }) {
                   <span className="lc-when">{dayWords(a.date, view.date)}</span>
                   <div>
                     <p className="lc-what">
-                      <a href={url} target="_blank" rel="noopener noreferrer">{a.title}</a>
+                      {url !== '' ? <a href={url} target="_blank" rel="noopener noreferrer">{a.title}</a> : <span className="lc-it">{a.title}</span>}
                       <span className={`lc-out ${a.outcome}`}><i aria-hidden="true" />{OUTCOME_WORDS[a.outcome]}</span>
                       {a.minutes !== null && <span className="lc-min">{a.minutes} min</span>}
                       {!a.reported && <span className="lc-min">from your account</span>}

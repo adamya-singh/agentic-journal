@@ -1,18 +1,23 @@
 'use client';
 
-// Today's problem, as the daily task's first sheet: what it is and why, the ways in (the track's site in his own
-// browser first), OpenClaw's introduction read by zooming, and at the foot how it went, which moves his scores and checks
-// the daily task off in the same press.
+// Today's problem, as the daily task's first sheet (and a learning card's): what it is and why, the ways in (the
+// track's site in his own browser first; on a card the question itself, whole, since its items live in the
+// Journal), OpenClaw's introduction read by zooming, a card's worked answer behind a button, and at the foot how it
+// went, which moves his scores and (on a daily) checks the daily task off in the same press. Everything that differs
+// between the tracks is read from the view, not from the track's id.
 import React from 'react';
-import { PostView, type PostActs } from '@/components/experiments/ExperimentPost';
+import { PostBlocks, PostView, type PostActs } from '@/components/experiments/ExperimentPost';
+import { countWords, minutesWords, originWords, sourcesWords } from '@/components/learn/words';
 import { OUTCOMES, OUTCOME_WORDS, type DayPick, type Difficulty, type Outcome, type PracticeView } from '@/lib/practice/types';
+import type { LearnView } from '@/lib/learn/types';
+import type { PostBlock } from '@/lib/experiments/types';
 import type { PracticeHandle } from './usePractice';
-import { clock, dayOf, failure, fmt, Moves, Stale, Waiting } from './parts';
+import { clock, dayOf, failure, fmt, learnOf, Moves, Stale, Waiting } from './parts';
 
 export interface TodaySheetProps {
   lc: PracticeHandle;
-  doneToday: boolean;                                    // the daily task is checked off for today
-  onDone: () => Promise<void>;                           // checks the daily task off for today
+  doneToday?: boolean;                                   // the daily task is checked off for today
+  onDone?: () => Promise<void>;                          // checks the daily task off for today; none (a learning card): nothing to check off
   onOpenHere?: (url: string) => void;                    // opens the problem as a tab inside the workspace's built-in browser
   onAsk?: (text: string) => void;                        // puts a question to OpenClaw in the workspace's chat
 }
@@ -38,7 +43,7 @@ function NoPick({ lc }: { lc: PracticeHandle }) {
       <Stale lc={lc} />
       <div className="xw-none">
         <b>Nothing is picked for today yet.</b>
-        <p>OpenClaw picks one each morning. The Journal can pick one now by its rule.</p>
+        <p>{lc.view && learnOf(lc.view) ? 'The Journal picks where practice pays most, by its rule.' : 'OpenClaw picks one each morning. The Journal can pick one now by its rule.'}</p>
         <div className="xw-acts">
           <button type="button" className="xw-b go lc-b" disabled={busy} onClick={() => void pick()}>{busy ? 'Picking…' : 'Pick one now'}</button>
           <button type="button" className="xw-b lc-b" onClick={lc.reload}>Look again</button>
@@ -49,13 +54,18 @@ function NoPick({ lc }: { lc: PracticeHandle }) {
   );
 }
 
-function Today({ lc, view, pick, doneToday, onDone, onOpenHere, onAsk }: TodaySheetProps & { view: PracticeView; pick: DayPick }) {
+function Today({ lc, view, pick, doneToday = false, onDone, onOpenHere, onAsk }: TodaySheetProps & { view: PracticeView; pick: DayPick }) {
   const topic = view.topics.find((row) => row.id === pick.topic);
+  const card = learnOf(view);
+  const item = card?.item ?? null;
   const [repicking, setRepicking] = React.useState(false);
   const [repickError, setRepickError] = React.useState('');
   // Once he has tried it (or his account on the site shows it solved) today's problem stays today's problem.
   const settled = view.attempt !== null || view.accepted !== null;
   const repick = async () => { setRepicking(true); setRepickError(await lc.act({ action: 'repick' }) ?? ''); setRepicking(false); };
+  const minutes = minutesWords(item?.minutes ?? null);
+  const origin = item ? originWords(item.origin) : '';
+  const from = item ? sourcesWords(item.sources) : '';
 
   return (
     <div className="xw lc">
@@ -64,48 +74,88 @@ function Today({ lc, view, pick, doneToday, onDone, onOpenHere, onAsk }: TodaySh
         <div className="lc-kick">
           <span className="xw-lab">Today’s problem</span>
           <span className={`lc-diff ${pick.difficulty}`}>{DIFFICULTY_WORDS[pick.difficulty]}</span>
+          {pick.kind && <span className="lc-tool">{pick.kind}</span>}
           {pick.tool && <span className="lc-tool">{pick.tool}</span>}
+          {minutes !== '' && <span className="lc-min">{minutes}</span>}
+          {origin !== '' && <span className="lc-min">{origin}</span>}
         </div>
         <h2 className="lc-title">{pick.number !== null && <><span className="no">{pick.number}.</span> </>}{pick.title}</h2>
         <p className="lc-topic">Trains <b>{topic?.name ?? pick.topic}</b>{topic && <> · {fmt(topic.score)} / 10</>}</p>
+        {from !== '' && <p className="lc-from">From: {from}</p>}
         {pick.why !== '' && <p className="lc-why">{pick.why}</p>}
-        {pick.by === 'journal' && <p className="lc-quiet">The Journal picked this by its rule. OpenClaw has not written the introduction yet.</p>}
+        {pick.by === 'journal' && !card && <p className="lc-quiet">The Journal picked this by its rule. OpenClaw has not written the introduction yet.</p>}
       </header>
 
+      {/* A card's question is the thing to do: whole, never behind a zoom, as the problem's page is on a site. */}
+      {item && item.question.length > 0 && (
+        <section className="lc-q" aria-label="The question">
+          <span className="xw-lab">The question</span>
+          <PostBlocks blocks={item.question} math />
+        </section>
+      )}
+
       <div className="lc-ways">
-        <a className="lc-open" href={pick.url} target="_blank" rel="noopener noreferrer">
-          Open on {view.track.name} <span className="arrow" aria-hidden="true">↗</span><span className="xw-sr"> (opens in your browser)</span>
-        </a>
-        {onOpenHere && <button type="button" className="xw-b lc-b" onClick={() => onOpenHere(pick.url)}>Open here</button>}
-        <span className="lc-more">
+        {pick.url !== '' && (
+          <a className="lc-open" href={pick.url} target="_blank" rel="noopener noreferrer">
+            Open on {view.track.name} <span className="arrow" aria-hidden="true">↗</span><span className="xw-sr"> (opens in your browser)</span>
+          </a>
+        )}
+        {pick.url !== '' && onOpenHere && <button type="button" className="xw-b lc-b" onClick={() => onOpenHere(pick.url)}>Open here</button>}
+        <span className={`lc-more${pick.url === '' ? ' alone' : ''}`}>
           <button type="button" className="xw-link" disabled={settled || repicking} title={settled ? 'Today’s try is already under way' : undefined} onClick={() => void repick()}>
             {repicking ? 'Picking another…' : 'Another problem'}
           </button>
           {onAsk && <button type="button" className="xw-link" onClick={() => onAsk(`I'm stuck on "${pick.title}". Give me one small nudge, not the answer.`)}>Ask for a nudge</button>}
+          {onAsk && card && (
+            <button type="button" className="xw-link" onClick={() => onAsk(`Use the agentic-journal-learning-card skill: add 3 more items like "${pick.title}" (${pick.slug}) to learning card ${card.card.id}, same topic and kind, different numbers.`)}>More like this</button>
+          )}
         </span>
       </div>
       {repickError !== '' && <p className="xw-err" role="alert">{repickError}</p>}
 
-      {pick.post && pick.post.sections.length > 0 && <PostView post={pick.post} acts={NO_ACTS} />}
+      {pick.post && pick.post.sections.length > 0 && <PostView post={pick.post} acts={NO_ACTS} math={card !== null} />}
 
-      <Report lc={lc} view={view} pick={pick} doneToday={doneToday} onDone={onDone} />
+      {item && item.answer.length > 0 && <Answer blocks={item.answer} />}
+
+      <Report lc={lc} view={view} card={card} pick={pick} doneToday={doneToday} onDone={onDone} />
     </div>
   );
 }
 
-function Report({ lc, view, pick, doneToday, onDone }: { lc: PracticeHandle; view: PracticeView; pick: DayPick; doneToday: boolean; onDone: () => Promise<void> }) {
+/** A card's worked answer: closed until he asks for it, and closed again for every new pick (Today is keyed by it). */
+function Answer({ blocks }: { blocks: PostBlock[] }) {
+  const [open, setOpen] = React.useState(false);
+  const panel = React.useId();
+  return (
+    <section className="lc-ans" aria-label="The worked answer">
+      <button type="button" className="xw-b lc-b lc-ansb" aria-expanded={open} aria-controls={open ? panel : undefined} onClick={() => setOpen((was) => !was)}>
+        {open ? 'Hide the worked answer' : 'Show the worked answer'}
+      </button>
+      {open && <div id={panel} className="lc-ansin"><span className="xw-lab">The worked answer</span><PostBlocks blocks={blocks} math /></div>}
+    </section>
+  );
+}
+
+function Report({ lc, view, card, pick, doneToday, onDone }: { lc: PracticeHandle; view: PracticeView; card: LearnView | null; pick: DayPick; doneToday: boolean; onDone?: () => Promise<void> }) {
   const attempt = view.attempt;
   const reported = attempt !== null && attempt.reported;
   const [editing, setEditing] = React.useState(false);
   const [outcome, setOutcome] = React.useState<Outcome | null>(null);
   const [minutes, setMinutes] = React.useState('');
   const [note, setNote] = React.useState('');
-  const [busy, setBusy] = React.useState<'' | 'save' | 'tick'>('');
+  const [busy, setBusy] = React.useState<'' | 'save' | 'tick' | 'next'>('');
   const [error, setError] = React.useState('');
   const minutesId = React.useId();
 
   const tick = async (): Promise<string> => {
+    if (!onDone) return '';
     try { await onDone(); return ''; } catch (e) { return failure(e); }
+  };
+  const next = async () => {
+    setBusy('next');
+    setError('');
+    setError(await lc.act({ action: 'next' }) ?? '');
+    setBusy('');
   };
   const change = () => {
     if (attempt) { setOutcome(attempt.outcome); setMinutes(attempt.minutes === null ? '' : String(attempt.minutes)); setNote(attempt.note); }
@@ -122,7 +172,7 @@ function Report({ lc, view, pick, doneToday, onDone }: { lc: PracticeHandle; vie
     const problem = await lc.act({ action: 'report', outcome, minutes: spent, note: note.trim() });
     if (problem) { setError(problem); setBusy(''); return; }
     setEditing(false);
-    if (!doneToday) {
+    if (onDone && !doneToday) {
       const missed = await tick();
       if (missed) setError(`Saved, but the task did not check off: ${missed}`);
     }
@@ -152,10 +202,14 @@ function Report({ lc, view, pick, doneToday, onDone }: { lc: PracticeHandle; vie
         </div>
         {moves.length > 0 ? <Moves view={view} changes={moves} /> : <p className="xw-dim">Your scores have not moved for it yet.</p>}
         <div className="xw-acts lc-row">
-          {doneToday
+          {view.track.more && (
+            <button type="button" className="xw-b go lc-b" disabled={busy !== '' || (card !== null && card.left === 0)} onClick={() => void next()}>{busy === 'next' ? 'Picking the next…' : 'Next problem'}</button>
+          )}
+          {onDone && (doneToday
             ? <span className="lc-ok"><i aria-hidden="true">✓</i>Checked off for today</span>
-            : <button type="button" className="xw-b go lc-b" disabled={busy !== ''} onClick={() => void checkOff()}>{busy === 'tick' ? 'Checking it off…' : 'Check it off'}</button>}
+            : <button type="button" className={`xw-b lc-b${view.track.more ? '' : ' go'}`} disabled={busy !== ''} onClick={() => void checkOff()}>{busy === 'tick' ? 'Checking it off…' : 'Check it off'}</button>)}
           <button type="button" className="xw-link" onClick={change}>Change</button>
+          {card && <span className="lc-count">{countWords(card.today, card.left)}</span>}
         </div>
         {error !== '' && <p className="xw-err" role="alert">{error}</p>}
       </section>
@@ -193,7 +247,7 @@ function Report({ lc, view, pick, doneToday, onDone }: { lc: PracticeHandle; vie
         <div className="xw-acts lc-row">
           <button type="submit" className="xw-b go lc-b" disabled={!outcome || busy !== ''}>{busy === 'save' ? 'Saving…' : 'Save'}</button>
           {editing && <button type="button" className="xw-link" onClick={() => { setEditing(false); setError(''); }}>Cancel</button>}
-          <span className="xw-dim">{!outcome ? 'Pick one of the three, then save.' : doneToday ? 'Your scores move when you save.' : 'Saving also checks off today’s task.'}</span>
+          <span className="xw-dim">{!outcome ? 'Pick one of the three, then save.' : onDone && !doneToday ? 'Saving also checks off today’s task.' : 'Your scores move when you save.'}</span>
         </div>
         {error !== '' && <p className="xw-err" role="alert">{error}</p>}
       </form>

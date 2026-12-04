@@ -4,10 +4,10 @@
 import { execFile } from 'child_process';
 import { createHash } from 'crypto';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
 import { tasksDataDir } from '@/lib/backend-data';
+import { workspaceRoot } from '@/lib/openclaw-workspace';
 import { readBlocks } from '@/lib/hook-work';
 import type { FileBlock } from '@/lib/shapes/work';
 import { fileFolder, fileKind, fileName, type FileMeta, type PageWidth } from '@/lib/task-files';
@@ -21,9 +21,7 @@ export const FILE_MAX_BYTES = 200 * 1024 * 1024;
 const RENDER_TIMEOUT_MS = 30_000;
 
 /** OpenClaw's workspace folder: the only place a task's files are read from. */
-export function workspaceRoot(): string {
-  return process.env.OPENCLAW_WORKSPACE_DIR || path.join(os.homedir(), '.openclaw', 'workspace');
-}
+export { workspaceRoot };
 
 export interface FoundFile { abs: string; rel: string; size: number; mtime: number }
 
