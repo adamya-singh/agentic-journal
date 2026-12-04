@@ -1,16 +1,20 @@
 // What OpenClaw does to a card while it builds it (and later, when it grows it): begin, note what it is doing, save
-// the definition, add items, check, and say it is ready or that it failed. Each is one short read-check-write.
+// the definition, add items, check, and say it is ready or that it failed. Each is one short read-check-write, held
+// under the card's lock (several runs of a build call these at once, each in its own process), and each lets go of
+// the claims (claims.ts) whose units it delivered.
 import fs from 'node:fs';
 import path from 'node:path';
 import { readStore } from '../practice/store.ts';
 import { needOf, questionsLeft, readyProblems, structureProblems, thinTopics } from './gates.ts';
 import { dropWaivers, ledgerQuestions, recordReading, sourceFiles, unreadFiles, writeWaiver } from './reading.ts';
+import { claimStep, heldKeys, isRunId, newRunId, notHeld, readClaims, settle, settleSaved } from './claims.ts';
+import { pdfFactsOf } from './pages.ts';
 import { HANDOFFS_MAX } from './requests.ts';
 import { LIMITS, parseDefinition, parseItems } from './schema.ts';
-import { readStepPaths, RUN_MINUTES, stepOf } from './steps.ts';
-import { verdictOf } from './triage.ts';
+import { prepareStep, readStepPaths, RUN_MINUTES, stepOf, warmPdfFacts } from './steps.ts';
+import { recordTriage, triageBatch, verdictOf } from './triage.ts';
 import { spoilersOf } from './spoilers.ts';
-import { cardFile, cardFolder, cardOrRefuse, changeCard, fileInCard as fileIn, isStale, LearnError } from './store.ts';
+import { cardFile, cardFolder, cardOrRefuse, changeCard, fileInCard as fileIn, isStale, LearnError, withCardLock } from './store.ts';
 import { cardTrack, cardTrackId } from './track.ts';
 import type { LearnCard, LearnItem } from './types.ts';
 
@@ -26,23 +30,43 @@ const notOpen = (card: LearnCard, what: string) =>
 /**
  * The build starts (or picks up where a cut-off run stopped): the card is marked building and the run is told
  * everything it needs. A ready card stays ready (a run that grows it reads the same), so begin is always safe.
+ *
+ * `runId` names the run (its launch message gives it; one is made when it is not given). In a parallel step the run
+ * gets a unit nobody else holds, claimed for it (the same one when it begins again), or, with every unit held, the
+ * step `wait`: it hands off at once.
  */
-export function begin(id: string, now = new Date()) {
-  const before = cardOrRefuse(id);
+export function begin(id: string, now = new Date(), runId?: string) {
+  cardOrRefuse(id);
+  if (runId !== undefined && !isRunId(runId)) throw new LearnError(`"${runId}" is not a run id: give --run as the launch message names it ("r-…"), or leave it out.`);
+  const run = runId ?? newRunId();
   const folder = cardFolder(id);
   for (const sub of ['sources', 'work']) fs.mkdirSync(path.join(folder, sub), { recursive: true });
-  const resumed = before.status === 'building' || before.items.length > 0 || before.topics.length > 0;
-  const card = before.status === 'ready' ? before : changeCard(id, (c) => {
-    c.status = 'building';
-    c.error = null;
-    c.progress = [...c.progress, { at: now.toISOString(), note: resumed ? BEGIN_NOTES[1]! : BEGIN_NOTES[0]! }].slice(-KEEP_NOTES);
-  }, now);
+  warmPdfFacts(id);
+  const { before, card, taken } = withCardLock(id, () => {
+    const before = cardOrRefuse(id);
+    const resumed = before.status === 'building' || before.items.length > 0 || before.topics.length > 0;
+    const card = before.status === 'ready' ? before : changeCard(id, (c) => {
+      c.status = 'building';
+      c.error = null;
+      c.progress = [...c.progress, { at: now.toISOString(), note: resumed ? BEGIN_NOTES[1]! : BEGIN_NOTES[0]! }].slice(-KEEP_NOTES);
+    }, now);
+    return { before, card, taken: claimStep(card, run, now) };
+  });
+  const runDir = path.join(folder, 'work', 'runs', run);
+  fs.mkdirSync(runDir, { recursive: true });
+  // What this run does, from what is saved; the files of a read step are drawn for it here, outside the lock.
+  const step = prepareStep(id, taken.step);
+  if ('say' in step && step.kind !== 'finish') {
+    step.say += ` This is run ${run}: other runs may work on this card at the same time, so keep your files in ${runDir}${path.sep} and end with \`handoff --id ${id} --run ${run} --note "..."\`.`;
+  }
   const handoffs = card.handoffs ?? 0;
   const handedOn = [...card.progress].reverse().find((p) => p.note.startsWith('Handed on ('));
   return {
-    id, workspaceId: cardTrackId(id), status: card.status, wasStale: isStale(before, now),
-    // What this run does, from what is saved; the files of a read step are drawn for it here.
-    step: stepOf(card, true),
+    id, run, workspaceId: cardTrackId(id), status: card.status, wasStale: isStale(before, now),
+    step,
+    // What this run holds (a serial step's claim holds the step, no unit; null for `wait` or a ready card), and how many runs are at work.
+    claim: taken.claim ? { step: taken.claim.step, unit: taken.claim.unit, until: taken.claim.until } : null,
+    parallel: taken.parallel,
     runMinutes: RUN_MINUTES,
     request: card.request,
     handoffs, handoffsLeft: Math.max(0, HANDOFFS_MAX - handoffs),
@@ -54,6 +78,7 @@ export function begin(id: string, now = new Date()) {
     card,
     paths: {
       cardFile: cardFile(id), folder: folder + path.sep, sources: path.join(folder, 'sources') + path.sep, work: path.join(folder, 'work') + path.sep,
+      run: runDir + path.sep,
     },
     limits: LIMITS,
   };
@@ -78,6 +103,13 @@ const refusal = (head: string, problems: string[]) => new LearnError(`${head} No
  * it, and no topic his record already speaks of may go.
  */
 export function saveDefinition(id: string, input: unknown, now = new Date()) {
+  return withCardLock(id, () => {
+    const out = saveDefinitionLocked(id, input, now);
+    settleSaved(cardOrRefuse(id), now);
+    return out;
+  });
+}
+function saveDefinitionLocked(id: string, input: unknown, now: Date) {
   const card = cardOrRefuse(id);
   if (card.status !== 'building' && card.status !== 'ready') throw notOpen(card, 'save');
   const unread = unreadFiles(id);
@@ -122,6 +154,13 @@ function inTopicOrder(items: LearnItem[], card: Pick<LearnCard, 'topics'>): Lear
 
 /** Items added, or replaced by slug. All or nothing: every problem of every item is named. */
 export function saveItems(id: string, input: unknown, now = new Date()) {
+  return withCardLock(id, () => {
+    const out = saveItemsLocked(id, input, now);
+    settleSaved(cardOrRefuse(id), now);
+    return out;
+  });
+}
+function saveItemsLocked(id: string, input: unknown, now: Date) {
   const card = cardOrRefuse(id);
   if (card.status !== 'building' && card.status !== 'ready') throw notOpen(card, 'add items');
   if (card.topics.length === 0) throw new LearnError(`Save the definition first (learn save --id ${id} --file card.json): items name its topics.`, 409);
@@ -172,6 +211,13 @@ function carriesProblems(card: LearnCard, items: LearnItem[]): string[] {
  * question triage confirmed may be waived too (writing its item showed triage was wrong): it is no longer confirmed.
  */
 export function waive(id: string, q: string, why: string, now = new Date()) {
+  return withCardLock(id, () => {
+    const out = waiveLocked(id, q, why, now);
+    settleSaved(cardOrRefuse(id), now);
+    return out;
+  });
+}
+function waiveLocked(id: string, q: string, why: string, now: Date) {
   const card = cardOrRefuse(id);
   if (card.status !== 'building' && card.status !== 'ready') throw notOpen(card, 'waive a question');
   const clean = String(why ?? '').replace(/\s+/g, ' ').trim();
@@ -186,6 +232,9 @@ export function waive(id: string, q: string, why: string, now = new Date()) {
 
 /** Takes an item off the card. Refused once he has tried it: his record keeps naming it. */
 export function dropItem(id: string, slug: string, now = new Date()) {
+  return withCardLock(id, () => dropItemLocked(id, slug, now));
+}
+function dropItemLocked(id: string, slug: string, now: Date) {
   const card = cardOrRefuse(id);
   if (card.status !== 'building' && card.status !== 'ready') throw notOpen(card, 'drop items');
   const item = card.items.find((i) => i.slug === slug);
@@ -243,9 +292,32 @@ export function check(id: string) {
 
 /** What OpenClaw read of his material: entries added or replaced by path (reading.ts). While building, or to grow a ready card. */
 export function recordRead(id: string, input: unknown, now = new Date()) {
-  const card = cardOrRefuse(id);
-  if (card.status !== 'building' && card.status !== 'ready') throw notOpen(card, 'record what you read');
-  return recordReading(id, input, readStepPaths(id), now);
+  if (cardOrRefuse(id).status === 'building') {
+    // Its PDFs' pages counted before the lock (slow the first time).
+    pdfFactsOf(id, sourceFiles(id).filter((f) => f.kind === 'pdf'));
+  }
+  return withCardLock(id, () => {
+    const card = cardOrRefuse(id);
+    if (card.status !== 'building' && card.status !== 'ready') throw notOpen(card, 'record what you read');
+    // The files runs hold now, and the next batch nobody holds (what `begin` would hand out).
+    const claims = settle(card, readClaims(id), now);
+    const allowed = new Set([...heldKeys(claims), ...readStepPaths(id, notHeld(claims))]);
+    const out = recordReading(id, input, allowed, now);
+    settleSaved(cardOrRefuse(id), now);
+    return out;
+  });
+}
+
+/** Triage's verdicts (triage.ts), for the questions runs hold now or the next batch nobody holds. */
+export function triage(id: string, input: unknown, now = new Date()) {
+  return withCardLock(id, () => {
+    const card = cardOrRefuse(id);
+    const claims = settle(card, readClaims(id), now);
+    const inStep = new Set([...heldKeys(claims), ...triageBatch(card, notHeld(claims)).questions.map((q) => q.id)]);
+    const out = recordTriage(id, input, now, inStep);
+    settleSaved(cardOrRefuse(id), now);
+    return out;
+  });
 }
 
 /**
@@ -254,6 +326,13 @@ export function recordRead(id: string, input: unknown, now = new Date()) {
  * material are on the card. A card already ready stays ready.
  */
 export function markReady(id: string, now = new Date()) {
+  return withCardLock(id, () => {
+    const out = markReadyLocked(id, now);
+    settleSaved(cardOrRefuse(id), now);
+    return out;
+  });
+}
+function markReadyLocked(id: string, now: Date) {
   const card = cardOrRefuse(id);
   if (card.status === 'ready') return { id, status: card.status, items: card.items.length };
   if (card.status !== 'building') throw notOpen(card, 'mark it ready');

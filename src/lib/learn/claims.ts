@@ -1,0 +1,153 @@
+// Who is doing what in a build, so that several runs can work on one card at once. A parallel step (read, triage,
+// source-items, topic-items; steps.ts) comes in units: `begin` hands each run a unit nobody else holds and records a
+// claim on it with a 35-minute lease (longer than a run's 30-minute hard timeout). A serial step's run holds a claim too (no unit), so that no second run is
+// launched beside it. A claim is let go when the run's deliverable is recorded (the keys it holds are done), when
+// the run hands off, when its step is over, or when its lease runs out.
+//
+// Runs launched but not begun yet are kept as `scheduled` for a few minutes, so that two handoffs a second apart do
+// not both fill the same free places.
+//
+// Kept beside card.json in the data dir (claims.json); a card without one has no claims. Every read-modify-write of
+// it holds the card's lock (store.ts).
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { writeJsonFileAtomic } from '../backend-data.ts';
+import { isParallel, openKeys, stepKind, stepOf, unitOf, unitsLeft, type Step } from './steps.ts';
+import { learnDataDir } from './store.ts';
+import type { LearnCard } from './types.ts';
+
+/** Runs that work on one card at once, at most: OpenClaw runs 4 agents at once, and one is kept for his other crons. */
+export const PARALLEL = 3;
+/** A claim not let go this long after it was made is let go: its run died (a run is stopped after 30 minutes). */
+export const LEASE_MS = 35 * 60_000;
+/** A launched run that has not begun this long after its start time is not counted any more. */
+export const SCHEDULED_MS = 5 * 60_000;
+
+export interface Claim {
+  runId: string;
+  step: string;              // the step kind it was made in
+  unit: string[];            // file paths, question ids or one topic id; empty for a serial step
+  want?: number;             // topic-items: the topic's main items once this run's are in
+  at: string;
+  until: string;             // its lease
+}
+export interface Scheduled { runId: string; at: string; until: string }
+export interface Claims { version: 1; claims: Claim[]; scheduled: Scheduled[] }
+
+const claimsFile = (id: string) => path.join(learnDataDir(), id, 'claims.json');
+const RUN_ID = /^r-[a-z0-9-]{1,40}$/;
+export const isRunId = (run: unknown): run is string => typeof run === 'string' && RUN_ID.test(run);
+export const newRunId = () => `r-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
+
+/** The claims as stored; none when there is no file (or it cannot be read: claims only ever hold work back). */
+export function readClaims(id: string): Claims {
+  try {
+    const raw = JSON.parse(fs.readFileSync(claimsFile(id), 'utf8')) as Partial<Claims>;
+    return {
+      version: 1,
+      claims: Array.isArray(raw.claims) ? raw.claims.filter((c) => c && typeof c.runId === 'string' && Array.isArray(c.unit)) : [],
+      scheduled: Array.isArray(raw.scheduled) ? raw.scheduled.filter((s) => s && typeof s.runId === 'string') : [],
+    };
+  } catch {
+    return { version: 1, claims: [], scheduled: [] };
+  }
+}
+export function writeClaims(id: string, claims: Claims) {
+  if (claims.claims.length === 0 && claims.scheduled.length === 0 && !fs.existsSync(claimsFile(id))) return;
+  writeJsonFileAtomic(claimsFile(id), claims);
+}
+
+/**
+ * The claims that still hold: a lease not run out, made in the step the card is at now, on keys not done yet. Takes
+ * the card as saved; call it under the card's lock.
+ */
+export function settle(card: LearnCard, claims: Claims, now: Date): Claims {
+  const t = now.toISOString();
+  const kind = card.status === 'ready' ? 'ready' : stepKind(card);
+  const open = isParallel(kind) ? openKeys(card, kind) : null;
+  const held = claims.claims
+    .filter((c) => c.until > t && c.step === kind)
+    .map((c) => (open ? { ...c, unit: c.unit.filter((k) => open(k, c.want)) } : c))
+    .filter((c) => !open || c.unit.length > 0);
+  return { version: 1, claims: held, scheduled: claims.scheduled.filter((s) => s.until > t) };
+}
+
+/** The keys the claims hold. */
+export const heldKeys = (claims: Claims) => new Set(claims.claims.flatMap((c) => c.unit));
+/** The keys held by claims, as an `allow` that leaves them out. */
+export const notHeld = (claims: Claims) => {
+  const held = heldKeys(claims);
+  return (key: string) => !held.has(key);
+};
+
+/**
+ * How many runs to launch now: in a parallel step, enough to fill PARALLEL with the units nobody holds (never more
+ * runs than such units, counting runs launched and not begun); in a serial step one, only when nothing else holds a
+ * claim or is about to begin. `claims` settled.
+ */
+export function wanted(card: LearnCard, claims: Claims): number {
+  if (card.status === 'ready') return 0;
+  const kind = stepKind(card);
+  const live = claims.claims.length, scheduled = claims.scheduled.length;
+  if (!isParallel(kind)) return live === 0 && scheduled === 0 ? 1 : 0;
+  return Math.max(0, Math.min(PARALLEL - live - scheduled, unitsLeft(card, notHeld(claims)) - scheduled));
+}
+
+/** Runs launched now, counted as scheduled until they begin. */
+export function schedule(claims: Claims, runIds: string[], now: Date, delayMs: number) {
+  const until = new Date(now.getTime() + delayMs + SCHEDULED_MS).toISOString();
+  claims.scheduled.push(...runIds.map((runId) => ({ runId, at: now.toISOString(), until })));
+}
+
+export interface Taken { step: Step; claim: Claim | null; parallel: { active: number; scheduled: number; max: number } }
+
+/**
+ * A run begins: it is no longer scheduled, and it gets the unit it already holds (a run that begins twice), or one
+ * nobody holds, claimed for it; with every unit held, the step is `wait`. In a serial step it holds the step. The
+ * step is picked, not prepared (nothing drawn). Call under the card's lock; writes claims.json.
+ */
+export function claimStep(card: LearnCard, runId: string, now: Date): Taken {
+  const claims = settle(card, readClaims(card.id), now);
+  claims.scheduled = claims.scheduled.filter((s) => s.runId !== runId);
+  const kind = card.status === 'ready' ? 'ready' : stepKind(card);
+  let step: Step;
+  let claim: Claim | null = null;
+  const until = new Date(now.getTime() + LEASE_MS).toISOString();
+  if (kind === 'ready') {
+    step = { kind: 'ready' };
+  } else if (isParallel(kind)) {
+    const mine = claims.claims.find((c) => c.runId === runId);
+    if (mine) {
+      step = stepOf(card, false, (key) => mine.unit.includes(key));
+      claim = mine;
+    } else {
+      step = stepOf(card, false, notHeld(claims));
+      const unit = unitOf(step);
+      if (unit) {
+        claim = { runId, step: kind, unit: unit.unit, ...(unit.want !== undefined ? { want: unit.want } : {}), at: now.toISOString(), until };
+        claims.claims.push(claim);
+      }
+    }
+  } else {
+    step = stepOf(card);
+    claim = claims.claims.find((c) => c.runId === runId) ?? null;
+    if (!claim) {
+      claim = { runId, step: kind, unit: [], at: now.toISOString(), until };
+      claims.claims.push(claim);
+    }
+  }
+  writeClaims(card.id, claims);
+  return { step, claim, parallel: { active: claims.claims.length, scheduled: claims.scheduled.length, max: PARALLEL } };
+}
+
+/** Lets go of what a run holds (it hands off). */
+export const releaseRun = (claims: Claims, runId: string): Claims => ({ ...claims, claims: claims.claims.filter((c) => c.runId !== runId) });
+
+/** Settles the card's claims and writes them when that let any go: after a deliverable is recorded. Call under the lock. */
+export function settleSaved(card: LearnCard, now = new Date()): Claims {
+  const before = readClaims(card.id);
+  const after = settle(card, before, now);
+  if (JSON.stringify(after) !== JSON.stringify(before)) writeClaims(card.id, after);
+  return after;
+}

@@ -3,12 +3,14 @@
 // OpenClaw's working files are in OpenClaw's workspace at learn/<id>/, so a workspace's file tabs can show them.
 //
 // Synchronous like the practice store: a read-modify-write here runs to completion before another request starts.
-// OpenClaw writes through the CLI (scripts/learn.ts) in its own process; each of its commands is one short write.
+// OpenClaw writes through the CLI (scripts/learn.ts) in its own process, several runs of a build at once, so every
+// read-modify-write of a card's files (card.json, reading.json, claims.json) holds the card's lock (withCardLock).
 import fs from 'node:fs';
 import path from 'node:path';
 import { backendDataDir, writeJsonFileAtomic } from '../backend-data.ts';
 import { workspaceRoot } from '../openclaw-workspace.ts';
 import { PracticeError } from '../practice/error.ts';
+import { withFileLock, type LockOptions } from './lock.ts';
 import type { LearnCard } from './types.ts';
 
 export { PracticeError as LearnError };
@@ -55,11 +57,22 @@ export function writeCard(card: LearnCard, now = new Date()): LearnCard {
   writeJsonFileAtomic(cardFile(card.id), card);
   return card;
 }
-/** Changes one card: read, change, write. */
+/**
+ * Runs `fn` (synchronous) holding the card's lock (learn/<id>/.lock): no other process reads-modifies-writes the
+ * card's files meanwhile. Refused, as cardOrRefuse refuses, for a card that is not there.
+ */
+export function withCardLock<T>(id: string, fn: () => T, opts?: LockOptions): T {
+  if (!isCardId(id) || !fs.existsSync(cardFile(id))) cardOrRefuse(id);
+  return withFileLock(path.join(learnDataDir(), id, '.lock'), fn, opts);
+}
+
+/** Changes one card: read, change, write, under its lock. */
 export function changeCard(id: string, change: (card: LearnCard) => void, now = new Date()): LearnCard {
-  const card = cardOrRefuse(id);
-  change(card);
-  return writeCard(card, now);
+  return withCardLock(id, () => {
+    const card = cardOrRefuse(id);
+    change(card);
+    return writeCard(card, now);
+  });
 }
 
 /** Every card, archived ones too, newest request first. A folder whose card cannot be read is passed over. */

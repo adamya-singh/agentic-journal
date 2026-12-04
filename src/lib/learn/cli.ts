@@ -2,18 +2,18 @@
 // card. Output is JSON on stdout like the other Journal CLIs (scripts/learn.ts wraps it).
 import fs from 'node:fs';
 import { digest } from '../practice/cli.ts';
-import { begin, check, dropItem, failBuild, markReady, note, recordRead, saveDefinition, saveItems, showCard, showItem, waive } from './build.ts';
+import { begin, check, dropItem, failBuild, markReady, note, recordRead, saveDefinition, saveItems, showCard, showItem, triage, waive } from './build.ts';
 import { inventory } from './reading.ts';
 import { handoffCard } from './requests.ts';
-import { recordTriage } from './triage.ts';
 import { cardOrRefuse, LearnError, listCards } from './store.ts';
+import { isRunId } from './claims.ts';
 import { cardTrack } from './track.ts';
 import { learnView, summaryOf } from './view.ts';
 import { ensureWatchdog, removeWatchdog, tend } from './watchdog.ts';
 
 export const LEARN_USAGE = [
   'learn list',
-  'learn begin --id <id>',
+  'learn begin --id <id> [--run <run id>]',
   'learn note --id <id> --text "<what I am doing now>"',
   'learn save --id <id> --file card.json',
   'learn items --id <id> --file items.json',
@@ -23,7 +23,7 @@ export const LEARN_USAGE = [
   'learn read --id <id> --file reading.json',
   'learn triage --id <id> --file verdicts.json',
   'learn waive --id <id> --q <q7> --why "<why it is not an item>"',
-  'learn handoff --id <id> --note "<where it stands and what is left>"',
+  'learn handoff --id <id> [--run <run id>] --note "<where it stands and what is left>"',
   'learn check --id <id>',
   'learn ready --id <id>',
   'learn fail --id <id> --why "<one sentence>"',
@@ -62,7 +62,9 @@ export function learnCommand(command: string | undefined, args: string[], now = 
   switch (command) {
     case 'list': return listCards().filter((c) => !c.archived).map((c) => summaryOf(c, now));
     case 'begin': {
-      const out = begin(id('learn begin --id <id>'), now);
+      const usage = 'learn begin --id <id> [--run <run id>]';
+      if (args.includes('--run') && !flag(args, 'run')) throw new LearnError(`Usage: ${usage}`);
+      const out = begin(id(usage), now, flag(args, 'run'));
       // A run has begun: the watchdog starts the next one if this one dies.
       return out.status === 'building' ? withWatchdog(out, ensureWatchdog()) : out;
     }
@@ -96,15 +98,18 @@ export function learnCommand(command: string | undefined, args: string[], now = 
     }
     case 'triage': {
       const usage = 'learn triage --id <id> --file verdicts.json  ([{id, verdict: "posed"|"content"|"not-askable"|"duplicate", why, of?}, ...])';
-      return recordTriage(id(usage), readJson(needed(args, 'file', usage)), now);
+      return triage(id(usage), readJson(needed(args, 'file', usage)), now);
     }
     case 'waive': {
       const usage = 'learn waive --id <id> --q <q7> --why "<why this question is not an item, 200 characters at most>"';
       return waive(id(usage), needed(args, 'q', usage), needed(args, 'why', usage), now);
     }
     case 'handoff': {
-      const usage = 'learn handoff --id <id> --note "<where it stands and what is left>"';
-      return handoffCard(id(usage), needed(args, 'note', usage), now);
+      const usage = 'learn handoff --id <id> [--run <run id>] --note "<where it stands and what is left>"';
+      if (args.includes('--run') && !flag(args, 'run')) throw new LearnError(`Usage: ${usage}`);
+      const run = flag(args, 'run');
+      if (run !== undefined && !isRunId(run)) throw new LearnError(`"${run}" is not a run id: give --run as \`begin\` named it ("r-…"), or leave it out.`);
+      return handoffCard(id(usage), needed(args, 'note', usage), now, run);
     }
     case 'ready': return withWatchdog(markReady(id('learn ready --id <id>'), now), removeWatchdog());
     case 'fail': {

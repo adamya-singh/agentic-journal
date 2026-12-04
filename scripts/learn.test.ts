@@ -1,12 +1,14 @@
 import test, { beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { NextRequest } from 'next/server';
 import { cardGET, cardPOST, listGET, listPOST } from '../src/app/api/learn/handler.ts';
-import { begin, check, dropItem, failBuild, markReady, needOf, note, recordRead, saveDefinition, saveItems, showCard, showItem, waive } from '../src/lib/learn/build.ts';
-import { pdfToolsAvailable } from '../src/lib/learn/pages.ts';
+import { begin, check, dropItem, failBuild, markReady, needOf, note, recordRead, saveDefinition, saveItems, showCard, showItem, triage, waive } from '../src/lib/learn/build.ts';
+import { drawPdf, pagesDir, pdfToolsAvailable } from '../src/lib/learn/pages.ts';
 import { outlinePath, stepOf, type Step } from '../src/lib/learn/steps.ts';
 import { firstPage, recordTriage, TRIAGE_BATCH } from '../src/lib/learn/triage.ts';
 import { ensureWatchdog, removeWatchdog, tend, WATCHDOG_NAME } from '../src/lib/learn/watchdog.ts';
@@ -16,7 +18,9 @@ import { learnBrief, learnRef } from '../src/lib/learn/brief.ts';
 import { learnCommand } from '../src/lib/learn/cli.ts';
 import { mathProblem } from '../src/lib/learn/math.ts';
 import { buildMessage, continueCard, handoffCard, HANDOFF_DELAY_MS, HANDOFFS_MAX, launchArgs, requestCard, setLaunchRunner } from '../src/lib/learn/requests.ts';
-import { cardIdFor, cardOrRefuse, createCard, isStale, readCard, writeCard } from '../src/lib/learn/store.ts';
+import { LEASE_MS, PARALLEL, readClaims, SCHEDULED_MS } from '../src/lib/learn/claims.ts';
+import { cardIdFor, cardOrRefuse, createCard, isStale, readCard, withCardLock, writeCard } from '../src/lib/learn/store.ts';
+import { LOCK_STALE_MS } from '../src/lib/learn/lock.ts';
 import { cardTrack } from '../src/lib/learn/track.ts';
 import { learnView, readinessOf, summaryOf } from '../src/lib/learn/view.ts';
 import { practice } from '../src/lib/practice/practice.ts';
@@ -848,37 +852,55 @@ test('spoilers: the answer\'s own numbers may not show on the way in', () => {
   assert.equal(markReady(id, NOW).status, 'ready');
 });
 
-test('handoff: a fresh run 10 seconds later, at most 80 times; refused when ready, failed or builds are off', async () => {
-  const { id } = begun();
+test('handoff: lets go of the run, launches the next one 10 seconds later named by a run id, at most 200 runs; refused when ready, failed or builds are off', async () => {
+  const card = createCard('Deep learning final', NOW);                     // gather: a serial step
+  const id = card.id;
+  const first = begin(id, NOW);
+  assert.match(first.run, /^r-[a-z0-9]+-[0-9a-f]{6}$/);
+  assert.deepEqual([first.claim, first.parallel], [{ step: 'gather', unit: [], until: new Date(NOW.getTime() + LEASE_MS).toISOString() }, { active: 1, scheduled: 0, max: PARALLEL }]);
   await assert.rejects(handoffCard(id, 'Read 3 of 9 files.', NOW), refusedWith(/A fresh run cannot be launched from here/));
   assert.equal(cardOrRefuse(id).handoffs, undefined);
-  assert.deepEqual([HANDOFFS_MAX, HANDOFF_DELAY_MS], [80, 10_000]);
+  assert.deepEqual([HANDOFFS_MAX, HANDOFF_DELAY_MS, PARALLEL, LEASE_MS], [200, 10_000, 3, 35 * 60_000]);
 
-  const calls: string[][] = [];
-  setLaunchRunner(async (args) => { calls.push(args); return ''; });
+  const all: string[][] = [];
+  setLaunchRunner(async (args) => { all.push(args); return args[1] === 'list' ? '{"jobs":[]}' : ''; });
+  const launches = () => all.filter((c) => c.includes('--message'));
   delete process.env.LEARN_BUILD_DISABLED;
   try {
     await assert.rejects(handoffCard(id, '  ', NOW), refusedWith(/Say where the build stands/));
+    assert.throws(() => learnCommand('handoff', ['--id', id, '--run', 'nope', '--note', 'x'], NOW), refusedWith(/"nope" is not a run id/));
+    let run = first.run;
     for (let i = 1; i <= HANDOFFS_MAX; i++) {
-      const done = await (learnCommand('handoff', ['--id', id, '--note', `Step ${i} done; the next is next.`], NOW) as Promise<{ handoffs: number; handoffsLeft: number; launched: boolean; at: string }>);
-      assert.deepEqual([done.handoffs, done.handoffsLeft, done.launched], [i, HANDOFFS_MAX - i, true]);
+      const done = await (learnCommand('handoff', ['--id', id, '--run', run, '--note', `Step ${i} done; the next is next.`], NOW) as Promise<{ handoffs: number; handoffsLeft: number; launched: number; runs: string[] }>);
+      assert.deepEqual([done.handoffs, done.handoffsLeft, done.launched], [i, HANDOFFS_MAX - i, 1]);
+      if (i === 1) {
+        // A second handoff before that run begins launches nothing: the run is counted as scheduled.
+        const again = await handoffCard(id, 'A stray run with nothing to do.', NOW);
+        assert.deepEqual([again.launched, again.handoffs, again.parallel], [0, 1, { active: 0, scheduled: 1, max: PARALLEL }]);
+        assert.match(cardOrRefuse(id).progress.at(-1)!.note, /^Handed on \(1 of 200, 0 runs launched\): A stray run/);
+      }
+      run = done.runs[0]!;
+      // The run begins (as its message says): no longer scheduled, it holds the serial step.
+      const b = await (learnCommand('begin', ['--id', id, '--run', run], NOW) as Promise<{ run: string; parallel: { active: number; scheduled: number } }>);
+      assert.deepEqual([b.run, b.parallel.active, b.parallel.scheduled], [run, 1, 0]);
     }
-    assert.equal(calls.length, 80);
+    const calls = launches();
+    assert.equal(calls.length, 200);
     assert.equal(calls[0]![calls[0]!.indexOf('--at') + 1], new Date(NOW.getTime() + 10_000).toISOString());
     assert.equal(calls[0]![calls[0]!.indexOf('--timeout-seconds') + 1], '1800');
-    assert.match(calls[0]![calls[0]!.indexOf('--message') + 1]!, /build learning card deep-learning-final/);
-    await assert.rejects(handoffCard(id, 'More.', NOW), refusedWith(/already been handed on 80 times, the most it may be/));
+    assert.match(calls[0]![calls[0]!.indexOf('--message') + 1]!, /build learning card deep-learning-final: run `npm run -s learn -- begin --id deep-learning-final --run r-[a-z0-9-]+` in /);
+    await assert.rejects(handoffCard(id, 'More.', NOW, run), refusedWith(/already launched 200 runs, the most it may/));
     const b = begin(id, at(5));
-    assert.deepEqual([b.handoffs, b.handoffsLeft], [80, 0]);
-    assert.match(b.lastHandoff!.note, /^Handed on \(80 of 80\): Step 80 done; the next is next\.$/);
-    assert.equal(b.inventory.files, 1);
+    assert.deepEqual([b.handoffs, b.handoffsLeft], [200, 0]);
+    assert.match(b.lastHandoff!.note, /^Handed on \(200 of 200\): Step 200 done; the next is next\.$/);
 
-    // He continues it from the page: the count starts again.
+    // He continues it from the page: the count starts again, and nothing holds a claim.
     failBuild(id, 'Ran out of handoffs.', at(5));
     await assert.rejects(handoffCard(id, 'x', at(5)), refusedWith(/has failed \(Ran out of handoffs\.\); a failed build is not handed on/));
     await continueCard(id, at(5));
+    assert.equal(launches().length, 201);
     assert.equal(cardOrRefuse(id).handoffs, 0);
-    assert.equal(begin(id, at(5)).handoffsLeft, 80);
+    assert.equal(begin(id, at(5)).handoffsLeft, 200);
 
     const ready = builtCard();
     await assert.rejects(handoffCard(ready.id, 'x', NOW), refusedWith(/is ready; there is no build to hand on/));
@@ -923,18 +945,18 @@ test('the watchdog: a quiet build gets a fresh run, three in a row with no progr
     jobs.pop();
     // Dead: a fresh run, counted.
     let out = await tend(T(9, 25));
-    assert.deepEqual(out.relaunched, [{ id: card.id, count: 1, step: 'gather' }]);
+    assert.deepEqual(out.relaunched, [{ id: card.id, count: 1, step: 'gather', runs: 1 }]);
     assert.equal(launches(), 1);
     assert.match(cardOrRefuse(card.id).progress.at(-1)!.note, /^The watchdog started a fresh run \(1 of 3\): nothing was heard for 25 minutes at step gather\.$/);
     assert.deepEqual((await tend(T(9, 40))).relaunched, []);                // 15 minutes since the relaunch
     // The fresh run begins (a begin is not progress) and dies again.
     begin(card.id, T(9, 26));
-    assert.deepEqual((await tend(T(9, 46))).relaunched, [{ id: card.id, count: 2, step: 'gather' }]);
+    assert.deepEqual((await tend(T(9, 46))).relaunched, [{ id: card.id, count: 2, step: 'gather', runs: 1 }]);
     // A note from the build is progress: the count starts again.
     note(card.id, 'Copying his slides in.', T(9, 50));
-    assert.deepEqual((await tend(T(10, 11))).relaunched, [{ id: card.id, count: 1, step: 'gather' }]);
-    assert.deepEqual((await tend(T(10, 32))).relaunched, [{ id: card.id, count: 2, step: 'gather' }]);
-    assert.deepEqual((await tend(T(10, 53))).relaunched, [{ id: card.id, count: 3, step: 'gather' }]);
+    assert.deepEqual((await tend(T(10, 11))).relaunched, [{ id: card.id, count: 1, step: 'gather', runs: 1 }]);
+    assert.deepEqual((await tend(T(10, 32))).relaunched, [{ id: card.id, count: 2, step: 'gather', runs: 1 }]);
+    assert.deepEqual((await tend(T(10, 53))).relaunched, [{ id: card.id, count: 3, step: 'gather', runs: 1 }]);
     // A fourth time with nothing in between: the card fails, saying where it stopped, and the watchdog goes.
     out = await tend(T(11, 14));
     assert.deepEqual([out.relaunched, out.failed, out.watchdog], [[], [{ id: card.id, step: 'gather' }], 'removed']);
@@ -1026,7 +1048,8 @@ test('triage comes after the map: 30 questions a run, a file\'s together, a PDF 
   // a.md's 26, the board's 1 and the lecture's 3 make 30; late.md's 33 wait. q1 is carried, so it is judged.
   assert.equal(TRIAGE_BATCH, 30);
   assert.deepEqual([step.questions.length, step.questions[0]!.id, step.questions.at(-1)!.id, step.left], [30, 'q2', 'q31', 33]);
-  assert.match(step.say, /^Judge these 30 questions with the page in front of you: "posed" only when the material itself asks it[\s\S]*save the verdicts with `triage`, then `handoff`\. 33 questions wait for later runs\.$/);
+  assert.match(step.say, /^Judge these 30 questions with the page in front of you: "posed" only when the material itself asks it[\s\S]*save the verdicts with `triage`, then `handoff`\. 33 questions wait for later runs\. This is run (r-[a-z0-9-]+): other runs may work on this card at the same time, so keep your files in \S+\/work\/runs\/\1\/ and end with `handoff --id deep-learning-final --run \1 --note "\.\.\."`\.$/);
+  assert.equal(b.paths.run, path.join(b.paths.work, 'runs', b.run) + path.sep);
   // A text question: the lines around it.
   const text = step.questions.find((q) => q.id === 'q6')!;
   assert.deepEqual([text.page, text.sheet], [undefined, undefined]);
@@ -1151,4 +1174,239 @@ test('a card mapped before triage resumes at triage: its older ledger loads, its
   recordTriage(id, ['q1', 'q2', 'q3'].map((q) => ({ id: q, verdict: 'posed' })), NOW);
   assert.deepEqual((stepNow(id) as Extract<Step, { kind: 'source-items' }>).questions.map((q) => q.id), ['q1', 'q2', 'q3']);
   assert.deepEqual(check(id).waived.map((w) => w.id), ['q4']);
+});
+
+// ---- Parallel runs: claims, launching, and several processes writing one card
+
+type Read = Extract<Step, { kind: 'read' }>;
+/** A card at the read step with `n` small notes (10 a batch): it begins (gather), then the notes are copied in. */
+function readStep(n: number) {
+  const card = createCard('Deep learning final', NOW);
+  const b = begin(card.id, NOW);
+  for (let i = 1; i <= n; i++) fs.writeFileSync(path.join(b.paths.sources, `n${String(i).padStart(2, '0')}.md`), `# Note ${i}\n`);
+  return { id: card.id, sources: b.paths.sources };
+}
+const filesOf = (step: Step) => (step as Read).files.map((f) => f.path);
+const readAll = (paths: string[]) => paths.map((p) => ({ path: p, read: 'whole', gives: 'A note.' }));
+const later = (ms: number) => new Date(NOW.getTime() + ms);
+
+test('parallel: each begin gets a unit nobody holds, a fifth waits, a run beginning again keeps its own; a deliverable or a lease running out lets go', () => {
+  const { id } = readStep(40);
+  const runs = ['r-a', 'r-b', 'r-c', 'r-d'];
+  const got = runs.map((r) => begin(id, NOW, r));
+  const units = got.map((b) => filesOf(b.step));
+  assert.deepEqual(units.map((u) => u.length), [10, 10, 10, 10]);
+  assert.equal(new Set(units.flat()).size, 40);
+  assert.deepEqual(got.map((b) => b.claim!.unit), units);
+  assert.deepEqual(got.map((b) => (b.step as Read).left), [30, 20, 10, 0]);
+  assert.deepEqual(got.at(-1)!.parallel, { active: 4, scheduled: 0, max: PARALLEL });
+  assert.deepEqual(readClaims(id).claims.map((c) => [c.runId, c.step, c.until]), runs.map((r) => [r, 'read', later(LEASE_MS).toISOString()]));
+
+  const fifth = begin(id, NOW, 'r-e');
+  assert.deepEqual([fifth.step.kind, fifth.claim, fifth.parallel.active], ['wait', null, 4]);
+  assert.match((fifth.step as { say: string }).say, /^Other runs are working on every part of this read step\. Do nothing else: end with `handoff` now\. This is run r-e:/);
+  // A run that begins again gets what it holds.
+  assert.deepEqual(filesOf(begin(id, later(60_000), 'r-b').step), units[1]);
+  assert.equal(readClaims(id).claims.length, 4);
+
+  // `read` takes any held unit's files (r-c's here), and recording them lets r-c's claim go.
+  recordRead(id, readAll(units[2]!), later(120_000));
+  assert.deepEqual(readClaims(id).claims.map((c) => c.runId), ['r-a', 'r-b', 'r-d']);
+  assert.equal(begin(id, later(130_000), 'r-f').step.kind, 'wait');     // every file left is held
+  // A file of no unit is refused, as before.
+  fs.writeFileSync(path.join(ws, 'learn', id, 'sources', 'n99.md'), '# Late\n');
+  assert.equal(begin(id, later(140_000), 'r-g').claim!.unit.join(), 'sources/n99.md');
+  assert.throws(() => recordRead(id, readAll(['sources/n99.md', 'sources/zz.md']), later(150_000)), refusedWith(/no file "sources\/zz\.md"/));
+
+  // 35 minutes on, the first four leases have run out (r-g's, two minutes younger, has not): r-a's batch goes to a new run.
+  const late = begin(id, later(LEASE_MS + 1000), 'r-h');
+  assert.deepEqual(filesOf(late.step), units[0]);
+  assert.deepEqual(readClaims(id).claims.map((c) => c.runId), ['r-g', 'r-h']);
+});
+
+test('parallel: triage hands out batches and takes each held batch\'s verdicts; topic-items never gives one topic to two runs at once', () => {
+  const { id } = mapped();
+  const a = begin(id, NOW, 'r-a'), b = begin(id, NOW, 'r-b'), c = begin(id, NOW, 'r-c');
+  const ids = [a, b, c].map((x) => (x.step as Triage).questions.map((q) => q.id));
+  assert.deepEqual(ids.map((q) => [q[0], q.at(-1), q.length]), [['q2', 'q31', 30], ['q32', 'q61', 30], ['q62', 'q64', 3]]);
+  assert.equal(begin(id, NOW, 'r-d').step.kind, 'wait');
+  // r-b's verdicts are taken although its batch is not the first; a question of no batch is not.
+  assert.throws(() => triage(id, [{ id: 'q99', verdict: 'posed' }], NOW), refusedWith(/no question q99/));
+  triage(id, ids[1]!.map((q) => ({ id: q, verdict: 'content', why: 'A slide that presents it.' })), NOW);
+  assert.deepEqual(readClaims(id).claims.map((cl) => cl.runId), ['r-a', 'r-c']);
+
+  // Topics: no material, a map with four thin topics.
+  const card = createCard('Probability puzzles', NOW);
+  const first = begin(card.id, NOW);
+  fs.writeFileSync(path.join(first.paths.sources, 'no-material.md'), 'Nothing to read.\n');
+  recordRead(card.id, [{ path: 'sources/no-material.md', read: 'whole', gives: 'Nothing.' }], NOW);
+  saveDefinition(card.id, DEFINITION({ sources: [] }), NOW);
+  const topics = ['r-a', 'r-b', 'r-c', 'r-d'].map((r) => begin(card.id, NOW, r).step as Extract<Step, { kind: 'topic-items' }>);
+  assert.deepEqual(topics.map((t) => [t.topic.id, t.write]), [['backprop', 3], ['attention', 3], ['linear-algebra', 3], ['cnn', 3]]);
+  assert.equal(begin(card.id, NOW, 'r-e').step.kind, 'wait');
+  // Two of backprop's three in: r-a still holds it; the third lets it go.
+  saveItems(card.id, [ITEM('bp-1', ['backprop']), ITEM('bp-2', ['backprop'])], NOW);
+  assert.deepEqual(readClaims(card.id).claims.map((cl) => [cl.runId, cl.want]), [['r-a', 3], ['r-b', 3], ['r-c', 3], ['r-d', 3]]);
+  saveItems(card.id, [ITEM('bp-3', ['backprop'])], NOW);
+  assert.deepEqual(readClaims(card.id).claims.map((cl) => cl.runId), ['r-b', 'r-c', 'r-d']);
+});
+
+test('handoff fills the step up to PARALLEL runs, never more than the units nobody holds; the last unit\'s run launches the serial step', async () => {
+  const calls: string[][] = [];
+  setLaunchRunner(async (args) => { calls.push(args); return ''; });
+  delete process.env.LEARN_BUILD_DISABLED;
+  const runOf = (args: string[]) => /--run (r-[a-z0-9-]+)/.exec(args[args.indexOf('--message') + 1]!)![1]!;
+  try {
+    const { id } = readStep(60);                                             // 6 batches
+    // The build as it was before parallel runs: no claims file, a run that began under the old code hands off.
+    fs.rmSync(path.join(dir, 'learn', id, 'claims.json'), { force: true });
+    let out = await handoffCard(id, 'Copied 60 notes in.', NOW);
+    assert.deepEqual([out.launched, out.handoffs, out.parallel], [3, 3, { active: 0, scheduled: 3, max: PARALLEL }]);
+    assert.deepEqual(calls.map(runOf), out.runs);
+    assert.equal(new Set(out.runs).size, 3);
+    assert.match(cardOrRefuse(id).progress.at(-1)!.note, /^Handed on \(3 of 200, 3 runs launched\): Copied 60 notes in\.$/);
+    // A second handoff a second later launches nothing: the three are on their way.
+    assert.equal((await handoffCard(id, 'A stray run.', later(1000))).launched, 0);
+    const runs = out.runs;
+    const units = runs.map((r) => filesOf(begin(id, later(60_000), r).step));
+    assert.equal(new Set(units.flat()).size, 30);
+    // One records its batch and hands off: two hold claims, so one more run (of the three batches nobody holds).
+    recordRead(id, readAll(units[0]!), later(120_000));
+    out = await handoffCard(id, 'Read 10 notes.', later(120_000), runs[0]);
+    assert.deepEqual([out.launched, out.parallel], [1, { active: 2, scheduled: 1, max: PARALLEL }]);
+    assert.equal((await handoffCard(id, 'A stray run.', later(121_000))).launched, 0);
+    // That run never begins: a few minutes on it is not counted, and its place is filled again.
+    out = await handoffCard(id, 'A stray run.', later(120_000 + HANDOFF_DELAY_MS + SCHEDULED_MS + 1000));
+    assert.deepEqual([out.launched, out.parallel], [1, { active: 2, scheduled: 1, max: PARALLEL }]);
+    assert.equal(out.handoffs, 5);
+    const fourth = out.runs[0]!;
+    const unit4 = filesOf(begin(id, later(9 * 60_000), fourth).step);
+    // The other two finish; each handoff fills the place it leaves, for the two batches nobody holds.
+    const next: string[] = [];
+    for (const [i, r] of runs.slice(1).entries()) {
+      recordRead(id, readAll(units[i + 1]!), later(10 * 60_000));
+      out = await handoffCard(id, 'Read 10 notes.', later(10 * 60_000), r);
+      assert.equal(out.launched, 1);
+      next.push(...out.runs);
+    }
+    const [fifth, sixth] = next as [string, string];
+    const unit5 = filesOf(begin(id, later(11 * 60_000), fifth).step);
+    const unit6 = filesOf(begin(id, later(11 * 60_000), sixth).step);
+    assert.equal(new Set([...units.flat(), ...unit4, ...unit5, ...unit6]).size, 60);
+    // Two finish while the sixth still holds its batch: nothing is launched.
+    recordRead(id, readAll(unit4), later(12 * 60_000));
+    assert.equal((await handoffCard(id, 'Read 10 notes.', later(12 * 60_000), fourth)).launched, 0);
+    recordRead(id, readAll(unit5), later(12 * 60_000));
+    assert.equal((await handoffCard(id, 'Read 10 notes.', later(12 * 60_000), fifth)).launched, 0);
+    // The sixth records the last batch: every file is read, and its handoff launches the map, one run.
+    recordRead(id, readAll(unit6), later(13 * 60_000));
+    out = await handoffCard(id, 'Read the last 10 notes.', later(13 * 60_000), sixth);
+    assert.deepEqual([out.launched, out.parallel.active], [1, 0]);
+    const map = begin(id, later(14 * 60_000), out.runs[0]!);
+    assert.deepEqual([map.step.kind, map.claim!.step, map.claim!.unit], ['map', 'map', []]);
+    // While the map's run is at work, a late handoff launches nothing.
+    assert.equal((await handoffCard(id, 'A late run.', later(15 * 60_000))).launched, 0);
+    // The map saved, its run hands off: triage (one batch, no questions here: straight to topics) gets its runs.
+    saveDefinition(id, DEFINITION({ sources: [] }), later(16 * 60_000));
+    out = await handoffCard(id, 'Saved the map.', later(16 * 60_000), map.run);
+    assert.equal(stepOf(cardOrRefuse(id)).kind, 'topic-items');
+    assert.deepEqual([out.launched, out.parallel], [3, { active: 0, scheduled: 3, max: PARALLEL }]);
+  } finally {
+    setLaunchRunner(null);
+  }
+});
+
+/** Runs each command in a process of its own (the CLI, scripts/learn.ts), all starting at the same moment. */
+async function together(commands: string[][]): Promise<{ success: boolean; data?: unknown; error?: string }[]> {
+  const cli = pathToFileURL(path.join(process.cwd(), 'src', 'lib', 'learn', 'cli.ts')).href;
+  const script = pathToFileURL(path.join(process.cwd(), 'scripts', 'learn.ts')).href;
+  const start = Date.now() + 2500;
+  // Loaded first, then held until the start, so the commands' writes overlap.
+  const code = `await import(${JSON.stringify(cli)});
+const args = JSON.parse(process.env.LEARN_TEST_ARGS);
+while (Date.now() < ${start}) {}
+process.argv = [process.argv[0], 'scripts/learn.ts', ...args];
+await import(${JSON.stringify(script)});`;
+  return Promise.all(commands.map((args) => new Promise<{ success: boolean }>((resolve, reject) => {
+    const child = spawn(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, LEARN_TEST_ARGS: JSON.stringify(args) }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', err = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { err += d; });
+    child.on('close', () => {
+      try { resolve(JSON.parse(out.trim().split('\n').at(-1)!)); } catch { reject(new Error(`no answer: ${out} ${err}`)); }
+    });
+  })));
+}
+
+test('several processes at once: items, notes and triage verdicts are all kept', async () => {
+  const { id } = mapped();
+  const files = Array.from({ length: 8 }, (_, i) => {
+    const file = path.join(dir, `items-${i}.json`);
+    fs.writeFileSync(file, JSON.stringify([ITEM(`p${i}-one`, ['cnn']), ITEM(`p${i}-two`, ['attention'])]));
+    return file;
+  });
+  // Three runs hold the three triage batches (now: the processes run on the real clock); each saves its verdicts in its own process.
+  const held = ['r-a', 'r-b', 'r-c'].map((r) => (begin(id, new Date(), r).step as Triage).questions.map((q) => q.id));
+  const verdicts = held.map((qs, i) => {
+    const file = path.join(dir, `verdicts-${i}.json`);
+    fs.writeFileSync(file, JSON.stringify(qs.map((q, k) => (k % 2 ? { id: q, verdict: 'posed' } : { id: q, verdict: 'content', why: 'A slide that presents it.' }))));
+    return file;
+  });
+  const answers = await together([
+    ...files.map((f) => ['items', '--id', id, '--file', f]),
+    ...files.map((_, i) => ['note', '--id', id, '--text', `Note from process ${i}.`]),
+    ...verdicts.map((f) => ['triage', '--id', id, '--file', f]),
+  ]);
+  assert.deepEqual(answers.filter((a) => !a.success), []);
+  const card = cardOrRefuse(id);
+  const slugs = new Set(card.items.map((i) => i.slug));
+  for (let i = 0; i < 8; i++) assert.ok(slugs.has(`p${i}-one`) && slugs.has(`p${i}-two`), `process ${i}'s items`);
+  assert.equal(card.items.length, 17);                                       // sigmoid-grad and 16
+  assert.deepEqual(card.progress.filter((p) => p.note.startsWith('Note from process')).map((p) => p.note).sort(), files.map((_, i) => `Note from process ${i}.`).sort());
+  const report = check(id);
+  assert.deepEqual([report.untriaged, report.confirmed + report.waived.length], [0, 63]);
+  assert.deepEqual(readClaims(id).claims, []);                               // every batch delivered
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'learn', id)).filter((f) => f.startsWith('.')), []);   // no lock or temp file left
+});
+
+test('the card lock: one holder at a time, re-entrant, and broken when its holder died long ago', () => {
+  const { id } = begun();
+  const lock = path.join(dir, 'learn', id, '.lock');
+  // Held by a live process: others wait, then give up.
+  fs.writeFileSync(lock, 'another-process');
+  const t0 = Date.now();
+  assert.throws(() => withCardLock(id, () => 1, { waitMs: 150 }), refusedWith(/The card is busy/));
+  assert.ok(Date.now() - t0 >= 150);
+  // Left by a process that died over two minutes ago: broken, and the write goes through.
+  const old = new Date(Date.now() - LOCK_STALE_MS - 5000);
+  fs.utimesSync(lock, old, old);
+  note(id, 'After a stale lock.', NOW);
+  assert.equal(cardOrRefuse(id).progress.at(-1)!.note, 'After a stale lock.');
+  assert.equal(fs.existsSync(lock), false);
+  // Re-entrant: a locked section may change the card.
+  assert.equal(withCardLock(id, () => withCardLock(id, () => note(id, 'Inside.', NOW).progress.at(-1)!.note)), 'Inside.');
+  assert.throws(() => withCardLock('no-such-card', () => 1), refusedWith(/There is no learning card "no-such-card"/));
+});
+
+test('pages: two runs drawing the same PDF at once, and two PDFs at once, leave whole drawings', { skip: !pdfToolsAvailable() }, async () => {
+  process.env.LEARN_MONTAGE_DISABLED = '1';
+  const { id, sources } = begun();
+  fs.writeFileSync(path.join(sources, 'x.pdf'), tinyPdf(12));
+  fs.writeFileSync(path.join(sources, 'y.pdf'), tinyPdf(9));
+  const pages = pathToFileURL(path.join(process.cwd(), 'src', 'lib', 'learn', 'pages.ts')).href;
+  const start = Date.now() + 2500;
+  const draw = (rel: string) => new Promise<void>((resolve, reject) => {
+    const code = `const { drawPdf } = await import(${JSON.stringify(pages)}); while (Date.now() < ${start}) {} if (!drawPdf(${JSON.stringify(id)}, ${JSON.stringify(rel)})) process.exit(1);`;
+    const child = spawn(process.execPath, ['--input-type=module', '-e', code], { env: process.env, stdio: 'ignore' });
+    child.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`drawing ${rel} failed`))));
+  });
+  await Promise.all([draw('sources/x.pdf'), draw('sources/x.pdf'), draw('sources/x.pdf'), draw('sources/y.pdf')]);
+  for (const [rel, n] of [['sources/x.pdf', 12], ['sources/y.pdf', 9]] as const) {
+    const drawn = drawPdf(id, rel)!;
+    assert.equal(drawn.sheets.length, n);
+    assert.ok(drawn.sheets.every((sh) => sh.file.startsWith(pagesDir(id, rel) + path.sep) && fs.existsSync(sh.file)));
+    assert.deepEqual(fs.readdirSync(pagesDir(id, rel)).filter((f) => f.endsWith('.png')).length, n);
+  }
+  // Nothing left half-drawn beside them.
+  assert.deepEqual(fs.readdirSync(path.dirname(pagesDir(id, 'sources/x.pdf'))).sort(), ['x', 'y']);
 });

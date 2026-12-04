@@ -12,7 +12,7 @@ import { z } from 'zod';
 import { questionsLeft } from './gates.ts';
 import { drawPdf, pagesDir } from './pages.ts';
 import { kindOf, ledgerQuestions, readLedgerFile, writeVerdicts } from './reading.ts';
-import { cardFolder, cardOrRefuse, LearnError } from './store.ts';
+import { cardFolder, cardOrRefuse, LearnError, withCardLock } from './store.ts';
 import type { LearnCard } from './types.ts';
 
 /** Questions one triage run judges. */
@@ -28,9 +28,13 @@ export interface TriageQuestion { id: string; path: string; where: string; what:
  * The next untriaged questions, in ledger order: a file's questions together, whole files while they fit in 30 (a
  * file with more than 30 gives its first 30).
  */
-export function triageBatch(card: LearnCard) {
+export function triageBatch(card: LearnCard, allow?: (q: string) => boolean) {
   const { untriaged } = questionsLeft(card);
-  const out: typeof untriaged = [];
+  return triageBatchOf(allow ? untriaged.filter((q) => allow(q.id)) : untriaged);
+}
+/** The batch triageBatch takes from these questions (in ledger order). */
+export function triageBatchOf<Q extends { id: string; path: string }>(untriaged: Q[]) {
+  const out: Q[] = [];
   for (let i = 0; i < untriaged.length;) {
     let j = i;
     while (j < untriaged.length && untriaged[j]!.path === untriaged[i]!.path) j++;
@@ -176,9 +180,13 @@ const verdictSchema = z.object({
 
 /**
  * Triage's verdicts, all or nothing, every problem named by its id. Accepted for the questions of the current triage
- * step and for questions already judged (confirmed, waived or carried), to correct them.
+ * step (`inStep`: those runs hold and the next batch; by default the next batch) and for questions already judged
+ * (confirmed, waived or carried), to correct them. Under the card's lock.
  */
-export function recordTriage(id: string, input: unknown, now = new Date()) {
+export function recordTriage(id: string, input: unknown, now = new Date(), inStep?: ReadonlySet<string>) {
+  return withCardLock(id, () => recordTriageLocked(id, input, now, inStep));
+}
+function recordTriageLocked(id: string, input: unknown, now: Date, inStep?: ReadonlySet<string>) {
   const card = cardOrRefuse(id);
   if (card.status !== 'building' && card.status !== 'ready') {
     throw new LearnError(`"${card.id}" is ${card.status}: run \`learn begin --id ${card.id}\` first, then triage.`, 409);
@@ -187,7 +195,7 @@ export function recordTriage(id: string, input: unknown, now = new Date()) {
   const questions = new Map(ledgerQuestions(id).map((q) => [q.id, q]));
   const waivedBefore = new Set(readLedgerFile(id).waived.map((w) => w.id));
   const carrier = new Map(card.items.flatMap((i) => (i.carries ? [[i.carries, i.slug] as const] : [])));
-  const step = new Set(triageBatch(card).questions.map((q) => q.id));
+  const step = inStep ?? new Set(triageBatch(card).questions.map((q) => q.id));
   const judged = (q: string) => !!questions.get(q)?.confirmed || waivedBefore.has(q) || carrier.has(q);
 
   const problems: string[] = [];

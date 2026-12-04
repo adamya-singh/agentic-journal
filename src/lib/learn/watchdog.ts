@@ -7,12 +7,17 @@
 // The job is added when a run begins (`learn begin`) and removed by the first `tend`, `ready` or `fail` that finds no
 // card being built. `tend` is safe to run at any time: it only launches for a quiet card with no run of its own
 // scheduled or running, and does nothing when builds are turned off.
+//
+// Several runs may work on one card at once (claims.ts): quiet means nothing heard from any of them, and a relaunch
+// fills the step as a handoff does (up to PARALLEL runs). `tend` also lets go of claims whose lease has run out, and
+// of every claim of a quiet card none of whose runs is scheduled or running: those runs are dead.
 import { parseJsonObjectOutput } from '../openclaw-cron.ts';
 import { BEGIN_NOTES } from './build.ts';
 import { ledgerWrittenAt, readLedgerFile } from './reading.ts';
-import { buildsAvailable, launch, runCli } from './requests.ts';
+import { settleSaved, writeClaims } from './claims.ts';
+import { buildsAvailable, fillCard, runCli } from './requests.ts';
 import { stepOf } from './steps.ts';
-import { changeCard, lastHeard, listCards } from './store.ts';
+import { cardOrRefuse, changeCard, lastHeard, listCards, withCardLock } from './store.ts';
 import type { LearnCard } from './types.ts';
 
 export const WATCHDOG_NAME = 'Agentic Journal Learning Card Watchdog';
@@ -90,7 +95,7 @@ const progressSince = (card: LearnCard, since: string) =>
 
 export interface TendResult {
   checked: number;
-  relaunched: { id: string; count: number; step: string }[];
+  relaunched: { id: string; count: number; step: string; runs: number }[];
   failed: { id: string; step: string }[];
   waiting: { id: string; quietMinutes: number; why: string }[];
   watchdog: string | null;
@@ -109,8 +114,20 @@ export async function tend(now = new Date()): Promise<TendResult> {
     return out;
   }
   let listed: Job[] | null = null;
-  for (const card of cards) {
+  for (const listed0 of cards) {
     out.checked++;
+    // Leases run out here too, and runs launched that never began stop counting.
+    let card: LearnCard;
+    try {
+      card = withCardLock(listed0.id, () => {
+        const card = cardOrRefuse(listed0.id);
+        settleSaved(card, now);
+        return card;
+      });
+    } catch (e) {
+      console.error(`learn tend: ${listed0.id}:`, errorOf(e));
+      continue;
+    }
     const heard = Math.max(Date.parse(lastHeard(card)) || 0, Date.parse(card.updatedAt ?? '') || 0, ledgerWrittenAt(card.id), Date.parse(card.tend?.at ?? '') || 0);
     const quietMinutes = Math.round((now.getTime() - heard) / 60_000);
     if (now.getTime() - heard < QUIET_MS) continue;
@@ -120,6 +137,8 @@ export async function tend(now = new Date()): Promise<TendResult> {
       out.waiting.push({ id: card.id, quietMinutes, why: 'its run is still scheduled or running' });
       continue;
     }
+    // No run of its own is scheduled or running: whatever its runs held, they hold no more.
+    withCardLock(card.id, () => writeClaims(card.id, { version: 1, claims: [], scheduled: [] }));
     const sig = signatureOf(card);
     const step = stepOf(card).kind;
     const before = card.tend;
@@ -138,7 +157,8 @@ export async function tend(now = new Date()): Promise<TendResult> {
       c.tend = { count, at: now.toISOString(), sig };
       c.progress = [...c.progress, { at: now.toISOString(), note: `${TEND_NOTE} (${count} of ${TEND_MAX}): nothing was heard for ${quietMinutes} minutes at step ${step}.` }].slice(-40);
     }, now);
-    if (await launch(card.id, now)) out.relaunched.push({ id: card.id, count, step });
+    const runs = await fillCard(card.id, now);
+    if (runs.length > 0) out.relaunched.push({ id: card.id, count, step, runs: runs.length });
   }
   if (out.failed.length > 0) out.watchdog = await removeWatchdog();
   return out;

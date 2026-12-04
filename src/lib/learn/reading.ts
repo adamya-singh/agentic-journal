@@ -4,13 +4,14 @@
 // and given an id ("q7") that an item then carries. A file may be skipped only as a copy of one read whole.
 // `read` takes only the files of the current read step (steps.ts), or files already recorded (to correct them).
 //
-// Kept beside card.json in the data dir (reading.json), not in OpenClaw's workspace, so it is written only here.
+// Kept beside card.json in the data dir (reading.json), not in OpenClaw's workspace, so it is written only here, and
+// only under the card's lock (store.ts): parallel runs record their reading and verdicts at the same time.
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { writeJsonFileAtomic } from '../backend-data.ts';
 import { pdfFactsOf, pdfToolsAvailable, THIN_PAGE_CHARS } from './pages.ts';
-import { cardFolder, learnDataDir, LearnError } from './store.ts';
+import { cardFolder, learnDataDir, LearnError, withCardLock } from './store.ts';
 
 export { pdfToolsAvailable, THIN_PAGE_CHARS };
 
@@ -146,6 +147,9 @@ const entrySchema = z.object({
  */
 export function recordReading(id: string, input: unknown, allowed: ReadonlySet<string>, now = new Date()) {
   if (!Array.isArray(input) || input.length === 0) throw new LearnError('The file must hold a JSON array of entries: [{path, read, gives, outline?, questions?, copyOf?}].');
+  return withCardLock(id, () => recordReadingLocked(id, input, allowed, now));
+}
+function recordReadingLocked(id: string, input: unknown[], allowed: ReadonlySet<string>, now: Date) {
   const ledger = readLedgerFile(id);
   const recorded = new Map(ledger.entries.map((e) => [e.path, e]));
   const files = new Map(sourceFiles(id).map((f) => [f.path, f]));
@@ -242,6 +246,9 @@ export function writeWaiver(id: string, q: string, why: string, now = new Date()
  * questions aside with why (and takes back their confirmed mark). One write.
  */
 export function writeVerdicts(id: string, confirm: string[], waive: { id: string; why: string }[], now = new Date()) {
+  return withCardLock(id, () => writeVerdictsLocked(id, confirm, waive, now));
+}
+function writeVerdictsLocked(id: string, confirm: string[], waive: { id: string; why: string }[], now: Date) {
   const ledger = readLedgerFile(id);
   const yes = new Set(confirm);
   const no = new Set(waive.map((w) => w.id));
@@ -260,8 +267,10 @@ export function writeVerdicts(id: string, confirm: string[], waive: { id: string
 }
 /** Takes waivers back (an item now carries the question). */
 export function dropWaivers(id: string, qs: string[]) {
-  const ledger = readLedgerFile(id);
-  const keep = ledger.waived.filter((w) => !qs.includes(w.id));
-  if (keep.length === ledger.waived.length) return;
-  writeJsonFileAtomic(readingFile(id), { ...ledger, waived: keep });
+  withCardLock(id, () => {
+    const ledger = readLedgerFile(id);
+    const keep = ledger.waived.filter((w) => !qs.includes(w.id));
+    if (keep.length === ledger.waived.length) return;
+    writeJsonFileAtomic(readingFile(id), { ...ledger, waived: keep });
+  });
 }
