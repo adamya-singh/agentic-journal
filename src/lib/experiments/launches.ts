@@ -25,6 +25,10 @@ export interface LiveChart {
   log: boolean;
   good: 'down' | 'up' | '';            // which way is better, when one is
   marks: { y: number; label: string }[];
+  // The baseline's line on this chart, when the experiment names a baseline (charts.ts): 'same' (or nothing) draws the
+  // chart's own metric of the baseline runs, 'none' draws no line (the chart's baseline is one of its marks), and a
+  // list of metrics draws their mean (a loss made of parts: the parts the experiment's own loss has).
+  baseline?: 'same' | 'none' | string[];
 }
 export interface LaunchPlan {
   project: string;
@@ -63,7 +67,11 @@ export type Receipt =
 
 export interface MonitorRun { name: string; state: 'waiting' | 'running' | 'finished' | 'failed'; step: number; steps: number; wandbUrl: string; updatedAt: number }
 export interface MonitorSeries { run: string; metric: string; points: [number, number][] }
-export type MonitorChart = LiveChart & { series: { name: string; run: string; metric: string; points: [number, number][] }[] };
+/** `base`: the runs the experiment is compared against, one line per run, when it names a baseline and it could be read. */
+export type MonitorChart = LiveChart & {
+  series: { name: string; run: string; metric: string; points: [number, number][] }[];
+  base?: { label: string; series: { name: string; points: [number, number][] }[] };
+};
 /** The jobs of a launch as the task spooler lists them. `analysis` is 'gone' when the list no longer has it. */
 export interface LaunchJobs { total: number; done: number; failed: number; failedLabels: string[]; analysis: 'waiting' | 'running' | 'done' | 'failed' | 'gone' }
 export interface MonitorView {
@@ -144,6 +152,7 @@ export const chartSchema = (caption: number) => z.object({
   log: z.boolean().default(false),
   good: z.enum(['down', 'up', '']).default(''),
   marks: z.array(z.object({ y: num, label: text(60) }).strict()).max(4).default([]),
+  baseline: z.union([z.enum(['same', 'none']), z.array(named(120)).min(1).max(8)]).optional(),
 }).strict();
 export const wandbSchema = z.object({ entity: text(80), project: text(120), group: text(120) }).strict().default({});
 const planSchema = z.object({

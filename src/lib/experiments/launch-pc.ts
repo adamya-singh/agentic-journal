@@ -16,6 +16,7 @@ import { PIPE_MARKER, inLoginShell, sshArgs, sshBinary, sshEnv } from '@/lib/cod
 import { writeJsonFileAtomic } from '../backend-data.ts';
 import { ExperimentError, experimentsDir, readStore } from './store.ts';
 import { chartsFor, wandbUrl, type ChartsView } from './charts.ts';
+import { withBaseline } from './baseline.ts';
 import { lastQueueJobs, queueHost, readGpuQueue } from './queue-read';
 import {
   POSITIONS, beginSend, buildCharts, finishSend, launchJobs, launchNode, parseMetrics, parseReceipt, readLaunch, sendBlocked,
@@ -155,7 +156,7 @@ export async function chartsView(id: string, fresh = false): Promise<ChartsView 
   const snapshot = read.snapshot;
   if (!snapshot) return { ...empty, error: read.error };
   return {
-    ...base, runs: snapshot.runs, charts: buildCharts(spec.charts, snapshot.series, MAX_POINTS),
+    ...base, runs: snapshot.runs, charts: await withBaseline(id, spec, buildCharts(spec.charts, snapshot.series, MAX_POINTS), fresh, MAX_POINTS),
     readAt: snapshot.readAt, stale: read.error !== '', error: read.error,
   };
 }

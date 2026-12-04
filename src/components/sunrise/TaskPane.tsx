@@ -1865,6 +1865,8 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
       const id = zoomTarget.current;
       if (!(event.ctrlKey || event.metaKey) || event.altKey || !id) return;
       if (!overSurface.current && !el.contains(document.activeElement)) return;
+      // A chart you can move around in (experiments/chart-engine.ts) takes these keys itself while it is pointed at or focused.
+      if (el.querySelector('.xc-plot:hover, .xc-plot:focus')) return;
       const direction = event.key === '=' || event.key === '+' ? 1 : event.key === '-' || event.key === '_' ? -1 : event.key === '0' ? 0 : null;
       if (direction === null) return;
       event.preventDefault();

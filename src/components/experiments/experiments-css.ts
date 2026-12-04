@@ -199,23 +199,58 @@ a.xw-tile:hover,a.xw-tile:focus-visible{outline:2px solid var(--xa);outline-offs
 .xw-top{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;max-width:none}
 .xw-top .xw-link{font:12.5px var(--mono)}
 .xw .xw-live{margin-top:14px;border-top:1px solid var(--rule);padding-top:18px;scroll-margin-top:12px}
-.xw-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:30px}
-/* One chart, as wide as the column: big type, a zoomed y axis, round ticks. */
-.xw-curve{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;overflow-x:auto}
-.xw-curve svg{display:block;width:100%;min-width:560px;height:auto}
-.xw-curve text{font:12px var(--mono);fill:var(--dim)}
-.xw-curve text.ink{fill:#22130a}
-.xw-curve text.halo{stroke:#fff;stroke-width:4px;paint-order:stroke;stroke-linejoin:round}
-.xw .xw-off{margin:0;max-width:none;font:12px var(--mono);color:#22130a}
-.xw-curve .grid{stroke:var(--rule)}
-.xw-curve .grid.faint{stroke:rgba(34,19,10,.06)}
-.xw-curve .axis{stroke:var(--dim)}
-.xw-curve .mark{stroke:#22130a;stroke-dasharray:2 4}
-.xw-curve .xo-key b{font-weight:600;color:#22130a}
-.xw-chart{align-content:start}
-.xw-chart-head{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline}
-.xw-chart-head b{font:600 15px var(--sans)}
-.xw-chart-head small{font:600 9.5px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#7a6656}
+.xw-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:48px}
+/* One chart of the band (chart-engine.ts, chart-view.ts): a title, the line that says why it is drawn this way, the key,
+   the plot on a canvas and its caption. Its choices stay folded behind "Adjust". The canvas reads its colours from the
+   --xc- tokens on the chart's root. */
+.xc{margin:0;display:grid;grid-template-columns:minmax(0,1fr);gap:10px;min-width:0;color:var(--xc-ink);
+  --xc-bg:#ffffff;--xc-ink:#22130a;--xc-dim:#8a7767;--xc-rule:rgba(34,19,10,.10);--xc-wash:#f6f1ea;--xc-accent:#a8541c;
+  --xc-other:#b9b3ab;--xc-tip:#fffdfa;--xc-focus:#c2551b;
+  --xc-s1:#257de0;--xc-s2:#f47230;--xc-s3:#00b894;--xc-s4:#f2a600;--xc-s5:#ee7fac;--xc-s6:#008a17;--xc-s7:#6a4ce2;--xc-s8:#ec4647}
+.xc [hidden]{display:none!important}
+.xc-head{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline}
+.xc-head h5{margin:0;font:600 16px/1.3 var(--sans);color:var(--xc-ink)}
+.xc-head small{font:12px var(--sans);color:var(--xc-dim)}
+.xc-right{margin-left:auto;display:flex;gap:16px}
+.xc-pick{display:flex;flex-wrap:wrap;gap:2px 12px;align-items:baseline}
+.xc-pick button,.xc-link{all:unset;cursor:pointer;font:500 13px var(--sans);color:var(--xc-dim);padding:2px 0;border-bottom:1.5px solid transparent}
+.xc-pick button:hover,.xc-link:hover{color:var(--xc-ink)}
+.xc-pick button[aria-pressed="true"]{color:var(--xc-ink);border-bottom-color:var(--xc-ink)}
+.xc-pick button:focus-visible,.xc-link:focus-visible,.xc-key button:focus-visible{outline:2px solid var(--xc-focus);outline-offset:3px;border-radius:3px}
+.xc-adjust{display:flex;flex-wrap:wrap;gap:8px 26px;align-items:center;padding:10px 12px;border-radius:10px;background:var(--xc-wash)}
+.xc-group{display:flex;flex-wrap:wrap;gap:2px 12px;align-items:baseline}
+.xc-group>span{font:12px var(--sans);color:var(--xc-dim)}
+.xc-adjust input[type=range]{width:96px;accent-color:var(--xc-accent);vertical-align:middle}
+.xc-key{display:flex;flex-wrap:wrap;gap:2px 16px;font:12.5px var(--sans);color:var(--xc-dim);min-height:19px}
+.xc-key button{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:6px;color:var(--xc-ink)}
+.xc-key button i{flex:none;width:8px;height:8px;border-radius:50%;background:var(--c)}
+.xc-key button i.dash{width:16px;height:0;border-radius:0;background:none;border-top:2px dashed var(--xc-ink)}
+.xc-key button.off{color:var(--xc-dim);text-decoration:line-through}
+.xc-key button.off i{background:none;box-shadow:inset 0 0 0 1.5px var(--c)}
+.xc-plot{position:relative;border-radius:6px;outline:0}
+.xc-plot:focus-visible{box-shadow:0 0 0 2px var(--xc-focus)}
+.xc-plot canvas{display:block;width:100%;touch-action:pan-y;cursor:crosshair}
+.xc-plot.grab canvas{cursor:grabbing}
+.xc-tip{position:absolute;z-index:3;pointer-events:none;min-width:140px;max-width:280px;background:var(--xc-tip);border:1px solid var(--xc-rule);border-radius:9px;padding:7px 10px;box-shadow:0 8px 24px rgba(0,0,0,.14);font:12px var(--sans);color:var(--xc-dim)}
+.xc-at{font:500 11px var(--mono);margin-bottom:4px}
+.xc-row{display:grid;grid-template-columns:8px minmax(0,1fr) auto;gap:8px;align-items:center}
+.xc-row i{width:8px;height:8px;border-radius:50%;background:var(--c)}
+.xc-row i.dash{height:0;border-radius:0;background:none;border-top:2px dashed var(--xc-ink)}
+.xc-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.xc-row b{font:500 12px var(--mono);color:var(--xc-ink);font-variant-numeric:tabular-nums}
+.xc-row.near span{color:var(--xc-ink);font-weight:600}
+.xc-toast{position:absolute;left:50%;top:10px;transform:translateX(-50%);z-index:4;pointer-events:none;background:var(--xc-ink);color:var(--xc-bg);font:500 12px var(--sans);border-radius:999px;padding:5px 12px;opacity:0;transition:opacity .2s}
+.xc-toast.on{opacity:.9}
+.xc .xc-why{margin:-4px 0 0;font-size:12.5px;line-height:1.45;color:var(--xc-dim);max-width:72ch}
+.xc .xc-why::before{content:'Why  ';font-weight:500;color:var(--xc-ink);white-space:pre}
+.xc-flat{display:flex;flex-wrap:wrap;gap:6px 36px;align-items:baseline;padding:4px 0 2px}
+.xc-flat div{display:flex;gap:8px;align-items:baseline}
+.xc-flat b{font:500 30px/1.1 var(--sans);font-variant-numeric:tabular-nums;color:var(--xc-ink)}
+.xc-flat span{font-size:13px;color:var(--xc-dim)}
+.xc-flat .ref b{font-size:16px;color:var(--xc-dim)}
+.xc figcaption{font-size:13.5px;line-height:1.5;color:var(--xc-dim);max-width:68ch}
+@media (prefers-reduced-motion:reduce){.xc-toast{transition:none}}
+/* End of the chart's block. */
 .xw-chart-none{display:grid;place-items:center;min-height:56px;border:1px dashed rgba(34,19,10,.2);border-radius:10px;font-size:13px;color:#7a6656}
 .xo-plot.dense svg{min-width:0}
 .xw-wb{display:inline-flex;flex-wrap:wrap;gap:2px 10px;margin-left:8px}

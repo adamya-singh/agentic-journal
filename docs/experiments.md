@@ -203,7 +203,8 @@ experiment's runs logged that are worth looking at, all of them, one wide chart 
 caption. Under the status line at the top is **Open in W&B ↗**, a link that opens the experiment's group on W&B in a
 new tab (the project when no group is named), and "Charts ↓", which scrolls to the band. W&B's own page is not
 framed in the Journal. The numbers are the ones W&B has: every run writes each scalar it logs there to
-`metrics.jsonl` in its own folder too, and the Journal draws from those files (it holds no W&B key).
+`metrics.jsonl` in its own folder too, and the Journal draws the experiment's runs from those files. Only the
+baseline line is read from W&B itself (below).
 
 - **Which charts.** `PUT /api/experiments/charts` with `{id, charts}`, where `charts` is `{results, wandb: {entity,
   project, group}, charts: [...]}` (`ChartsSpec` in `lib/experiments/charts.ts`; `null` removes them). Up to 8 charts,
@@ -223,18 +224,47 @@ framed in the Journal. The numbers are the ones W&B has: every run writes each s
   folder comes from `notes/journal-writeups/<NN>.charts.json`, or the launch file. A chart takes the runs its `runs`
   glob matches (`*`, `?`; empty is every run) and the metrics it names (exact, or one `*`), one line per run (or per
   metric). A chart of up to three runs has their "W&B ↗" links (`wandbUrl`, https only). When the machine does not answer, the last charts read are shown with a stale note.
-- **How a chart is scaled** (`lib/experiments/chart-scale.ts`, pure functions). The y axis zooms on where the curves
-  are: the first 5 % of the steps are drawn and do not set the scale, and a line far above the others (100 times the
-  upper quartile of the lines' highest on a log chart, three interquartile ranges otherwise) leaves the top, with a
-  note in the plot ("2 runs go off the top, up to 1e14"). Bounds and ticks are round (1, 2, 5); a log axis names
-  every decade, and the 2s and 5s under two decades. A curve of 40 points or more is smoothed (a moving average, in
-  log space on a log chart; with up to four lines the raw curve is faint behind it). Up to 8 lines each get a colour;
-  with more, the four that matter by where they are now (lowest with `good` down, else highest) keep a colour and
-  the rest are thin and grey. The key drops the words every run name shares (shown once as "all: …") and gives each
-  named line's latest value. The post's own figures (`Lines` in `ExperimentPost.tsx`) are not drawn this way.
+- **The baseline.** `charts` may name `baseline: {label, runs}`: up to 8 runs, by their W&B display names in the same
+  project, that every chart of the experiment is compared against ("52M ACT baseline"). Each chart with exactly one
+  metric draws that metric of those runs as one dashed ink line, the mean of the runs where every one has a value. A
+  chart says `baseline: "none"` to have no line (a metric the baseline cannot be compared on), or lists the metrics
+  whose mean is the line (`03_training/loss` of a VAE run includes the KL term, so against runs without one the
+  line is the mean of the six `03_training/loss_<joint>`). A chart of several metrics has no line unless it lists
+  them. The runs are read from W&B (`lib/experiments/baseline.ts`, GraphQL `sampledHistory`, the key in
+  `WANDB_API_KEY`; `WANDB_DISABLED=1` asks nothing), because the training machine keeps the logged numbers of recent
+  runs only. They are over, so they are read once and kept (`experiments/monitor/<id>.baseline.json`) until other
+  runs or charts are named or he presses "Read again". With no key, or when W&B does not answer, the charts have no
+  baseline line and are otherwise whole.
+- **How a chart is drawn** (`lib/experiments/chart-view.ts`, pure functions; `components/experiments/chart-engine.ts`,
+  the canvas and its gestures, no React). Each chart is its title, one line saying why it is drawn the way it is,
+  the key, the plot and the caption; everything else is behind "Adjust". The view is chosen per chart:
+  - a metric that does not vary (under 1 %) is a number, not a plot;
+  - a noisy one (the median step is over 0.4 of the spread between its 10th and 90th percentile) is linear with a
+    long average (0.9), a calmer one of 40 points or more a short one (0.6); with up to four coloured lines and the
+    short average the raw curve is faint behind;
+  - a held-out loss with a baseline (log, lower is better, under 40 points) is drawn as a multiple of the baseline;
+  - more than 8 runs: when one setting in the run names decides where the runs end (it explains 0.35 or more of
+    the variance of their last values), every run is drawn in that setting's colour; otherwise one line per setting,
+    the median of its seeds, with the seeds' spread shaded when there are up to three settings. One setting with
+    several seeds shows every seed.
+  The y axis is fitted to the lines after the first tenth of the steps, a run far above the others leaves the top
+  with a note, and the bottom of a log axis reaches a numbered gridline when the lines end in its lowest third.
+  Ticks are round (1, 2, 5). Up to 8 colours in a fixed order; the baseline is dashed ink, averaged at least as long
+  as 0.85 once it has 40 points. The key drops the words every run name shares; pressing a name hides its line. A
+  chart of up to three runs has their "W&B ↗" links under it. "Adjust" offers the y axis (linear, log, × reference,
+  above best), the x axis (linear, log), the lines (every run, one per setting, coloured by a setting) and the
+  smoothing. What he chose there, the view, and the lines hidden or pinned survive the 45-second reading.
+- **Moving in a chart.** Drag pans; two fingers on a trackpad pan (sideways always, up and down once the chart is
+  zoomed in y, so the page still scrolls past a chart at rest); Ctrl/⌘ + scroll or a pinch zooms at the pointer
+  (over the left gutter only y, over the bottom gutter only x); Shift + drag zooms to a box; double-click, or 0,
+  resets; + and − zoom; the arrow keys pan. On a phone one finger scrolls the page and reads values, two pan and
+  pinch. The charts of one band share their x range and their cursor: pointing at a step in one marks it in all,
+  with every line's value at that step. A click pins the line. Over a chart Ctrl/⌘ + scroll and Ctrl/⌘ + − 0 zoom
+  the chart, not the workspace's tab (the engine takes the wheel on window in the capture phase; `TaskPane.tsx`
+  leaves the keys to a chart that is pointed at or focused). The post's own figures (`Lines` in `ExperimentPost.tsx`) are not drawn this way.
 - `GET /api/experiments/charts?id=NN` answers with `ChartsView` (where they came from, the W&B address, whether it
   has started and is running, its runs and charts), or null. A chat in the workspace is told the W&B address and
-  which metrics are drawn (`chartsSummary`).
+  which metrics are drawn, and its baseline (`chartsSummary`).
 
 Settings: `LAUNCH_ROOT` (the SO-ARM-101 checkout on the training machine, `/home/win10ubuntu/projects/SO-ARM-101`
 unless set), `LAUNCH_DISABLED=1` (the button is off: "Sending to the queue is turned off here"; the route answers

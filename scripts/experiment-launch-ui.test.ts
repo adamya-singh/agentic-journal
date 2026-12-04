@@ -14,7 +14,8 @@ import * as types from '../src/lib/experiments/types.ts';
 import { EXPERIMENTS_CSS, HUES } from '../src/components/experiments/experiments-css.ts';
 import { buildCharts, planSha, type LaunchPlan, type MonitorView } from '../src/lib/experiments/launches.ts';
 import { wandbUrl, type ChartsView } from '../src/lib/experiments/charts.ts';
-import * as scale from '../src/lib/experiments/chart-scale.ts';
+import * as chartView from '../src/lib/experiments/chart-view.ts';
+import * as chartEngine from '../src/components/experiments/chart-engine.ts';
 import type { Writeup } from '../src/lib/experiments/types.ts';
 
 // The components, transpiled as the job-cancellation test does, without changing the repository's loader.
@@ -31,7 +32,7 @@ const post = load('ExperimentPost.tsx', { 'react-markdown': () => null, 'remark-
 const queue = load('GpuQueue.tsx', { './experiments-css': { HUES }, './SceneCanvas': { SceneCanvas: () => null } });
 const panel = load('LaunchPanel.tsx', { './ExperimentPost': post, './GpuQueue': queue });
 const LaunchCard = panel.LaunchCard as React.ComponentType<Record<string, unknown>>;
-const runCharts = load('RunCharts.tsx', { './GpuQueue': queue, '@/lib/experiments/chart-scale': scale });
+const runCharts = load('RunCharts.tsx', { './GpuQueue': queue, '@/lib/experiments/chart-view': chartView, './chart-engine': chartEngine });
 const ChartsBand = runCharts.ChartsBand as React.ComponentType<Record<string, unknown>>;
 const ChartsTop = runCharts.ChartsTop as React.ComponentType<Record<string, unknown>>;
 
@@ -131,34 +132,30 @@ test('the charts band: there from the first step, live while it runs, all of the
   assert.match(said(5), /Updated 20 s ago · Pause/);
   const charts = renderBand(STATES[6]![4]!);
   assert.match(words(charts), /3 runs, 2 training now/);
-  assert.equal((charts.match(/<svg /g) ?? []).length, 2);   // two charts have points; the other three wait for theirs
-  assert.equal((charts.match(/No points yet\./g) ?? []).length, 3);
-  assert.match(charts, /href="https:\/\/wandb\.ai\/someone\/so-arm101\/runs\/a1"/);
-  assert.match(words(charts), /Error on placements the policy never trained on/);
+  // Each chart is a host the chart engine draws into in the browser (chart-engine.ts), in the plan's order.
+  assert.deepEqual([...charts.matchAll(/class="xc-host" data-chart="([^"]+)"/g)].map((m) => m[1]), plan.charts.map((c) => c.key));
   assert.match(said(7), /The PC did not answer\. These are the charts read 10 m ago\./);
   // Over: every chart, and no polling to pause.
   const over = renderBand(STATES[12]![4]!);
-  assert.equal((over.match(/<figure /g) ?? []).length, 5);
+  assert.equal((over.match(/class="xc-host"/g) ?? []).length, 5);
   assert.match(words(over), /Read 3 h ago · Read again/);
   assert.doesNotMatch(words(over), /Pause|training now|All 5 charts/);
   // No group known: the button goes to the project.
   assert.match(renderBand(STATES[13]![4]!), /href="https:\/\/wandb\.ai\/7adamyasingh-rutgers-university\/so-arm101-v2-scaling" [^>]*>Open in W&amp;B ↗/);
 });
 
-test('a chart reads at a glance: zoomed on the curves, smoothed, round ticks, short names, the latest value named', () => {
-  const chart = (over: Record<string, unknown>) => ({ key: 'k', title: 'Training loss', caption: 'What it means.', metrics: ['loss'], x: '03_training/step', runs: '', lineBy: 'run', log: true, good: 'down', marks: [], series: [], ...over });
-  const curve = (name: string, level: number, blowUp = false) => ({ name, run: name, metric: 'loss', thin: false,
-    points: steps.map((s, i) => [s, blowUp && i > 60 ? 1e9 : (i === 0 ? 40 : level * (1 + 0.5 * Math.exp(-s / 4000)))] as [number, number]) });
-  const few = renderBand(band({ runs: RUNS, readAt: NOW, charts: [chart({ series: [curve('act_lr1e-4_s101', 0.02), curve('act_lr1e-4_s202', 0.03), curve('act_lr1e-4_s303', 0.025, true)] })] as never }));
-  assert.match(words(few), /Training loss lower is better log scale smoothed/);
-  assert.match(words(few), /s101 0\.02 .*s202 0\.03 .*all: act lr1e-4/);   // the shared words once, each line's latest value
-  assert.match(words(few), /↑ 1 run goes off the top, up to 1e9/);        // the run that blew up does not set the scale
-  assert.doesNotMatch(few, />1e9<\/text>|>1e8<\/text>/);
-  assert.match(few, />0\.02<\/text>/);
-  // Many runs: four keep a colour, the best now; the rest are grey.
-  const many = renderBand(band({ runs: RUNS, readAt: NOW, charts: [chart({ series: Array.from({ length: 12 }, (_, i) => curve(`run_s${i}`, 0.01 * (i + 1))) })] as never }));
-  assert.match(words(many), /s0 0\.01 s1 0\.02 s2 0\.03 s3 0\.04 lowest now; 8 more in grey/);
-  assert.doesNotMatch(many, /runs\/a1/);                                     // a chart of many runs leaves W&B to the button
+test('a chart of a few runs links each of them on W&B; one of many leaves that to the button', () => {
+  const wandb = new Map(RUNS.map((r) => [r.name, r.wandbUrl]));
+  const charts = buildCharts(plan.charts, series);
+  const links = chartView.captionLinks(charts.find((c) => c.series.length > 0)!.series, wandb);
+  // act_s303 has no W&B run yet; the other two are named by what tells them apart.
+  assert.deepEqual(links, [
+    { run: 'act_s202', href: 'https://wandb.ai/someone/so-arm101/runs/a1', label: 'W&B s202' },
+    { run: 'act_s101', href: 'https://wandb.ai/someone/so-arm101/runs/b2', label: 'W&B s101' },
+  ]);
+  assert.deepEqual(chartView.captionLinks([{ run: 'act_s202' }], wandb).map((l) => l.label), ['W&B']);
+  const many = Array.from({ length: 4 }, (_, i) => ({ run: `run_s${i}` }));
+  assert.deepEqual(chartView.captionLinks(many, new Map(many.map((m) => [m.run, `https://wandb.ai/x/${m.run}`]))), []);
 });
 
 test('the line at the top of the tab: the experiment on W&B, and the way down to its charts', () => {

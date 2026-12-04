@@ -3,7 +3,8 @@
 // experiments/charts.json under the backend data dir, by experiment id. Whoever queues the experiment writes them
 // (PUT /api/experiments/charts), so they are there from its first logged step, and whoever analyses it writes them
 // again once it is over. An experiment with no entry shows its launch plan's charts (launches.ts), when it has one.
-// launch-pc.ts reads the numbers from the training machine.
+// launch-pc.ts reads the numbers from the training machine. An experiment can also name its baseline, the runs it is
+// compared against: baseline.ts reads those from W&B, and every chart draws them as one dashed line.
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
@@ -16,6 +17,9 @@ export interface ChartsSpec {
   results: string;                     // the folder the runs write to, as the training machine's repository names it
   wandb: Wandb;
   charts: LiveChart[];
+  // The runs the experiment is compared against, by the names they have on W&B (in the same project), and what to
+  // call them ("52M ACT baseline"). Every chart then draws them as one dashed line (baseline.ts reads them).
+  baseline?: { label: string; runs: string[] };
 }
 /** What the charts band shows. */
 export interface ChartsView {
@@ -48,13 +52,14 @@ const specSchema = z.object({
   results: z.string().trim().max(300).default(''),
   wandb: wandbSchema,
   charts: z.array(chartSchema(300)).max(CHARTS_MAX).default([]),
+  baseline: z.object({ label: z.string().trim().min(1).max(60), runs: z.array(z.string().trim().min(1).max(200)).min(1).max(8) }).strict().optional(),
 }).strict();
 
 /** The charts chosen for an experiment itself, or null when none were. */
 export function readChartsSpec(id: string): ChartsSpec | null {
   const entry = readKept().charts[id];
   if (!entry) return null;
-  return { results: entry.results, wandb: entry.wandb, charts: entry.charts };
+  return { results: entry.results, wandb: entry.wandb, charts: entry.charts, ...(entry.baseline ? { baseline: entry.baseline } : {}) };
 }
 
 /** Saves (or with null, removes) the charts of an experiment. They replace the ones it had. */
@@ -98,5 +103,6 @@ export function chartsSummary(id: string): string {
   if (!found) return '';
   const url = wandbUrl(found.spec.wandb);
   const charts = found.spec.charts.map((c) => `${c.title} (${c.metrics.join(', ')})`).join('; ');
-  return [url && `Its runs on W&B: ${url}`, charts && `Charts on its Write-up tab, drawn from the runs' logged metrics: ${charts}.`].filter(Boolean).join('\n');
+  const baseline = found.spec.baseline ? `Each chart also draws its baseline, ${found.spec.baseline.label} (${found.spec.baseline.runs.join(', ')}).` : '';
+  return [url && `Its runs on W&B: ${url}`, charts && `Charts on its Write-up tab, drawn from the runs' logged metrics: ${charts}.`, baseline].filter(Boolean).join('\n');
 }
