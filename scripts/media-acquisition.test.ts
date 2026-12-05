@@ -3,13 +3,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { initialState, writeState } from '../src/lib/media/store.ts';
+import { initialState, readState, writeState } from '../src/lib/media/store.ts';
 import { initialUnwind, writeUnwind } from '../src/lib/media/unwind-store.ts';
 import {
   requestAcquisition,
   cancelAcquisition,
   migrateAcquisitions,
   readAcquisitions,
+  retryAcquisition,
+  stageAcquisition,
   withAcquisitions,
 } from '../src/lib/media/acquisition-store.ts';
 import { stackConfig, GIB, vpnReady } from '../src/lib/media/stack-config.ts';
@@ -104,6 +106,94 @@ test('explicit seasons, duplicate requests, cancellation, and one-time legacy mi
   await migrateAcquisitions();
   assert.equal(readAcquisitions().requests.tt1000002.wanted, false);
   assert.equal(readAcquisitions().requests.tt1000002.status, 'paused');
+});
+
+const retryRoute = (id: string) =>
+  POST(
+    new NextRequest('http://localhost:3000/api/media/acquisition/retry', {
+      method: 'POST',
+      headers: { origin: 'http://localhost:3000', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    }),
+  );
+
+test('retry restarts only a stuck download', async () => {
+  await requestAcquisition('tt1000001');
+  const file = path.join(dir, 'media', 'acquisition.json');
+  const items = [{ key: 'film', itemId: 'jf-1', path: '/data/library/movies/Movie (2020)/Movie.mkv' }];
+  for (const status of ['ready', 'searching', 'downloading', 'importing'] as const) {
+    await withAcquisitions((s) => {
+      Object.assign(s.requests.tt1000001, {
+        status,
+        attempts: 1,
+        retryAt: '2026-01-01T00:00:00.000Z',
+        note: 'Importing.',
+        searchedRevision: 1,
+        searchedAt: '2026-01-01T00:00:00.000Z',
+        items: status === 'ready' ? items : [],
+      });
+    });
+    const before = fs.readFileSync(file, 'utf8');
+    await assert.rejects(retryAcquisition('tt1000001'), /already/);
+    const refused = await retryRoute('tt1000001');
+    assert.equal(refused.status, 400);
+    const out = await refused.json();
+    assert.equal(out.success, false);
+    assert.match(out.error, /already/);
+    assert.equal(fs.readFileSync(file, 'utf8'), before);
+  }
+  await withAcquisitions((s) => {
+    Object.assign(s.requests.tt1000001, {
+      status: 'attention',
+      attempts: 2,
+      retryAt: new Date(Date.now() + 60_000).toISOString(),
+      note: 'Manager request failed.',
+    });
+  });
+  await retryAcquisition('tt1000001');
+  const r = readAcquisitions().requests.tt1000001;
+  assert.deepEqual(
+    [r.status, r.attempts, r.retryAt, r.note, r.searchedRevision, r.searchedAt],
+    ['wanted', 0, undefined, undefined, undefined, undefined],
+  );
+});
+
+test('retry keeps the choose-seasons prompt of a series with no seasons, and restarts one with seasons', async () => {
+  const file = path.join(dir, 'media', 'acquisition.json');
+  // Migrated from an old download flag: the series waits for a season choice.
+  const s = readState();
+  s.titles.tt1000002.download = true;
+  writeState(s);
+  await migrateAcquisitions();
+  const migrated = readAcquisitions().requests.tt1000002;
+  assert.deepEqual([migrated.status, migrated.seasons], ['attention', []]);
+  let before = fs.readFileSync(file, 'utf8');
+  const refused = await retryRoute('tt1000002');
+  assert.equal(refused.status, 400);
+  assert.match((await refused.json()).error, /seasons/);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  // Staged from the page after it was let go: the same prompt, the same refusal.
+  await cancelAcquisition('tt1000002');
+  await assert.rejects(retryAcquisition('tt1000002'), /not selected/);
+  await stageAcquisition('tt1000002');
+  const staged = readAcquisitions().requests.tt1000002;
+  assert.deepEqual([staged.status, staged.seasons, staged.wanted], ['attention', [], true]);
+  before = fs.readFileSync(file, 'utf8');
+  await assert.rejects(retryAcquisition('tt1000002'), /seasons/);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  assert.equal(readAcquisitions().requests.tt1000002.note, staged.note);
+  // With seasons chosen, a download problem is retried and the seasons stay.
+  await requestAcquisition('tt1000002', [1, 2]);
+  await withAcquisitions((x) => {
+    Object.assign(x.requests.tt1000002, {
+      status: 'attention',
+      note: 'The manager reported a download or import problem.',
+      items: [{ key: 'S1E1', itemId: 'jf-2', path: '/data/library/shows/Series/S01E01.mkv' }],
+    });
+  });
+  assert.equal((await retryRoute('tt1000002')).status, 200);
+  const r = readAcquisitions().requests.tt1000002;
+  assert.deepEqual([r.status, r.note, r.seasons, r.items.length], ['wanted', undefined, [1, 2], 1]);
 });
 
 test('storage counts hardlinks once and fails closed for missing or wrong drive', () => {

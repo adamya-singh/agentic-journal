@@ -205,10 +205,16 @@ export function summarize(f = readFeed(), compass: Lens = 'long', now = Date.now
 }
 
 // ---- your actions ----
+// A candidate has not been shown yet: there is nothing to vote on, skip or undo.
+function shown(f: FeedState, id: string) {
+  const item = f.items[id];
+  if (!item) throw new Error('That item is no longer in your feed. Refresh the page.');
+  if (item.state === 'candidate') throw new Error('That item has not reached your feed yet. Refresh the page.');
+  return item;
+}
 export async function vote(id: string, value: Vote | null, compass: Lens = 'long') {
   return withFeed((f) => {
-    const item = f.items[id];
-    if (!item) throw new Error('That item is no longer in your feed. Refresh the page.');
+    const item = shown(f, id);
     const now = new Date().toISOString();
     if (value) {
       item.state = value;
@@ -229,8 +235,7 @@ export async function vote(id: string, value: Vote | null, compass: Lens = 'long
 }
 export async function skip(id: string, undo = false, compass: Lens = 'long') {
   return withFeed((f) => {
-    const item = f.items[id];
-    if (!item) throw new Error('That item is no longer in your feed. Refresh the page.');
+    const item = shown(f, id);
     item.state = undo ? 'seen' : 'skipped';
     item.seenAt = new Date().toISOString();
     if (!undo) item.votedIn = trackOf(compass);

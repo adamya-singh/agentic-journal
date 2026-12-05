@@ -128,6 +128,10 @@ export async function retryAcquisition(id: string) {
   return withAcquisitions((s) => {
     const r = s.requests[id];
     if (!r?.wanted) throw new Error('This title is not selected.');
+    if (r.kind === 'series' && !r.seasons.length) throw new Error('Choose seasons to download first.');
+    if (r.status === 'ready') throw new Error('This title is already on disk.');
+    if (['searching', 'downloading', 'importing'].includes(r.status))
+      throw new Error('This title is already on its way. Retry is for a download that is stuck.');
     r.attempts = 0;
     r.retryAt = undefined;
     r.note = undefined;

@@ -193,6 +193,74 @@ test('two sightings on different days without a vote skip an item; skip can be u
   assert.equal(readFeed().items.tt1.state, 'seen');
 });
 
+test('a candidate cannot be voted on, skipped or undone before the feed shows it', async () => {
+  const f = initialFeed();
+  // One item in the queue: a vote that got through would refill it from the candidates.
+  addTo(
+    f,
+    [
+      { id: `yt:${vid(0)}`, state: 'candidate', alignment: al(0.9) },
+      { id: `yt:${vid(1)}`, state: 'candidate', alignment: al(0.85) },
+      { id: `yt:${vid(2)}`, alignment: al(0.8) },
+    ],
+    't',
+  );
+  writeFeed(f);
+  const file = path.join(dir, 'media', 'feed.json');
+  const before = fs.readFileSync(file, 'utf8');
+  const [a, b] = [`yt:${vid(0)}`, `yt:${vid(1)}`];
+  const calls = [
+    () => vote(a, 'up'),
+    () => vote(b, 'down', 'taste'),
+    () => vote(a, null),
+    () => skip(b),
+    () => skip(a, true, 'taste'),
+  ];
+  for (const call of calls) await assert.rejects(call(), /not reached your feed/);
+  const routes: [string, object][] = [
+    ['feed/vote', { id: a, vote: 'up' }],
+    ['feed/vote', { id: b, vote: 'down', compass: 'taste' }],
+    ['feed/vote', { id: a, vote: null }],
+    ['feed/skip', { id: b }],
+    ['feed/skip', { id: a, undo: true }],
+  ];
+  for (const [p, body] of routes) {
+    const res = await POST(req(p, body));
+    assert.equal(res.status, 400);
+    const out = await res.json();
+    assert.equal(out.success, false);
+    assert.match(out.error, /not reached your feed/);
+  }
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  assert.deepEqual([readFeed().items[a].state, readFeed().items[b].state], ['candidate', 'candidate']);
+  // An id the feed does not know keeps its own message.
+  for (const call of [() => vote('yt:unknown0000', 'up'), () => skip('yt:unknown0000', true)])
+    await assert.rejects(call(), /no longer in your feed/);
+  await vote(`yt:${vid(2)}`, 'up');
+  assert.equal(readFeed().items[`yt:${vid(2)}`].state, 'up');
+});
+
+test('a vote or a skip records its track, and undoing it clears the vote and the sightings', async () => {
+  seed();
+  const [a, b] = [`yt:${vid(0)}`, `yt:${vid(1)}`];
+  await markSeen([a, b]);
+  assert.equal((await POST(req('feed/vote', { id: a, vote: 'up' }))).status, 200);
+  assert.equal((await POST(req('feed/skip', { id: b, compass: 'taste' }))).status, 200);
+  let items = readFeed().items;
+  assert.deepEqual([items[a].state, items[a].votedIn], ['up', 'pretrain']);
+  assert.ok(!Number.isNaN(Date.parse(items[a].votedAt!)));
+  assert.deepEqual([items[b].state, items[b].votedIn], ['skipped', 'unwind']);
+  assert.equal((await POST(req('feed/vote', { id: a, vote: null }))).status, 200);
+  assert.equal((await POST(req('feed/skip', { id: b, undo: true }))).status, 200);
+  items = readFeed().items;
+  for (const id of [a, b]) {
+    assert.equal(items[id].state, 'seen');
+    assert.equal(items[id].votedIn, undefined);
+    assert.equal(items[id].seenCount, 0);
+  }
+  assert.equal(items[a].votedAt, undefined);
+});
+
 test('refill promotes candidates when the queue runs low', () => {
   const f = initialFeed();
   addTo(f, Array.from({ length: 6 }, (_, i) => ({ id: `yt:${vid(i)}`, state: 'candidate' as const, alignment: al(0.8) })), 't');
