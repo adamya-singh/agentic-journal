@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 // the real repo and on a fixture that breaks it.
 
 // Only ever lowered. New prose needs a deliberate raise of this number in the same change.
-const PROSE_BUDGET_BYTES = 18_000;
+const PROSE_BUDGET_BYTES = 8_000;
 const AGENTS_MD_MAX_BYTES = 3000;
 
 type Problem = string;
