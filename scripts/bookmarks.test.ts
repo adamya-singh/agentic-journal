@@ -27,7 +27,7 @@ import {
   importFolder,
   refreshVideoLinks,
 } from '../src/lib/bookmarks/sync.ts';
-import { downloadVideos } from '../src/lib/bookmarks/media.ts';
+import { downloadVideos, mediaDir } from '../src/lib/bookmarks/media.ts';
 import {
   credentials,
   beginOAuth,
@@ -426,6 +426,25 @@ test('successful callback stores the account and clears the last connection erro
   assert.equal(status().connected, true);
   assert.equal(JSON.stringify(status()).includes('new-secret'), false);
 });
+test('the app asks X for read-only scopes and nothing more', async () => {
+  const { url } = await beginOAuth();
+  assert.equal(new URL(url).searchParams.get('scope'), 'bookmark.read tweet.read users.read offline.access');
+});
+test('a callback for a different X account is refused and keeps the stored account and tokens', async () => {
+  const stored = credentials();
+  const { location, failure } = await callback([
+    tokenOk,
+    () => Response.json({ data: { id: '99', username: 'someone-else' } }),
+  ]);
+  assert.equal(location.searchParams.get('connection_error'), 'account_mismatch');
+  assert.equal(failure?.stage, 'account_mismatch');
+  const after = credentials();
+  assert.deepEqual(
+    [after.accountId, after.accessToken, after.refreshToken, after.expiresAt],
+    ['42', 'private-access', 'private-refresh', stored.expiresAt],
+  );
+  assert.deepEqual([readState().accountId, readState().username], ['42', 'reader']);
+});
 test('X error reasons keep only short identifier codes', async () => {
   const fail = (body: unknown, code = 403) =>
     xRequest('https://api.x.com', {}, (async () =>
@@ -517,6 +536,31 @@ test('API reads are local, mutations reject cross-origin and missing authenticat
   }
 });
 
+test('no API read returns the stored tokens, the local key or the client secret', async () => {
+  await reviewed();
+  await startSync();
+  await processJob(fake([page(['9'])]));
+  const { state } = await beginOAuth();
+  const secrets = ['private-access', 'private-refresh', 'local-private', 'test-secret', credentials().pending!.verifier, state];
+  for (const suffix of ['', '/status', '/item?key=42:9', '/item?key=42:404', '/nope']) {
+    const r = await GET(new NextRequest(`http://localhost:3000/api/bookmarks${suffix}`));
+    const text = await r.text();
+    assert.ok(text.length > 20, suffix);
+    for (const secret of secrets) assert.equal(text.includes(secret), false, `${suffix || '/'} returned a credential`);
+  }
+});
+test('no credential is exposed to the browser: nothing under src/ reads a NEXT_PUBLIC_X_ variable', () => {
+  const found: string[] = [];
+  const walk = (folder: string) => {
+    for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
+      const full = path.join(folder, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (fs.readFileSync(full, 'utf8').includes('NEXT_PUBLIC_X_')) found.push(full);
+    }
+  };
+  walk(path.join(import.meta.dirname, '..', 'src'));
+  assert.deepEqual(found, []);
+});
 test('cross-process writers serialize changes and recover a dead lock owner', async () => {
   const { execFile } = await import('node:child_process');
   const { promisify } = await import('node:util');
@@ -859,4 +903,22 @@ test('video transcripts attach to saved media and are searchable', async () => {
     listBookmarks(new URLSearchParams({ q: 'secret ingredient' })).items.map((i) => i.id),
     ['5'],
   );
+});
+test('a video over 1 GB is refused before it is written, and leaves no file behind', async () => {
+  writeJson('sources.json', {
+    '42:5': {
+      id: '5', accountId: '42', text: 'x', url: 'https://x.com/writer/status/5', importedAt: '2026-01-01T00:00:00Z',
+      author: { id: '7', name: 'A Writer', username: 'writer' }, links: [],
+      media: [{ type: 'video', video: 'https://video.twimg.com/big.mp4' }],
+    } satisfies BookmarkSource,
+  });
+  let calls = 0;
+  const result = await downloadVideos(['5'], (async () => {
+    calls++;
+    return new Response(new Uint8Array(10), { headers: { 'content-length': String(1024 * 1024 * 1024 + 1) } });
+  }) as typeof fetch);
+  assert.equal(calls, 1);
+  assert.deepEqual([result.saved, result.bytes, result.failed], [0, 0, ['5:0 (file too large)']]);
+  assert.deepEqual(fs.readdirSync(mediaDir()), []);
+  assert.equal(getBookmark('42:5')!.media[0].localUrl, undefined);
 });

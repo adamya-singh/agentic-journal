@@ -20,7 +20,8 @@ export const queueHost = () => process.env.GPU_QUEUE_HOST || 'win11';
 // The processors are read twice, half a second apart, beside the rest: their busy share is the difference, for all
 // of them together and for the busiest one (one pegged core of sixteen is 6 % of the machine and can still be what
 // the GPU waits on).
-const SCRIPT = `
+/** The one command the machine runs, exported for the test that holds it to reading only. */
+export const READ_SCRIPT = `
 C=$(mktemp)
 ( one=$(grep '^cpu' /proc/stat); sleep 0.5; two=$(grep '^cpu' /proc/stat)
   printf '%s\\n@\\n%s\\n' "$one" "$two" | awk '
@@ -53,7 +54,7 @@ function readRaw(host: string): Promise<string> {
   const fixture = process.env.GPU_QUEUE_FIXTURE;
   if (fixture) return fs.promises.readFile(fixture, 'utf8');
   return new Promise((resolve, reject) => {
-    execFile(sshBinary(), sshArgs(host, inLoginShell(SCRIPT)), { env: sshEnv(), timeout: TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 }, (error, stdout) => {
+    execFile(sshBinary(), sshArgs(host, inLoginShell(READ_SCRIPT)), { env: sshEnv(), timeout: TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 }, (error, stdout) => {
       if (stdout.includes('@@end')) resolve(stdout);
       else if (stdout.includes('@@now')) reject(new Error(`The task spooler on ${host} did not answer.`));
       else reject(new Error(`${host} did not answer${error && 'killed' in error && error.killed ? ' in time' : ''}.`));

@@ -2,8 +2,8 @@
 
 // A task's coding-agent sessions (Codex, Claude Code) for its workspace, kept in step with the server: the list
 // (polled like the OpenClaw chats), the one session that is open (its history from GET ?session=, then the live
-// stream), what the chooser needs (places, each agent's status), and every action the routes take. The contract is
-// docs/code-sessions-design.md; the routes are /api/tasks/sessions and /api/tasks/sessions/stream.
+// stream), what the chooser needs (places, each agent's status), and every action the routes take. The routes are
+// /api/tasks/sessions and /api/tasks/sessions/stream; the shapes are in lib/code-agents/protocol.ts.
 import React from 'react';
 import type {
   AgentKind, AgentLogin, AgentStatus, ApprovalDecision, ApprovalRequest, CodeSessionLink, DeviceInfo, DeviceStatus, ModelEntry, NativeSession, OwnSettings, Place, PlaceChoice,

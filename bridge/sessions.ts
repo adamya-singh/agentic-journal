@@ -1,6 +1,6 @@
 // The Claude bridge's core: Claude Code sessions run through the Agent SDK, one live streaming query() per session,
-// and what each connected client (the Journal) is told about them. It speaks the bridge protocol of
-// docs/code-sessions-design.md ("How the Claude bridge slots in"), carrying the Journal's own shapes (protocol.ts).
+// and what each connected client (the Journal) is told about them. Its handlers below are the bridge protocol
+// (BRIDGE_PROTOCOL), carrying the Journal's own shapes (protocol.ts).
 // The SDK is passed in (deps.sdk), so the tests run it against a stand-in.
 //
 // Rules it keeps:

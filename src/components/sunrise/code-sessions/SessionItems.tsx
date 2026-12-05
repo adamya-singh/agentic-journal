@@ -12,30 +12,16 @@ import {
   type AgentKind, type AgentQuestion, type FileEdit, type QuestionAnswer, type QuestionAnswers, type RateLimitSummary, type SessionItem, type SessionTurn,
 } from '@/lib/code-agents/protocol';
 import {
-  commandOutcome, diffCounts, failureText, formatDuration, isInternalHref, parseDiff, prettyJson, replyEntries, shortPath, stepsSummary, toolInputLine, turnBlocks,
+  commandOutcome, diffCounts, failureText, formatDuration, parseDiff, prettyJson, replyEntries, shortPath, stepsSummary, toolInputLine, turnBlocks,
   type QuestionReplies, type TurnBlock,
 } from '@/lib/code-sessions-ui';
+import { AGENT_MARKDOWN } from './agent-markdown';
 
 const DIFF_LINES_MAX = 1500;
 
-const away = { target: '_blank', rel: 'noopener noreferrer' } as const;
-/**
- * Links open in a new tab unless they are the Journal's own pages. Images are not loaded: an agent's reply could
- * otherwise send what it read to any server through an image's address (Codex's own network block does not reach
- * the browser). An image shows as a link with its alt text, to open by hand.
- */
-const mdLink = {
-  a: ({ href, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => <a href={href} {...props} {...(isInternalHref(href) ? {} : away)} />,
-  img: ({ src, alt }: React.ImgHTMLAttributes<HTMLImageElement>) => {
-    const url = typeof src === 'string' ? src : '';
-    const words = alt?.trim() ? `Image: ${alt.trim()}` : url ? `Image: ${url}` : 'An image';
-    return url ? <a href={url} {...away} title={url}>{words}</a> : <span>{words}</span>;
-  },
-};
-
 /** What the agent said, as markdown. Drawn again only when its text grew. */
 export const AgentText = React.memo(function AgentText({ text, final }: { text: string; final: boolean }) {
-  return <div className={`srk-m agent ${final ? 'final' : 'mid'}`}><ReactMarkdown remarkPlugins={[remarkGfm]} components={mdLink}>{text}</ReactMarkdown></div>;
+  return <div className={`srk-m agent ${final ? 'final' : 'mid'}`}><ReactMarkdown remarkPlugins={[remarkGfm]} components={AGENT_MARKDOWN}>{text}</ReactMarkdown></div>;
 });
 
 type Item<K extends SessionItem['kind']> = Extract<SessionItem, { kind: K }>;
@@ -59,7 +45,7 @@ export const QuestionContext = React.createContext<QuestionContextValue | null>(
 
 /** A question's words: markdown, as the agent writes them (a long question carries its context). */
 function QuestionText({ text }: { text: string }) {
-  return <div className="srk-qtext"><ReactMarkdown remarkPlugins={[remarkGfm]} components={mdLink}>{text}</ReactMarkdown></div>;
+  return <div className="srk-qtext"><ReactMarkdown remarkPlugins={[remarkGfm]} components={AGENT_MARKDOWN}>{text}</ReactMarkdown></div>;
 }
 
 /** One question: its options to choose from (one, or several), and a box for his own answer when it takes one. */

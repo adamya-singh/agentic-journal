@@ -16,7 +16,7 @@ import {
 } from '../src/lib/media/store.ts';
 import { processNext, recoverInterrupted } from '../src/lib/media/worker.ts';
 import { IMDbError, titleUrl, collectionTotal, type IMDbSession } from '../src/lib/media/imdb.ts';
-import { POST } from '../src/app/api/media/[[...path]]/route.ts';
+import { GET, POST } from '../src/app/api/media/[[...path]]/route.ts';
 import type { MediaTitle } from '../src/lib/media/types.ts';
 import { lockOwner, ownerGone } from '../src/lib/lock-owner.ts';
 let dir: string, previous: string | undefined;
@@ -194,4 +194,22 @@ test('optional metadata failures do not discard successful account imports or ne
   assert.equal(s.titles.tt123.yourRating, 8);
   assert.equal(view().picks[0].id, 'tt456');
   assert.match(s.warning || '', /details are unavailable/);
+});
+test('media files are private: the media folder is 0700 and state.json is 0600', async () => {
+  fs.rmSync(path.join(dir, 'media'), { recursive: true, force: true });
+  await enqueue('sync');
+  assert.equal(fs.statSync(path.join(dir, 'media')).mode & 0o777, 0o700);
+  assert.equal(fs.statSync(path.join(dir, 'media', 'state.json')).mode & 0o777, 0o600);
+});
+test('opening the media page never queues an IMDb fetch, even when nothing was ever synced', async () => {
+  const s = readState();
+  s.coverage = { ratings: { total: 1, collected: 1, complete: true, at: '2020-01-01T00:00:00.000Z' } };
+  writeState(s);
+  const before = readState().jobs.length;
+  const res = await GET(new NextRequest('http://localhost:3000/api/media'));
+  assert.equal(res.status, 200);
+  assert.equal(readState().jobs.length, before);
+  fs.rmSync(path.join(dir, 'media'), { recursive: true, force: true });
+  assert.equal((await GET(new NextRequest('http://localhost:3000/api/media'))).status, 200);
+  assert.equal(readState().jobs.length, 0);
 });

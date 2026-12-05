@@ -1,6 +1,6 @@
-// The task worker's batched sort (docs/task-worker-design.md, "Cost"). Before the sweep claims a task nobody handed
-// over, OpenClaw reads its text, 30 tasks to a turn with no tools, and says whether there is anything to prepare:
-// `nothing` (rest 30 days), `prepare` (the only verdict the sweep claims) or `ask` (one question; kept as a quiet
+// The task worker's batched sort, which keeps the sweep cheap (rules in src/lib/task-work.ts). Before the sweep
+// claims a task nobody handed over, OpenClaw reads its text, 30 tasks to a turn with no tools, and says whether
+// there is anything to prepare: `nothing` (rest 30 days), `prepare` (the only verdict the sweep claims) or `ask` (one question; kept as a quiet
 // list, never claimed). A task is sorted again when it changes or its verdict is 30 days old.
 // Pure: no filesystem and no CLI, so the runner (src/app/api/tasks/work/sort.ts) and the tests share it.
 import {

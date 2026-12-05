@@ -128,6 +128,24 @@ describe('Current queue integrity', () => {
     assert.equal(existsSync(path.join(currentDir, 'metadata.json')), true);
   });
 
+  test('creating a task appends it to the end of General and leaves the Current queues untouched', async () => {
+    seedBaseData();
+    store.getCurrentTasks('have-to-do');
+    const queues = () => ['have-to-do', 'want-to-do'].map((listType) => readJson(path.join(currentDir, `${listType}.json`)));
+    const before = queues();
+    const { POST } = await import('../src/app/api/tasks/add/route');
+    const { NextRequest } = await import('next/server');
+    const response = await POST(new NextRequest('http://localhost/api/tasks/add', {
+      method: 'POST',
+      body: JSON.stringify({ task: 'Task four', listType: 'have-to-do' }),
+    }));
+    const body = (await response.json()) as { success: boolean; taskId: string };
+    assert.equal(body.success, true);
+    const general = readJson(path.join(tasksDir, 'have-to-do.json')).tasks as { id: string }[];
+    assert.deepEqual(general.map((t) => t.id), ['t1', 't2', 't3', body.taskId]);
+    assert.deepEqual(queues(), before);
+  });
+
   test('fresh system with no queue files seeds and materializes', () => {
     seedBaseData();
     rmSync(currentDir, { recursive: true, force: true });

@@ -372,6 +372,10 @@ test('filters round-trip through the query string and produce chips', () => {
   const parsed = filtersFromQuery(new URLSearchParams(query));
   assert.deepEqual(parsed, f);
   assert.ok(query.includes('w=30') && query.includes('application=x'));
+  // A cited set is never written to the URL, even when one rides along on the filters.
+  const withCited = { ...f, cited: { label: 'Cited by AI', ids: ['a'] } } as OverviewFilters;
+  assert.equal(filtersToQuery(withCited, { w: '30', application: 'x' }), query);
+  assert.ok(![...new URLSearchParams(query).keys()].some((key) => /cited/i.test(key)));
   assert.equal(filtersToQuery(DEFAULT_FILTERS), '');
   const junk = filtersFromQuery(new URLSearchParams('p=weird&outcome=nope&status=bad&day=notaday&from=2026-01-01'));
   assert.deepEqual(junk, DEFAULT_FILTERS);

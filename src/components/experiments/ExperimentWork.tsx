@@ -48,7 +48,7 @@ const Checks = ({ items }: { items: { text: string; ok: boolean }[] }) => (
 const ASKS = ['tldr', 'Explain it to me like a new intern', 'How do we know for sure?', 'Was that a fair comparison?', 'What did we learn, and what next?'];
 
 /** What to hand Claude Code (or OpenClaw) so an experiment with no write-up gets one. */
-const request = (e: Experiment) => `Write up experiment ${e.id} ("${e.question}") for the Agentic Journal. Follow the experiment-analyze-explain skill's explanation order, then save it with PUT ${typeof location === 'undefined' ? '' : location.origin}/api/experiments/writeup as {"id": "${e.id}", "writeup": {...}}. The fields are in the journal's docs/experiments.md ("Write-ups").`;
+const request = (e: Experiment) => `Write up experiment ${e.id} ("${e.question}") for the Agentic Journal. Follow the experiment-analyze-explain skill's explanation order, then save it with PUT ${typeof location === 'undefined' ? '' : location.origin}/api/experiments/writeup as {"id": "${e.id}", "writeup": {...}}. The fields are in the journal's src/lib/experiments/writeups.ts (its zod schema).`;
 
 export function UnderstandTab({ experiment: e, writeup: w, onChange, onAsk }: { experiment: Experiment; writeup: Writeup | null | undefined; onChange: Change; onAsk: Ask }) {
   const [error, setError] = React.useState('');

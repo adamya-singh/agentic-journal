@@ -1,7 +1,7 @@
 // The Claude Code adapter: Claude Code sessions through the Claude bridge (bridge/claude-bridge.ts), a small daemon
 // on this device that runs them with the Claude Agent SDK on the installed `claude` and its subscription login.
 // The bridge already speaks the Journal's own shapes (protocol.ts), so this is a thin pass-through over the same
-// JSON-RPC-over-WebSocket client as Codex (transport.ts). The bridge protocol is in docs/code-sessions-design.md.
+// JSON-RPC-over-WebSocket client as Codex (transport.ts). The bridge protocol is its handlers in bridge/sessions.ts.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -19,8 +19,8 @@ const CLIENT_INFO = { name: 'agentic_journal', title: 'Agentic Journal', version
  * 2: the `own` mode, its settings (`settings/own`) and signing in (`login/*`). 3: questions (AskUserQuestion and MCP
  * forms as approvals of kind 'question', answered with `question/answer`). A bridge on 2 still works: it never asks.
  */
-const BRIDGE_PROTOCOL = 3;
-const BRIDGE_PROTOCOL_MIN = 2;
+export const BRIDGE_PROTOCOL = 3;
+export const BRIDGE_PROTOCOL_MIN = 2;
 const MODELS_TTL_MS = 5 * 60_000;
 
 export const BRIDGE_NOT_RUNNING = 'The Claude Code bridge isn’t running on this device. Start it with `systemctl --user start agentic-journal-claude-bridge`.';

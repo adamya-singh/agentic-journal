@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildQueue, parseJobLine } from '../src/lib/experiments/queue.ts';
+import { READ_SCRIPT } from '../src/lib/experiments/queue-read.ts';
 
 // What the training machine sends: the GPU, its clock, the task spooler's list, and start times.
 const READING = `a line a login shell printed
@@ -91,4 +92,21 @@ test('one queue script that queues two experiments gives each its own place in l
   const view = buildQueue(list, texts, 'win11', 1);
   // The third is queued by the same script for something neither write-up names: no experiment, not the first one.
   assert.deepEqual(view.nodes.map((n) => [n.experiment, n.name]), [['71', 'vla baselines 20261129'], ['72', 'vla baselines 20261129'], [null, 'vla baselines 20261129']]);
+});
+
+test('reading the queue changes nothing on the machine: tsp only lists or describes, and the one file written is its own temp file', () => {
+  // The shell the machine runs, without the awk and sed programs (single-quoted) whose > and < are comparisons.
+  const shell = READ_SCRIPT.replace(/'[^']*'/g, "''");
+  // tsp is asked for its list (-l) and a job's details (-i), never to add, remove, kill or reorder.
+  const tsp = [...shell.matchAll(/\btsp\b(\s+-\w+)?/g)].map((m) => (m[1] ?? '').trim());
+  assert.ok(tsp.includes('-l'));
+  assert.deepEqual(tsp.filter((flag) => flag !== '-l' && flag !== '-i'), []);
+  assert.deepEqual(shell.match(/\b(kill|pkill|killall|mv|cp|tee|dd|truncate|chmod|chown|ln|mkdir|touch)\b/g), null);
+  // The one rm removes the temp file it made with mktemp, and output goes only there or to /dev/null.
+  assert.match(shell, /^C=\$\(mktemp\)$/m);
+  assert.deepEqual(shell.match(/\brm\b[^;\n]*/g), ['rm -f "$C"']);
+  const targets = [...shell.matchAll(/\d?>>?\s*("[^"]*"|\S+)/g)].map((m) => m[1]);
+  assert.ok(targets.length > 0);
+  assert.deepEqual(targets.filter((t) => t !== '/dev/null' && t !== '"$C"'), []);
+  assert.doesNotMatch(shell, /</);
 });

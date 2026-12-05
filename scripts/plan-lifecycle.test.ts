@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import {
   applyPlanActionInJournal,
   type DayJournalWithRanges,
@@ -53,4 +56,42 @@ test('a plan that was replanned or cancelled is not acted on', () => {
 test('a missed plan can still be done late', () => {
   const journal = { '9am': plan({ planStatus: 'missed', missedAt: now }) } as unknown as DayJournalWithRanges;
   assert.equal(applyPlanActionInJournal(journal, date, 'p1', { kind: 'hour', hour: '9am' }, 'complete', now).status, 'applied');
+});
+
+test('In Progress fulfils a task plan and leaves the task open; Complete closes it', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'agentic-journal-plan-action-'));
+  process.env.BACKEND_DATA_DIR = root;
+  try {
+    const d = new Date();
+    const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const writeJson = (file: string, data: unknown) => {
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, JSON.stringify(data));
+    };
+    const general = path.join(root, 'tasks', 'have-to-do.json');
+    writeJson(general, { _comment: '', tasks: [{ id: 't1', text: 'Stats HW 4' }] });
+    writeJson(path.join(root, 'tasks', 'want-to-do.json'), { _comment: '', tasks: [] });
+    writeJson(path.join(root, 'journal', `${today}.json`), { '2pm': plan() });
+    const { POST } = await import('../src/app/api/journal/plan-action/route');
+    const { NextRequest } = await import('next/server');
+    const act = async (action: 'in-progress' | 'complete') => (await POST(new NextRequest('http://localhost/api/journal/plan-action', {
+      method: 'POST',
+      body: JSON.stringify({ date: today, planId: 'p1', source: { kind: 'hour', hour: '2pm' }, action }),
+    }))).json();
+    const openIds = () => (JSON.parse(readFileSync(general, 'utf8')) as { tasks: { id: string }[] }).tasks.map((task) => task.id);
+
+    const started = await act('in-progress');
+    assert.equal(started.success, true);
+    assert.equal(started.planStatus, 'completed');
+    assert.equal(started.taskCompletionChanged, false);
+    assert.deepEqual(openIds(), ['t1']);
+
+    const done = await act('complete');
+    assert.equal(done.success, true);
+    assert.equal(done.taskCompletionChanged, true);
+    assert.deepEqual(openIds(), []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    delete process.env.BACKEND_DATA_DIR;
+  }
 });

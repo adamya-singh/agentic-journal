@@ -2,8 +2,8 @@
 // instead of Claude Code, and the session helpers read and write in-memory transcripts. The script emits the SDK
 // messages a real turn would (stream events, assistant blocks, tool results, the result), asks permission through
 // the bridge's canUseTool, and can wait for an interrupt or a message sent while it works.
-// Shapes follow what the real CLI sent through the real SDK (2.1.302 and 2.1.326, 2026-11-17, recorded in the live
-// check of docs/code-sessions-design.md): `REAL` below, the empty signed thinking it streams unless asked for
+// Shapes follow what the real CLI sent through the real SDK (2.1.302 and 2.1.326, recorded in a live check on
+// 2026-11-17): `REAL` below, the empty signed thinking it streams unless asked for
 // summaries, `thinking_tokens`, `status` and `command_lifecycle` messages around a turn, tool calls streamed with an
 // empty input first, a steer kept in the transcript as `isQueuedCommand`, and the words a stopped tool ends with.
 // Not a test file itself (the runner only picks up *.test.ts).

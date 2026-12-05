@@ -1,5 +1,5 @@
-// One Telegram message a day about what the task worker needs from Adamya (docs/task-worker-design.md, "Decided by
-// Adamya" 5). Sent at the first five-minute tick from 09:00 that has pending items he has not been told about, never
+// One Telegram message a day about what the task worker needs from Adamya (src/lib/task-work.ts keeps the items).
+// Sent at the first five-minute tick from 09:00 that has pending items he has not been told about, never
 // in quiet hours (23:00–08:00), at most once a local day; items raised later in the day wait for tomorrow's message.
 // Each line links to the task's brief on the home page. A failed send is retried on the next tick, at most three
 // tries a day. Sent through the OpenClaw CLI (`openclaw message send --channel telegram`), to

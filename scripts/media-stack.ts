@@ -6,6 +6,12 @@ import { stackConfig, stackConfigFile, vpnReady } from '../src/lib/media/stack-c
 import { assertStorage } from '../src/lib/media/acquisition-storage.ts';
 import { configureQbitRouting } from '../src/lib/media/stack-routing.ts';
 import { ArrClient, jellyCall, serviceFetch } from '../src/lib/media/stack-clients.ts';
+import {
+  journalProfile,
+  rejectingHdr,
+  type FormatItem,
+  type QualityItem,
+} from '../src/lib/media/stack-profile.ts';
 
 interface Field {
   name: string;
@@ -19,16 +25,11 @@ interface SettingsDocument {
   tags: number[];
   [key: string]: unknown;
 }
-interface QualityItem {
-  items?: QualityItem[];
-  quality?: { id: number; resolution: number; name: string };
-  allowed: boolean;
-}
 interface QualityProfile {
   id: number;
   name: string;
   items: QualityItem[];
-  formatItems: { format: number; name: string; score: number }[];
+  formatItems: FormatItem[];
   [key: string]: unknown;
 }
 interface JellyDocument {
@@ -206,31 +207,7 @@ async function provision() {
     let profile = profiles.find((p) => p.name === 'Journal 1080p SDR');
     if (!profile) {
       const schema = await client.call<QualityProfile>('qualityprofile/schema');
-      const configure = (items: QualityItem[]): QualityItem[] =>
-        items.map((item) => ({
-          ...item,
-          ...(item.items?.length ? { items: configure(item.items) } : {}),
-          allowed: item.quality
-            ? [720, 1080].includes(item.quality.resolution) && !/remux|raw/i.test(item.quality.name)
-            : true,
-        }));
-      const items = configure(schema.items);
-      const flat = items.flatMap((x: QualityItem) => (x.items?.length ? x.items : [x]));
-      const cutoff = flat
-        .filter((x: QualityItem) => x.allowed && x.quality?.resolution === 1080)
-        .at(-1)?.quality?.id;
-      if (!cutoff) throw new Error('No 1080p qualities available.');
-      profile = await client.call<QualityProfile>('qualityprofile', {
-        ...schema,
-        id: undefined,
-        name: 'Journal 1080p SDR',
-        upgradeAllowed: false,
-        cutoff,
-        items,
-        minFormatScore: 0,
-        cutoffFormatScore: 0,
-        language: { id: -2, name: 'Original' },
-      });
+      profile = await client.call<QualityProfile>('qualityprofile', journalProfile(schema));
     }
     (kind === 'film' ? c.radarr : c.sonarr).profileId = profile.id;
     writePrivate(stackConfigFile(), c);
@@ -251,18 +228,7 @@ async function provision() {
         ],
       });
     const latestProfile = await client.call<QualityProfile>(`qualityprofile/${profile.id}`);
-    await client.call(
-      `qualityprofile/${profile.id}`,
-      {
-        ...latestProfile,
-        minFormatScore: 0,
-        formatItems: [
-          ...latestProfile.formatItems.filter((f) => f.format !== hdr.id),
-          { format: hdr.id, name: hdr.name, score: -10000 },
-        ],
-      },
-      'PUT',
-    );
+    await client.call(`qualityprofile/${profile.id}`, rejectingHdr(latestProfile, hdr), 'PUT');
     const folders = await client.call<SettingsDocument[]>('rootfolder');
     const folder = `/data/library/${kind === 'film' ? 'movies' : 'shows'}`;
     if (!folders.some((f) => f.path === folder)) await client.call('rootfolder', { path: folder });

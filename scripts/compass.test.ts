@@ -41,6 +41,7 @@ import {
   authorKind,
   commitKind,
   gitAvailable,
+  gitEnv,
   isCompassRepo,
   listCommits,
   listHistory,
@@ -507,7 +508,7 @@ function restoreEnv() {
 const req = (p = '') => new NextRequest(`http://localhost/api/compass${p}`);
 async function call(p = '') {
   const res = await GET(req(p));
-  return { status: res.status, body: await res.json() };
+  return { status: res.status, body: await res.json(), cache: res.headers.get('cache-control') };
 }
 
 // ---------- pure helpers ----------
@@ -981,12 +982,14 @@ describe('reader', () => {
     assert.equal(overview.body.data.periods.length, 3);
     assert.equal(overview.body.data.drafts[0].id, DRAFT);
     assert.match(overview.body.data.today, /^\d{4}-\d{2}-\d{2}$/);
+    assert.equal(overview.cache, 'no-store', 'a read is never cached');
 
     const p1 = await call(`/periods/${P1}`);
     assert.equal(p1.status, 200);
     assert.equal(p1.body.data.compass.source, 'snapshot');
     const cur = await call(`/periods/${SEED_ID}`);
     assert.equal(cur.body.data.compass.source, 'current');
+    assert.deepEqual([p1.cache, cur.cache], ['no-store', 'no-store']);
 
     for (const p of ['/periods/2020-01-01--2020-02-01', '/periods/..%2F..%2Fetc', '/periods/x', '/nope', '/history/zzz', '/history/abc', `/periods/${P1}/log`]) {
       const r = await call(p);
@@ -1000,6 +1003,7 @@ describe('reader', () => {
     assert.equal(history.body.data.scope, 'short');
     assert.equal(history.body.data.limit, 30, 'an out-of-range limit falls back to the default, like the media route');
     assert.equal(typeof history.body.data.error, 'string');
+    assert.equal(history.cache, 'no-store');
   });
 
   it('API: a missing directory answers 200 with available:false', async () => {
@@ -1150,6 +1154,32 @@ describe('git history', { skip: hasGit ? false : 'git is not installed' }, () =>
     assert.equal(overview.body.data.longTerm.mirroredAtSource, 'git');
   });
 
+  it('every git command the reader runs is a read-only one', async () => {
+    const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'compass-git-bin-'));
+    const log = path.join(bin, 'calls.log');
+    fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexec git "$@"\n`, { mode: 0o755 });
+    process.env.OPENCLAW_COMPASS_GIT = path.join(bin, 'git');
+    resetGitCacheForTests();
+    try {
+      readOverview(root, '2026-10-20');
+      for (const scope of ['short', 'long', 'all'] as const) listHistory(root, scope, 5);
+      assert.ok(showCommit(root, shas.pulse));
+      for (const p of ['', '/history', `/history/${shas.pulse}`, `/periods/${P1}`]) assert.equal((await call(p)).status, 200, p);
+      const subcommands = fs.readFileSync(log, 'utf8').trim().split('\n').map((line) => {
+        const words = line.split(' ');
+        while (words[0] === '-C' || words[0] === '-c') words.splice(0, 2);
+        return words[0] === 'remote' ? `remote ${words[1]}` : words[0];
+      });
+      assert.ok(subcommands.length > 10);
+      const readOnly = ['--version', 'log', 'show', 'rev-parse', 'symbolic-ref', 'remote get-url'];
+      assert.deepEqual([...new Set(subcommands)].filter((c) => !readOnly.includes(c)), []);
+    } finally {
+      delete process.env.OPENCLAW_COMPASS_GIT;
+      resetGitCacheForTests();
+      fs.rmSync(bin, { recursive: true, force: true });
+    }
+  });
+
   it('a compass/ folder inside another repo is not treated as that repo', () => {
     const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'compass-parent-'));
     try {
@@ -1215,5 +1245,82 @@ describe('git history', { skip: hasGit ? false : 'git is not installed' }, () =>
       resetGitCacheForTests();
     }
     assert.equal(gitAvailable(), true);
+  });
+});
+
+// ---------- read-only guarantees ----------
+
+describe('read-only guarantees', () => {
+  const src = path.join(import.meta.dirname, '..', 'src');
+  const routeFile = path.join(src, 'app/api/compass/[[...path]]/route.ts');
+  const libDir = path.join(src, 'lib/compass');
+  const readerFiles = [...fs.readdirSync(libDir).filter((f) => f.endsWith('.ts')).map((f) => path.join(libDir, f)), routeFile];
+
+  it('the API answers GET and nothing else', async () => {
+    const route = await import('../src/app/api/compass/[[...path]]/route.ts');
+    const verbs = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
+    assert.deepEqual(Object.keys(route).filter((k) => verbs.includes(k)), ['GET']);
+  });
+
+  it('the reader never writes a file and never calls the network', () => {
+    assert.ok(readerFiles.length >= 8);
+    const forbidden = /writeFile|appendFile|mkdir|\brm(Sync)?\(|unlink|rename|copyFile|createWriteStream|fetch\(|https?\.request|from 'node:(https?|net)'/;
+    for (const file of readerFiles) assert.doesNotMatch(fs.readFileSync(file, 'utf8'), forbidden, file);
+    // Only git.ts runs a program, and every program it runs is git.
+    const runners = readerFiles.filter((file) => /child_process/.test(fs.readFileSync(file, 'utf8').replace(/\/\/[^\n]*/g, '')));
+    assert.deepEqual(runners.map((file) => path.basename(file)), ['git.ts']);
+    const gitSrc = fs.readFileSync(path.join(libDir, 'git.ts'), 'utf8');
+    const execs = [...gitSrc.matchAll(/execFileSync\(\s*([^,]+),\s*(\[[^\]]*\])/g)].map((m) => [m[1].trim(), m[2].replace(/\s+/g, ' ')]);
+    assert.deepEqual(execs, [['gitBin()', "['-C', dir, '-c', 'color.ui=never', '-c', 'core.quotePath=false', ...args]"], ['bin', "['--version']"]]);
+    assert.match(gitSrc, /const bin = gitBin\(\);/);
+  });
+
+  it('every git subcommand in the reader is a read-only one', () => {
+    const gitSrc = fs.readFileSync(path.join(libDir, 'git.ts'), 'utf8');
+    const readOnly = ['log', 'show', 'rev-parse', 'symbolic-ref', 'remote get-url'];
+    const calls = [...gitSrc.matchAll(/runGit\(\s*\w+,\s*(\[[^\]]*\]|\w+)\s*\)/g)].map((m) => {
+      const list = m[1].startsWith('[') ? m[1] : new RegExp(`const ${m[1]} = (\\[[^\\]]*\\])`).exec(gitSrc)?.[1] ?? '';
+      const words = [...list.matchAll(/'([^']*)'/g)].map((w) => w[1]);
+      return words[0] === 'remote' ? `remote ${words[1]}` : words[0];
+    });
+    assert.equal(calls.length, (gitSrc.match(/runGit\(/g) ?? []).length - 1, 'every call site is read (the one left is the definition)');
+    assert.deepEqual(calls.filter((c) => !readOnly.includes(c ?? '')), []);
+  });
+
+  it('git runs with every GIT_* variable removed and terminal prompts off', () => {
+    const env = gitEnv({ PATH: '/usr/bin', GIT_DIR: '/elsewhere/.git', GIT_WORK_TREE: '/elsewhere', GIT_INDEX_FILE: '/tmp/i', GIT_TERMINAL_PROMPT: '1' });
+    assert.equal(env.PATH, '/usr/bin');
+    assert.deepEqual(Object.keys(env).filter((k) => k.startsWith('GIT_')), ['GIT_TERMINAL_PROMPT']);
+    assert.equal(env.GIT_TERMINAL_PROMPT, '0');
+  });
+
+  it('client components never import the server-only compass barrel, only its client-safe modules', () => {
+    const files: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (/\.tsx?$/.test(entry.name)) files.push(full);
+      }
+    };
+    walk(src);
+    const clientSafe = ['types', 'dates', 'markdown-sections', 'front-matter'];
+    const directive = /^(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*['"]use client['"]/;
+    const used = new Set<string>();
+    for (const file of files) {
+      const text = fs.readFileSync(file, 'utf8');
+      if (!directive.test(text)) continue;
+      for (const m of text.matchAll(/(?:from|import\()\s*['"]([^'"]*lib\/compass(?:\/[\w.-]+)?)['"]/g)) {
+        const mod = /lib\/compass(?:\/([\w-]+)(?:\.ts)?)?$/.exec(m[1])?.[1] ?? 'index';
+        assert.ok(clientSafe.includes(mod), `${path.relative(src, file)} imports ${m[1]}`);
+        used.add(mod);
+      }
+    }
+    assert.ok(used.size > 0, 'the scan found the compass page');
+    // What the client-safe modules import is client-safe too.
+    for (const name of clientSafe) {
+      for (const m of fs.readFileSync(path.join(libDir, `${name}.ts`), 'utf8').matchAll(/from\s+['"]([^'"]+)['"]/g))
+        assert.ok(clientSafe.some((safe) => m[1] === `./${safe}.ts` || m[1] === `./${safe}`), `${name}.ts imports ${m[1]}`);
+    }
   });
 });

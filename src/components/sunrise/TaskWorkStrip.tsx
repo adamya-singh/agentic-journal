@@ -1,6 +1,6 @@
 'use client';
 
-// OpenClaw's task worker in a task's brief (docs/task-worker-design.md, "Where Adamya sees it"): one line on where
+// OpenClaw's task worker in a task's brief, one of the places Adamya sees it (src/lib/task-work.ts): one line on where
 // the task stands with OpenClaw, the switch that hands it over or takes it back, and what OpenClaw waits on him for,
 // oldest first: an email to approve (its exact recipient and words, which he can edit), a question, "Looks done",
 // "Did this go out?". His yes to "Looks done" closes the task through the brief's own Done.

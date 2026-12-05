@@ -1,5 +1,5 @@
-// OpenClaw's task worker cron (docs/task-worker-design.md, "Cost"). Declared once with a six-hourly schedule as a
-// safety net; the Journal wakes it with `cron run` only when a claim would return a task, the cron is not already
+// OpenClaw's task worker cron (rules in src/lib/task-work.ts), kept cheap. Declared once with a six-hourly
+// schedule as a safety net; the Journal wakes it with `cron run` only when a claim would return a task, the cron is not already
 // running and OpenClaw's browser is free. Wakes are throttled, and a run that claimed nothing (or a wake that failed)
 // backs the next one off, so a broken skill cannot loop. TASK_WORKER_DISABLED=1 turns off declaring and waking (the
 // claim route honours it too). Like the other Journal crons, an existing job is never rewritten from here: bump the

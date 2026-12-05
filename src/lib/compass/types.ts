@@ -1,5 +1,5 @@
 // Shapes shared by the compass reader, the /api/compass route and the /compass page.
-// The compass itself lives in OpenClaw's workspace (a git repo of markdown files, see docs/compass.md);
+// The compass itself lives in OpenClaw's workspace (a git repo of markdown files);
 // the Journal only reads it. Everything here is plain JSON so it can cross the API boundary.
 
 /** The seven H2 headings a short-term compass must carry, in order. */

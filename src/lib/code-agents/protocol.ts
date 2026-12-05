@@ -2,7 +2,6 @@
 // session as the Journal links it to a task, its turns and items, approvals, state, usage, models and picks, and the
 // events the stream sends. The hub, the routes, the stream, the browser and (later) the Claude bridge share it.
 // Plain JSON only, no classes; pure, with no node imports, so the browser can import it.
-// docs/code-sessions-design.md describes it in full.
 
 export type AgentKind = 'codex' | 'claude-code';
 export const AGENT_KINDS: readonly AgentKind[] = ['codex', 'claude-code'];
@@ -24,7 +23,7 @@ export type SessionState = 'idle' | 'working' | 'needs-you' | 'failed' | 'offlin
  * config.toml, Claude Code's settings). The other four are the same steps for every agent:
  * ask (asks before anything that is not plainly safe), auto-edit (edits files in its folder, asks for the rest),
  * plan (reads and plans, changes nothing), full (does anything without asking). How each agent maps them is in
- * PERMISSION_MAPPING and in the design doc.
+ * PERMISSION_MAPPING below.
  */
 export type PermissionMode = 'own' | 'ask' | 'auto-edit' | 'plan' | 'full';
 /** A mode the Journal sets itself, rather than leaving it to the agent's own settings. */

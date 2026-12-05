@@ -1,6 +1,6 @@
 'use client';
 
-// OpenClaw's tray on the home page's ground (docs/task-worker-design.md, "Where Adamya sees it"): everything OpenClaw
+// OpenClaw's tray on the home page's ground, where Adamya sees the task worker (src/lib/task-work.ts): everything OpenClaw
 // waits on him for across tasks, drawn with the brief's own item cards; what it is on now; what waits on someone
 // else; the tasks where one answer would let it start; and the switch that lets it look through his other tasks on
 // its own. The chip that opens it (engine.ts) counts what waits on him.

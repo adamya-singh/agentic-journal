@@ -23,7 +23,7 @@ export function taskWorkFilePath(): string {
 
 function emptyFile(): TaskWorkFile {
   return {
-    _comment: 'OpenClaw task worker state, keyed by task id. See docs/task-worker-design.md.',
+    _comment: 'OpenClaw task worker state, keyed by task id. Rules in src/lib/task-work.ts.',
     version: 1,
     meta: emptyTaskWorkMeta(),
     records: {},

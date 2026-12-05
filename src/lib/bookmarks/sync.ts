@@ -422,7 +422,10 @@ async function readFolderPages(accountId: string, folderId: string | undefined, 
   }
   throw new XError('invalid_request', 'A bookmark folder is too large to import.');
 }
-/** X returns only a folder's newest posts, this many at most (see docs/x-bookmarks.md). */
+/**
+ * X returns only a folder's newest posts, this many at most, and rejects pagination (a known X bug:
+ * https://devcommunity.x.com/t/bookmark-folder-endpoint-returns-only-20-ids-and-rejects-pagination-parameters/267427).
+ */
 const FOLDER_API_CAP = 20;
 /**
  * The posts to record for one folder after reading it from X. A read under the cap is the whole

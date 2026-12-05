@@ -3,12 +3,17 @@
 // applied without touching what is drawn, and the sky's count and bubble naming the agent.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import {
   accountLine, applySessionEvent, chatsState, codeLinkOf, codeRowId, commandOutcome, diffCounts, failureText, formatDuration, isInternalHref, limitResetsAt, limitsLine,
   linkUnread, mergeChatRows, namesLine, parseDiff, placeGroups, placeLine, resumeCommand, sessionGlance, sessionPill, skyChats, skyTalk,
   stepsSummary, storedState, toolInputLine, turnBlocks,
 } from '../src/lib/code-sessions-ui';
 import { chatsLine } from '../src/components/sunrise/glance';
+import { AGENT_MARKDOWN } from '../src/components/sunrise/code-sessions/agent-markdown';
 import type { CodeSessionLink, SessionItem, SessionSummary, SessionTurn } from '../src/lib/code-agents/protocol';
 import type { ChatThreadSummary } from '../src/lib/task-chat';
 
@@ -213,4 +218,12 @@ test('the sky counts coding sessions and names the agent', () => {
   assert.deepEqual(skyTalk(claw, [asking], NOW)!.waiting, { ...claw.waiting, more: 1 });
   assert.equal(skyTalk(claw, [link()], NOW), claw);
   assert.equal(skyTalk(null, [], NOW), null);
+});
+
+test('an agent’s markdown never draws an image: its address is shown as a link to open by hand', () => {
+  const draw = (text: string) => renderToStaticMarkup(React.createElement(ReactMarkdown, { remarkPlugins: [remarkGfm], components: AGENT_MARKDOWN }, text));
+  const html = draw('![a](https://x/y.png)');
+  assert.ok(!html.includes('<img'), html);
+  assert.match(html, /<a href="https:\/\/x\/y\.png" target="_blank" rel="noopener noreferrer" title="https:\/\/x\/y\.png">Image: a<\/a>/);
+  assert.ok(!draw('![](https://x/y.png "t") and <img src="https://x/z.png">').includes('<img'));
 });

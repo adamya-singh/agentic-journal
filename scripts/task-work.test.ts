@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { before, beforeEach, describe, test } from 'node:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { NextRequest } from 'next/server';
 import type { TaskSortEntry, TaskSortVerdict, TaskWork, TaskWorkMeta, TaskWorkRef, TaskWorkStatus } from '../src/lib/task-work';
 
-// The task worker's record and rules (docs/task-worker-design.md, stage 1): nothing here calls OpenClaw.
+// The task worker's record and rules (src/lib/task-work.ts): nothing here calls OpenClaw.
 const root = mkdtempSync(path.join(tmpdir(), 'agentic-journal-task-work-'));
 const backend = path.join(root, 'backend');
 const tasksDir = path.join(backend, 'tasks');
@@ -964,5 +965,55 @@ describe('an action card handed to OpenClaw', () => {
     const res = await json(await decidePost({ id: card.id, verdict: 'agree', reason: 'Yes', outcome: 'hand' }));
     assert.equal(res.status, 200, 'his agreeing on a card is his word: it hands the task back');
     assert.equal(rec('boom')!.status, 'queued');
+  });
+});
+
+describe('what every run is told and who moves the status', () => {
+  test('the "never" rule handed to every run forbids paying, accepting terms, doing his coursework, assessments or applications, deleting, and editing the task', () => {
+    const never = lib.TASK_WORK_RULES.find((rule) => rule.startsWith('Never'));
+    assert.ok(never, 'TASK_WORK_RULES has a "Never" rule');
+    for (const clause of [
+      'spend money or enter payment details',
+      'sign or accept terms',
+      'submit or write graded coursework, an online assessment or a job application',
+      'delete anything',
+      'complete, reword, re-date or remove the task itself',
+    ]) assert.ok(never.includes(clause), `the never rule says: ${clause}`);
+    actions.handTaskWork('boom', true);
+    assert.ok(actions.claimTaskWork()!.rules.includes(never), 'the claim hands the rule to the run');
+  });
+
+  test('a task\'s work status is written only by setTaskWorkStatus (and createTaskWork) in src/lib/task-work.ts', () => {
+    const srcDir = fileURLToPath(new URL('../src/', import.meta.url));
+    const owner = path.join(srcDir, 'lib', 'task-work.ts');
+    const union = /export type TaskWorkStatus = ([^;]+);/.exec(readFileSync(owner, 'utf8'))?.[1] ?? '';
+    const statuses = [...union.matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    assert.ok(statuses.includes('needs-you'), 'the TaskWorkStatus union was read from the code');
+    // 'queued' is also the status of other queues (Omi audio, the brief agent, media, bookmarks), so outside the
+    // modules that import task-work only the statuses no other queue uses are looked for.
+    const shared = new Set(['queued']);
+    const setTo = (values: string[]) => new RegExp(`\\bstatus['"]?\\s*(?::|=(?![=>]))\\s*['"](?:${values.join('|')})['"](?!\\s*\\|)`);
+    const anyStatus = setTo(statuses);
+    const ownStatus = setTo(statuses.filter((s) => !shared.has(s)));
+    const assignsStatus = /(?<!\bthis)\.status\s*=(?![=>])/;
+    const importsTaskWork = /from ['"](?:@\/lib\/|(?:\.\.?\/)+(?:lib\/)?)task-work['"]/;
+    const sources = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const full = path.join(dir, entry.name);
+      return entry.isDirectory() ? sources(full) : /\.tsx?$/.test(entry.name) ? [full] : [];
+    });
+    const found: string[] = [];
+    for (const file of sources(srcDir)) {
+      if (file === owner) continue;
+      const text = readFileSync(file, 'utf8');
+      const handlesWork = importsTaskWork.test(text);
+      text.split('\n').forEach((raw, index) => {
+        if (/^\s*(?:\/\/|\*|\/\*)/.test(raw)) return;
+        const line = raw.replace(/\s\/\/\s.*$/, '');
+        if ((handlesWork ? anyStatus : ownStatus).test(line) || (handlesWork && assignsStatus.test(line))) {
+          found.push(`${path.relative(srcDir, file)}:${index + 1}: ${line.trim()}`);
+        }
+      });
+    }
+    assert.deepEqual(found, [], 'set the status with setTaskWorkStatus instead');
   });
 });

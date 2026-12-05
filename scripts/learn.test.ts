@@ -2684,7 +2684,7 @@ test('fix: a run that began the fix step while it was serial finishes normally; 
   fs.writeFileSync(path.join(dir, 'learn', id, 'claims.json'), JSON.stringify(legacy, null, 2));
   // It holds the whole card: nothing is wanted, a new run waits.
   let card = cardOrRefuse(id);
-  let claims = settle(card, readClaims(id), NOW);
+  const claims = settle(card, readClaims(id), NOW);
   assert.deepEqual([claims.claims, wanted(card, claims), unitsLeft(card, notHeld(claims))], [legacy.claims, 0, 0]);
   const other = begin(id, NOW, 'r-new');
   assert.deepEqual([other.step.kind, other.claim], ['wait', null]);

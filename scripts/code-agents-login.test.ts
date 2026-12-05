@@ -149,12 +149,13 @@ test('`claude auth login` runs without anything that points it at another login,
   assert.equal(loginFailure('Login failed: bad SECRET-1 at https://x.example/a?b\n', 'SECRET-1'), 'Login failed: bad … at (link)');
 });
 
-test('Codex: no sign-in starts while it is signed in; other devices are not offered yet', async () => {
+test('Codex: no sign-in starts while it is signed in; a device the Journal does not know is refused', async () => {
   codexSignedIn = true;
   const refused = await json(await post({ action: 'login', taskId: TASK, agent: 'codex' }));
   assert.deepEqual([refused.status, refused.body.error], [409, 'Codex is signed in on laptop already.']);
   assert.ok(!fake.received.some((m) => m.method === 'account/login/start'));
-  assert.equal((await post({ action: 'login', taskId: TASK, agent: 'codex', host: 'mac' })).status, 400);
+  const unknown = await json(await post({ action: 'login', taskId: TASK, agent: 'codex', host: 'mac' }));
+  assert.deepEqual([unknown.status, unknown.body.error], [400, 'No device is called mac.']);
   assert.equal((await get(`id=${TASK}&login=codex&host=mac`)).status, 400);
   assert.equal((await post({ action: 'login', taskId: TASK, agent: 'codex' }, {})).status, 403);
   assert.equal(await loginNow('codex'), null);

@@ -1,4 +1,4 @@
-// What OpenClaw's task worker knows about each task, and the rules it runs by (docs/task-worker-design.md).
+// What OpenClaw's task worker knows about each task, and the rules it runs by.
 // The Journal decides which task is next and keeps one record per task in a sidecar; OpenClaw claims one task,
 // takes one step, and closes the run with one update. Outward acts (an email, a form) happen only on items
 // Adamya approved, with the text he approved, and a run that dies mid-act is asked about, never repeated.
@@ -134,8 +134,8 @@ export function emptyTaskWorkMeta(): TaskWorkMeta {
 
 // ───────────── transitions ─────────────
 
-// The design's table, plus five moves it left out: a chat's progress with waitingOn starts waiting from any
-// idle state, a chat that clears waitingOn rests it, a chat that says it waits on Adamya himself asks him (from
+// Every allowed move, including five beyond the worker's own loop: a chat's progress with waitingOn starts
+// waiting from any idle state, a chat that clears waitingOn rests it, a chat that says it waits on Adamya himself asks him (from
 // any idle state), three weeks of silence asks Adamya, and every item declined rests the task.
 const ALLOWED: Record<TaskWorkStatus | 'none', readonly TaskWorkStatus[]> = {
   none: ['queued', 'waiting', 'needs-you', 'off'],

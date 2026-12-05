@@ -255,6 +255,17 @@ test('a stale page, a failed rehearsal or a machine with sending turned off send
   assert.equal(readLaunch('54')!.state, 'unknown');
 });
 
+test('a send left in sending reads as lost (unknown) once it is more than ten minutes old, and not before', async () => {
+  await planned();
+  const sentAt = new Date('2026-12-01T14:00:00Z');
+  beginSend('54', 'send', readLaunch('54')!.planSha, 'end', sentAt);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(data, 'experiments', 'launches.json'), 'utf8')).launches['54'].state, 'sending');
+  assert.equal(readLaunch('54', sentAt.getTime() + 9 * 60_000)!.state, 'sending');
+  const lost = readLaunch('54', sentAt.getTime() + 11 * 60_000)!;
+  assert.equal(lost.state, 'unknown');
+  assert.match(lost.error, /never finished/);
+});
+
 test('once sent, the monitor finds its place in line; its charts are read over ssh with the request on stdin, and the last ones kept', async () => {
   const l = await planned();
   await post({ id: '54', action: 'send', planSha: l.planSha });

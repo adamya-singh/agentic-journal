@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { NextRequest } from 'next/server';
-import type { JobApplicationQuestion } from '../src/lib/types';
+import type { JobApplicationQuestion, JobEmailUpdatesState } from '../src/lib/types';
 
 const testRoot = mkdtempSync(path.join(tmpdir(), 'agentic-journal-applications-'));
 const jobsDir = path.join(testRoot, 'jobs');
@@ -971,7 +971,7 @@ describe('job application state', () => {
         docAppend: { status: 'failed', entry: store.buildGoogleDocAutoAnswerEntry({ question: question.prompt, company: 'Example', role: 'Machine Learning Engineer', answer }), attemptedAt: now, error: 'unavailable' } }] });
     const reviewsBefore = store.readJobApplicationsStore().reviewItems.length;
     assert.equal((await postUpdate(payload('08/2025'))).status, 400);
-    let data = store.readJobApplicationsStore();
+    const data = store.readJobApplicationsStore();
     assert.equal(data.applications['saved-new'].questions[0].resolution, 'pending');
     assert.equal(data.reviewItems.length, reviewsBefore);
     assert.equal((await postUpdate({ action: 'record-questions', listingId: 'saved-new', leaseToken: 'date-lease', retainLease: true,
@@ -1455,6 +1455,8 @@ describe('job application state', () => {
     });
     const bankBefore = store.readJobApplicationsStore().answerBank;
     assert.equal((await postReview({ listingId: 'saved-new', action: 'cancel-application', reason: '  ' })).status, 400);
+    // A reason is at most 2000 characters; a longer one is refused and nothing is cancelled.
+    assert.equal((await postReview({ listingId: 'saved-new', action: 'cancel-application', reason: 'x'.repeat(2001) })).status, 400);
     assert.equal(store.readJobApplicationsStore().applications['saved-new'].status, 'awaiting-user-input');
     const response = await postReview({ listingId: 'saved-new', action: 'cancel-application', reason: '  Outside the US — Canada only  ' });
     assert.equal(response.status, 200);
@@ -2034,6 +2036,16 @@ describe('job application state', () => {
     const after = await (await emailUpdatesRoute.GET(new NextRequest('http://localhost/api/jobs/applications/email-updates'))).json();
     assert.ok(after.knownMessageIds.includes('early-ack'));
     restoreListingStatus('saved-old', 'saved');
+  });
+
+  test('every email the pass records is marked as seen alongside unconfirmed Submits, whatever its outcome', async () => {
+    // Intentional: once recorded, an email never gets the second look that older set-aside mail gets.
+    const { markEmailProcessed } = await import('../src/app/api/jobs/email-update-utils');
+    const state: JobEmailUpdatesState = { enabled: true, pending: [], processed: {} };
+    for (const outcome of ['applied', 'queued', 'ignored'] as const) {
+      markEmailProcessed(state, outcome, { at: now, outcome });
+      assert.deepEqual(state.processed[outcome], { at: now, outcome, sawUnconfirmedSubmits: true });
+    }
   });
 
   test('submitted by hand in OpenClaw\'s browser closes out every blocker', async () => {

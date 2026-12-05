@@ -30,9 +30,9 @@ export function gitBin(): string {
 }
 
 /** The server's env minus every GIT_* key (a request must never inherit an index or work-tree override). */
-function gitEnv(): NodeJS.ProcessEnv {
+export function gitEnv(base: Record<string, string | undefined> = process.env): NodeJS.ProcessEnv {
   const env: Record<string, string | undefined> = {};
-  for (const [key, value] of Object.entries(process.env)) {
+  for (const [key, value] of Object.entries(base)) {
     if (!key.startsWith('GIT_')) env[key] = value;
   }
   env.GIT_TERMINAL_PROMPT = '0';

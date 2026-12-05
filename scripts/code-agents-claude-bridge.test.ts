@@ -22,7 +22,7 @@ let server: BridgeServer;
 let dir: string;
 let cwd: string;
 let socketPath: string;
-let auth: AuthInfo = { loggedIn: true, authMethod: 'claude.ai', subscriptionType: 'max' };
+const auth: AuthInfo = { loggedIn: true, authMethod: 'claude.ai', subscriptionType: 'max' };
 const clients: RpcClient[] = [];
 
 interface Heard { method: string; params: any }
@@ -597,4 +597,17 @@ test('Stop in the middle of a command: it reads stopped, not declined, live and 
   const t = history.turns[0];
   assert.deepEqual([t.status, t.items.map((i: any) => `${i.kind}:${i.status ?? ''}`)], ['interrupted', ['user:', 'command:failed']]);
   assert.ok(t.endedAt - t.startedAt < 60_000);
+});
+
+test('a mode the bridge cannot read, or none at all, runs as edit freely (acceptEdits), never as its own settings', async () => {
+  const { rpc, events } = await open();
+  for (const picks of [{ model: null, effort: null, mode: 'yolo' }, { model: null, effort: null }, undefined]) {
+    const { sessionId: id } = await rpc.request<any>('session/start', { cwd, picks, title: 'An odd mode' });
+    const before = sdk.queries.length;
+    sdk.script = async (ctx) => { ctx.text('msg_m', 'ok'); ctx.result(); };
+    await rpc.request('turn/send', { sessionId: id, text: 'Go', picks });
+    await until(() => events(id).some((e) => e.type === 'turn-completed'));
+    assert.equal(sdk.queries.length, before + 1);
+    assert.equal(sdk.queries[before]!.options.permissionMode, 'acceptEdits', JSON.stringify(picks));
+  }
 });

@@ -8,6 +8,12 @@ import { spawnSync } from 'node:child_process';
 
 // Exercise the actual CLI and persistence lock using synthetic state and PNG evidence.
 const repository = process.cwd();
+type FixtureApplication = {
+  attemptCount: number;
+  questions: Record<string, unknown>[];
+  lease?: { token: string; claimedAt: string; expiresAt: string };
+  [key: string]: unknown;
+};
 test('repair preserves workflow state, retains evidence, and rejects stale or unreviewed images', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'question-image-repair-test-'));
   try {
@@ -22,7 +28,7 @@ test('repair preserves workflow state, retains evidence, and rejects stale or un
       resolution: 'answered', discoveredAt: timestamp, answer: 'Saved answer',
       answerScreenshot: { id: 'fcb5baed-251d-48df-9155-485da4608cd0', attemptCount: 2,
         capturedAt: timestamp, width: 120, height: 20, byteSize: png.length } };
-    const application: any = { listingId, status: 'submitted', resumeVariant: 'swe', attemptCount: 2,
+    const application: FixtureApplication = { listingId, status: 'submitted', resumeVariant: 'swe', attemptCount: 2,
       statusHistory: [], questions: [question], createdAt: timestamp, updatedAt: timestamp,
       reviewHoldSince: timestamp, submittedAt: timestamp };
     const original = { schemaVersion: 3, workerEnabled: false,
@@ -40,8 +46,8 @@ test('repair preserves workflow state, retains evidence, and rejects stale or un
         ...(apply ? ['--apply'] : [])], { cwd: repository, encoding: 'utf8', env: { ...process.env,
           JOB_APPLICATION_JOBS_DIR: directory, JOB_APPLICATION_SCREENSHOTS_DIR: path.join(directory, 'images') } });
     };
-    const strip = (store: any) => {
-      for (const app of Object.values(store.applications) as any[]) for (const q of app.questions) delete q.answerScreenshot;
+    const strip = (store: { applications: Record<string, { questions: Record<string, unknown>[] }> }) => {
+      for (const app of Object.values(store.applications)) for (const q of app.questions) delete q.answerScreenshot;
       return store;
     };
     assert.equal(run().status, 0);
@@ -60,7 +66,7 @@ test('repair preserves workflow state, retains evidence, and rejects stale or un
     const applied = run(true);
     assert.equal(applied.status, 0, applied.stderr);
     const after = JSON.parse(fs.readFileSync(storePath, 'utf8'));
-    const replacement = after.applications[listingId].questions.find((q: any) => q.id === question.id).answerScreenshot;
+    const replacement = after.applications[listingId].questions.find((q: { id: string }) => q.id === question.id).answerScreenshot;
     assert.notEqual(replacement.id, rows[0].oldScreenshotId);
     assert.deepEqual(fs.readFileSync(path.join(directory, 'images/question-answers', `${replacement.id}.png`)), fs.readFileSync(image));
     assert.ok(fs.existsSync(source));

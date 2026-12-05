@@ -422,3 +422,53 @@ test('new metadata persists, enrichment is idempotent and read endpoints do not 
     rmSync(root, { recursive: true, force: true });
   }
 });
+test('resume match never reaches the AI report: the analysis fingerprint is the same with and without it', async () => {
+  const { evidenceBundle, fingerprint } = await import('../src/app/api/jobs/overview/analysis/service');
+  const matched = application();
+  matched.resumeMatch = { score: 87, label: 'Strong Resume Match', matchedKeywords: ['PyTorch'], recordedAt: '2026-09-01T12:00:00Z', attemptCount: 1 };
+  const withMatch = view(matched);
+  assert.equal(withMatch.rows[0].resumeMatch?.score, 87);
+  assert.equal(fingerprint(withMatch), fingerprint(view()));
+  assert.ok(!JSON.stringify(evidenceBundle(withMatch)).includes('Strong Resume Match'));
+});
+test('the overview cron is declared at 9 AM New York time only when OpenClaw has none, and startup skips it when disabled', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'overview-cron-test-'));
+  const log = path.join(root, 'calls.log');
+  const jobs = path.join(root, 'jobs.json');
+  const stub = path.join(root, 'openclaw-stub.js');
+  writeFileSync(stub, `
+    const fs = require('fs');
+    const args = process.argv.slice(2);
+    fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n');
+    if (args[1] === 'list') process.stdout.write(JSON.stringify({ jobs: JSON.parse(fs.readFileSync(${JSON.stringify(jobs)}, 'utf8')) }));
+    else process.stdout.write('{"ok":true}');
+  `);
+  const previous = process.env.OPENCLAW_CLI_PATH;
+  process.env.OPENCLAW_CLI_PATH = stub;
+  try {
+    const { ensureOverviewCron } = await import('../src/app/api/jobs/overview/scheduler');
+    const calls = () => readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as string[]);
+    writeFileSync(jobs, JSON.stringify([{ id: 'old', name: 'Agentic Journal Job Overview Analysis', enabled: false }]));
+    await ensureOverviewCron();
+    assert.deepEqual(calls(), [['cron', 'list', '--all', '--json']]);
+    writeFileSync(jobs, '[]');
+    await ensureOverviewCron();
+    const add = calls()[2];
+    const flag = (name: string) => add[add.indexOf(name) + 1];
+    assert.deepEqual(add.slice(0, 2), ['cron', 'add']);
+    assert.equal(flag('--cron'), '0 9 * * *');
+    assert.equal(flag('--tz'), 'America/New_York');
+    assert.equal(calls().length, 3);
+  } finally {
+    if (previous === undefined) delete process.env.OPENCLAW_CLI_PATH;
+    else process.env.OPENCLAW_CLI_PATH = previous;
+    rmSync(root, { recursive: true, force: true });
+  }
+  // JOB_OVERVIEW_SCHEDULER_DISABLED=1 is read by the startup hook, which then never calls ensureOverviewCron.
+  const startup = readFileSync(new URL('../src/instrumentation.ts', import.meta.url), 'utf8');
+  assert.equal(startup.match(/ensureOverviewCron\(\)/g)?.length, 1);
+  assert.match(
+    startup,
+    /if \(process\.env\.JOB_OVERVIEW_SCHEDULER_DISABLED !== '1'\) \{\s*const \{ ensureOverviewCron \} = await import\('\.\/app\/api\/jobs\/overview\/scheduler'\);\s*ensureOverviewCron\(\)/,
+  );
+});

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Puts the Claude Code bridge (bridge/) on one of Adamya's devices, so the Journal can run Claude Code sessions there
-# over ssh with that device's own `claude`, login and transcripts (docs/code-sessions-design.md, "Other devices").
+# over ssh with that device's own `claude`, login and transcripts (see remoteBridgeTransport in src/lib/code-agents/claude.ts).
 #
 #   scripts/install-claude-bridge.sh <host>            a proj host (wsl, mac) or an ssh alias (win11, macbook)
 #   scripts/install-claude-bridge.sh --local           this machine (see the note on this laptop below)

@@ -25,7 +25,7 @@ if (command === 'help') {
           'cancel',
           'resume',
         ],
-        note: 'Only sync/resume/folders call X. Configure connection and billing at /bookmarks.',
+        note: 'Only sync/resume/folders/folder call X. Configure connection and billing at /bookmarks.',
       },
       null,
       2,

@@ -17,3 +17,18 @@ test('routing switches preserve unrelated qBittorrent configuration and restore 
   assert.match(vpn, /Connection\\UPnP=false/);
   assert.equal((vpn.match(/Session\\Interface=/g) || []).length, 1);
 });
+
+test('neither routing mode ever turns qBittorrent UPnP on', () => {
+  const inputs = [
+    '',
+    '[BitTorrent]\nSession\\Port=6881\n',
+    '[Preferences]\nConnection\\UPnP=true\nConnection\\RandomPort=true\n',
+    '[BitTorrent]\nSession\\Interface=tun0\n[Preferences]\nConnection\\UPnP=true\n',
+  ];
+  for (const input of inputs)
+    for (const mode of ['direct', 'vpn'] as const) {
+      const out = configureQbitRouting(input, mode);
+      assert.doesNotMatch(out, /UPnP=true/, `${mode} from ${JSON.stringify(input)}`);
+      assert.equal((out.match(/^Connection\\UPnP=false$/gm) || []).length, 1);
+    }
+});

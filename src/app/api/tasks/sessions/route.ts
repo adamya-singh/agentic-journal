@@ -20,8 +20,8 @@ export const dynamic = 'force-dynamic';
 // Coding-agent sessions (Codex now, Claude Code next) started from a task's workspace or attached to it. The Journal
 // keeps only the link (lib/code-agents/store.ts); the session itself runs in the agent's own server, through the hub
 // (lib/code-agents/hub.ts), so it is a real session the agent's apps list too. Live events come from
-// ./stream. Only this app's own pages may reach these routes, since they run code on his machine.
-// docs/code-sessions-design.md has the whole contract.
+// ./stream. Only this app's own pages may reach these routes, since they run code on his machine. The shapes they
+// carry are in lib/code-agents/protocol.ts; each handler below says what it takes and answers.
 
 const STATUS_WAIT_MS = 4000;
 /** Another device answers over ssh: a first look there (a login, its login shell, the agent) takes a few seconds. */

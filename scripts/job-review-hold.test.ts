@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { holdApplicationForReview, isYcListing } from '../src/app/api/jobs/application-store-utils';
+import type { JobApplicationRecord, JobApplicationsStoreData } from '../src/lib/types';
 
 const draft = () => {
-  const application = { listingId: 'a', status: 'in-progress', questions: [], statusHistory: [], updatedAt: '' } as any;
-  const store = { applications: { a: application }, reviewItems: [{ listingId: 'a', status: 'pending' }], candidateFacts: {} } as any;
+  const application = { listingId: 'a', status: 'in-progress', questions: [], statusHistory: [], updatedAt: '' } as unknown as JobApplicationRecord;
+  const store = { applications: { a: application }, reviewItems: [{ listingId: 'a', status: 'pending' }], candidateFacts: {} } as unknown as JobApplicationsStoreData;
   return { store, application };
 };
 const now = '2026-12-01T12:00:00.000Z';

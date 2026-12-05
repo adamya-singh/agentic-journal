@@ -1,6 +1,6 @@
 // The Claude bridge: runs Claude Code sessions for the Agentic Journal through the Claude Agent SDK, on the installed
-// `claude` binary and its subscription login, and serves them on a unix socket (bridge protocol v1, see
-// docs/code-sessions-design.md). It runs on its own (systemd/agentic-journal-claude-bridge.service), so a Journal
+// `claude` binary and its subscription login, and serves them on a unix socket (server.ts; the protocol is the
+// handlers in sessions.ts). It runs on its own (systemd/agentic-journal-claude-bridge.service), so a Journal
 // deploy or restart does not end a turn that is running.
 //
 //   node bridge/claude-bridge.ts serve [--socket <path>]    run the bridge

@@ -8,10 +8,12 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { Duplex } from 'node:stream';
-import { createBridge, type Bridge } from '../bridge/sessions.ts';
+import { WebSocketServer } from 'ws';
+import { BRIDGE_PROTOCOL as BRIDGE_SPEAKS, createBridge, type Bridge } from '../bridge/sessions.ts';
 import { listenBridge, type BridgeServer } from '../bridge/server.ts';
 import { createFakeClaudeSdk, type FakeClaudeSdk } from './code-agents-fake-claude-sdk';
 import type { AdapterSink, NativeState } from '../src/lib/code-agents/adapter';
@@ -238,4 +240,39 @@ test('proxy mode carries the protocol over stdio', async () => {
   const code = await new Promise<number | null>((resolve) => lonely.once('exit', resolve));
   assert.equal(code, 1);
   assert.match(stderr, /can’t be reached/);
+});
+
+test('the adapter takes the protocol this bridge speaks and refuses a bridge outside its range', async () => {
+  assert.equal(claude.BRIDGE_PROTOCOL, BRIDGE_SPEAKS);
+  assert.ok(claude.BRIDGE_PROTOCOL_MIN <= claude.BRIDGE_PROTOCOL);
+  // A stand-in bridge that answers `initialize` with the protocol it is given.
+  const fakeSocket = path.join(dir, 'old-bridge.sock');
+  let speaks = 0;
+  const web = http.createServer();
+  const wss = new WebSocketServer({ server: web });
+  wss.on('connection', (socket) => socket.on('message', (data) => {
+    const msg = JSON.parse(data.toString()) as { id?: number; method?: string };
+    if (msg.method === 'initialize') socket.send(JSON.stringify({ id: msg.id, result: { version: 'x', protocol: speaks } }));
+  }));
+  await new Promise<void>((resolve) => web.listen(fakeSocket, resolve));
+  const real = process.env.CLAUDE_BRIDGE_SOCKET;
+  process.env.CLAUDE_BRIDGE_SOCKET = fakeSocket;
+  try {
+    for (const protocol of [claude.BRIDGE_PROTOCOL_MIN - 1, claude.BRIDGE_PROTOCOL + 1]) {
+      speaks = protocol;
+      const adapter = claude.createClaudeAdapter({ host: 'laptop', sink: recordingSink().sink });
+      await assert.rejects(adapter.connect(), new RegExp(`speaks protocol ${protocol}; .*Restart the bridge`));
+      assert.equal(adapter.connected, false);
+    }
+    speaks = claude.BRIDGE_PROTOCOL;
+    const adapter = claude.createClaudeAdapter({ host: 'laptop', sink: recordingSink().sink });
+    await adapter.connect();
+    assert.equal(adapter.connected, true);
+    adapter.close();
+  } finally {
+    process.env.CLAUDE_BRIDGE_SOCKET = real;
+    for (const socket of wss.clients) socket.terminate();
+    await new Promise<void>((resolve) => wss.close(() => resolve()));
+    await new Promise<void>((resolve) => web.close(() => resolve()));
+  }
 });
