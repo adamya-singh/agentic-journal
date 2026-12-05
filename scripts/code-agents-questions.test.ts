@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { NextRequest } from 'next/server';
 import { DEFAULT_THREAD, REAL, startFakeCodex, type FakeCodex } from './code-agents-fake-codex';
 import { createFakeClaudeSdk, type FakeClaudeSdk } from './code-agents-fake-claude-sdk';
 import { createBridge, type Bridge } from '../bridge/sessions.ts';
@@ -16,7 +17,7 @@ import { listenBridge, type BridgeServer } from '../bridge/server.ts';
 import { askResultAnswers, historyTurns } from '../bridge/mapping.ts';
 import { codexItem, parseQuestionReply, questionReplyText } from '../src/lib/code-agents/codex';
 import { connectRpc, unixSocketTransport, type RpcClient } from '../src/lib/code-agents/transport';
-import { answersComplete, formContent, formQuestions, type EventBody, type SessionEvent, type SessionTurn } from '../src/lib/code-agents/protocol';
+import { answersComplete, answersProblem, formContent, formQuestions, type EventBody, type QuestionAnswers, type SessionEvent, type SessionTurn } from '../src/lib/code-agents/protocol';
 import { questionReplies, replyEntries } from '../src/lib/code-sessions-ui';
 
 const TASK = 'c0de0000-0000-4000-8000-0000000quest';
@@ -132,6 +133,8 @@ test('Codex: request_user_input in Plan mode, answered from the Journal; its ite
   await assert.rejects(hub.answerQuestion(linkId, asked.id, { scope: { picked: ['Something else'] } }), (e: unknown) => e instanceof hub.HubError && e.status === 400);
   await assert.rejects(hub.answerQuestion(linkId, asked.id, { scope: { picked: ['Just the plan (Recommended)', 'Plan and build'] } }), (e: unknown) => e instanceof hub.HubError && e.status === 400);
   await assert.rejects(hub.answerQuestion(linkId, asked.id, { nope: { picked: [] } }), (e: unknown) => e instanceof hub.HubError && e.status === 400);
+  // So are answers the pane's button would not send: a question with options left unanswered.
+  await assert.rejects(hub.answerQuestion(linkId, asked.id, { scope: { picked: [], other: ' ' }, token: { picked: [], other: 's3cret' } }), (e: unknown) => e instanceof hub.HubError && e.status === 400 && /needs an answer/.test(e.message));
   await hub.answerQuestion(linkId, asked.id, { scope: { picked: ['Just the plan (Recommended)'], other: '' }, token: { picked: [], other: 's3cret' } });
   assert.deepEqual((await ask).result, { answers: { scope: { answers: ['Just the plan (Recommended)'] }, token: { answers: ['s3cret'] } } });
   assert.equal(hub.liveSnapshot(linkId)!.state, 'working');
@@ -188,6 +191,75 @@ test('Codex: more access, an MCP form and sign-in page, and the time it asks for
   await finish(id);
 });
 
+test('Codex: an answer the pane would not send is refused by the hub and the route, and Codex hears none of it', async () => {
+  const route = await import('../src/app/api/tasks/sessions/route');
+  const post = async (approvalId: string, answers: unknown) => {
+    const res = await route.POST(new NextRequest('http://127.0.0.1:3000/api/tasks/sessions', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'sec-fetch-site': 'same-origin', host: '127.0.0.1:3000' },
+      body: JSON.stringify({ action: 'answer', taskId: TASK, session: linkId, approvalId, answers }),
+    }));
+    return { status: res.status, body: await res.json() };
+  };
+  /** Refused by the hub and by the route with a sentence; the request is still unanswered and still waits. */
+  const refused = async (approvalId: string, answers: QuestionAnswers, told: () => boolean, why: RegExp) => {
+    const nothingSent = async () => {
+      await new Promise((r) => setTimeout(r, 30));
+      assert.equal(told(), false, 'Codex heard an answer');
+      assert.deepEqual(hub.liveSnapshot(linkId)!.approvals.map((a) => a.id), [approvalId]);
+    };
+    await assert.rejects(hub.answerQuestion(linkId, approvalId, answers), (e: unknown) => e instanceof hub.HubError && e.status === 400 && why.test(e.message));
+    await nothingSent();
+    const res = await post(approvalId, answers);
+    assert.deepEqual([res.status, res.body.success], [400, false]);
+    assert.match(res.body.error, why);
+    await nothingSent();
+  };
+  await hub.sendToSession(linkId, 'Deploy it');
+  const id = hub.liveSnapshot(linkId)!.turnId!;
+
+  // An MCP form: a required field left out or blank, or a number field holding what is not its number, which would
+  // be dropped or cut. One bad field sends nothing, not the good ones.
+  const schema = {
+    type: 'object',
+    properties: { name: { type: 'string', title: 'Name' }, count: { type: 'integer', description: 'How many?' }, ratio: { type: 'number', description: 'What ratio?' }, env: { type: 'string', title: 'Environment', enum: ['staging', 'prod'], enumNames: ['Staging', 'Production'] } },
+    required: ['name', 'env'],
+  };
+  let formTold = false;
+  const form = fake.request('mcpServer/elicitation/request', { threadId: 'th-q', turnId: id, serverName: 'deployer', mode: 'form', _meta: null, message: 'Fill it in', requestedSchema: schema });
+  void form.then(() => { formTold = true; });
+  await until(() => hub.liveSnapshot(linkId)!.approvals.length === 1);
+  const formAsk = hub.liveSnapshot(linkId)!.approvals[0]!;
+  const good = { name: { picked: [], other: 'Ada' }, count: { picked: [], other: '5' }, ratio: { picked: [], other: '0.5' }, env: { picked: ['Production'] } };
+  const { name: _name, ...noName } = good;
+  for (const bad of [noName, { ...good, name: { picked: [], other: '' } }, { ...good, name: { picked: [], other: ' \t ' } }, { ...good, env: { picked: [] } }])
+    await refused(formAsk.id, bad, () => formTold, /needs an answer/);
+  for (const other of ['abc', '3.7']) await refused(formAsk.id, { ...good, count: { picked: [], other } }, () => formTold, /takes a whole number/);
+  for (const other of ['Infinity', 'NaN', 'half']) await refused(formAsk.id, { ...good, ratio: { picked: [], other } }, () => formTold, /takes a number/);
+  // The answer it can take goes through the route after all that, as typed; a field that is not required may stay blank.
+  const sent = await post(formAsk.id, { ...good, count: { picked: [], other: ' -7 ' }, ratio: { picked: [], other: '' } });
+  assert.deepEqual([sent.status, sent.body.success], [200, true]);
+  assert.deepEqual((await form).result, { action: 'accept', content: { name: 'Ada', count: -7, env: 'prod' }, _meta: null });
+
+  // request_user_input: a question with options left out, or left with nothing picked and nothing written.
+  let askTold = false;
+  const ask = fake.request('item/tool/requestUserInput', {
+    threadId: 'th-q', turnId: id, itemId: 'rui3', isBlocking: true, autoResolutionMs: null,
+    questions: [
+      { id: 'scope', header: 'Scope', question: 'How far should it go?', isOther: false, isSecret: false, options: [{ label: 'Plan', description: '' }, { label: 'Build', description: '' }] },
+      { id: 'tests', header: 'Tests', question: 'Which tests?', isOther: true, isSecret: false, options: [{ label: 'Unit', description: '' }, { label: 'All', description: '' }] },
+    ],
+  });
+  void ask.then(() => { askTold = true; });
+  await until(() => hub.liveSnapshot(linkId)!.approvals.length === 1);
+  const asked = hub.liveSnapshot(linkId)!.approvals[0]!;
+  const unanswered: QuestionAnswers[] = [{ scope: { picked: ['Plan'] } }, { scope: { picked: [] }, tests: { picked: ['All'] } }, { scope: { picked: ['Plan'] }, tests: { picked: [], other: '' } }];
+  for (const bad of unanswered)
+    await refused(asked.id, bad, () => askTold, /needs an answer/);
+  assert.equal((await post(asked.id, { scope: { picked: ['Plan'] }, tests: { picked: [], other: 'Only the flaky one' } })).status, 200);
+  assert.deepEqual((await ask).result, { answers: { scope: { answers: ['Plan'] }, tests: { answers: ['Only the flaky one'] } } });
+  await finish(id);
+});
+
 test('Codex: “Plan only” is Codex’s Plan mode, and another pick takes it back to Default', async () => {
   await hub.sendToSession(linkId, 'Plan first', { model: null, effort: null, mode: 'plan' });
   assert.deepEqual(turnStarts.at(-1)!.collaborationMode, { mode: 'plan', settings: { model: 'gpt-a', reasoning_effort: 'low', developer_instructions: null } });
@@ -222,6 +294,14 @@ test('the pane: his answers read back from the messages, which questions are sti
   // A question with options needs an answer; one with none may be left blank unless required.
   assert.equal(answersComplete([{ id: 'a', question: 'A', options: [{ label: 'x' }] }], {}), false);
   assert.equal(answersComplete([{ id: 'a', question: 'A', options: [], other: true }], {}), true);
+  // What the answer button sends and the server takes: every needed answer, numbers that are numbers, something said.
+  const count = { id: 'n', question: 'How many?', options: [], other: true, input: 'integer' as const };
+  assert.equal(answersProblem([count], { n: { picked: [], other: ' 42 ' } }), null);
+  for (const bad of ['abc', '3.7', 'Infinity']) assert.match(answersProblem([count], { n: { picked: [], other: bad } }) ?? '', /whole number/);
+  assert.match(answersProblem([{ ...count, input: 'number' }], { n: { picked: [], other: 'NaN' } }) ?? '', /a number/);
+  assert.equal(answersProblem([{ ...count, input: 'number' }], { n: { picked: [], other: '1e3' } }), null);
+  assert.match(answersProblem([{ id: 's', question: 'Name', options: [], other: true, required: true }], { s: { picked: [], other: '  ' } }) ?? '', /needs an answer/);
+  assert.equal(answersProblem([count], {}), 'Nothing is answered.');
   assert.equal(formQuestions({ type: 'object', properties: { x: { type: 'object' } } }), null, 'a form the pane cannot ask for');
   assert.deepEqual(formContent({ properties: { s: { type: 'string' } } }, [{ id: 's', question: 's', options: [], other: true }], { s: { picked: [], other: ' hi ' } }), { s: 'hi' });
 });

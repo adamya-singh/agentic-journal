@@ -8,7 +8,7 @@ import React from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
-  AGENT_LABEL, answersComplete, answerText,
+  AGENT_LABEL, answersProblem, answerText,
   type AgentKind, type AgentQuestion, type FileEdit, type QuestionAnswer, type QuestionAnswers, type RateLimitSummary, type SessionItem, type SessionTurn,
 } from '@/lib/code-agents/protocol';
 import {
@@ -99,13 +99,14 @@ function QuestionField({ q, n, count, answer, onChange, onEnter }: { q: AgentQue
 /** The questions of one ask, answered together: every question, then the answer button (and the ways to leave it). */
 export function QuestionForm({ questions, busy, submit, onSubmit, children }: { questions: AgentQuestion[]; busy: boolean; submit: string; onSubmit: (answers: QuestionAnswers) => void; children?: React.ReactNode }) {
   const [answers, setAnswers] = React.useState<QuestionAnswers>({});
-  const complete = answersComplete(questions, answers) && Object.values(answers).some((a) => answerText(a) !== '');
+  const problem = answersProblem(questions, answers);
+  const complete = problem === null;
   const go = () => { if (complete && !busy) onSubmit(answers); };
   return (
     <form className="srk-qform" onSubmit={(e) => { e.preventDefault(); go(); }}>
       {questions.map((q, n) => <QuestionField key={q.id} q={q} n={n} count={questions.length} answer={answers[q.id]} onEnter={go} onChange={(a) => setAnswers((was) => ({ ...was, [q.id]: a }))} />)}
       <div className="acts">
-        <button type="submit" className="yes" disabled={!complete || busy}>{busy ? 'Sending…' : submit}</button>
+        <button type="submit" className="yes" disabled={!complete || busy} title={problem ?? undefined}>{busy ? 'Sending…' : submit}</button>
         {children}
       </div>
     </form>

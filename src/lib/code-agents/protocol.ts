@@ -226,6 +226,28 @@ export function answersComplete(questions: AgentQuestion[], answers: QuestionAns
   return questions.every((q) => (q.options.length === 0 && !q.required) || answerText(answers[q.id]) !== '');
 }
 
+/** A number field's answer as its number: null when it is not a finite number, or not a whole one where it must be. */
+export function numberAnswer(q: AgentQuestion, text: string): number | null {
+  const n = Number(text.trim());
+  return text.trim() !== '' && Number.isFinite(n) && (q.input !== 'integer' || Number.isInteger(n)) ? n : null;
+}
+
+/**
+ * Why these answers cannot be sent, or null when they can: the one rule for the pane's answer button and for the
+ * server, which refuses what the button would not send. Every question that needs an answer has one, a number field
+ * holds a number (a whole one for an integer), and something is answered.
+ */
+export function answersProblem(questions: AgentQuestion[], answers: QuestionAnswers): string | null {
+  for (const q of questions) {
+    const name = `“${q.header || q.question}”`;
+    if (!answersComplete([q], answers)) return `${name} needs an answer.`;
+    const said = answers[q.id]?.other?.trim();
+    if (q.input && q.input !== 'text' && said && numberAnswer(q, said) === null) return `${name} takes ${q.input === 'integer' ? 'a whole number' : 'a number'}.`;
+  }
+  if (!Object.values(answers).some((a) => answerText(a) !== '')) return 'Nothing is answered.';
+  return null;
+}
+
 /**
  * An MCP server's form (`requestedSchema`, a flat JSON Schema object of strings, numbers, booleans and enums, as MCP
  * allows) as questions: an enum is a choice (an array of enums a multiple choice), a boolean Yes / No, a string or
@@ -287,8 +309,9 @@ export function formContent(schema: unknown, questions: AgentQuestion[], answers
       content[q.id] = a.picked.map((label) => valueOf(label, Array.isArray(items.anyOf) ? { oneOf: items.anyOf } : items));
     } else if (field.type === 'boolean') content[q.id] = a.picked[0] === 'Yes';
     else if (field.type === 'number' || field.type === 'integer') {
-      const n = Number((a.other ?? a.picked[0] ?? '').trim());
-      if (Number.isFinite(n)) content[q.id] = field.type === 'integer' ? Math.trunc(n) : n;
+      // answersProblem refused what is not one before it got here: nothing is dropped or truncated quietly.
+      const n = numberAnswer(q, a.other ?? a.picked[0] ?? '');
+      if (n !== null) content[q.id] = n;
     } else content[q.id] = a.picked.length ? valueOf(a.picked[0]!, field) : (a.other ?? '').trim();
   }
   return content;

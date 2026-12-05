@@ -9,7 +9,7 @@ import { createClaudeAdapter } from './claude';
 import { createCodexAdapter } from './codex';
 import { firstTurnText, typedTextOf } from './first-turn';
 import {
-  AGENT_LABEL, clipLine, LAST_LINE_MAX, TITLE_MAX,
+  AGENT_LABEL, answersProblem, clipLine, LAST_LINE_MAX, TITLE_MAX,
   type AgentKind, type AgentLogin, type AgentStatus, type ApprovalDecision, type ApprovalRequest, type CodeSessionLink, type EventBody, type ModelEntry,
   type NativeSession, type OwnSettings, type Place, type QuestionAnswers, type RateLimitSummary, type SessionEvent, type SessionItem, type SessionPicks, type SessionState, type SessionSummary,
   type SessionTurn, type TokenUsage,
@@ -767,6 +767,9 @@ export async function answerQuestion(linkId: string, approvalId: string, answers
     if (a.picked.some((label) => !q.options.some((o) => o.label === label))) throw new HubError(400, 'That is not one of its choices.');
     if (a.other?.trim() && !q.other) throw new HubError(400, 'That question takes one of its choices only.');
   }
+  // What the pane's answer button would not send is refused here too, before the agent hears any of it.
+  const problem = answersProblem(approval.questions, answers);
+  if (problem) throw new HubError(400, problem);
   const c = await ready(live.agent, live.host);
   try {
     await c.adapter.answerQuestion(approvalId, answers);

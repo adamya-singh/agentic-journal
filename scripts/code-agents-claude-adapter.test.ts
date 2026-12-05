@@ -17,7 +17,7 @@ import { BRIDGE_PROTOCOL as BRIDGE_SPEAKS, createBridge, type Bridge } from '../
 import { listenBridge, type BridgeServer } from '../bridge/server.ts';
 import { createFakeClaudeSdk, type FakeClaudeSdk } from './code-agents-fake-claude-sdk';
 import type { AdapterSink, NativeState } from '../src/lib/code-agents/adapter';
-import type { EventBody, SessionEvent } from '../src/lib/code-agents/protocol';
+import type { EventBody, QuestionAnswers, SessionEvent } from '../src/lib/code-agents/protocol';
 import { connectRpc, webSocketTransport } from '../src/lib/code-agents/transport';
 
 const TASK = 'c0de0000-0000-4000-8000-0000000claud';
@@ -215,6 +215,39 @@ test('through the hub: a Claude Code session started from a task', async () => {
   await assert.rejects(direct.answer(asked.id, 'allow'), (e: unknown) => e instanceof Error && e.name === 'ApprovalGoneError');
   direct.close();
   assert.equal(answers, 1);
+  watch();
+  hub.resetHub();
+});
+
+test('through the hub: an AskUserQuestion answer the pane would not send is refused, and Claude hears none of it', async () => {
+  const input = {
+    questions: [
+      { question: 'Which library should we use?', header: 'Library', multiSelect: false, options: [{ label: 'date-fns', description: 'Small.' }, { label: 'Luxon', description: 'Time zones.' }] },
+      { question: 'Which checks should run?', header: 'Checks', multiSelect: true, options: [{ label: 'Lint', description: '' }, { label: 'Tests', description: '' }] },
+    ],
+  };
+  const heard: any[] = [];
+  sdk.script = async (ctx) => {
+    ctx.tool('toolu_q', 'AskUserQuestion', input, 'msg_q', { stream: true });
+    heard.push(await ctx.ask('AskUserQuestion', input, { toolUseID: 'toolu_q' }));
+    ctx.toolResult('toolu_q', 'ok');
+    ctx.result();
+  };
+  const watch = hub.subscribeTask(TASK, new Map(), () => {});
+  const link = await hub.startSession({ taskId: TASK, agent: 'claude-code', place: { host: 'laptop', cwd }, text: 'Pick a library', picks: PICKS, brief: null });
+  await until(() => (hub.liveSnapshot(link.id)?.approvals.length ?? 0) === 1);
+  const asked = hub.liveSnapshot(link.id)!.approvals[0]!;
+  assert.equal(asked.kind, 'question');
+  const unanswered: QuestionAnswers[] = [{ '0': { picked: ['Luxon'] } }, { '0': { picked: ['Luxon'] }, '1': { picked: [], other: ' ' } }];
+  for (const bad of unanswered) {
+    await assert.rejects(hub.answerQuestion(link.id, asked.id, bad), (e: unknown) => e instanceof hub.HubError && e.status === 400 && /“Checks” needs an answer/.test(e.message));
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(heard.length, 0, 'Claude was told an answer');
+    assert.deepEqual(hub.liveSnapshot(link.id)!.approvals.map((a) => a.id), [asked.id]);
+  }
+  await hub.answerQuestion(link.id, asked.id, { '0': { picked: ['Luxon'] }, '1': { picked: ['Lint', 'Tests'], other: 'and the build' } });
+  await until(() => heard.length === 1);
+  assert.deepEqual([heard[0].behavior, heard[0].updatedInput.answers], ['allow', { 'Which library should we use?': 'Luxon', 'Which checks should run?': 'Lint, Tests, and the build' }]);
   watch();
   hub.resetHub();
 });
