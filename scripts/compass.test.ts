@@ -52,6 +52,7 @@ import {
 } from '../src/lib/compass/git.ts';
 import { SHORT_TERM_SECTIONS } from '../src/lib/compass/types.ts';
 import { GET } from '../src/app/api/compass/[[...path]]/route.ts';
+import { repoPath, sourceFiles } from './source-files.ts';
 
 // ---------- fixtures ----------
 
@@ -1295,15 +1296,7 @@ describe('read-only guarantees', () => {
   });
 
   it('client components never import the server-only compass barrel, only its client-safe modules', () => {
-    const files: string[] = [];
-    const walk = (dir: string) => {
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        const full = path.join(dir, entry.name);
-        if (entry.isDirectory()) walk(full);
-        else if (/\.tsx?$/.test(entry.name)) files.push(full);
-      }
-    };
-    walk(src);
+    const files = sourceFiles('src', ['.ts', '.tsx']).map(repoPath);
     const clientSafe = ['types', 'dates', 'markdown-sections', 'front-matter'];
     const directive = /^(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*['"]use client['"]/;
     const used = new Set<string>();

@@ -42,6 +42,7 @@ import {
 import { GET, POST } from '../src/app/api/bookmarks/[[...path]]/route.ts';
 import { NextRequest } from 'next/server';
 import type { BookmarkSource } from '../src/lib/bookmarks/types.ts';
+import { repoPath, sourceFiles } from './source-files.ts';
 let dir: string, oldDir: string | undefined;
 beforeEach(() => {
   oldDir = process.env.BACKEND_DATA_DIR;
@@ -550,16 +551,9 @@ test('no API read returns the stored tokens, the local key or the client secret'
   }
 });
 test('no credential is exposed to the browser: nothing under src/ reads a NEXT_PUBLIC_X_ variable', () => {
-  const found: string[] = [];
-  const walk = (folder: string) => {
-    for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
-      const full = path.join(folder, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else if (fs.readFileSync(full, 'utf8').includes('NEXT_PUBLIC_X_')) found.push(full);
-    }
-  };
-  walk(path.join(import.meta.dirname, '..', 'src'));
-  assert.deepEqual(found, []);
+  const files = sourceFiles('src', []);
+  assert.ok(files.length > 100, 'the scan found the source');
+  assert.deepEqual(files.filter((file) => fs.readFileSync(repoPath(file), 'utf8').includes('NEXT_PUBLIC_X_')), []);
 });
 test('cross-process writers serialize changes and recover a dead lock owner', async () => {
   const { execFile } = await import('node:child_process');

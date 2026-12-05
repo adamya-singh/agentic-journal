@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { repoPath, sourceFiles } from './source-files.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const SRC = path.join(ROOT, 'src');
@@ -12,13 +13,8 @@ const BRIDGE = path.join(ROOT, 'bridge');
 
 const rel = (file: string) => path.relative(ROOT, file).split(path.sep).join('/');
 
-function filesUnder(dir: string, ok: (name: string) => boolean): string[] {
-  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) return entry.name === 'node_modules' ? [] : filesUnder(full, ok);
-    return ok(entry.name) ? [full] : [];
-  });
-}
+/** The source files under a folder (git's list: node_modules, build output and symlinks left out), as absolute paths. */
+const filesUnder = (dir: string, extensions: string[]): string[] => sourceFiles(rel(dir), extensions).map(repoPath);
 
 /** Every module specifier a file names: static imports and re-exports, side-effect imports, import() and require(). */
 function specifiers(file: string): string[] {
@@ -44,7 +40,7 @@ const inside = (dir: string, file: string) => file === dir || file.startsWith(`$
 
 test('no file of the app imports from bridge/', () => {
   const offending: string[] = [];
-  for (const file of filesUnder(SRC, (name) => /\.tsx?$/.test(name))) {
+  for (const file of filesUnder(SRC, ['.ts', '.tsx'])) {
     for (const spec of specifiers(file)) {
       const target = resolveSpecifier(file, spec);
       if ((target && inside(BRIDGE, target)) || /^bridge\//.test(spec)) offending.push(`${rel(file)} → ${spec}`);
@@ -61,7 +57,7 @@ test('the bridge imports from the app only files scripts/install-claude-bridge.s
   assert.ok(shipped.has('bridge/sessions.ts'));
 
   // The bridge's own files and, in turn, every app file they reach.
-  const queue = filesUnder(BRIDGE, (name) => name.endsWith('.ts'));
+  const queue = filesUnder(BRIDGE, ['.ts']);
   const seen = new Set(queue);
   const reached = new Set<string>();
   const outside: string[] = [];

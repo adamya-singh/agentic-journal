@@ -1,25 +1,21 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { repoPath, sourceFiles } from './source-files.ts';
 
 // Each sidecar file under tasks/ has one writer, its store: no other module names the file, so nothing else can
 // open it and write past the store's lock. A static scan of src/, comments left out.
 const srcDir = fileURLToPath(new URL('../src/', import.meta.url));
 
-function sources(dir: string): string[] {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) return sources(full);
-    return /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [full] : [];
-  });
-}
+/** The app's modules (git's list of src/: node_modules, build output and symlinks left out), tests left out. */
+const sources = (): string[] => sourceFiles('src', ['.ts', '.tsx']).filter((file) => !/\.test\.tsx?$/.test(file)).map(repoPath);
 
 /** Modules that name `file` inside a string literal, comment lines and trailing comments left out. */
 function modulesNaming(file: string): string[] {
   const literal = new RegExp(`(['"\`])[^'"\`\\n]*\\b${file.replace(/[.]/g, '\\.')}[^'"\`\\n]*\\1`);
-  return sources(srcDir)
+  return sources()
     .filter((source) => readFileSync(source, 'utf8').split('\n').some((raw) => {
       if (/^\s*(?:\/\/|\*|\/\*)/.test(raw)) return false;
       return literal.test(raw.replace(/\s\/\/\s.*$/, ''));

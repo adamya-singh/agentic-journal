@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { before, beforeEach, describe, test } from 'node:test';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NextRequest } from 'next/server';
 import type { TaskSortEntry, TaskSortVerdict, TaskWork, TaskWorkMeta, TaskWorkRef, TaskWorkStatus } from '../src/lib/task-work';
+import { repoPath, sourceFiles } from './source-files.ts';
 
 // The task worker's record and rules (src/lib/task-work.ts): nothing here calls OpenClaw.
 const root = mkdtempSync(path.join(tmpdir(), 'agentic-journal-task-work-'));
@@ -997,12 +998,8 @@ describe('what every run is told and who moves the status', () => {
     const ownStatus = setTo(statuses.filter((s) => !shared.has(s)));
     const assignsStatus = /(?<!\bthis)\.status\s*=(?![=>])/;
     const importsTaskWork = /from ['"](?:@\/lib\/|(?:\.\.?\/)+(?:lib\/)?)task-work['"]/;
-    const sources = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-      const full = path.join(dir, entry.name);
-      return entry.isDirectory() ? sources(full) : /\.tsx?$/.test(entry.name) ? [full] : [];
-    });
     const found: string[] = [];
-    for (const file of sources(srcDir)) {
+    for (const file of sourceFiles('src', ['.ts', '.tsx']).map(repoPath)) {
       if (file === owner) continue;
       const text = readFileSync(file, 'utf8');
       const handlesWork = importsTaskWork.test(text);
