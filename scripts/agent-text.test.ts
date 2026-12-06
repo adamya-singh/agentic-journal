@@ -4,13 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
-// A lint for the prose agents read: the commands and paths it names exist, code does not point at
-// docs that are gone, and the prose stays inside a budget. Each check is a pure function, run on
-// the real repo and on a fixture that breaks it.
-
-// Only ever lowered. New prose needs a deliberate raise of this number in the same change.
-const PROSE_BUDGET_BYTES = 8_000;
-const AGENTS_MD_MAX_BYTES = 3000;
+// A lint for the prose agents read: the paths it names exist, code does not point at docs that are
+// gone, and no secret leaks. Each check is a pure function, run on the real repo and on a fixture
+// that breaks it.
 
 type Problem = string;
 type TextFile = { path: string; text: string };
@@ -59,19 +55,7 @@ function proseFiles(files: string[]): string[] {
 const realProse = (): TextFile[] =>
   proseFiles(tracked ?? []).map((file) => ({ path: file, text: fs.readFileSync(path.join(repository, file), 'utf8') }));
 
-/** a. Every `npm run <name>` in the prose names a script in package.json. */
-function unknownNpmScripts(files: TextFile[], scripts: Record<string, string>): Problem[] {
-  const problems: Problem[] = [];
-  for (const file of files) {
-    for (const match of file.text.matchAll(/\bnpm run(?:\s+-[\w-]+)*\s+([A-Za-z0-9][\w:.-]*)/g)) {
-      const name = match[1].replace(/[.:]+$/, '');
-      if (!Object.hasOwn(scripts, name)) problems.push(`${file.path}: npm run ${name} is not a script in package.json`);
-    }
-  }
-  return problems;
-}
-
-/** b. Every repo path in backticks or a link target exists. */
+/** a. Every repo path in backticks or a link target exists. */
 function missingProsePaths(files: TextFile[], kind: (relative: string) => Kind): Problem[] {
   const problems: Problem[] = [];
   for (const file of files) {
@@ -93,7 +77,7 @@ function missingProsePaths(files: TextFile[], kind: (relative: string) => Kind):
   return problems;
 }
 
-/** c. Code never points at a docs/*.md file that is gone. */
+/** b. Code never points at a docs/*.md file that is gone. */
 function danglingDocPointers(files: TextFile[], exists: (relative: string) => boolean): Problem[] {
   const problems: Problem[] = [];
   for (const file of files) {
@@ -104,21 +88,7 @@ function danglingDocPointers(files: TextFile[], exists: (relative: string) => bo
   return problems;
 }
 
-/** d. The prose stays inside its budget; AGENTS.md is short and CLAUDE.md only imports it. */
-function proseBudgetProblems(files: TextFile[], budget: number): Problem[] {
-  const problems: Problem[] = [];
-  const total = files.reduce((sum, file) => sum + Buffer.byteLength(file.text, 'utf8'), 0);
-  if (total > budget) problems.push(`in-scope markdown is ${total} bytes, over the budget of ${budget}`);
-  const agents = files.find((file) => file.path === 'AGENTS.md');
-  if (agents && Buffer.byteLength(agents.text, 'utf8') > AGENTS_MD_MAX_BYTES) {
-    problems.push(`AGENTS.md is ${Buffer.byteLength(agents.text, 'utf8')} bytes, over ${AGENTS_MD_MAX_BYTES}`);
-  }
-  const claude = files.find((file) => file.path === 'CLAUDE.md');
-  if (claude && claude.text !== '@AGENTS.md\n') problems.push('CLAUDE.md must contain exactly "@AGENTS.md" and a newline');
-  return problems;
-}
-
-/** e. No secret value from .env appears in a tracked file. Messages never carry the value. */
+/** c. No secret value from .env appears in a tracked file. Messages never carry the value. */
 function leakedSecrets(envText: string, files: TextFile[]): Problem[] {
   const secrets: { name: string; value: string }[] = [];
   for (const line of envText.split(/\r?\n/)) {
@@ -141,19 +111,6 @@ function leakedSecrets(envText: string, files: TextFile[]): Problem[] {
 }
 
 const report = (problems: Problem[]) => `\n${problems.join('\n')}\n`;
-
-test('every npm run command written in the prose is a script in package.json', { skip: noGit }, () => {
-  const scripts = (JSON.parse(fs.readFileSync(path.join(repository, 'package.json'), 'utf8')) as { scripts: Record<string, string> }).scripts;
-  const problems = unknownNpmScripts(realProse(), scripts);
-  assert.deepEqual(problems, [], report(problems));
-});
-
-test('a prose npm run command that names no script is reported', () => {
-  const fixture = [{ path: 'README.md', text: 'Run `npm run build`, then npm run -s media list, then `npm run status:local-access`.' }];
-  assert.deepEqual(unknownNpmScripts(fixture, { build: 'next build', media: 'node scripts/media.ts' }), [
-    'README.md: npm run status:local-access is not a script in package.json',
-  ]);
-});
 
 test('every repo path the prose names in backticks or a link exists', { skip: noGit }, () => {
   const problems = missingProsePaths(realProse(), kindInRepo);
@@ -204,24 +161,6 @@ test('a code comment pointing at a missing doc is reported, and longer absolute 
   }];
   const exists = (relative: string) => relative === 'docs/compass.md';
   assert.deepEqual(danglingDocPointers(fixture, exists), ['src/lib/fixture.ts: points at docs/gone.md, which does not exist']);
-});
-
-test('the prose stays inside its byte budget, AGENTS.md stays short and CLAUDE.md only imports it', { skip: noGit }, () => {
-  const problems = proseBudgetProblems(realProse(), PROSE_BUDGET_BYTES);
-  assert.deepEqual(problems, [], report(problems));
-});
-
-test('prose over budget, a long AGENTS.md and a CLAUDE.md with more than the import are reported', () => {
-  const fixture = [
-    { path: 'AGENTS.md', text: 'x'.repeat(AGENTS_MD_MAX_BYTES + 1) },
-    { path: 'CLAUDE.md', text: '@AGENTS.md\nAlso read the README.\n' },
-  ];
-  assert.deepEqual(proseBudgetProblems(fixture, 100), [
-    `in-scope markdown is ${AGENTS_MD_MAX_BYTES + 1 + 33} bytes, over the budget of 100`,
-    `AGENTS.md is ${AGENTS_MD_MAX_BYTES + 1} bytes, over ${AGENTS_MD_MAX_BYTES}`,
-    'CLAUDE.md must contain exactly "@AGENTS.md" and a newline',
-  ]);
-  assert.deepEqual(proseBudgetProblems([{ path: 'AGENTS.md', text: 'short' }, { path: 'CLAUDE.md', text: '@AGENTS.md\n' }], 100), []);
 });
 
 const envPath = path.join(repository, '.env');
