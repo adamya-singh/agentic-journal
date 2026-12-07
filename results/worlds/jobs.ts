@@ -1,35 +1,129 @@
-// Worlds for the Jobs results, built through doors only.
-import { world } from '../kit/checks';
+// Worlds for the Jobs results, built through doors only, and the application worker's reports, sent through the door
+// its skill's CLI (applications.py) sends them to.
+import { world, type Doors } from '../kit/checks';
+
+/** A made-up posting's fields, as the postings box adds them. */
+export const posting = (company: string, positionTitle: string, status = 'saved') => ({
+  company,
+  companySummary: `${company} builds software.`,
+  positionTitle,
+  location: 'New York, NY',
+  applicationCategories: ['new-grad'],
+  status,
+  salary: '$150,000',
+  link: `https://jobs.example.com/${company.toLowerCase().replace(/\W+/g, '-')}/1`,
+  source: { name: 'Results suite', link: 'https://jobs.example.com' },
+  notes: 'Pros: good team. Cons: none yet.',
+});
+
+/** One posting as the applications view shows it. */
+export const application = async (d: Doors, jobId: string) => (await d.get('/api/jobs/applications/list')).applications[jobId];
+
+/** A posting he saved to apply to, and the application worker started. */
+export const queuedPosting = world(async (d) => {
+  const { listing } = await d.post('/api/jobs/add', posting('Bluefin Analytics', 'Software Engineer, New Grad'));
+  await d.post('/api/jobs/applications/control', { action: 'start' });
+  return { jobId: listing.id as string };
+});
+
+export interface Run { jobId: string; lease: string }
+
+/** The worker claims the next application (`applications.py claim`); null when there is none. */
+export async function claim(d: Doors): Promise<Run | null> {
+  const { claim } = await d.post('/api/jobs/applications/claim', {});
+  return claim && { jobId: claim.listing.id, lease: claim.leaseToken };
+}
+
+/** One worker report on its claimed application (`applications.py update`). */
+export const report = (d: Doors, run: Run, action: string, more: object = {}) =>
+  d.post('/api/jobs/applications/update', { listingId: run.jobId, leaseToken: run.lease, action, ...more });
+
+/** A 1200x900 PNG header: what the screenshot upload reads. */
+const PNG = Buffer.alloc(45);
+Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(PNG);
+PNG.writeUInt32BE(13, 8);
+PNG.write('IHDR', 12);
+PNG.writeUInt32BE(1200, 16);
+PNG.writeUInt32BE(900, 20);
+PNG.write('IEND', 37);
+
+/** The worker captures the filled form and clicks Submit (`start-capture`, `upload-screenshot`, `complete-capture`). */
+export async function clicksSubmit(d: Doors, run: Run) {
+  const captureId = (await report(d, run, 'start-screenshot-capture')).application.incompleteScreenshotCapture.id;
+  const form = new FormData();
+  const fields = { listingId: run.jobId, leaseToken: run.lease, captureId, pageNumber: '1', segmentNumber: '1', label: 'Page 1' };
+  for (const [name, value] of Object.entries(fields)) form.set(name, value);
+  form.set('image', new Blob([PNG], { type: 'image/png' }), 'page-1.png');
+  await d.post('/api/jobs/applications/screenshots', form);
+  await report(d, run, 'complete-screenshot-capture', { captureId });
+  return report(d, run, 'submission-attempted');
+}
+
+/** The worker submits and sees the employer's confirmation. */
+export async function submits(d: Doors, run: Run) {
+  await clicksSubmit(d, run);
+  return report(d, run, 'submitted', { message: 'Thank you for applying to Bluefin Analytics.' });
+}
+
+/** A question as the worker records it from the form. */
+export const question = (id: string, prompt: string, options?: string[]) => ({
+  id, prompt, required: true, kind: options ? 'single-select' : 'text', resolution: 'pending',
+  ...(options ? { options: options.map((o) => ({ value: o, label: o })) } : {}),
+});
+
+/** The worker drafts `answers` ({ questionId: answer }) for its claimed application (`record-auto-answers`). */
+export async function drafts(d: Doors, run: Run, prompts: Record<string, string>, answers: Record<string, string>) {
+  return report(d, run, 'record-auto-answers', {
+    answers: Object.entries(answers).map(([questionId, answer]) => ({
+      questionId, answer, confidence: 0.8, assumptions: [],
+      docAppend: {
+        status: 'saved', attemptedAt: new Date().toISOString(),
+        entry: `openclaw - ${prompts[questionId]} (Bluefin Analytics — Software Engineer, New Grad) ${answer}`,
+      },
+    })),
+  });
+}
+
+/**
+ * A queued posting the worker has drafted two answers for, an ordinary one and an eligibility one, now held for his
+ * review: `why` ("Why Bluefin?") and `degree` (a Yes/No on his degree).
+ */
+export const draftedApplication = world(async (d) => {
+  const { jobId } = await queuedPosting(d);
+  const run = (await claim(d))!;
+  const prompts = { why: 'Why do you want to work at Bluefin Analytics?', degree: 'Will you have completed your bachelor degree by June 2027?' };
+  await report(d, run, 'record-questions', {
+    retainLease: true, questions: [question('why', prompts.why), question('degree', prompts.degree, ['Yes', 'No'])],
+  });
+  await drafts(d, run, prompts, { why: 'I like data tools.', degree: 'Yes' });
+  const reviews = (await d.get('/api/jobs/applications/list')).reviewItems as { id: string; questionId: string }[];
+  const review = (questionId: string) => reviews.find((r) => r.questionId === questionId)!.id;
+  return { jobId, why: review('why'), degree: review('degree') };
+});
+
+/** A posting he applied to by hand. */
+export const appliedJob = async (d: Doors, company: string, positionTitle = 'Software Engineer, New Grad') =>
+  (await d.post('/api/jobs/add', posting(company, positionTitle, 'applied'))).listing.id as string;
+
+/** The email agent's report of employer emails (`email_updates.py record`), each about `listingId`, an hour ago. */
+export const employerEmails = (d: Doors, ...emails: object[]) => d.post('/api/jobs/applications/email-updates', {
+  action: 'record',
+  emails: emails.map((email) => ({
+    gmailMessageId: `m-${Math.random().toString(36).slice(2)}`, receivedAt: new Date(Date.now() - 60 * 60_000).toISOString(),
+    from: 'recruiting@employer.example', subject: 'About your application', summary: 'The employer wrote about the application.',
+    relevant: true, confidence: 1, ...email,
+  })),
+});
+
+/** One posting's OA task id, or undefined. */
+export const oaTaskId = async (d: Doors, jobId: string): Promise<string | undefined> =>
+  (await application(d, jobId))?.assessmentTask?.taskId;
 
 /** A job he applied to, whose employer has just emailed an online assessment: the Journal made its OA task. */
 export const appliedJobWithOa = world(async (d) => {
-  const { listing } = await d.post('/api/jobs/add', {
-    company: 'Northwind Robotics',
-    companySummary: 'Builds warehouse robots.',
-    positionTitle: 'Software Engineer, New Grad',
-    location: 'New York, NY',
-    applicationCategories: ['new-grad'],
-    status: 'applied',
-    salary: '$150,000',
-    link: 'https://jobs.example.com/northwind/1',
-    source: { name: 'Results suite', link: 'https://jobs.example.com' },
-    notes: 'Pros: robots. Cons: none yet.',
-  });
-  await d.post('/api/jobs/applications/email-updates', {
-    action: 'record',
-    emails: [{
-      gmailMessageId: 'northwind-oa-1',
-      receivedAt: new Date(Date.now() - 60 * 60_000).toISOString(),
-      from: 'recruiting@northwind.example',
-      subject: 'Your Northwind online assessment',
-      summary: 'Northwind invites him to an online assessment.',
-      relevant: true,
-      stage: 'assessment',
-      listingId: listing.id,
-      confidence: 1,
-    }],
-  });
-  const taskId = (await d.get('/api/jobs/applications/list')).applications[listing.id]?.assessmentTask?.taskId;
+  const jobId = await appliedJob(d, 'Northwind Robotics');
+  await employerEmails(d, { listingId: jobId, stage: 'assessment', subject: 'Your Northwind online assessment' });
+  const taskId = await oaTaskId(d, jobId);
   if (!taskId) throw new Error('GET /api/jobs/applications/list: the job has no OA task');
-  return { jobId: listing.id as string, taskId: taskId as string };
+  return { jobId, taskId };
 });

@@ -11,9 +11,13 @@ import { localDate } from './words';
 const run = promisify(execFile);
 
 /** One request to the Journal. Plain http, not fetch: fetch gives up after 5 minutes, and an agent turn takes longer. */
-function call(method: 'GET' | 'POST', path: string, body?: unknown): Promise<Answer> {
+async function call(method: 'GET' | 'POST', path: string, body?: unknown): Promise<Answer> {
+  // A FormData body goes as a file upload does from a page or a CLI; anything else as JSON.
+  const form = body instanceof FormData ? new Response(body) : null;
+  const sent = form ? Buffer.from(await form.arrayBuffer()) : body === undefined ? undefined : JSON.stringify(body);
   return new Promise((resolve, reject) => {
-    const headers = body === undefined ? {} : { 'content-type': 'application/json' };
+    // A page's POST carries its origin, as a browser sends it; same-origin routes refuse one without.
+    const headers = body === undefined ? {} : { 'content-type': form?.headers.get('content-type') ?? 'application/json', origin: JOURNAL_URL };
     const request = http.request(`${JOURNAL_URL}${path}`, { method, headers }, (response) => {
       let text = '';
       response.setEncoding('utf-8').on('data', (chunk: string) => { text += chunk; }).on('end', () => {
@@ -28,7 +32,7 @@ function call(method: 'GET' | 'POST', path: string, body?: unknown): Promise<Ans
       });
     });
     request.on('error', (error) => reject(new Error(`${method} ${path}: ${error.message}`)));
-    request.end(body === undefined ? undefined : JSON.stringify(body));
+    request.end(sent);
   });
 }
 

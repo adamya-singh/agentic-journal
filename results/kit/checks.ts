@@ -9,6 +9,7 @@ export type Answer = any; // eslint-disable-line @typescript-eslint/no-explicit-
 export interface Doors {
   /** Throws on a non-2xx answer, or on an answer that says `success: false`. */
   get(path: string): Promise<Answer>;
+  /** JSON, or a FormData body sent as the file upload a page or a CLI makes. */
   post(path: string, body: unknown): Promise<Answer>;
   /** A skill's CLI, run as the skill text says: a dry-run, then the same command with --apply. The applied answer. */
   cli(skill: string, script: string, ...args: string[]): Promise<Answer>;

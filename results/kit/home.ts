@@ -72,6 +72,12 @@ export function buildHome(): void {
     fs.symlinkSync(path.join(SANDBOX, 'agent-skills', 'skills', name), path.join(WORKSPACE, 'skills', name));
   }
   for (const rel of WORKSPACE_FILES) copy(path.join(LIVE_WORKSPACE, rel), path.join(WORKSPACE, rel));
+  // The SWE and MLE resumes the application worker needs before it may start: made-up one-line PDFs, never his.
+  const resumes = path.join(WORKSPACE, 'job-applications', 'resumes');
+  fs.mkdirSync(resumes, { recursive: true });
+  for (const variant of ['SWE', 'MLE']) {
+    fs.writeFileSync(path.join(resumes, `Adamya_Singh_Resume_${variant}.pdf`), `%PDF-1.4\n% A made-up ${variant} resume for test Journals.\n%%EOF\n`);
+  }
   for (const rel of gitFiles(CHECKOUT, JOURNAL_PARTS)) {
     if (!NOT_COPIED.test(rel)) copy(path.join(CHECKOUT, rel), path.join(JOURNAL, rel));
   }

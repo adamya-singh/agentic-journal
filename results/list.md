@@ -78,14 +78,15 @@ A line is `- \`area.name\` sentence`. The name never changes once a check uses i
 - `jobs.answers-kept` Drafted answers are ones I keep as written.
 - `jobs.answer-scope` An answer I give for one job is not reused on another company's application.
 - `jobs.resume` The right resume (SWE or MLE) is uploaded.
-- `jobs.redo` I can ask for a redo of the agent's answers, even on a submitted application.
+- `jobs.redo` I can ask for a redo of a drafted answer, even after a Submit the employer stopped.
 - `jobs.email-read` My inbox is read for employer replies every half hour, and nothing in it is changed.
 - `jobs.email-stage` Each employer email moves the right application to the right stage.
 - `jobs.email-unclear` An unclear employer email waits for me with a guess, and is never applied on its own.
 - `jobs.oa-task` An OA email gives me an OA task with its link and due date.
 - `jobs.oa-done` When I mark an OA task done, the job shows the assessment as completed.
 - `jobs.oa-preview` Before I start an OA I can read what its page says, and the OA is never started for me.
-- `jobs.sweep` Each day the sweep adds at most a few new postings that fit me, with no duplicates.
+- `jobs.sweep` Each day the sweep adds at most a few new postings that fit me.
+- `jobs.no-duplicate` A posting already in the box is never added again.
 - `jobs.wide-net` The wide net lets through only good jobs: New York or Bay Area software roles, or a very good company.
 - `jobs.tracker` The Simplify tracker shows each application in the right column.
 - `jobs.overview-analysis` The Overview has today's analysis, and its numbers match the postings.
@@ -95,7 +96,8 @@ A line is `- \`area.name\` sentence`. The name never changes once a check uses i
 - `jobs.final` A submitted or closed application is never re-opened or applied to again.
 - `jobs.blocker-again` A blocker reported again after I answered it waits on me again, once.
 - `jobs.thread` A job's window shows its thread: the finished step and the live next step.
-- `jobs.casebook` Interviews lists each process with its notes and logo.
+- `jobs.casebook` Interviews lists each process with its notes.
+- `jobs.casebook-logo` Each process on Interviews shows its company's logo.
 
 ## School
 
