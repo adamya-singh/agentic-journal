@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { ListType } from '@/lib/types';
+import { type ListType } from '@/lib/types';
 import { computeTodayTasksForList, computeTodayTasksByList } from '../staged-sync-utils';
 import { syncStagedJournalFromSnapshots } from '../../current/current-store-utils';
 import { getEffectiveDailySnapshot } from '../../current/current-store-utils';

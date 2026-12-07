@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { normalizeProjectList, normalizeProjectSlug } from '@/lib/projects';
-import { ListType, RoadmapCheckpointStatus, RoadmapTaskRef, Task, TasksData } from '@/lib/types';
+import { type ListType, type RoadmapCheckpointStatus, type RoadmapTaskRef, type Task, type TasksData } from '@/lib/types';
 import { validateDueTimeRange } from '@/lib/due-time';
 import { handleDueDateSetup } from '../../tasks/due-date-utils';
 import { readGeneralTasks, writeGeneralTasks } from '../../tasks/today/today-store-utils';

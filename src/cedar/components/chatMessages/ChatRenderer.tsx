@@ -4,12 +4,12 @@ import MultipleChoice from '@/cedar/components/chatMessages/MultipleChoice';
 import TodoList from '@/cedar/components/chatMessages/TodoList';
 import Flat3dContainer from '@/cedar/components/containers/Flat3dContainer';
 import {
-	DialogueOptionsMessage,
-	Message,
-	MessageRenderer,
-	MultipleChoiceMessage,
-	TickerMessage,
-	TodoListMessage,
+	type DialogueOptionsMessage,
+	type Message,
+	type MessageRenderer,
+	type MultipleChoiceMessage,
+	type TickerMessage,
+	type TodoListMessage,
 	useCedarStore,
 } from 'cedar-os';
 import { Ticker } from 'motion-plus-react';

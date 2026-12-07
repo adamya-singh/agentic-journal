@@ -3,12 +3,12 @@ import * as path from 'path';
 import { projectsDataDir, writeJsonFileAtomic } from '@/lib/backend-data';
 import { randomUUID } from 'crypto';
 import {
-  ListType,
-  ProjectRoadmap,
-  ProjectRoadmapsData,
-  RoadmapCheckpoint,
-  RoadmapCheckpointStatus,
-  RoadmapTaskRef,
+  type ListType,
+  type ProjectRoadmap,
+  type ProjectRoadmapsData,
+  type RoadmapCheckpoint,
+  type RoadmapCheckpointStatus,
+  type RoadmapTaskRef,
 } from '@/lib/types';
 import { normalizeProjectSlug } from '@/lib/projects';
 

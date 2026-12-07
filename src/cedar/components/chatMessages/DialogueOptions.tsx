@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
-	DialogueOptionChoice,
-	DialogueOptionsMessage,
+	type DialogueOptionChoice,
+	type DialogueOptionsMessage,
 	useCedarStore,
 	cn,
 } from 'cedar-os';

@@ -1,4 +1,4 @@
-import { motion, HTMLMotionProps } from 'motion/react';
+import { motion, type HTMLMotionProps } from 'motion/react';
 import React from 'react';
 import { cn } from 'cedar-os';
 import { useStyling } from 'cedar-os';

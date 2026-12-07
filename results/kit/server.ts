@@ -6,10 +6,13 @@
 // importing each route module on its first hit, and calling its exported GET/POST/PUT/PATCH/DELETE with a NextRequest
 // and { params } (a Promise that also carries the values, for old and new handler styles). Besides the API:
 //   POST /__test/five-minutes-pass  runs the Journal's five-minute pass (src/lib/server-timer.ts) and answers when done;
+//   POST /__test/days-pass { days } moves this process's clock forward: every `new Date()` and `Date.now()` after it;
 //   GET  /__test/sent               every message that tried to leave (sent.jsonl);
 //   POST /telegram/bot<token>/sendMessage  Telegram's bot API, recorded into sent.jsonl and answered ok.
 // One JSON line per request goes to the access log: ts, method, path, status, ms, and for non-GET requests the body
-// (first 4 KB). Run with cwd = <root>; the Journal's instrumentation hook is never imported, so nothing runs on a timer.
+// (first 4 KB). A handler runs in a request scope, as under Next: what it hands to `after()` runs once its response
+// has been sent. Run with cwd = <root>; the Journal's instrumentation hook is never imported, so nothing runs on a timer.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -41,8 +44,29 @@ if (process.cwd() !== root || ![root, process.env.BACKEND_DATA_DIR, process.env.
   process.exit(2);
 }
 
+// The Journal's clock: the real one, moved forward by the days that passed (POST /__test/days-pass). Set before any of
+// the Journal's code loads, so all of it reads this one.
+const RealDate = Date;
+let passedMs = 0;
+globalThis.Date = class extends RealDate {
+  constructor(...args: unknown[]) {
+    super(...((args.length ? args : [RealDate.now() + passedMs]) as [number]));
+  }
+
+  static now() {
+    return RealDate.now() + passedMs;
+  }
+} as DateConstructor;
+
 const requireFromRoot = createRequire(path.join(root, 'package.json'));
+// Next's server gives its request scopes Node's AsyncLocalStorage this way (next/dist/server/node-environment.js).
+Object.assign(globalThis, { AsyncLocalStorage });
 const { NextRequest } = requireFromRoot('next/server') as { NextRequest: new (input: string, init?: RequestInit) => Request };
+// The store Next's `after()` reads its request scope from (next/dist/server/after/after.js).
+type AfterTask = Promise<unknown> | (() => unknown);
+const { workAsyncStorage } = requireFromRoot('next/dist/server/app-render/work-async-storage.external') as {
+  workAsyncStorage: { run<T>(store: { afterContext: { after(task: AfterTask): void } }, fn: () => T): T };
+};
 
 // ───────────── route table ─────────────
 const apiDir = path.join(root, 'src', 'app', 'api');
@@ -119,6 +143,11 @@ async function testDoor(method: string, parts: string[], body: Buffer): Promise<
     await fiveMinutesPass();
     return Response.json({ success: true });
   }
+  if (method === 'POST' && parts.join('/') === '__test/days-pass') {
+    const { days } = JSON.parse(body.toString('utf-8')) as { days: number };
+    passedMs += days * 24 * 60 * 60 * 1000;
+    return Response.json({ success: true, now: new Date().toISOString() });
+  }
   if (method === 'GET' && parts.join('/') === '__test/sent') {
     const lines = fs.readFileSync(sentFile, 'utf-8').split('\n').filter(Boolean);
     return Response.json({ success: true, sent: lines.map((line) => JSON.parse(line)) });
@@ -131,7 +160,7 @@ async function testDoor(method: string, parts: string[], body: Buffer): Promise<
   return null;
 }
 
-async function api(method: string, url: URL, parts: string[], reqHeaders: http.IncomingHttpHeaders, body: Buffer): Promise<Response> {
+async function api(method: string, url: URL, parts: string[], reqHeaders: http.IncomingHttpHeaders, body: Buffer, later: AfterTask[]): Promise<Response> {
   const found = parts[0] === 'api' ? match(parts.slice(1)) : null;
   if (!found) return Response.json({ success: false, error: `No route for ${url.pathname}` }, { status: 404 });
   const mod = await load(found.route.file);
@@ -148,7 +177,8 @@ async function api(method: string, url: URL, parts: string[], reqHeaders: http.I
     init.duplex = 'half';
   }
   const params = Object.assign(Promise.resolve(found.params), found.params);
-  return handler(new NextRequest(url.href, init), { params });
+  const scope = { afterContext: { after: (task: AfterTask) => { later.push(task); } } };
+  return workAsyncStorage.run(scope, () => handler(new NextRequest(url.href, init), { params }));
 }
 
 // ───────────── server ─────────────
@@ -166,10 +196,11 @@ const server = http.createServer(async (req, res) => {
   const body = Buffer.concat(chunks);
   let status = 500;
   let error: string | undefined;
+  const later: AfterTask[] = [];
   try {
     const url = new URL(rawPath, `http://${req.headers.host || `127.0.0.1:${port}`}`);
     const parts = url.pathname.split('/').filter(Boolean).map((p) => decodeURIComponent(p));
-    const response = (await testDoor(method, parts, body)) ?? (await api(method, url, parts, req.headers, body));
+    const response = (await testDoor(method, parts, body)) ?? (await api(method, url, parts, req.headers, body, later));
     status = response.status;
     const outHeaders: Record<string, string | string[]> = {};
     response.headers.forEach((v, k) => {
@@ -200,6 +231,11 @@ const server = http.createServer(async (req, res) => {
     }
     if (error) rec.error = error;
     logLine(rec);
+    // What the handler left for after its response, as Next runs it.
+    for (const task of later) {
+      Promise.resolve().then(() => (typeof task === 'function' ? task() : task))
+        .catch((err) => console.error(`results server: after ${method} ${rawPath} failed:`, err));
+    }
   }
 });
 

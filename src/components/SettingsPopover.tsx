@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { Settings } from 'lucide-react';
-import { ChatModeSelector, ChatMode } from '@/components/ChatModeSelector';
+import { ChatModeSelector, type ChatMode } from '@/components/ChatModeSelector';
 
 interface SettingsPopoverProps {
   currentMode: ChatMode;

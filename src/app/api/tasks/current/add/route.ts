@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { ListType } from '@/lib/types';
+import { type ListType } from '@/lib/types';
 import { addTaskToCurrent } from '../current-store-utils';
 
 export async function POST(request: NextRequest) {

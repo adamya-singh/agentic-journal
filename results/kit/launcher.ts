@@ -26,6 +26,8 @@ export const DENIED_PROGRAMS = [
 export interface Journal {
   /** The run's scratch folder: access.jsonl, sent.jsonl, fence.log, server.out, tmp/. */
   scratch: string;
+  /** The Journal's environment (fence included), for the Journal's own scripts run against it. */
+  env: string[];
   /** Stops the server and its scope; returns the scope's peak memory in MB. */
   stop(): number;
 }
@@ -100,10 +102,13 @@ function switches(on: string[]): string[] {
   return [...names].sort().map((name) => `${name}=1`);
 }
 
-function journalEnv(scratch: string, agentOn: string[] | undefined): string[] {
+/** How a test Journal runs: for an agent scenario (agent turns reach the runner), and the switches left on. */
+export interface JournalMode { agent?: boolean; on?: string[] }
+
+function journalEnv(scratch: string, mode: JournalMode): string[] {
   // What the Journal runs as OpenClaw: a stand-in that records the call and fails, or in an agent scenario one that
   // also hands agent turns to the runner (results/kit/openclaw.ts).
-  const openclaw = agentOn ? `${JOURNAL}/results/kit/openclaw.ts` : `${FENCE}/openclaw.mjs`;
+  const openclaw = mode.agent ? `${JOURNAL}/results/kit/openclaw.ts` : `${FENCE}/openclaw.mjs`;
   const nowhere = (name: string) => `/nonexistent/${name}`;
   return [
     'PATH=/usr/bin:/bin', `HOME=${SANDBOX}`, `TZ=${Intl.DateTimeFormat().resolvedOptions().timeZone}`, 'LANG=C.UTF-8',
@@ -121,15 +126,15 @@ function journalEnv(scratch: string, agentOn: string[] | undefined): string[] {
     // Telegram goes to the server's own recorder, from a bot and to a chat that do not exist.
     `TELEGRAM_API_URL=${JOURNAL_URL}/telegram`, 'TASK_WORKER_TELEGRAM_BOT_TOKEN=results-test', 'TASK_WORKER_TELEGRAM_TARGET=results-test',
     `RESULTS_SENT=${scratch}/sent.jsonl`,
-    ...switches(agentOn ?? []), ...fenceEnv(scratch),
+    ...switches(mode.on ?? []), ...fenceEnv(scratch),
   ];
 }
 
 /**
- * Starts a fresh test Journal on 127.0.0.1:3199 with its scratch folder at `scratch`. With `agentOn` it runs for an
- * agent scenario: agent turns reach the runner, and the switches named there (e.g. LATE_CHECK) stay on.
+ * Starts a fresh test Journal on 127.0.0.1:3199 with its scratch folder at `scratch`. With `mode.agent` it runs for an
+ * agent scenario: agent turns reach the runner. The switches named in `mode.on` (e.g. LATE_CHECK) stay on.
  */
-export async function startJournal(scratch: string, agentOn?: string[]): Promise<Journal> {
+export async function startJournal(scratch: string, mode: JournalMode = {}): Promise<Journal> {
   if (deployRunning()) throw new Error('a deploy is running');
   fs.mkdirSync(RUNS, { recursive: true });
   lock();
@@ -140,9 +145,10 @@ export async function startJournal(scratch: string, agentOn?: string[]): Promise
     if (!fs.realpathSync(DATA).startsWith(`${SANDBOX}/`)) throw new Error(`the data folder ${DATA} is not inside the fake home`);
     fs.writeFileSync(path.join(scratch, 'sent.jsonl'), '');
     const out = fs.openSync(path.join(scratch, 'server.out'), 'w');
+    const env = journalEnv(scratch, mode);
     const server = spawn('systemd-run', [
       '--user', '--scope', '--quiet', `--unit=${UNIT}`, '-p', 'MemoryMax=700M', '-p', 'MemorySwapMax=200M', '--',
-      `${FENCE}/wrapper.sh`, 'env', '-i', ...journalEnv(scratch, agentOn),
+      `${FENCE}/wrapper.sh`, 'env', '-i', ...env,
       '/usr/bin/node', '--disable-warning=ExperimentalWarning', '--disable-warning=MODULE_TYPELESS_PACKAGE_JSON',
       '--import', `${JOURNAL}/scripts/test-register.mjs`, `${JOURNAL}/results/kit/server.ts`,
       '--root', JOURNAL, '--port', String(PORT), '--log', `${scratch}/access.jsonl`, '--sent', `${scratch}/sent.jsonl`,
@@ -157,7 +163,7 @@ export async function startJournal(scratch: string, agentOn?: string[]): Promise
     for (let tries = 0; tries < 120; tries++) {
       await new Promise((resolve) => setTimeout(resolve, 500));
       if (server.exitCode !== null) throw new Error(`the test Journal exited while starting:\n${fs.readFileSync(path.join(scratch, 'server.out'), 'utf-8')}`);
-      if (await fetch(`${JOURNAL_URL}/__test/sent`).then((r) => r.ok, () => false)) return { scratch, stop };
+      if (await fetch(`${JOURNAL_URL}/__test/sent`).then((r) => r.ok, () => false)) return { scratch, env, stop };
     }
     throw new Error('the test Journal did not answer within a minute');
   } catch (error) {

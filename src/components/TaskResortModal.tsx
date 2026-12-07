@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { Task, ListType } from '@/lib/types';
+import { type Task, type ListType } from '@/lib/types';
 import { formatTaskTextWithProjects } from '@/lib/projects';
 import { formatDueTimeRangeForDisplay } from '@/lib/due-time';
 import { ModalShell } from './ModalShell';

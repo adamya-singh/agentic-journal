@@ -4,10 +4,10 @@ import React from 'react';
 import {
 	useCedarStore,
 	useMessages,
-	TickerMessage,
-	DialogueOptionsMessage,
-	MultipleChoiceMessage,
-	SliderMessage,
+	type TickerMessage,
+	type DialogueOptionsMessage,
+	type MultipleChoiceMessage,
+	type SliderMessage,
 } from 'cedar-os';
 import Flat3dButton from '@/cedar/components/containers/Flat3dButton';
 import Flat3dContainer from '@/cedar/components/containers/Flat3dContainer';

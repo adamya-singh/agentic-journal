@@ -1,10 +1,13 @@
-// The doors of a test Journal (results/kit/checks.ts): its HTTP API, the skills' CLIs run in the fake home under the
-// fence, "five minutes pass" and the messages that tried to leave.
+// The doors of a test Journal (results/kit/checks.ts): its HTTP API, the skills' CLIs and the Journal's own scripts run
+// in the fake home under the fence, the agent's files, "five minutes pass", "days pass" and the messages that tried to
+// leave.
 import { execFile } from 'child_process';
+import * as fs from 'fs';
 import * as http from 'http';
+import * as path from 'path';
 import { promisify } from 'util';
 import type { Answer, Doors } from './checks';
-import { SANDBOX, WORKSPACE } from './home';
+import { JOURNAL, SANDBOX, WORKSPACE } from './home';
 import { fenceEnv, JOURNAL_URL, type Journal } from './launcher';
 import { localDate } from './words';
 
@@ -21,7 +24,7 @@ async function call(method: 'GET' | 'POST', path: string, body?: unknown): Promi
     const request = http.request(`${JOURNAL_URL}${path}`, { method, headers }, (response) => {
       let text = '';
       response.setEncoding('utf-8').on('data', (chunk: string) => { text += chunk; }).on('end', () => {
-        let answer: Answer = null;
+        let answer: Answer = text;
         try {
           answer = JSON.parse(text);
         } catch {}
@@ -36,24 +39,33 @@ async function call(method: 'GET' | 'POST', path: string, body?: unknown): Promi
   });
 }
 
+/** One program run with only `env`, from `cwd`; its JSON answer. A failure reads "<command>: <why>". */
+async function runJson(command: string, env: string[], argv: string[], cwd: string): Promise<Answer> {
+  try {
+    const { stdout } = await run('env', ['-i', ...env, ...argv], { cwd });
+    const answer = JSON.parse(stdout);
+    if (answer?.success === false) throw Object.assign(new Error('refused'), { stdout });
+    return answer;
+  } catch (error) {
+    // A CLI exits 1 with { ok: false, errors: [...] } (the skills) or { success: false, error } (the Journal's
+    // scripts) on stdout; anything else shows on stderr.
+    const { stdout = '', stderr = '' } = error as { stdout?: string; stderr?: string };
+    let reason = stderr.trim() || (error as Error).message;
+    try {
+      const answer = JSON.parse(stdout);
+      reason = answer.errors?.join('; ') ?? answer.error ?? reason;
+    } catch {}
+    throw new Error(`${command}: ${reason}`);
+  }
+}
+
 export function doors(journal: Journal): Doors {
+  let daysPassed = 0;
   /** One CLI command as the agent runs it: python3 <workspace>/skills/<skill>/scripts/<script>, from the fake home. */
-  async function cliRun(skill: string, script: string, args: string[]): Promise<Answer> {
+  function cliRun(skill: string, script: string, args: string[]): Promise<Answer> {
     const env = ['PATH=/usr/bin:/bin', `HOME=${SANDBOX}`, `TZ=${Intl.DateTimeFormat().resolvedOptions().timeZone}`,
       'LANG=C.UTF-8', 'PYTHONDONTWRITEBYTECODE=1', ...fenceEnv(journal.scratch)];
-    const command = `${skill} ${script} ${args.join(' ')}`;
-    try {
-      const { stdout } = await run('env', ['-i', ...env, 'python3', `${WORKSPACE}/skills/${skill}/scripts/${script}`, ...args], { cwd: SANDBOX });
-      return JSON.parse(stdout);
-    } catch (error) {
-      // The CLI exits 1 with { ok: false, errors: [...] } on stdout; anything else shows on stderr.
-      const { stdout = '', stderr = '' } = error as { stdout?: string; stderr?: string };
-      let reason = stderr.trim() || (error as Error).message;
-      try {
-        reason = JSON.parse(stdout).errors.join('; ');
-      } catch {}
-      throw new Error(`${command}: ${reason}`);
-    }
+    return runJson(`${skill} ${script} ${args.join(' ')}`, env, ['python3', `${WORKSPACE}/skills/${skill}/scripts/${script}`, ...args], SANDBOX);
   }
   return {
     get: (path) => call('GET', path),
@@ -62,10 +74,23 @@ export function doors(journal: Journal): Doors {
       await cliRun(skill, script, args);
       return cliRun(skill, script, [...args, '--apply']);
     },
+    // As the skills run them: `node scripts/<script>` from the Journal's folder, with the Journal's environment.
+    journal: (script, ...args) => runJson(`${script} ${args.join(' ')}`, journal.env, ['node', `scripts/${script}`, ...args], JOURNAL),
+    async agentFile(rel, content) {
+      const file = path.resolve(WORKSPACE, rel);
+      if (!file.startsWith(`${WORKSPACE}/`)) throw new Error(`agentFile ${rel}: not inside the agent's workspace folder`);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, content);
+      return file;
+    },
     async fiveMinutesPass() {
       await call('POST', '/__test/five-minutes-pass');
     },
+    async daysPass(n) {
+      await call('POST', '/__test/days-pass', { days: n });
+      daysPassed += n;
+    },
     sent: async () => (await call('GET', '/__test/sent')).sent,
-    today: (offsetDays = 0) => localDate(new Date(), offsetDays),
+    today: (offsetDays = 0) => localDate(new Date(), offsetDays + daysPassed),
   };
 }

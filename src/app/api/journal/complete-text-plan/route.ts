@@ -3,12 +3,12 @@ import { ensureCurrentSystemThroughToday } from '../../tasks/current/current-sto
 import * as fs from 'fs';
 import * as path from 'path';
 import { journalDataDir, writeJsonFileAtomic } from '@/lib/backend-data';
-import { JournalRangeEntry, StagedTaskEntry } from '@/lib/types';
+import { type JournalRangeEntry, type StagedTaskEntry } from '@/lib/types';
 import {
   completeTextPlanInJournal,
-  DayJournalWithRanges,
+  type DayJournalWithRanges,
   markMissedPlansForDate,
-  TextPlanSource,
+  type TextPlanSource,
 } from '../plan-lifecycle-utils';
 
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;

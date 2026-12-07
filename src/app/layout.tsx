@@ -1,7 +1,7 @@
 'use client';
 import { Geist, Geist_Mono } from 'next/font/google';
 import './globals.css';
-import { CedarCopilot, ProviderConfig } from 'cedar-os';
+import { CedarCopilot, type ProviderConfig } from 'cedar-os';
 import { messageRenderers } from '@/cedar/messageRenderers';
 import { ThemeProvider } from '@/components/ThemeProvider';
 import { RefreshProvider } from '@/lib/RefreshContext';

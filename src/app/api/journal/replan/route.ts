@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { journalDataDir, writeJsonFileAtomic } from '@/lib/backend-data';
 import {
-  DayJournalWithRanges,
+  type DayJournalWithRanges,
   markMissedPlansForDate,
   replanTaskEntryInJournal,
 } from '../plan-lifecycle-utils';

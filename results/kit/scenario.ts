@@ -87,7 +87,7 @@ async function serveTurns(scratch: string, done: Promise<unknown>, take: (prompt
 
 async function runScenario(scenario: Scenario, standIn: boolean): Promise<{ lines: Line[]; closing: string; turns: AgentTurn[] }> {
   const scratch = newScratch(scenario.name);
-  const journal = await startJournal(scratch, scenario.on ?? []);
+  const journal = await startJournal(scratch, { agent: true, on: scenario.on ?? [] });
   const d = doors(journal);
   const turns: AgentTurn[] = [];
   let lines: Line[];

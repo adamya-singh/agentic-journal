@@ -5,7 +5,7 @@ import {
 	getShadedColor,
 	getTextColorForBackground,
 } from 'cedar-os';
-import { HTMLMotionProps, motion } from 'motion/react';
+import { type HTMLMotionProps, motion } from 'motion/react';
 import React from 'react';
 
 interface Container3DProps {

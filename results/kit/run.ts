@@ -34,10 +34,11 @@ async function loadChecks(only: string | undefined): Promise<AppCheck[]> {
   return chosen;
 }
 
-async function runWay(result: string, way: string, act: AppCheck['ways'][string]): Promise<Outcome> {
-  const scratch = newScratch(`${result}-${way}`);
+async function runWay(check: AppCheck, way: string): Promise<Outcome> {
+  const act = check.ways[way];
+  const scratch = newScratch(`${check.result}-${way}`);
   const started = Date.now();
-  const journal = await startJournal(scratch);
+  const journal = await startJournal(scratch, { on: check.on });
   let outcome: Omit<Outcome, 'note'>;
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<never>((_, reject) => {
@@ -80,7 +81,7 @@ try {
   const commit = execFileSync('git', ['-C', CHECKOUT, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf-8' }).trim();
   for (const check of checks) {
     const outcomes: Outcome[] = [];
-    for (const [way, act] of Object.entries(check.ways)) outcomes.push(await runWay(check.result, way, act));
+    for (const way of Object.keys(check.ways)) outcomes.push(await runWay(check, way));
     const { kind, detail } = verdict(outcomes);
     console.log(`${check.result}: ${kind}${detail ? `: ${detail}` : ''}`);
     for (const outcome of outcomes) console.log(`    ${outcome.way}: ${outcome.kind} (${outcome.note})`);

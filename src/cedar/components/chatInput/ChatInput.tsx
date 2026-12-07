@@ -1,4 +1,4 @@
-import { useVoice, cn, useCedarStore, HumanInTheLoopMessage } from 'cedar-os';
+import { useVoice, cn, useCedarStore, type HumanInTheLoopMessage } from 'cedar-os';
 
 import { CedarEditorContent as EditorContent } from 'cedar-os';
 import { Code, Image, Mic, SendHorizonal } from 'lucide-react';

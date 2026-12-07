@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { Task, ListType } from '@/lib/types';
+import { type Task, type ListType } from '@/lib/types';
 import { normalizeProjectList } from '@/lib/projects';
 import { TaskNotesEditor } from './TaskNotesEditor';
 import { ModalShell } from './ModalShell';

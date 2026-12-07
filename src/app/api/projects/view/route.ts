@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { ListType, ProjectRoadmap, RoadmapCheckpoint, RoadmapTaskRef, Task } from '@/lib/types';
+import { type ListType, type ProjectRoadmap, type RoadmapCheckpoint, type RoadmapTaskRef, type Task } from '@/lib/types';
 import { formatProjectTag, normalizeProjectList } from '@/lib/projects';
 import { computeTodayTasksByList } from '../../tasks/today/staged-sync-utils';
 import { readCompletedTaskIndex, readGeneralTasks } from '../../tasks/today/today-store-utils';

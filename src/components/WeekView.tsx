@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useEffect, useState, useCallback, useRef } from 'react';
-import { EntryMode, PlanStatus, ResolvedJournalEntry, ResolvedJournalRangeEntry, ResolvedStagedEntry, ListType, Task, JournalSourceRef } from '@/lib/types';
-import { UnscheduledTasksPopover, StagedEntry } from './UnscheduledTasksPopover';
+import { type EntryMode, type PlanStatus, type ResolvedJournalEntry, type ResolvedJournalRangeEntry, type ResolvedStagedEntry, type ListType, type Task, type JournalSourceRef } from '@/lib/types';
+import { UnscheduledTasksPopover, type StagedEntry } from './UnscheduledTasksPopover';
 import { AddToPlanModal } from './AddToPlanModal';
 import { useRefresh } from '@/lib/RefreshContext';
 import { useIsMobile } from '@/lib/useIsMobile';

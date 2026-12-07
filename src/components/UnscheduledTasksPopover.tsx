@@ -3,7 +3,7 @@
 import React, { useRef, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CheckCircle, Play, Clock } from 'lucide-react';
-import { ListType } from '@/lib/types';
+import { type ListType } from '@/lib/types';
 
 // Staged entry type (matching WeekView)
 export interface StagedEntry {

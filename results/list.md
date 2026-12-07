@@ -6,13 +6,14 @@ A line is `- \`area.name\` sentence`. The name never changes once a check uses i
 
 ## Home
 
-- `home.all-tasks-shown` When I open the home page, every dated task is in the sky and no task covers another.
+- `home.all-tasks-shown` When I open the home page, every dated task is in the sky.
+- `home.no-overlap` No task in the sky covers another.
 - `home.overdue-actions` An overdue task sits by the sun with Done and Let go, and pressing one removes it at once.
 - `home.far-side` When I press the sun, I see every task with no deadline, ranked, each named by its slice.
 - `home.pull-back` Shift+scroll and Further / Nearer zoom the sky out past Orbit and back.
 - `home.merge` When I drag one task onto another they become one task, and Undo brings both back.
 - `home.card-link` A card's "Start here" opens the real assignment or job, never a course page or a hub.
-- `home.answer-box` An answer I type on a card is accepted, or refused with a reason, before the agent hears it.
+- `home.answer-box` An answer I type to a Claude Code or Codex question is accepted, or refused with a reason, before the agent hears it.
 - `home.capture` A thought I capture, pasted images included, lands in my tasks.
 - `home.capture-prioritised` Nothing I capture waits more than a day to be prioritised.
 - `home.done` When I mark a task done from anywhere, it is done with its time, and undo restores it.
@@ -36,7 +37,8 @@ A line is `- \`area.name\` sentence`. The name never changes once a check uses i
 - `tasks.chat-answers` A task chat always answers: a reply or a clear failure message, never silence.
 - `tasks.chat-edit` When I ask a task chat to change the Work tab, a file or the brief, the change is there.
 - `tasks.chat-concise` Task chat answers are short and plain.
-- `tasks.workspace-file` A task workspace shows the real file, and my edits survive a reload.
+- `tasks.workspace-file` A task workspace shows the real file.
+- `tasks.work-tab-kept` What I type in a task's Work tab is still there after a reload.
 - `tasks.workspace-model` The model and effort I pick in a task chat are used for its next turn.
 - `tasks.workspace-zoom` Zooming a workspace tab zooms only that tab.
 - `tasks.merge-combine` A merged task keeps both tasks' notes, chats and work.

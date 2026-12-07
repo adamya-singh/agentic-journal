@@ -1,5 +1,5 @@
 import React from 'react';
-import { createMessageRenderer, CustomMessage } from 'cedar-os';
+import { createMessageRenderer, type CustomMessage } from 'cedar-os';
 import { ShimmerText } from './components/text/ShimmerText';
 
 // Define custom message types for tool events

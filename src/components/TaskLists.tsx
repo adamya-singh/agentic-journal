@@ -28,7 +28,7 @@ import { ModalShell } from './ModalShell';
 import { LetGoReasonModal } from './LetGoReasonModal';
 import { TaskNotesPreview } from './TaskNotesPreview';
 import { TaskTextWithProjectBadges } from './TaskTextWithProjectBadges';
-import { Task, ListType } from '@/lib/types';
+import { type Task, type ListType } from '@/lib/types';
 import { normalizeProjectList } from '@/lib/projects';
 import { buildTaskHierarchy, buildTaskMap, findParentTask, getDescendantTaskIds } from '@/lib/tasks';
 import { useRefresh } from '@/lib/RefreshContext';

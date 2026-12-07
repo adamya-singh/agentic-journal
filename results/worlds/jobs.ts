@@ -39,7 +39,7 @@ export const report = (d: Doors, run: Run, action: string, more: object = {}) =>
   d.post('/api/jobs/applications/update', { listingId: run.jobId, leaseToken: run.lease, action, ...more });
 
 /** A 1200x900 PNG header: what the screenshot upload reads. */
-const PNG = Buffer.alloc(45);
+export const PNG = Buffer.alloc(45);
 Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(PNG);
 PNG.writeUInt32BE(13, 8);
 PNG.write('IHDR', 12);

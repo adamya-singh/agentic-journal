@@ -1,5 +1,5 @@
 import {
-	ContextEntry,
+	type ContextEntry,
 	useCedarStore,
 	withClassName,
 	type CedarEditor as Editor,

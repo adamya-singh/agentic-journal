@@ -3,13 +3,13 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { journalDataDir, writeJsonFileAtomic } from '@/lib/backend-data';
 import {
-  EntryMode,
-  JournalRangeEntry,
-  StagedTaskEntry,
+  type EntryMode,
+  type JournalRangeEntry,
+  type StagedTaskEntry,
 } from '@/lib/types';
 import {
   completeEarliestActiveTaskPlanInPlace,
-  DayJournalWithRanges,
+  type DayJournalWithRanges,
   markMissedPlansForDate,
   normalizePlannedEntry,
   normalizePlannedTaskEntry,

@@ -4,9 +4,9 @@ import * as path from 'path';
 import { journalDataDir, writeJsonFileAtomic } from '@/lib/backend-data';
 import { ensureCurrentSystemThroughToday } from '../../tasks/current/current-store-utils';
 import {
-  DayJournal,
-  JournalHourSlot,
-  JournalEntry,
+  type DayJournal,
+  type JournalHourSlot,
+  type JournalEntry,
   isTaskJournalEntry,
   isJournalEntryArray,
 } from '@/lib/types';
