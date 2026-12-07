@@ -7,6 +7,8 @@ import { impliedOaDue, parseDue } from '@/lib/horizon';
 import type { TaskChatThread } from '@/lib/task-chat';
 import type { Task, TasksData } from '@/lib/types';
 import { jobOff, ranOkWithin } from '../kit/jobs';
+import { labelCheck } from '../kit/labels';
+import { rateReading } from '../kit/rate';
 import type { CronJob, LiveCheck, LiveContext, LiveReading } from '../kit/types';
 import { after, clock, DAY_MS, day, HOUR_MS, latest, num, oldest, plural } from '../kit/words';
 
@@ -185,6 +187,20 @@ export const checks: LiveCheck[] = [
     },
   },
   {
+    // A settled check stays in tasks/late-checks.json for 30 days (KEEP_CLOSED_MS in late-check/store.ts).
+    result: 'tasks.verdict-agreed',
+    check(ctx) {
+      const records = ctx.json<LateChecksFile>('tasks/late-checks.json')?.records ?? [];
+      const answered = records.flatMap((r) => (r.status === 'accepted' || r.status === 'declined' ? [{ good: r.status === 'accepted', at: r.updatedAt }] : []));
+      return rateReading(answered, {
+        last: 20,
+        floor: 0.8,
+        min: 10,
+        words: (good, of) => `You accepted ${num(good)} of the last ${num(of)} overdue verdicts`,
+      });
+    },
+  },
+  {
     // The heartbeat runs hourly and is skipped while a cron job or a request is in flight.
     result: 'tasks.heartbeat',
     check(ctx) {
@@ -229,4 +245,6 @@ export const checks: LiveCheck[] = [
       return { state: 'arriving', detail: `${pending.length ? `${plural(pending.length, 'thing needs', 'things need')} you; you were told.` : 'Nothing needs you now.'}${last}`, lastArrivedAt: told };
     },
   },
+  labelCheck('tasks.far-noticed', 0.8),
+  labelCheck('tasks.chat-concise', 0.8),
 ];

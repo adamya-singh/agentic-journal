@@ -29,7 +29,8 @@ export function saveState(dataDir: string, state: ResultsState): void {
 /**
  * The state after this round of readings. When a check does not say, `since` is the first saved round that saw the
  * current state and `lastArrivedAt` the last saved round that saw it arriving. `saving` is false for the CLI, whose
- * round is never saved and so is no one's first or last.
+ * round is never saved and so is no one's first or last. A result with no reading this round (its check had nothing
+ * to judge yet) keeps none, so it reads "not checked yet" rather than an old reading.
  */
 export function withReadings(previous: ResultsState, readings: Record<string, LiveReading>, now: Date, saving: boolean): ResultsState {
   const at = now.toISOString();

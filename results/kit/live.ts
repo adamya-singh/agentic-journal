@@ -58,17 +58,20 @@ function assertChecksMatchList(): void {
   }
 }
 
-function runOne(check: LiveCheck, ctx: LiveContext): LiveReading {
+function runOne(check: LiveCheck, ctx: LiveContext): LiveReading | null {
   try {
     const reading = check.check(ctx);
-    return { ...reading, detail: clip(reading.detail) };
+    return reading && { ...reading, detail: clip(reading.detail) };
   } catch (error) {
     return { state: 'unknown', detail: clip(`The check failed: ${error instanceof Error ? error.message : String(error)}`) };
   }
 }
 
-/** Every live check's reading, by result name. */
+/** Every live check's reading, by result name. A check with nothing to judge yet has none. */
 export function runLiveChecks(ctx: LiveContext): Record<string, LiveReading> {
   assertChecksMatchList();
-  return Object.fromEntries(checks.map((check) => [check.result, runOne(check, ctx)]));
+  return Object.fromEntries(checks.flatMap((check) => {
+    const reading = runOne(check, ctx);
+    return reading ? [[check.result, reading]] : [];
+  }));
 }

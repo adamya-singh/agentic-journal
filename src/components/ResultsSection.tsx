@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Loader2, MinusSquare, PlusSquare } from 'lucide-react';
 import { brokenInTest, failedRecord, mornings, worksInTest } from '../../results/kit/report';
 import type { LiveState, ResultLine, ResultsReport } from '../../results/kit/types';
+import { ResultsReview } from './ResultsReview';
 
 const REFRESH_MS = 60_000;
 
@@ -257,6 +258,7 @@ export function ResultsSection() {
               />
             ))}
           </div>
+          <ResultsReview />
         </>
       )}
     </section>

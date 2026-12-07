@@ -26,8 +26,8 @@ export interface LiveReading {
 export interface LiveCheck {
   /** A name from results/list.md. One live check per result at most. */
   result: string;
-  /** Synchronous: it reads files and the jobs list it is given, and never waits. */
-  check(ctx: LiveContext): LiveReading;
+  /** Synchronous: it reads files and the jobs list it is given, and never waits. Null: nothing to judge yet. */
+  check(ctx: LiveContext): LiveReading | null;
 }
 
 export interface LiveContext {

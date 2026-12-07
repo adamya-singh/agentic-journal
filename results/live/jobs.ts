@@ -4,6 +4,8 @@ import { isApplicationClaimable, isClaimableByWorker } from '@/app/api/jobs/appl
 import { SUBMISSION_CONFIRM_PROMPT } from '@/lib/job-application-cancellation';
 import type { JobApplicationRecord, JobApplicationsStoreData, JobListingsData } from '@/lib/types';
 import { jobOff, ranOkWithin } from '../kit/jobs';
+import { labelCheck } from '../kit/labels';
+import { rateReading } from '../kit/rate';
 import type { LiveCheck, LiveContext } from '../kit/types';
 import { after, clock, DAY_MS, day, HOUR_MS, latest, names, num, oldest, plural } from '../kit/words';
 import { openTasks } from './tasks';
@@ -115,6 +117,23 @@ export const checks: LiveCheck[] = [
         (lastReview ? `, last review ${day(lastReview)}.` : '.');
       if (ctx.now.getTime() - Date.parse(pending[0]) > REVIEW_WAIT_MS) return { state: 'waiting-on-you', detail, since: after(pending[0], REVIEW_WAIT_MS) };
       return { state: 'arriving', detail };
+    },
+  },
+  {
+    // Confirmed is kept as written; corrected, sent back for a redo or left blank is not. Dismissed is no judgement.
+    result: 'jobs.answers-kept',
+    check(ctx) {
+      const judged = store(ctx).reviewItems.flatMap((item) =>
+        ['confirmed', 'corrected', 'redo-requested', 'left-blank'].includes(item.status) && item.resolvedAt
+          ? [{ good: item.status === 'confirmed', at: item.resolvedAt }]
+          : [],
+      );
+      return rateReading(judged, {
+        last: 50,
+        floor: 0.8,
+        min: 10,
+        words: (good, of) => `You kept ${num(good)} of the last ${num(of)} drafted answers as written`,
+      });
     },
   },
   {
@@ -244,4 +263,5 @@ export const checks: LiveCheck[] = [
       return { state: 'not-arriving', detail: `${detail} ${stuck.find((sync) => sync.error)?.error ?? ''}`, since, lastArrivedAt: last };
     },
   },
+  labelCheck('jobs.wide-net', 0.7),
 ];

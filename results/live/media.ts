@@ -1,5 +1,7 @@
 import type { BookmarkMediaIndex, BookmarkSource, BookmarkState, BookmarkTranscripts } from '@/lib/bookmarks/types';
 import { jobOff } from '../kit/jobs';
+import { LABELS_PATH, parseLabels } from '../kit/labels';
+import { rateReading } from '../kit/rate';
 import type { LiveCheck, LiveContext } from '../kit/types';
 import { after, DAY_MS, day, HOUR_MS, latest, names, num, oldest, plural } from '../kit/words';
 
@@ -24,7 +26,7 @@ interface MediaState {
   jobs?: { action: string; status: string; titleId?: string; createdAt: string; finishedAt?: string; error?: string }[];
 }
 /** media/feed.json (src/lib/media/feed-store.ts): the feed's items and the curator's passes, oldest first. */
-interface FeedFile { items: Record<string, { state: string }>; curator: { runs: { at: string; added: number }[] } }
+interface FeedFile { items: Record<string, { state: string; votedAt?: string }>; curator: { runs: { at: string; added: number }[] } }
 /** media/acquisition.json (src/lib/media/acquisition-store.ts): what he marked for download and what is on disk. */
 interface Acquisition {
   title: string;
@@ -96,6 +98,25 @@ export const checks: LiveCheck[] = [
       if (!job?.enabled) return { ...jobOff(job, 'The Feed Curator job'), lastArrivedAt: last };
       const none = last ? `No curator pass since ${day(last)}.` : 'The feed has never had a curator pass.';
       return { state: 'not-arriving', detail: `${none} ${job.lastError ?? ''}`, since: last && after(last, FEED_WITHIN_MS), lastArrivedAt: last };
+    },
+  },
+  {
+    // His votes, and his Good / Bad marks keyed by the feed item's id; a mark on an item he also voted on wins.
+    result: 'media.feed-fit',
+    check(ctx) {
+      const marks = parseLabels(ctx.text(LABELS_PATH)).filter((label) => label.result === 'media.feed-fit');
+      const marked = new Set(marks.map((label) => label.id));
+      const votes = Object.entries(ctx.json<FeedFile>('media/feed.json')?.items ?? {}).flatMap(([id, item]) =>
+        (item.state === 'up' || item.state === 'down') && item.votedAt && !marked.has(`media.feed-fit:${id}`)
+          ? [{ good: item.state === 'up', at: item.votedAt }]
+          : [],
+      );
+      return rateReading([...votes, ...marks.map((label) => ({ good: label.label === 'good', at: label.at }))], {
+        last: 30,
+        floor: 0.7,
+        min: 10,
+        words: (good, of) => `You liked ${num(good)} of the last ${num(of)} feed items you voted on or marked`,
+      });
     },
   },
   {

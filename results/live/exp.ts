@@ -1,5 +1,6 @@
 import { SEED_WRITEUPS } from '@/lib/experiments/seed-writeups';
 import { needsReview, RESULT_STATUSES, type ExperimentStore } from '@/lib/experiments/types';
+import { labelCheck } from '../kit/labels';
 import type { LiveCheck } from '../kit/types';
 import { after, clock, DAY_MS, day, names, num, oldest, plural } from '../kit/words';
 
@@ -74,4 +75,5 @@ export const checks: LiveCheck[] = [
       return { state: 'arriving', detail: on ? `Queue read just now; experiment ${on} is on the GPU.` : 'Queue read just now; nothing is on the GPU.', lastArrivedAt: at };
     },
   },
+  labelCheck('exp.writeup-voice', 0.8),
 ];

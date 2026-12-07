@@ -3,6 +3,7 @@ import type { LearnCard } from '@/lib/learn/types';
 import { picksOf, STALE_DAYS, untriedRun } from '@/lib/practice/store';
 import type { PracticeStore } from '@/lib/practice/types';
 import { jobOff } from '../kit/jobs';
+import { labelCheck } from '../kit/labels';
 import type { LiveCheck, LiveContext, LiveReading } from '../kit/types';
 import { after, DAY_MS, day, HOUR_MS, localDate, names, noon, plural } from '../kit/words';
 
@@ -120,4 +121,6 @@ export const checks: LiveCheck[] = [
       return { state: 'arriving', detail: ready.length === 1 ? `${ready[0].name} is ready.` : ready.length ? `All ${plural(ready.length, 'card')} are ready.` : 'No card has been asked for.' };
     },
   },
+  labelCheck('practice.no-spoiler', 0.9),
+  labelCheck('practice.card-correct', 0.9),
 ];

@@ -28,6 +28,7 @@ A line is `- \`area.name\` sentence`. The name never changes once a check uses i
 - `tasks.waiting-tracked` Every task that says it is waiting on someone has its next check scheduled.
 - `tasks.needs-me-notice` When something needs me I get at most one Telegram message a day, and it links the task.
 - `tasks.overdue-verdict` A task three days overdue gets a verdict (done, let go or keep) with its reason, and accepting it applies exactly that.
+- `tasks.verdict-agreed` The overdue verdicts I get are ones I accept as they are.
 - `tasks.far-x` Every post I save to my Openclaw folder on X becomes a far-side task.
 - `tasks.far-noticed` Tasks the agent adds on its own are true, one per subject, and only for things I still have to do.
 - `tasks.far-withdraw` A far-side task whose reason is gone is withdrawn, and my own tasks are never withdrawn.
@@ -159,7 +160,8 @@ A line is `- \`area.name\` sentence`. The name never changes once a check uses i
 
 ## Experiments
 
-- `exp.writeup` A finished experiment has a write-up in my voice.
+- `exp.writeup` A finished experiment has a write-up.
+- `exp.writeup-voice` A finished experiment's write-up reads in my voice.
 - `exp.new-result` A finished experiment reads "New result" until I press Mark reviewed.
 - `exp.charts` An experiment's charts show its real curves with the baseline, readable in both themes.
 - `exp.gpu-queue` The GPU band shows the true queue, each experiment in its own place.
