@@ -73,6 +73,12 @@ const fields = {
 const patchSchema = z.object(fields).partial().strict();
 const createSchema = z.object({ ...fields, question: fields.question.default('New experiment') }).partial().strict();
 
+/** What is wrong with an experiment's text (question, answer, numbers, details, notes) as a change would take it (their limits), or ''. For the numbers cleanup, which rewrites text in the record. */
+export function experimentTextProblem(e: Pick<Experiment, 'question' | 'answer' | 'numbers' | 'details' | 'notes'>): string {
+  const parsed = patchSchema.safeParse({ question: e.question, answer: e.answer, numbers: e.numbers, details: e.details, notes: e.notes });
+  return parsed.success ? '' : fail(parsed.error).message;
+}
+
 const shownDay = (when: string) => new Date(`${when}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const fail = (error: z.ZodError) => new ExperimentError(error.issues.map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`).join(' '));
 
