@@ -9,11 +9,12 @@
 // project and opens it.
 import React from 'react';
 import { TaskPane } from '@/components/sunrise/TaskPane';
-import { experimentOfWorkspace, onGpuOf, type ExperimentsView } from '@/lib/experiments/types';
+import { experimentOfWorkspace, numbered, onGpuOf, shownNumber, type ExperimentsView } from '@/lib/experiments/types';
 import type { GpuQueueView } from '@/lib/experiments/queue';
 import type { GpuHistory, GpuPoint } from '@/lib/experiments/gpu-history';
 import { HUES } from './experiments-css';
 import { clock, placeOf, span, type OpenIn, type Others } from './GpuQueue';
+import { short } from './naming';
 
 type Week = { working: number; idle: number; unread: number; mostMemory: number; readings: number };
 type Gpu = { queue: GpuQueueView; history: GpuHistory; week: Week };
@@ -65,9 +66,12 @@ function useGpu(hours: number, live: boolean): Gpu | null {
 function onWords(on: string, view: ExperimentsView, others: Others): { id: string | null; project: string; label: string; words: string; colour: string } {
   const was = onGpuOf(on);
   if (!was || 'name' in was) return { id: null, project: view.id, label: '?', words: `${was ? was.name : on} (not in the record)`, colour: '#a3aec6' };
+  // The history keeps an experiment by its key; it is shown by its number (one with none yet, by its question).
   const { project, id } = was, { tag, experiment, direction } = placeOf(project, id, view, others);
-  const label = tag === null ? id : `${project}:${id}`, named = tag === null ? id : `${tag} ${id}`;
-  return { id: experiment ? id : null, project, label, words: experiment ? `${named} · ${experiment.question}` : `experiment ${named}`, colour: HUES[(direction?.hue ?? 9) % 10] };
+  const number = experiment ? shownNumber(experiment) : id;
+  const label = tag === null ? number : number === '' ? project : `${project}:${number}`;
+  const words = experiment ? `${tag === null ? '' : `${tag} `}${numbered(experiment, experiment.question)}` : `experiment ${tag === null ? id : `${tag} ${id}`}`;
+  return { id: experiment ? id : null, project, label, words, colour: HUES[(direction?.hue ?? 9) % 10] };
 }
 
 const W = 1000, H = 320, LEFT = 46, RIGHT = 12, TOP = 10, BOTTOM = 8, STRIP = 26;
@@ -237,7 +241,7 @@ function Brief({ gpu, view, others, onGoto }: { gpu: Gpu | null; view: Experimen
           {running
             ? first && firstOne
               ? <button type="button" className="gh-now" onClick={() => onGoto(firstOne.id, first.project)}>
-                  <span className="row"><b>{first.tag !== null && `${first.tag} `}{firstOne.id}</b> Running · stage {running.stage + 1} of {running.stages.length}</span>
+                  <span className="row"><b>{first.tag !== null && `${first.tag} `}{shownNumber(firstOne)}</b> Running · stage {running.stage + 1} of {running.stages.length}</span>
                   <span className="q">{firstOne.question}</span>
                   <span className="sub">{running.leftSeconds !== null ? `about ${span(running.leftSeconds)} left · ` : ''}opens its workspace</span>
                 </button>
@@ -250,7 +254,7 @@ function Brief({ gpu, view, others, onGoto }: { gpu: Gpu | null; view: Experimen
             <p className="xp-rel">
               {waiting.map((node) => { const { project, tag, experiment: e } = placeOf(node.project, node.experiment, view, others); return (
                 <span key={node.key} className="gh-next">
-                  {e ? <button type="button" className="xp-link" onClick={() => onGoto(e.id, project)}>{tag !== null && `${tag} `}{e.id}</button> : <b>{node.name}</b>}
+                  {e ? <button type="button" className="xp-link" title={e.question} onClick={() => onGoto(e.id, project)}>{tag !== null && `${tag} `}{short(e)}</button> : <b>{node.name}</b>}
                   {node.leftSeconds !== null ? ` about ${span(node.leftSeconds)}` : ` ${node.jobs.total - node.jobs.done - node.jobs.failed} jobs`}{node.startsAt !== null && `, from ${clock(node.startsAt, now)}`}
                 </span>
               ); })}

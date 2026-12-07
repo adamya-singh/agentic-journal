@@ -5,31 +5,33 @@
 // (components/sunrise/engine.ts), given the record as lib/experiments/sunrise.ts reads it. The page keeps one
 // record per project and shows one at a time, chosen with the switch at the top-left of the sky; the GPU's line
 // under the sky is every project's.
+//
+// The pane: the engine opens a workspace once (it grows out of the sky) and closes it. Moving from one workspace to
+// another while the pane is open (a card of the Planned workspace, "‹ Planned", a "builds on" link, a stretch of the
+// GPU's history) is the page's alone: what shows in the pane is swapped in place, and the engine is not asked to open
+// it again, which would shrink the pane back into the sky and grow it out again.
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { Instrument_Serif } from 'next/font/google';
 import type { SunriseEngine } from '@/components/sunrise/engine';
 import { SUNRISE_CSS } from '@/components/sunrise/sunrise-css';
-import { PANE_CSS, TaskPane } from '@/components/sunrise/TaskPane';
+import { PANE_CSS } from '@/components/sunrise/TaskPane';
 import { BRIEF_CSS } from '@/components/horizon/TaskBriefCard';
 import { CHAT_CSS } from '@/components/horizon/BriefChat';
-import { FIRST_PROJECT, SKY_RINGS, experimentOfWorkspace, needsReview, workspaceId, type ExperimentsView as View, type ProjectSummary } from '@/lib/experiments/types';
+import { FIRST_PROJECT, SKY_RINGS, needsReview, plannedWorkspaceId, plannedWorkspaceOf, unstarted, workspaceId, type ExperimentsView as View, type ProjectSummary } from '@/lib/experiments/types';
 import { EXPERIMENTS_CSS } from './experiments-css';
 import { mountScenesIn } from './scenes';
 import { ExperimentHistory } from './ExperimentHistory';
 import { GpuQueue, type OpenIn } from './GpuQueue';
 import { GpuWorkspace } from './GpuWorkspace';
-import { ExperimentPane } from './ExperimentPane';
 import { PlannedBox } from './PlannedBox';
+import { PlannedWorkspace } from './PlannedWorkspace';
 import { ReviewBox } from './ReviewMark';
-import { WriteupTab, useWriteup } from './ExperimentWork';
+import { ExperimentWorkspace } from './ExperimentWorkspace';
 import { ProjectNotes } from './ProjectNotes';
 import { ProjectSwitch } from './ProjectSwitch';
-import type { Experiment } from '@/lib/experiments/types';
 
 const serif = Instrument_Serif({ weight: '400', style: ['normal', 'italic'], subsets: ['latin'], variable: '--font-instrument-serif' });
-
-type Change = (body: Record<string, unknown>) => Promise<string | void>;
 
 // Which project shows: the one the address names (/experiments?project=qwen), else the one he looked at last, else
 // the first. The address and the browser keep it current; a name the Journal does not know answers with the first.
@@ -46,41 +48,38 @@ function readdress(changes: Record<string, string | null>) {
   if (url.href !== location.href) history.replaceState(null, '', url);
 }
 
-/** The workspace of one experiment: the one a task gets, opening on the experiment's write-up. */
-function ExperimentWorkspace({ experiment, view, onGoto, onChange, onClose, onChanged }: {
-  experiment: Experiment; view: View; onGoto: OpenIn; onChange: Change; onClose: () => void; onChanged: () => void;
-}) {
-  const writeup = useWriteup(view.id, experiment.id);
-  const asker = React.useRef<((text: string) => void) | null>(null);
-  const ask = React.useCallback((text: string) => asker.current?.(text), []);
-  return (
-    // The work surfaces and the chats with OpenClaw are kept under the experiment's id. What the record knows (its
-    // picture, its result, his notes, groups and flag) heads the brief.
-    <TaskPane
-      taskId={workspaceId(view.id, experiment.id)}
-      data={view.sunrise}
-      record
-      briefHead={<ExperimentPane experiment={experiment} view={view} onGoto={(id) => onGoto(id, view.id)} onChange={onChange} />}
-      sheets={[
-        { id: 'writeup', label: 'Write-up', tag: experiment.status === 'running' ? 'running' : needsReview(experiment) ? 'new result' : undefined, node: <WriteupTab project={view.id} experiment={experiment} writeup={writeup} onChange={onChange} onAsk={ask} /> },
-      ]}
-      asker={asker}
-      onClose={onClose}
-      onGoto={(id) => { const found = experimentOfWorkspace(id); if (found) onGoto(found.id, found.project); }}
-      onChanged={onChanged}
-      onLetGo={() => {}}
-      onUndo={() => {}}
-    />
-  );
-}
-
 export function ExperimentsView() {
   const skyRef = React.useRef<HTMLDivElement>(null);
   const engineRef = React.useRef<SunriseEngine | null>(null);
   const [engine, setEngine] = React.useState<SunriseEngine | null>(null);
   const [view, setView] = React.useState<View | null>(null);
   const [error, setError] = React.useState<string | null>(null);
-  const [open, setOpen] = React.useState<string | null>(null);
+  // What the engine opened (null: the pane is shut), and what shows in the pane now: the same, until he moves from
+  // one workspace to another inside it. `fromPlanned`: he came to it from the Planned workspace (Escape goes back
+  // there). `fresh`: the experiment was just planned there, and opens on its question.
+  const openRef = React.useRef<string | null>(null);
+  const [shown, setShown] = React.useState<string | null>(null);
+  const [fromPlanned, setFromPlanned] = React.useState(false);
+  const [fresh, setFresh] = React.useState<string | null>(null);
+  const opened = React.useCallback((taskId: string | null) => {
+    openRef.current = taskId;
+    setShown(taskId);
+    setFromPlanned(false);
+    setFresh(null);
+  }, []);
+  /** Shows a workspace: in the pane's place when it is open, else the engine opens the pane on it. */
+  const goTo = React.useCallback((taskId: string, how: { fromPlanned?: boolean; fresh?: boolean } = {}) => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (openRef.current === null) {
+      skyRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      engine.openTask(taskId);
+    } else {
+      setShown(taskId);
+    }
+    setFromPlanned(how.fromPlanned === true);
+    setFresh(how.fresh === true ? taskId : null);
+  }, []);
   const viewRef = React.useRef<View | null>(null);
   viewRef.current = view;
   // The project asked for (lit on the switch at once), every project for the switch, and the records of the ones
@@ -141,7 +140,7 @@ export function ExperimentsView() {
   /** Shows another project, and then opens its experiment `then` when asked. */
   const show = React.useCallback((id: string, then?: string) => {
     if (id === projectRef.current) {
-      if (then) { skyRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); engineRef.current?.openTask(workspaceId(id, then)); }
+      if (then) goTo(workspaceId(id, then));
       return;
     }
     engineRef.current?.closeTask();   // an open workspace belongs to the record it came from
@@ -150,7 +149,7 @@ export function ExperimentsView() {
     projectRef.current = id;
     setProject(id);
     load();
-  }, [load]);
+  }, [load, goTo]);
 
   /** One change to the record showing. Answers with what went wrong, or nothing. */
   const change = React.useCallback(async (body: Record<string, unknown>): Promise<string | void> => {
@@ -162,11 +161,15 @@ export function ExperimentsView() {
       if (projectRef.current !== of) return;                              // he has moved to another project since
       setView(json.data as View);
       if (body.op === 'remove') engineRef.current?.closeTask();
-      if (body.op === 'create' && json.experiment?.id) engineRef.current?.openTask(workspaceId(of, json.experiment.id as string));
+      // A new one opens at once; one planned from the Planned workspace opens in its place, on its question.
+      if (body.op === 'create' && json.experiment?.id) {
+        const planned = (body.experiment as { status?: string } | undefined)?.status === 'planned';
+        goTo(workspaceId(of, json.experiment.id as string), planned ? { fromPlanned: true, fresh: true } : {});
+      }
     } catch {
       return 'That did not save: the Journal did not answer.';
     }
-  }, []);
+  }, [goTo]);
 
   /** A new project, empty, shown at once. */
   const addProject = React.useCallback(async (name: string) => {
@@ -184,15 +187,17 @@ export function ExperimentsView() {
     void import('@/components/sunrise/engine').then(async ({ SunriseEngine: Engine, loadPrograms }) => {
       const programs = await loadPrograms();
       if (disposed || !skyRef.current) return;
-      const made = new Engine(skyRef.current, programs, { onOpen: setOpen, onTray: () => {}, onToggleDaily: () => {} }, {
+      const made = new Engine(skyRef.current, programs, { onOpen: opened, onTray: () => {}, onToggleDaily: () => {} }, {
         ringNames: SKY_RINGS, sunWord: 'TODAY', single: true, pictures: true,
         quiet: ['Nothing in play.', 'Add an experiment, or put a direction on the sky from the list under the horizon.'],
         note: () => {
           const now = viewRef.current;
           if (!now) return '';
-          const running = now.experiments.filter((e) => e.status === 'running').length, flagged = now.experiments.filter((e) => e.flagged).length;
-          const fresh = now.experiments.filter(needsReview).length;
-          return `${now.project} · ${now.experiments.length} experiments · ${running} running${fresh > 0 ? ` · ${fresh} new result${fresh === 1 ? '' : 's'}` : ''} · ${flagged} flagged for follow-up`;
+          // The experiments are the ones that have started (the ones on the timeline); the planned are counted apart.
+          const started = now.experiments.filter((e) => !unstarted(e)), planned = now.experiments.length - started.length;
+          const running = started.filter((e) => e.status === 'running').length, flagged = started.filter((e) => e.flagged).length;
+          const news = started.filter(needsReview).length;
+          return `${now.project} · ${started.length} experiment${started.length === 1 ? '' : 's'}${planned > 0 ? ` · ${planned} planned` : ''} · ${running} running${news > 0 ? ` · ${news} new result${news === 1 ? '' : 's'}` : ''} · ${flagged} flagged for follow-up`;
         },
         label: 'Experiments in play, one slice per direction: running nearest the sun, then new results and flagged ones, then the latest results',
       });
@@ -231,7 +236,7 @@ export function ExperimentsView() {
       engineRef.current = null;
       setEngine(null);
     };
-  }, []);
+  }, [opened]);
   React.useEffect(() => { if (engine && view) engine.update(view.sunrise); }, [engine, view]);
   // The engine draws each form's picture as an empty canvas (lib/shapes/render.ts); the 3D scene is started on it
   // here, whenever the sky draws forms again.
@@ -259,8 +264,10 @@ export function ExperimentsView() {
   React.useEffect(() => {
     if (!engine || !view || linked.current) return;
     linked.current = true;
+    // ?open= names an experiment by its key; ?open=planned is the Planned workspace, ?open=gpu the GPU's.
     const id = new URLSearchParams(location.search).get('open');
     if (id === 'gpu') engine.openTask('exp-gpu');
+    else if (id === 'planned') engine.openTask(plannedWorkspaceId(view.id));
     else if (id && view.experiments.some((e) => e.id === id)) engine.openTask(workspaceId(view.id, id));
   }, [engine, view]);
   // An experiment of another project (pressed in the GPU's line) opens once its project shows.
@@ -268,21 +275,44 @@ export function ExperimentsView() {
     const id = pendingOpen.current;
     if (!engine || !view || id === null || view.id !== project) return;
     pendingOpen.current = null;
-    skyRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    if (view.experiments.some((e) => e.id === id)) engine.openTask(workspaceId(view.id, id));
-  }, [engine, view, project]);
+    if (view.experiments.some((e) => e.id === id)) goTo(workspaceId(view.id, id));
+  }, [engine, view, project, goTo]);
 
-  /** Opens an experiment of the project showing ('gpu' is the GPU's own workspace). */
+  /** Opens an experiment of the project showing, by its key ('gpu' is the GPU's own workspace), in the pane's place when it is open. */
   const openExperiment = React.useCallback((id: string) => {
-    skyRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    engineRef.current?.openTask(id === 'gpu' ? 'exp-gpu' : workspaceId(viewRef.current?.id ?? projectRef.current, id));
-  }, []);
+    goTo(id === 'gpu' ? 'exp-gpu' : workspaceId(viewRef.current?.id ?? projectRef.current, id));
+  }, [goTo]);
+  /** The Planned workspace of the project showing, and one of its cards. */
+  const openPlanned = React.useCallback(() => goTo(plannedWorkspaceId(viewRef.current?.id ?? projectRef.current)), [goTo]);
+  const openFromPlanned = React.useCallback((id: string) => goTo(workspaceId(viewRef.current?.id ?? projectRef.current, id), { fromPlanned: true }), [goTo]);
+  /** "+ Plan an experiment": one more, planned, in the direction he is looking at (else the server's choice). */
+  const plan = React.useCallback((direction: string | null) => change({ op: 'create', experiment: { status: 'planned', ...(direction ? { direction } : {}) } }), [change]);
   /** Opens an experiment of any project: another one shows first. */
   const openIn = React.useCallback<OpenIn>((id, of) => { if (of === viewRef.current?.id) openExperiment(id); else show(of, id); }, [openExperiment, show]);
   // On the sky and in the workspace an experiment goes by its workspace id ("exp-62"; another project's "exp-qwen-00").
-  const opened = open && view && view.id === project ? view.experiments.find((e) => workspaceId(view.id, e.id) === open) ?? null : null;
+  const current = view && view.id === project ? view : null;
+  const shownExperiment = shown && current ? current.experiments.find((e) => workspaceId(current.id, e.id) === shown) ?? null : null;
+  const shownPlanned = shown !== null && current !== null && plannedWorkspaceOf(shown) === current.id;
   // An open experiment that is gone (deleted somewhere else) closes.
-  React.useEffect(() => { if (open && open !== 'exp-gpu' && view && view.id === project && !opened) engineRef.current?.closeTask(); }, [open, view, opened, project]);
+  React.useEffect(() => {
+    if (shown && shown !== 'exp-gpu' && current && !shownPlanned && !shownExperiment) engineRef.current?.closeTask();
+  }, [shown, current, shownPlanned, shownExperiment]);
+  // Escape in an experiment he reached from the Planned workspace goes back there, while it is still unstarted. The
+  // engine closes the pane on Escape from its own listener on window; this one is on document, so it runs after
+  // anything inside the pane that keeps Escape for itself (a chat folds, a field gives it up) and before the engine.
+  const escapeBack = fromPlanned && shownExperiment !== null && unstarted(shownExperiment);
+  React.useEffect(() => {
+    if (!escapeBack) return;
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      const target = event.target;
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || (target instanceof HTMLElement && target.isContentEditable)) return;
+      event.preventDefault();
+      openPlanned();
+    };
+    document.addEventListener('keydown', key);
+    return () => document.removeEventListener('keydown', key);
+  }, [escapeBack, openPlanned]);
 
   return (
     <>
@@ -298,16 +328,22 @@ export function ExperimentsView() {
             {/* The results he has not reviewed, whether or not their direction is on the sky. */}
             <ReviewBox key={`r-${view.id}`} view={view} onOpen={openExperiment} />
             {/* What is planned and not ready to queue waits here, not on the sky. */}
-            <PlannedBox key={`p-${view.id}`} view={view} onOpen={openExperiment} />
+            <PlannedBox key={`p-${view.id}`} view={view} onOpen={openExperiment} onOpenAll={openPlanned} />
           </>,
           engine.slots.cap,
         )}
-        {engine && view && opened && createPortal(
-          <ExperimentWorkspace key={open} experiment={opened} view={view} onGoto={openIn} onChange={change} onClose={() => engineRef.current?.closeTask()} onChanged={load} />,
+        {engine && current && shownExperiment && createPortal(
+          <ExperimentWorkspace key={shown} experiment={shownExperiment} view={current} onGoto={openIn} onChange={change} onClose={() => engineRef.current?.closeTask()} onChanged={load}
+            onPlanned={openPlanned} fresh={fresh === shown} />,
+          engine.slots.pane,
+        )}
+        {/* The Planned box's own workspace: every planned experiment as a card (/experiments?open=planned). */}
+        {engine && current && shownPlanned && createPortal(
+          <PlannedWorkspace key={shown} view={current} onOpen={openFromPlanned} onPlan={plan} onGoto={openIn} onClose={() => engineRef.current?.closeTask()} />,
           engine.slots.pane,
         )}
         {/* The GPU's own workspace: its history (/experiments?open=gpu). */}
-        {engine && view && open === 'exp-gpu' && createPortal(
+        {engine && view && shown === 'exp-gpu' && createPortal(
           <GpuWorkspace view={view} others={{ projects, views: others }} onGoto={openIn} onClose={() => engineRef.current?.closeTask()} />,
           engine.slots.pane,
         )}

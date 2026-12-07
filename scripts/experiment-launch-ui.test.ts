@@ -29,7 +29,7 @@ function load(file: string, stubs: Record<string, unknown>): Record<string, unkn
   return exports;
 }
 const post = load('ExperimentPost.tsx', { 'react-markdown': () => null, 'remark-gfm': {}, 'remark-math': {}, 'rehype-katex': {}, 'katex/dist/katex.min.css': {}, '@/lib/experiments/types': types });
-const queue = load('GpuQueue.tsx', { './experiments-css': { HUES }, './SceneCanvas': { SceneCanvas: () => null } });
+const queue = load('GpuQueue.tsx', { '@/lib/experiments/types': types, './experiments-css': { HUES }, './SceneCanvas': { SceneCanvas: () => null } });
 const panel = load('LaunchPanel.tsx', { './ExperimentPost': post, './GpuQueue': queue });
 const LaunchCard = panel.LaunchCard as React.ComponentType<Record<string, unknown>>;
 const runCharts = load('RunCharts.tsx', { './GpuQueue': queue, '@/lib/experiments/chart-view': chartView, './chart-engine': chartEngine });

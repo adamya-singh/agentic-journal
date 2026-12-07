@@ -90,8 +90,8 @@ test('Qwen Feature Playground starts from its seed: experiment 00 on the sky, th
   assert.equal(v.id, 'qwen');
   assert.equal(v.project, 'Qwen Feature Playground');
   assert.deepEqual(v.directions.map((d) => d.name), ['My chats through the SAE', 'An SAE of my own', 'Features by hand']);
-  assert.deepEqual(v.experiments.map((e) => [e.id, e.status]), [['00', 'finding'], ['01', 'planned'], ['02', 'planned'], ['03', 'planned']]);
-  assert.deepEqual(v.planned.map((p) => p.id), ['01', '02', '03']);
+  assert.deepEqual(v.experiments.map((e) => [e.id, e.status]), [['00', 'finding'], ['9001', 'planned'], ['9002', 'planned'], ['9003', 'planned']]);
+  assert.deepEqual(v.planned.map((p) => p.id), ['9001', '9002', '9003']);   // planned: plan keys, no numbers
   assert.notEqual(v.sky['00'], undefined);
   assert.ok(v.sunrise.forms['exp-qwen-00']);
   assert.equal(v.sunrise.forms['exp-00'], undefined);
@@ -104,10 +104,10 @@ test('Qwen Feature Playground starts from its seed: experiment 00 on the sky, th
   assert.deepEqual(files(), []);
 });
 
-test('an experiment added to Qwen gets the next Qwen number and leaves SO-ARM-101\'s record untouched, and the other way round', async () => {
+test('an experiment added to Qwen is filed in Qwen\'s own record and leaves SO-ARM-101\'s untouched, and the other way round', async () => {
   const added = await change({ op: 'create', project: 'qwen', experiment: { question: 'Can I write a TopK SAE from scratch?', direction: 'own', status: 'planned' } });
   assert.equal(added.status, 200);
-  assert.equal(added.body.experiment?.id, '04');
+  assert.equal(added.body.experiment?.id, '9004');   // planned: a key after the seed's 9001 to 9003, and no number until it starts
   assert.equal(view(added).id, 'qwen');
   assert.equal(view(added).experiments.length, 5);
   assert.equal(fs.existsSync(soArmFile()), false);
@@ -173,12 +173,12 @@ test('a write-up saved for Qwen 00 does not appear under SO-ARM-101\'s 00', asyn
 });
 
 test('a Qwen experiment has no launch plan: the panel gets none and sending is refused in plain words', async () => {
-  const got = await json(await launches.GET(new Request(`${BASE}/launch?id=01&project=qwen`)));
+  const got = await json(await launches.GET(new Request(`${BASE}/launch?id=9001&project=qwen`)));
   assert.deepEqual([got.status, got.body.data], [200, null]);
-  const plan = await json(await launches.PUT(send('PUT', `${BASE}/launch`, { project: 'qwen', id: '01', plan: { script: 'x.sh', jobs: 1 } })));
+  const plan = await json(await launches.PUT(send('PUT', `${BASE}/launch`, { project: 'qwen', id: '9001', plan: { script: 'x.sh', jobs: 1 } })));
   assert.equal(plan.status, 409);
   assert.match(plan.body.error ?? '', /^Qwen Feature Playground's checkout on the training machine has no launch tools yet/);
-  const sent = await json(await launches.POST(send('POST', `${BASE}/launch`, { project: 'qwen', id: '01', action: 'send', planSha: 'x', position: 'end' })));
+  const sent = await json(await launches.POST(send('POST', `${BASE}/launch`, { project: 'qwen', id: '9001', action: 'send', planSha: 'x', position: 'end' })));
   assert.equal(sent.status, 409);
   assert.match(sent.body.error ?? '', /no launch tools/);
 });
@@ -191,19 +191,19 @@ NVIDIA GeForce RTX 3090, 97, 21914, 24576, 71, 338.20
 @@list
 ID   State      Output               E-Level  Times(r/u/s)   Command [run=1/1]
 30   running    /tmp/ts-out.a                                [sae-train-a]cd /home/win10ubuntu/projects/qwen-feature-playground && python train_sae.py
-31   queued     (file)                                       [analysis]bash /home/win10ubuntu/projects/qwen-feature-playground/tools/queue_analysis.sh --experiment 01 --jobs 30-30
+31   queued     (file)                                       [analysis]bash /home/win10ubuntu/projects/qwen-feature-playground/tools/queue_analysis.sh --experiment 9001 --jobs 30-30
 40   queued     (file)                                       [zs-eval-a]bash /home/win10ubuntu/projects/SO-ARM-101/simulation_code/queue_zero_shift_20261129.sh --stage eval a
 41   queued     (file)                                       [analysis]bash /home/win10ubuntu/projects/SO-ARM-101/simulation_code/queue_zero_shift_20261129.sh --stage analysis 40-40
 50   queued     (file)                                       [cap-run-a]cd /home/win10ubuntu/projects/qwen-feature-playground && python capture.py
-51   queued     (file)                                       [analysis]bash /home/win10ubuntu/projects/qwen-feature-playground/tools/queue_analysis.sh --experiment 54 --jobs 50-50
+51   queued     (file)                                       [analysis]bash /home/win10ubuntu/projects/qwen-feature-playground/tools/queue_analysis.sh --experiment 51 --jobs 50-50
 @@end
 `);
   const line = (await json(await queue.GET())).body.data as GpuQueueView;
-  // The third names SO-ARM-101's 54, but it runs in the Qwen checkout, so only Qwen's record is searched: Qwen's, no experiment.
-  assert.deepEqual(line.nodes.map((n) => [n.project, n.experiment, n.running]), [['qwen', '01', true], ['so-arm-101', '54', false], ['qwen', null, false]]);
+  // The third names SO-ARM-101's 51 (running), but it runs in the Qwen checkout, so only Qwen's record is searched: Qwen's, no experiment.
+  assert.deepEqual(line.nodes.map((n) => [n.project, n.experiment, n.running]), [['qwen', '9001', true], ['so-arm-101', '9001', false], ['qwen', null, false]]);
   // The GPU's history says what was on it the same way: a bare number is SO-ARM-101's, another project's carries its id.
-  assert.equal(history.onGpu(line), 'qwen:01');
-  assert.equal(history.onGpu({ ...line, nodes: [{ ...line.nodes[1]!, running: true }] }), '54');
+  assert.equal(history.onGpu(line), 'qwen:9001');
+  assert.equal(history.onGpu({ ...line, nodes: [{ ...line.nodes[1]!, running: true }] }), '9001');
 });
 
 test('adding a project shows it in the switch, empty, and a first experiment waits for a direction', async () => {

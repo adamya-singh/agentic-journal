@@ -26,7 +26,7 @@ function load(file: string, stubs: Record<string, unknown>): Record<string, unkn
   return exports;
 }
 const ProjectSwitch = load('ProjectSwitch.tsx', {}).ProjectSwitch as React.ComponentType<Record<string, unknown>>;
-const QueuePlace = load('GpuQueue.tsx', { './experiments-css': { HUES }, './SceneCanvas': { SceneCanvas: () => null } }).QueuePlace as React.ComponentType<Record<string, unknown>>;
+const QueuePlace = load('GpuQueue.tsx', { '@/lib/experiments/types': types, './experiments-css': { HUES }, './SceneCanvas': { SceneCanvas: () => null } }).QueuePlace as React.ComponentType<Record<string, unknown>>;
 const NotesSection = load('ProjectNotes.tsx', {}).NotesSection as React.ComponentType<Record<string, unknown>>;
 const show = (component: React.ComponentType<Record<string, unknown>>, props: Record<string, unknown>) => renderToStaticMarkup(React.createElement(component, props));
 const words = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();

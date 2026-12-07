@@ -3,9 +3,10 @@
 // Under the horizon: the record going down into the past, newest at the top, the project's start at the bottom.
 // The timeline runs straight down from under the sun. Each direction is a line beside it, joined to the timeline
 // where the direction began; the ones on the sky carry on up to the horizon. The experiments on the sky are here
-// too, first, above a bar: under the bar is everything else.
+// too, first, above a bar: under the bar is everything else. Only what has started is on the timeline: a planned or
+// ready experiment has no number and no place in the order yet (it waits in the Planned box, or on the sky).
 import React from 'react';
-import { STATUS_WORDS, needsReview, type Experiment, type ExperimentsView } from '@/lib/experiments/types';
+import { STATUS_WORDS, needsReview, shownNumber, unstarted, type Experiment, type ExperimentsView } from '@/lib/experiments/types';
 import { HUES, STATUS_COLOURS } from './experiments-css';
 import { SceneCanvas } from './SceneCanvas';
 
@@ -28,11 +29,14 @@ export function ExperimentHistory({ view, onOpen, onChange }: {
   const pull = () => setTogether((before) => { try { localStorage.setItem('experiments-one-line', before ? '0' : '1'); } catch { /* not remembered */ } return !before; });
   const scroller = React.useRef<HTMLDivElement>(null);
 
+  // What the timeline holds: every experiment that has started, oldest first.
+  const started = React.useMemo(() => view.experiments.filter((e) => !unstarted(e)), [view.experiments]);
   const layout = React.useMemo(() => {
-    const newest = [...view.experiments].reverse();
+    const newest = [...started].reverse();
     const onSky = newest.filter((e) => view.sky[e.id] !== undefined);
     const history = [...onSky, ...newest.filter((e) => view.sky[e.id] === undefined)];
-    const lanes = view.directions.filter((d) => history.some((e) => e.direction === d.id)).sort((a, b) => Number(b.active) - Number(a.active) || a.order - b.order);
+    // A direction with only planned work has no lane (its pill above still puts it on the sky).
+    const lanes = view.directions.filter((d) => history.some((e) => e.direction === d.id)).map((d) => ({ ...d, count: history.filter((e) => e.direction === d.id).length })).sort((a, b) => Number(b.active) - Number(a.active) || a.order - b.order);
     // Lanes alternate sides of the timeline, nearest first, so the directions on the sky sit under it.
     const side = new Map<string, number>();
     let left = 0, right = 0;
@@ -63,7 +67,7 @@ export function ExperimentHistory({ view, onOpen, onChange }: {
     });
     const height = cursor + CARD_H + 230;
     return { lanes, cards, months, centre, width, height, laneX, lastY, firstY, bar: bar as number | null, count: history.length, sky: onSky.length };
-  }, [view, together]);
+  }, [view, started, together]);
 
   // Open with the timeline in the middle.
   React.useLayoutEffect(() => {
@@ -71,17 +75,22 @@ export function ExperimentHistory({ view, onOpen, onChange }: {
     if (node) node.scrollLeft = Math.max(0, layout.centre - node.clientWidth / 2);
   }, [layout.centre, layout.width]);
 
-  const groups = [...new Set(view.experiments.flatMap((e) => e.groups))].sort();
-  const flagged = view.experiments.filter((e) => e.flagged).length, fresh = view.experiments.filter(needsReview).length;
+  const groups = [...new Set(started.flatMap((e) => e.groups))].sort();
+  const flagged = started.filter((e) => e.flagged).length, fresh = started.filter(needsReview).length;
   const needle = find.trim().toLowerCase();
   const shown = (e: Experiment) => (!onlyFlagged || e.flagged) && (!onlyFresh || fresh === 0 || needsReview(e)) && (group === null || e.groups.includes(group))
-    && (needle === '' || `${e.id} ${e.question} ${e.answer} ${e.notes} ${e.details} ${e.groups.join(' ')}`.toLowerCase().includes(needle));
+    && (needle === '' || `${shownNumber(e)} ${e.question} ${e.answer} ${e.notes} ${e.details} ${e.groups.join(' ')}`.toLowerCase().includes(needle));
   const addDirection = (input: HTMLInputElement) => {
     const name = input.value.trim();
     if (name !== '') void onChange({ op: 'add-direction', name });
     setAdding(false);
   };
-  const first = view.experiments[0];
+  const first = started[0];
+  // How many of a direction's experiments are on the timeline; one with only planned work says how many it plans.
+  const dirCount = (id: string) => {
+    const on = started.filter((e) => e.direction === id).length, planned = view.experiments.filter((e) => e.direction === id && unstarted(e)).length;
+    return on === 0 && planned > 0 ? `${planned} planned` : String(on);
+  };
 
   return (
     <section className="xh" aria-label="The experiment history, newest first">
@@ -93,7 +102,7 @@ export function ExperimentHistory({ view, onOpen, onChange }: {
             <button key={d.id} type="button" className="xh-dir" aria-pressed={d.active} style={{ '--c': HUES[d.hue % 10] } as React.CSSProperties}
               title={d.active ? 'On the sky. Press to take it off.' : 'Not on the sky. Press to put it there.'}
               onClick={() => void onChange({ op: 'direction', id: d.id, active: !d.active })}>
-              <i />{d.name}<small>{d.count}</small>
+              <i />{d.name}<small>{dirCount(d.id)}</small>
             </button>
           ))}
           {adding
@@ -111,7 +120,7 @@ export function ExperimentHistory({ view, onOpen, onChange }: {
           <button type="button" className="xh-dir" aria-pressed={onlyFlagged} style={{ '--c': '#ff8a4c' } as React.CSSProperties} onClick={() => setOnlyFlagged(!onlyFlagged)}><i />Needs follow-up<small>{flagged}</small></button>
           {groups.map((name) => (
             <button key={name} type="button" className="xh-dir" aria-pressed={group === name} style={{ '--c': '#e9dcc6' } as React.CSSProperties} onClick={() => setGroup(group === name ? null : name)}>
-              {name}<small>{view.experiments.filter((e) => e.groups.includes(name)).length}</small>
+              {name}<small>{started.filter((e) => e.groups.includes(name)).length}</small>
             </button>
           ))}
         </div>
@@ -161,10 +170,10 @@ export function ExperimentHistory({ view, onOpen, onChange }: {
             return (
               <button key={e.id} type="button" className={`xh-card${shown(e) ? '' : ' dim'}${needsReview(e) ? ' fresh' : ''}`} onClick={() => onOpen(e.id)}
                 style={{ left: x - CARD_W / 2, top: y, width: CARD_W, height: CARD_H, '--c': HUES[(lane?.hue ?? 9) % 10], '--s': STATUS_COLOURS[e.status] } as React.CSSProperties}
-                aria-label={`Experiment ${e.id}, ${e.day}, ${lane?.name ?? 'no direction'}, ${STATUS_WORDS[e.status]}${needsReview(e) ? ', new result' : ''}: ${e.question}`}>
+                aria-label={`Experiment ${shownNumber(e)}, ${e.day}, ${lane?.name ?? 'no direction'}, ${STATUS_WORDS[e.status]}${needsReview(e) ? ', new result' : ''}: ${e.question}`}>
                 <span className="xh-pic"><SceneCanvas scene={e.picture || 'stack'} sharp={2} label="" /></span>
                 <span className="xh-text">
-                  <span className="xh-brow"><b>{e.id}</b><i /><em>{STATUS_WORDS[e.status]}</em><span>{e.day}</span>{together && lane && <span className="xh-of">{lane.name}</span>}</span>
+                  <span className="xh-brow"><b>{shownNumber(e)}</b><i /><em>{STATUS_WORDS[e.status]}</em><span>{e.day}</span>{together && lane && <span className="xh-of">{lane.name}</span>}</span>
                   <span className="xh-q">{e.question}</span>
                 </span>
                 {(needsReview(e) || e.flagged) && <span className="xh-tags">{needsReview(e) && <span className="xh-flag new">new result</span>}{e.flagged && <span className="xh-flag">follow-up</span>}</span>}

@@ -10,9 +10,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { writeJsonFileAtomic } from '../backend-data.ts';
-import { ExperimentError, projectDir, readStore, updateExperiment } from './store.ts';
+import { ExperimentError, lookupExperiment, projectDir, readStore, updateExperiment } from './store.ts';
 import { hasLaunchTools, projectFileName, requireProject } from './projects.ts';
-import { FIRST_PROJECT } from './types.ts';
+import { FIRST_PROJECT, experimentWords, findExperiment } from './types.ts';
 import type { QueueJob, QueueNode } from './queue.ts';
 
 /** One live chart of a running experiment: which metrics, of which runs, drawn against what. */
@@ -121,6 +121,13 @@ const note = (entry: Entry, what: string, now: Date) => { entry.audit = [...entr
 /** The hash the page shows and Send must name: a plan changed since the page read it is not sent. */
 export const planSha = (plan: LaunchPlan) => crypto.createHash('sha256').update(JSON.stringify(plan)).digest('hex');
 const range = (jobs: { first: number; last: number }) => `${jobs.first}–${jobs.last}`;
+/** How a message names the experiment filed under a key: "Experiment 81", or a planned one by its question. */
+function called(key: string, project: string): string {
+  let e;
+  try { e = lookupExperiment(key, project); } catch { e = undefined; }
+  const words = e ? experimentWords(e) : 'this experiment';
+  return `${words[0]!.toUpperCase()}${words.slice(1)}`;
+}
 
 function shown(entry: Entry, now: number): LaunchView {
   // Entries kept before positions existed went to the end.
@@ -185,20 +192,23 @@ const planSchema = z.object({
 }).strict();
 
 /**
- * Saves (or with null, removes) the plan an experiment will be sent with. A plan saved again starts over from
- * "ready"; one being sent or already in the queue can't change. A planned experiment becomes ready to queue.
+ * Saves (or with null, removes) the plan an experiment (named by its key or its number) will be sent with; it is kept
+ * under the key. A plan saved again starts over from "ready"; one being sent or already in the queue can't change. A
+ * planned experiment becomes ready to queue.
  */
-export function writeLaunchPlan(id: string, input: unknown, now = new Date(), project: string = FIRST_PROJECT): LaunchView | null {
-  const experiment = readStore(project).experiments.find((e) => e.id === id);
-  if (!experiment) throw new ExperimentError(`There is no experiment ${id}.`, 404);
+export function writeLaunchPlan(asked: string, input: unknown, now = new Date(), project: string = FIRST_PROJECT): LaunchView | null {
+  const experiment = findExperiment(readStore(project).experiments, asked);
+  if (!experiment) throw new ExperimentError(`There is no experiment ${asked}.`, 404);
+  const id = experiment.id;
   const kept = readKept(project);
   const tools = noLaunchTools(project);
   if (tools && input !== null) throw new ExperimentError(`${tools}.`, 409);
   const was = kept.launches[id] ? shown(kept.launches[id], now.getTime()) : null;
   if (was && (was.state === 'sending' || was.state === 'queued' || was.state === 'unknown')) {
-    throw new ExperimentError(was.state === 'queued' ? `Experiment ${id} is in the queue already (jobs ${range(was.jobs!)}): its plan can't change now.`
-      : was.state === 'sending' ? `Experiment ${id} is being sent: its plan can't change now.`
-      : `Experiment ${id} was sent and the answer was lost: check again before changing its plan.`, 409);
+    const it = called(id, project);
+    throw new ExperimentError(was.state === 'queued' ? `${it} is in the queue already (jobs ${range(was.jobs!)}): its plan can't change now.`
+      : was.state === 'sending' ? `${it} is being sent: its plan can't change now.`
+      : `${it} was sent and the answer was lost: check again before changing its plan.`, 409);
   }
   if (input === null) {
     delete kept.launches[id];
@@ -235,7 +245,7 @@ export function beginSend(id: string, action: 'send' | 'check', sha: string, pos
   if (tools) throw new ExperimentError(`${tools}.`, 409);
   const kept = readKept(project);
   const entry = kept.launches[id];
-  if (!entry) throw new ExperimentError(`Experiment ${id} has no launch plan.`, 404);
+  if (!entry) throw new ExperimentError(`${called(id, project)} has no launch plan.`, 404);
   const launch = shown(entry, now.getTime());
   if (action === 'check') {
     if (launch.state !== 'unknown') throw new ExperimentError(launch.state === 'sending' ? 'It is being sent already.' : 'There is nothing to check: the answer was not lost.', 409);

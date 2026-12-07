@@ -1,7 +1,8 @@
 // The Qwen Feature Playground record as it stood on 2026-12-07, when the project was added to the page: what was on
 // the training machine then (/home/win10ubuntu/projects/qwen-feature-playground), nothing more. Experiment 00 is the
-// first pass of his ChatGPT export through the published SAE; 01 to 03 are his TODO.md, as questions, dated with 00
-// (the record has no other date for them). A machine with no Qwen files starts from these; the files are written on
+// first pass of his ChatGPT export through the published SAE; the three planned ones are his TODO.md, as questions,
+// dated with 00 (the record has no other date for them). They have not run, so they have no number: their keys are
+// plan keys, 9001 to 9003 (types.ts's PLAN_KEYS_FROM), and the first of them to start becomes 01. A machine with no Qwen files starts from these; the files are written on
 // the first change. His note on the project is kept as he said it, whole.
 import type { Experiment, ExperimentStore, ProjectNote, Writeup } from './types.ts';
 
@@ -24,13 +25,13 @@ const ZERO: Experiment = {
 };
 
 const PLANNED: Experiment[] = [
-  { ...base, id: '01', when: '2026-07-17', day: 'Jul 17', order: 1, direction: 'own', status: 'planned', picture: 'dict',
+  { ...base, id: '9001', when: '2026-07-17', day: 'Jul 17', order: 1, direction: 'own', status: 'planned', picture: 'dict',
     question: 'Do I understand sparse autoencoders well enough to implement one, and should I train my own for Qwen?',
     details: 'Read how a TopK sparse autoencoder is built and trained, well enough to write one. Then decide whether training one for Qwen is worth the GPU time.' },
-  { ...base, id: '02', when: '2026-07-17', day: 'Jul 17', order: 2, direction: 'own', status: 'planned', picture: 'sae',
+  { ...base, id: '9002', when: '2026-07-17', day: 'Jul 17', order: 2, direction: 'own', status: 'planned', picture: 'sae',
     question: "Does an SAE trained on Qwen's activations over my own conversations find features the published one misses?",
     details: "Train an SAE on Qwen's layer-36 activations over my own conversations and compare its features with the published SAE's." },
-  { ...base, id: '03', when: '2026-07-17', day: 'Jul 17', order: 3, direction: 'hand', status: 'planned', picture: 'byhand',
+  { ...base, id: '9003', when: '2026-07-17', day: 'Jul 17', order: 3, direction: 'hand', status: 'planned', picture: 'byhand',
     question: 'Can I find a feature by hand, by recording activations for chosen examples and comparing them?',
     details: 'Record the activations for examples I choose, with and without the thing I am looking for, and compare them to find the direction that carries it.' },
 ];

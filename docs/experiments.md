@@ -8,22 +8,24 @@ Sunrise's sky (see Projects below). Everything in this section is about the proj
   experiments sit nearest the sun, then the ones that need him (a new result he has not reviewed, a follow-up flag,
   one ready to queue), then each direction's latest result, then other results from the last two weeks. The engine holds 16 things, so the sky holds at most that many.
 - **The Planned box** (`PlannedBox.tsx`) sits at the right of the sky, under "+ Experiment". Planned experiments are
-  not on the sky: they wait in the box, by number, so the next to do is first. Shut, it shows "Planned · N", the first
-  three and "+N more"; pressed, all of them, scrolling inside the box (Escape, a second press or a press anywhere else
-  shuts it). On a phone it is a chip beside "+ Experiment" until pressed. Pressing a line opens that experiment's
-  workspace. With nothing planned there is no box. An experiment that is `ready` (its launch plan's rehearsal passed)
-  leaves the box for the sky, marked "Ready to queue": it is still planned and has not run. One marked ready whose
-  plan can't be sent is placed as planned again, back in the box with "needs a rehearsal" (or "no launch plan" when
-  the plan was removed). `plannedBox` and `placedStatus` in `sunrise.ts` decide this from `planReadiness()`
-  (`launches.ts`), which reads the Journal's own `launches.json` and asks the training machine nothing. Every planned
-  experiment stays in the project's record under the horizon.
-- **Under the horizon** (`ExperimentHistory.tsx`) is the project's whole record: the experiments on the sky first, above a bar, then everything else, newest at the top and the project's start at
-  the bottom, one line per direction beside the timeline. "One line" pulls the strands together: every experiment in
+  not on the sky: they wait in the box, in the order they were planned, the oldest first (they have no number to sort
+  by: see Numbers below). It shows "Planned · N"; pressing it opens the Planned workspace (below). With nothing
+  planned there is no box. An experiment that is `ready`
+  (its launch plan's rehearsal passed) leaves the box for the sky, marked "Ready to queue": it is still planned and
+  has not run, and has no number either. One marked ready whose plan can't be sent is placed as planned again, back
+  in the box with "needs a rehearsal" (or "no launch plan" when the plan was removed). `plannedBox` and
+  `placedStatus` in `sunrise.ts` decide this from `planReadiness()` (`launches.ts`), which reads the Journal's own
+  `launches.json` and asks the training machine nothing.
+- **Under the horizon** (`ExperimentHistory.tsx`) is the project's record of what has run: the experiments on the sky first, above a bar, then everything else, newest at the top and the project's start at
+  the bottom, one line per direction beside the timeline. A planned experiment, or one ready to queue, is not on the
+  timeline: it has not run, so it has no place in its order yet. It is in the record all the same
+  (`ExperimentsView.experiments` carries every experiment; the page leaves the unstarted ones out of the timeline). "One line" pulls the strands together: every experiment in
   order down the timeline, left and right of it in turn, each tied to it in its direction's colour (remembered in the
   browser).
 - Pressing an experiment anywhere opens the same workspace a task gets (`TaskPane`, with `record`): the Work
-  surfaces, web tabs and chats with OpenClaw, kept under its workspace id: `exp-<number>` in SO-ARM-101,
-  `exp-<project>-<number>` in another project (`exp-qwen-00`; see Projects). The head of its brief is
+  surfaces, web tabs and chats with OpenClaw, kept under its workspace id, made from its key (see Numbers):
+  `exp-<key>` in SO-ARM-101, `exp-<project>-<key>` in another project (`exp-qwen-00`; see Projects). A planned
+  experiment's chats are still there once it starts, as its key does not change. The head of its brief is
   `ExperimentPane.tsx`: the 3D picture, the result, the network, notes, groups, the follow-up flag, its outcome and
   its fields. `/experiments?open=36` opens one directly.
 - **A new result waits on him.** When an experiment stops running and gets its outcome (`update` moving its status
@@ -37,8 +39,76 @@ Sunrise's sky (see Projects below). Everything in this section is about the proj
   before this was kept have no `resultAt` and are not new.
 - The workspace's services learn of an experiment through `lib/experiments/brief.ts`: `loadTaskBrief` answers with
   the experiment's brief, and `workspaceRef` (brief/build.ts) lets the work and workspace stores accept its id. The
-  brief names the project and where its checkout is on the training machine, so a chat looks in the right one.
-  Experiments are not tasks: they are on no list and cannot be handed to OpenClaw's task work, done or let go.
+  brief names the project and where its checkout is on the training machine, so a chat looks in the right one, and
+  says the experiment's number ("Experiment: 81, Dec 9") and, when that is not its key, its key once, as what tools
+  file it under. A planned one's says "Planned, no number yet" and its key. Experiments are not tasks: they are on
+  no list and cannot be handed to OpenClaw's task work, done or let go.
+
+## Numbers
+
+An experiment's number is the order it was run in, so it is given when the experiment **starts**, not when it is
+planned: nobody knows yet when a planned experiment will be run. Until then it has no number, and the page and
+everything the Journal writes about it (its card on the sky, the Planned box, its brief, the GPU's brief) name it by
+its question alone. `shownNumber`, `numbered` and `unstarted` in `lib/experiments/types.ts` decide this.
+
+- **Its key.** Every experiment has a key, its `id` in the record: digits, given once and never changed. Its
+  write-up, launch plan, charts, kept chart readings (`monitor/<key>.json`) and workspace (its chats and tabs) are
+  filed under the key, and the training machine's tools are given the key (they take digits only, and name their
+  files `<NN>.json` by it). An experiment made as planned or ready to queue gets the next free key from 9001 up in
+  its project (`PLAN_KEYS_FROM`); one made running or with an outcome gets the next number as its key, as before.
+- **The number at the start.** When an experiment is first sent to the queue (the training machine's receipt says
+  it was queued: it becomes running) or its status first moves from planned or ready to running or an outcome by
+  any other path, whichever comes first, it is given the next number. Ready to queue is not started: no number. The
+  next number is one more than every number held, which is every started experiment's number, every number kept by one put
+  back to planned, and every key under 9001. It is kept in the record as `number`. Put back to planned it shows no
+  number but keeps the one it had, so starting it again does not renumber it (`updateExperiment` in `store.ts`).
+- **Planned before this was so, and the cleanup.** The experiments planned before Dec 7 2026 (SO-ARM-101's 64 to 81,
+  77 ready) have an old number as their key. Until the cleanup is run the Journal is
+  safe with them as they are: they show no number while they wait, one that starts has its key as its number
+  (nothing is written for it), and the next number is one more than the largest of every started experiment's
+  number and every key under 9001, so their numbers are never handed to another (SO-ARM-101's next is 82). Reading
+  never writes. **The cleanup** frees those numbers: `npm run migrate:experiment-plan-keys` (a dry run: it only says
+  what it would do; `-- --write` does it; `-- --data-dir <dir>` points it at a copy) gives every planned or ready
+  experiment whose key is under 9001 a plan key, in the Planned box's order (64 becomes 9001, 81 becomes 9017), and
+  moves everything filed under the old key: the record (its `id` and every `buildsOn` naming it), `writeups.json`,
+  `launches.json`, `charts.json`, `monitor/<key>.*`, and every entry the workspace keeps under its workspace id in
+  the stores of `tasks/` (its work, its chats, its chat's model, its tabs). A chat keeps its OpenClaw session, whose
+  name still says the old id; the Journal's own record of it moves, so it opens as before. It copies the files it
+  changes into `experiments/backup-plan-keys-<time>/` first, writes the new ones beside them and renames them into
+  place last, and puts everything back if anything fails or a file changes meanwhile. It writes the mapping to
+  `experiments/plan-keys-<date>.json`, refuses to write while an experiment of the project is running or one it
+  would move has a launch in flight, and finds nothing to do the second time. It does not touch the training
+  machine: it prints the files there named by an old key (`notes/journal-writeups/<old>.json`, `.charts.json`,
+  `.launch.json`) to rename by hand. After it, the next number SO-ARM-101 gives is 71, the one after 70, the last
+  that ran.
+- **A key or a number.** Everything that takes an experiment from outside takes either: `POST /api/experiments`'s
+  `update`, `review` and `remove`, `buildsOn`, the write-up, charts and launch routes, and the GPU line's
+  `--experiment N`. The key is tried first, then the number a started experiment is shown by; whatever was sent,
+  files are read and written under the key. Each of those answers carries the experiment as `experiment`, with its
+  key as `id` and its number as `number` (null while it has none), so a tool can tell which is which. A workspace id
+  is always the key's.
+
+### The Planned workspace
+
+The Planned box opens a workspace of its own, `exp-planned` for SO-ARM-101 and `exp-<project>-planned` for another
+project (`exp-qwen-planned`; `plannedWorkspaceId` in `types.ts`), kept like the GPU's: chats with OpenClaw and tabs,
+in no record. It shows the project's planned experiments as cards, without numbers; pressing a card opens that
+experiment's workspace, and "‹ Planned" brings him back to the Planned workspace.
+
+On the page (`PlannedWorkspace.tsx`; `?open=planned` opens it): every unstarted experiment as a card, with no number,
+the ones ready to queue first and then the box's in its order, filterable by direction, with "+ Plan an experiment". A
+card opens that experiment in the same pane, and its "‹ Planned" (or Escape, while it is unstarted) brings the cards
+back where he left them (the direction he filtered by and how far down he was). Moving between workspaces while the
+pane is open is the page's alone (`goTo` in `ExperimentsView.tsx`): what shows in the pane is swapped in place and the
+engine is not asked to open it again, which would shrink the pane into the sky and grow it out again. A started
+experiment has no "‹ Planned"; when one starts while open, the control goes and its number appears.
+
+A chat there is told (`plannedBrief` in `lib/experiments/brief.ts`) the project and its checkout, how many are planned,
+and each planned experiment in the box's order: its question, its direction, its key, what it builds on (by number,
+or by key for one that has not started), and whether it has a launch plan and whether that plan's rehearsal passed;
+then the ones ready to queue. Its notes say that a planned experiment gets its number when it starts, how to change
+one or plan a new one, and as much of each one's details as fits in the 1,500 characters a chat's first turn
+carries.
 
 ## Projects
 
@@ -62,14 +132,16 @@ first project), and **Qwen Feature Playground** (id `qwen`), his LLM project on 
   them, and reading never writes them. Every other project's files have the same names under
   `experiments/projects/<id>/`. `projectDir` in `lib/experiments/projects.ts` decides this for every part of the page.
 - **Workspace ids.** An SO-ARM-101 experiment keeps the id it always had, `exp-62`, so every chat, tab and piece of
-  work kept before projects still opens. Another project's is `exp-<project>-<number>` (`exp-qwen-00`). `exp-gpu`
-  is still the GPU's. `workspaceId` and `experimentOfWorkspace` in `lib/experiments/types.ts` make and read them.
+  work kept before projects still opens. Another project's is `exp-<project>-<key>` (`exp-qwen-00`). `exp-gpu`
+  is still the GPU's, and `exp-planned` (`exp-<project>-planned`) a Planned box's. `workspaceId`,
+  `experimentOfWorkspace`, `plannedWorkspaceId` and `plannedWorkspaceOf` in `lib/experiments/types.ts` make and read
+  them.
 - **The `project` parameter.** Every route takes the project: as `?project=qwen` on a GET, as a `project` field in a
   PUT or POST body. Left out, it is SO-ARM-101, so the training machine's tools and OpenClaw's skills, which send bare
-  experiment numbers, work as they always did. A project there is none of is a 404 that says
+  experiment numbers or keys, work as they always did. A project there is none of is a 404 that says
   `There is no project "<id>".` `GET /api/experiments` answers with `projects` beside `data`: every project in
   order, `{id, name, count, running, fresh}` (`fresh` is how many new results wait). A new project is
-  `POST /api/experiments` `{op: 'add-project', name, root?}`: its id is its name as a slug (never `gpu`), a name
+  `POST /api/experiments` `{op: 'add-project', name, root?}`: its id is its name as a slug (never `gpu` or `planned`: "Planned" becomes `planned-2`), a name
   already used is refused, and the answer has the new id as `project` and its empty record as `data`.
 - **One GPU for every project.** The line "On the GPU" is the same whichever project shows. A place in it belongs to
   a project when its jobs' commands run in that project's checkout (the path is in the `tsp` command); then only
@@ -81,8 +153,9 @@ first project), and **Qwen Feature Playground** (id `qwen`), his LLM project on 
   `POST /api/experiments/notes` `{project, text}` adds one (1 to 20,000 characters), `{project, id, text}` changes
   its words (it keeps its date), and `{project, id, text: ''}` removes it. Each answers with the project's notes.
 - **Qwen's start.** A machine with no Qwen files starts from `seed-qwen.ts`, as SO-ARM-101 starts from `seed.ts`: its
-  three directions, experiment 00 (his ChatGPT export through the published SAE, with its write-up) and 01 to 03,
-  planned (his TODO list as questions), and the note he gave the project on Dec 7 2026, kept word for word. The files
+  three directions, experiment 00 (his ChatGPT export through the published SAE, with its write-up) and three planned
+  ones (his TODO list as questions) with plan keys 9001 to 9003 and no numbers, so the first of them to start
+  becomes 01, and the note he gave the project on Dec 7 2026, kept word for word. The files
   are written on the first change.
 - **Launch tools.** Only SO-ARM-101's checkout has the Journal's launch tools today (`tools/journal_launch.sh`,
   `tools/journal_metrics.py`). A project without them has no launch plans: `GET /api/experiments/launch` answers
@@ -114,7 +187,8 @@ How the list becomes a line (`buildQueue`):
   planned experiments are looked at, and a ready or sent one's launch plan (its script and results folder) counts as
   its text. One script can queue several experiments (`queue_vla_baselines_20261129.sh
   smolvla`, `… pi05`): the script with its first argument is tried first, and a name that several experiments hold
-  decides nothing. The `--experiment` number is believed only when nothing else matches. Which project's records are
+  decides nothing. The `--experiment` number (a key, or a started experiment's number) is believed only when nothing
+  else matches. Which project's records are
   searched, and in what order, is said under Projects.
 - A stage is the second word of the jobs' labels (`zs-eval-base_s202-3deg` is `eval`), in the order they were queued.
 - Times with "about" are estimates: each waiting job is given the mean time of the finished jobs of its kind in its
@@ -137,7 +211,7 @@ The readings are kept by the server (`startGpuSampler` in `queue-read.ts`, start
 every half minute, each a line of `experiments/gpu-history/<day>.jsonl` under the backend data dir,
 `[time in s, busy %, memory MiB, heat °C, power W, fan %, what was on it, processors busy %, machine memory MiB,
 busiest processor %]` (`gpu-history.ts`; lines from before Nov 29 2026 02:50 have no machine part). What was on it is the
-running experiment's id (a bare number for SO-ARM-101, as every older line says it; `<project>:<number>` for another
+running experiment's key (a bare number for SO-ARM-101, as every older line says it; `<project>:<number>` for another
 project, `qwen:00`), `~name` for jobs in no project's record, or null. Days older than 30 are dropped.
 `GPU_HISTORY_DISABLED=1` (or `GPU_QUEUE_DISABLED=1`) turns the keeping off. While the Journal is down or the machine
 does not answer, nothing is read and the graph has a gap.
@@ -145,7 +219,8 @@ does not answer, nothing is read and the graph has a gap.
 `GET /api/experiments/gpu?hours=6` answers with `queue` (the line now), `history` (360 evenly spaced points, each the
 mean of its readings, the stretches of what was on it, and the limits) and `week` (hours working over 10 % busy,
 idle, not read, and the most memory). A chat in the workspace is told the newest reading, the week, and where the
-readings are kept (`gpuBrief` in `brief.ts`).
+readings are kept (`gpuBrief` in `brief.ts`); it names the experiment on the GPU by its number ("experiment 82", with
+"(key 9001)" when the key differs).
 
 ## Write-ups
 
@@ -181,7 +256,7 @@ The content is the experiment's write-up (`Writeup` in `lib/experiments/types.ts
 `writeups.json` (`lib/experiments/writeups.ts`; `seed-writeups.ts` has SO-ARM-101's experiment 53, `seed-qwen.ts`
 Qwen's 00). Whoever analysed the run writes it: `PUT /api/experiments/writeup` with `{id, writeup, project?}`
 replaces the whole write-up (`writeup: null` removes it), `GET /api/experiments/writeup?id=53` reads it (with
-`&project=qwen` for another project's). Every field may be left out. A table's
+`&project=qwen` for another project's). `id` is the experiment's key or its number; it is kept under the key. Every field may be left out. A table's
 rows are `{cells, mark}` with `mark` `'baseline'`, `'ours'` or `''`; a prediction's `result` is `held`, `failed`,
 `half` or `open`; a stage's `state` is `done`, `trouble`, `running` or `waiting`; a `watch` link is http(s) or empty.
 An experiment with no write-up shows what its record says and a request to copy for whoever will write it. A chat's
@@ -197,8 +272,8 @@ Each project's record is its `experiments.json` (`src/lib/experiments/store.ts`)
 (`seed.ts`, the SO-ARM-101 record as of 2026-11-22; `seed-qwen.ts` for Qwen; a new project from nothing) and writes
 the file on the first change.
 
-`GET /api/experiments?project=<id>` returns that project's record, the sky and the Planned box (`planned`: ids with a
-hint), and the switch's `projects`. `POST /api/experiments` makes one change to the project its body names
+`GET /api/experiments?project=<id>` returns that project's record, the sky and the Planned box (`planned`: keys with a
+hint, in the order they were planned), and the switch's `projects`. `POST /api/experiments` makes one change to the project its body names
 (SO-ARM-101 when it names none) and returns the same again: `{op: 'update', id, patch, seen?}`, `{op: 'review', id, reviewed: true | false}` (false has a result wait for
 him again), `{op: 'create', experiment?}`, `{op: 'remove', id}`,
 `{op: 'direction', id, active: true | false | null}`, `{op: 'add-direction', name}`, and
@@ -230,7 +305,8 @@ sits at the top of the Write-up tab (`LaunchPanel.tsx`); an experiment with no l
   only one command reaches the machine. The Journal runs one fixed command there, over the same ssh the queue is
   read with (`launch-pc.ts`; the host is `GPU_QUEUE_HOST`, `win11` unless set):
   `cd <root> && tools/journal_launch.sh send <NN> <launchId> <end|next>`, where `<root>` is the project's checkout
-  (`LAUNCH_ROOT` for SO-ARM-101, the `root` in `projects.json` for another). The number must be 2 or 3 digits, the
+  (`LAUNCH_ROOT` for SO-ARM-101, the `root` in `projects.json` for another). `<NN>` is the experiment's key (sent
+  as its key or its number, the machine is told the key), and must be 2 to 4 digits, the
   launch id is a UUID the Journal made, the position one of those two words; nothing the browser sends is put in
   the command. A queued receipt makes the experiment `running` from the day it was sent.
 - **Agents send too.** OpenClaw or a Claude session may send a ready experiment, but only when he asked it to in

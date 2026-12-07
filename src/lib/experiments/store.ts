@@ -6,7 +6,7 @@ import { SEED } from './seed.ts';
 import { SEED_QWEN } from './seed-qwen.ts';
 import { ExperimentError, QWEN_PROJECT, keepProject, projectDir, projectFileName, readProjects, requireProject } from './projects.ts';
 import {
-  EXPERIMENT_STATUSES, FIRST_PROJECT, PROJECT_ID, RESULT_STATUSES, STATUS_WORDS, needsReview,
+  EXPERIMENT_STATUSES, FIRST_PROJECT, PLAN_KEYS_FROM, PROJECT_ID, RESULT_STATUSES, STATUS_WORDS, experimentWords, findExperiment, needsReview, nextNumber, nextPlanKey, shownNumber, unstarted,
   type Direction, type Experiment, type ExperimentStore, type Project, type ProjectSummary,
 } from './types.ts';
 
@@ -15,6 +15,11 @@ import {
 //
 // Each project has its own record (projects.ts says where its files are). Every function takes the project last;
 // left out, it is the first project, so whatever names only an experiment's number keeps meaning SO-ARM-101's.
+//
+// An experiment is filed under its key (`id`), which never changes. It is given its number when it first starts
+// (types.ts's nextNumber); one made as planned gets a key from PLAN_KEYS_FROM up, so no number is spent on it before
+// anyone knows when it will run. Every function here that is given an experiment from outside takes its key or its
+// number (findExperiment): whatever was sent, the key is what is read and written.
 
 export { ExperimentError, experimentsDir, projectDir } from './projects.ts';
 
@@ -71,12 +76,51 @@ const createSchema = z.object({ ...fields, question: fields.question.default('Ne
 const shownDay = (when: string) => new Date(`${when}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const fail = (error: z.ZodError) => new ExperimentError(error.issues.map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`).join(' '));
 
+/** The experiment a request names, by its key or its number, or a 404 that says there is none. */
+function found(store: ExperimentStore, asked: string): Experiment {
+  const e = findExperiment(store.experiments, asked);
+  if (!e) throw new ExperimentError(`There is no experiment ${asked}.`, 404);
+  return e;
+}
+/** The key of the experiment a request names (by its key or its number), or a 404 that says there is none. */
+export function experimentKey(asked: string, project: string = FIRST_PROJECT): string {
+  return found(readStore(project), asked).id;
+}
+/** The experiment a request names (by its key or its number) in a project's record, or undefined. Never throws for a missing one. */
+export function lookupExperiment(asked: string, project: string = FIRST_PROJECT): Experiment | undefined {
+  return findExperiment(readStore(project).experiments, asked);
+}
+
+/**
+ * The experiment a request named, as a route's answer carries it beside its data: its key and the number it is shown
+ * by (null before it has one), so a tool that sent either can tell which is which. null when there is none.
+ */
+export function namedExperiment(asked: string, project: string = FIRST_PROJECT): { id: string; number: string | null } | null {
+  const e = lookupExperiment(asked, project);
+  return e ? { id: e.id, number: shownNumber(e) || null } : null;
+}
+
+/** What it builds on, as given (keys or numbers), as keys. One that names no other experiment is left as it was, for check to refuse. */
+const buildsOnKeys = (store: ExperimentStore, given: string[]) => given.map((asked) => findExperiment(store.experiments, asked)?.id ?? asked);
+
 function check(store: ExperimentStore, e: Experiment) {
   if (store.directions.length === 0) throw new ExperimentError('This project has no direction yet: add one under the horizon first, then the experiment.');
   if (!store.directions.some((d) => d.id === e.direction)) throw new ExperimentError(`There is no direction "${e.direction}".`);
   const known = new Set(store.experiments.map((other) => other.id));
   const missing = e.buildsOn.filter((id) => !known.has(id) || id === e.id);
   if (missing.length > 0) throw new ExperimentError(`It can't build on ${missing.join(', ')}: ${missing.length === 1 ? 'that is not another experiment' : 'those are not other experiments'}.`);
+}
+
+/**
+ * An experiment starting for the first time is given its number. One planned before numbers were given at the start
+ * (its key is under PLAN_KEYS_FROM) has its key as its number, and nothing is kept; any other is given the next
+ * number, kept. One that had a number and was put back to planned keeps it.
+ */
+function numberAtStart(store: ExperimentStore, before: Experiment, next: Experiment): void {
+  if (!unstarted(before) || unstarted(next) || next.number !== undefined) return;
+  const key = Number.parseInt(next.id, 10);
+  if (Number.isFinite(key) && key < PLAN_KEYS_FROM) return;
+  next.number = nextNumber(store.experiments);
 }
 
 /**
@@ -88,15 +132,16 @@ export function updateExperiment(id: string, input: unknown, { now = new Date(),
   const parsed = patchSchema.safeParse(input);
   if (!parsed.success) throw fail(parsed.error);
   const store = readStore(project);
-  const index = store.experiments.findIndex((e) => e.id === id);
-  if (index < 0) throw new ExperimentError(`There is no experiment ${id}.`, 404);
-  const before = store.experiments[index]!;
+  const before = found(store, id);
+  const index = store.experiments.indexOf(before);
   const patch = parsed.data;
   const next: Experiment = { ...before, ...patch };
+  if (patch.buildsOn !== undefined) next.buildsOn = buildsOnKeys(store, patch.buildsOn);
   // A new date shows as that date unless he wrote how it should show.
   if (patch.when !== undefined && patch.when !== before.when && patch.day === undefined) next.day = shownDay(patch.when);
   if (next.day === '') next.day = shownDay(next.when);
   check(store, next);
+  numberAtStart(store, before, next);
   const had = RESULT_STATUSES.includes(before.status), has = RESULT_STATUSES.includes(next.status);
   if (has && !had) {
     next.resultAt = now.toISOString();
@@ -114,9 +159,11 @@ export function updateExperiment(id: string, input: unknown, { now = new Date(),
  */
 export function reviewExperiment(id: string, reviewed: boolean, now = new Date(), project: string = FIRST_PROJECT): Experiment {
   const store = readStore(project);
-  const e = store.experiments.find((other) => other.id === id);
-  if (!e) throw new ExperimentError(`There is no experiment ${id}.`, 404);
-  if (!RESULT_STATUSES.includes(e.status)) throw new ExperimentError(`Experiment ${id} has no result to review: it is ${STATUS_WORDS[e.status].toLowerCase()}.`);
+  const e = found(store, id);
+  if (!RESULT_STATUSES.includes(e.status)) {
+    const words = experimentWords(e);
+    throw new ExperimentError(`${words[0]!.toUpperCase()}${words.slice(1)} has no result to review: it is ${STATUS_WORDS[e.status].toLowerCase()}.`);
+  }
   if (reviewed) {
     e.resultAt ??= now.toISOString();
     e.reviewedAt = now.toISOString();
@@ -132,14 +179,17 @@ export function addExperiment(input: unknown, today: string, project: string = F
   const parsed = createSchema.safeParse(input ?? {});
   if (!parsed.success) throw fail(parsed.error);
   const store = readStore(project);
-  const number = store.experiments.reduce((most, e) => Math.max(most, Number.parseInt(e.id, 10) || 0), -1) + 1;
+  // Made as planned or ready, it has not run: it is given a key, and its number when it starts. Made running or with
+  // an outcome, its number is its key.
+  const status = parsed.data.status ?? 'running';
+  const id = unstarted({ status }) ? nextPlanKey(store.experiments) : nextNumber(store.experiments);
   const last = [...store.experiments].sort((a, b) => a.order - b.order).at(-1);
   const when = parsed.data.when ?? today;
   const created: Experiment = {
-    id: String(number).padStart(2, '0'), when, day: parsed.data.day || shownDay(when), order: (last?.order ?? -1) + 1,
-    direction: parsed.data.direction ?? last?.direction ?? store.directions[0]?.id ?? '', status: parsed.data.status ?? 'running',
+    id, when, day: parsed.data.day || shownDay(when), order: (last?.order ?? -1) + 1,
+    direction: parsed.data.direction ?? last?.direction ?? store.directions[0]?.id ?? '', status,
     question: parsed.data.question ?? 'New experiment', answer: parsed.data.answer ?? '', numbers: parsed.data.numbers ?? [], details: parsed.data.details ?? '',
-    buildsOn: parsed.data.buildsOn ?? [], notes: parsed.data.notes ?? '', flagged: parsed.data.flagged ?? false, groups: parsed.data.groups ?? [],
+    buildsOn: buildsOnKeys(store, parsed.data.buildsOn ?? []), notes: parsed.data.notes ?? '', flagged: parsed.data.flagged ?? false, groups: parsed.data.groups ?? [],
     picture: parsed.data.picture || 'stack', model: parsed.data.model ?? '',
   };
   check(store, created);
@@ -148,9 +198,9 @@ export function addExperiment(input: unknown, today: string, project: string = F
   return created;
 }
 
-export function removeExperiment(id: string, project: string = FIRST_PROJECT): void {
+export function removeExperiment(asked: string, project: string = FIRST_PROJECT): void {
   const store = readStore(project);
-  if (!store.experiments.some((e) => e.id === id)) throw new ExperimentError(`There is no experiment ${id}.`, 404);
+  const id = found(store, asked).id;
   store.experiments = store.experiments.filter((e) => e.id !== id).map((e) => ({ ...e, buildsOn: e.buildsOn.filter((other) => other !== id) }));
   writeStore(store);
 }
@@ -190,8 +240,8 @@ export function addDirection(input: unknown, project: string = FIRST_PROJECT): D
 
 /**
  * A new project, with its own record and nothing in it (no directions: the first experiment waits for one). Its id is
- * its name as a slug ("Qwen Feature Playground" is "qwen-feature-playground"), never "gpu" (the GPU's workspace is
- * "exp-gpu"). `root` is its checkout on the training machine, when it has one.
+ * its name as a slug ("Qwen Feature Playground" is "qwen-feature-playground"), never "gpu" or "planned" (the GPU's
+ * workspace is "exp-gpu", the first project's Planned box's "exp-planned"; "Planned" is made "planned-2"). `root` is its checkout on the training machine, when it has one.
  */
 export function addProject(input: unknown): Project {
   const parsed = z.object({
@@ -201,7 +251,8 @@ export function addProject(input: unknown): Project {
   if (!parsed.success) throw fail(parsed.error);
   const { name, root } = parsed.data;
   const projects = readProjects();
-  const taken = (id: string) => id === 'gpu' || projects.some((p) => p.id === id);
+  // "exp-gpu" is the GPU's workspace and "exp-planned" the first project's Planned box's.
+  const taken = (id: string) => id === 'gpu' || id === 'planned' || projects.some((p) => p.id === id);
   if (projects.some((p) => p.name.toLowerCase() === name.toLowerCase() || readNameOf(p).toLowerCase() === name.toLowerCase())) throw new ExperimentError(`There is already a project called "${name}".`);
   const slug = slugOf(name, 'project');
   let id = slug;

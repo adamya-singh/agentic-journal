@@ -6,15 +6,16 @@
 // last two weeks. Everything else is history, under the horizon. The engine's ring program holds 16 things, so
 // the sky holds at most that many; the rest of what is recent stays in the history.
 //
-// Planned experiments are not on the sky: they wait in the Planned box, the next to do first. One that is ready to
-// queue (its launch plan's rehearsal passed) is on the sky, though it is still planned and has not run.
+// Planned experiments are not on the sky: they wait in the Planned box, in the order they were planned. One that is
+// ready to queue (its launch plan's rehearsal passed) is on the sky, though it is still planned and has not run.
+// Neither has a number yet (types.ts's shownNumber): a form names one by its question alone.
 import type { HorizonItem, HorizonZone } from '../horizon.ts';
 import type { FormSpec } from '../sunrise/form-spec.ts';
 import type { SunriseData } from '../sunrise/data.ts';
-import { FIRST_PROJECT, STATUS_WORDS, needsReview, workspaceId, type Direction, type Experiment, type ExperimentStatus, type ExperimentStore, type ExperimentsView, type PlanReadiness, type PlannedEntry } from './types.ts';
+import { FIRST_PROJECT, STATUS_WORDS, needsReview, numbered, shownNumber, workspaceId, type Direction, type Experiment, type ExperimentStatus, type ExperimentStore, type ExperimentsView, type PlanReadiness, type PlannedEntry } from './types.ts';
 
-// On the sky and in the workspace an experiment goes by its workspace id: "exp-<number>" in the first project,
-// "exp-<project>-<number>" in any other (types.ts's workspaceId; lib/experiments/brief.ts reads the same id).
+// On the sky and in the workspace an experiment goes by its workspace id, made from its key: "exp-<key>" in the first
+// project, "exp-<project>-<key>" in any other (types.ts's workspaceId; lib/experiments/brief.ts reads the same id).
 const taskId = (id: string, project?: string) => workspaceId(project, id);
 
 const SKY_MAX = 16;
@@ -57,13 +58,14 @@ export function placedStatus(e: Experiment, plans?: PlanReadiness): ExperimentSt
   return e.status === 'ready' && plans !== undefined && plans[e.id] !== 'ok' ? 'planned' : e.status;
 }
 
-const number = (id: string) => { const n = Number.parseInt(id, 10); return Number.isFinite(n) ? n : Infinity; };
-
-/** The Planned box: every experiment placed as planned, by number (they are planned in order, so the next to do is first). */
+/**
+ * The Planned box: every experiment placed as planned, in the order they were planned, the oldest first. They have no
+ * number to sort by: a number is given when one starts.
+ */
 export function plannedBox(store: ExperimentStore, plans?: PlanReadiness): PlannedEntry[] {
   return store.experiments
     .filter((e) => placedStatus(e, plans) === 'planned')
-    .sort((a, b) => number(a.id) - number(b.id) || byTime(a, b))
+    .sort((a, b) => a.order - b.order || byTime(a, b))
     .map((e) => ({ id: e.id, hint: plans?.[e.id] === 'blocked' ? 'needs a rehearsal' : e.status === 'ready' ? 'no launch plan' : '' }));
 }
 
@@ -88,8 +90,10 @@ export function skyRings(store: ExperimentStore, plans?: PlanReadiness): Record<
 
 /** An experiment as a Sunrise form: its direction and outcome, its question, and its answer as the line under it. */
 export function experimentForm(e: Experiment, direction: Direction | undefined, ring: number | undefined, project?: string): FormSpec {
-  // Its number leads the name, so a card can be told from its neighbours and matched to the record at a glance.
-  const question = clip(e.question, 60), name = `${e.id} · ${clip(e.question, 60 - e.id.length - 3)}`;
+  // Its number leads the name, so a card can be told from its neighbours and matched to the record at a glance. One
+  // that has not started has no number yet: its question alone.
+  const shown = shownNumber(e);
+  const question = clip(e.question, 60), name = numbered(e, clip(e.question, shown === '' ? 60 : 60 - shown.length - 3));
   const next = e.status === 'running' ? 'Running now' : e.status === 'ready' ? 'Ready to queue' : e.status === 'planned' ? 'Planned' : needsReview(e) ? 'New result' : ring === 1 ? 'Needs follow-up' : clip(e.answer, 60);
   // Its 3D picture comes first, and shows however small the form is: on the sky every experiment is its picture
   // with its name beside it, as a tile is.

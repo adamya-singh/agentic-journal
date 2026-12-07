@@ -130,8 +130,12 @@ function namesIn(command: string): string[] {
   return names;
 }
 
-/** One project as the line is told of it: its checkout on the training machine ('' for none) and what its record says about each experiment that can be in line, by id. */
-export interface QueueProject { id: string; root: string; texts: Record<string, string> }
+/**
+ * One project as the line is told of it: its checkout on the training machine ('' for none) and what its record says
+ * about each experiment that can be in line, by key. `numbers`: a started experiment's number, when it is not its
+ * key, to its key, so `--experiment 82` finds the one filed under 9001.
+ */
+export interface QueueProject { id: string; root: string; texts: Record<string, string>; numbers?: Record<string, string> }
 
 const escaped = (text: string) => text.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&');
 /** The project whose checkout the commands run in: its path is in one of them (the longest path, when checkouts nest). */
@@ -148,9 +152,9 @@ function projectInCommands(projects: QueueProject[], commands: string[]): QueueP
 
 /**
  * The line, the one on the GPU first. `projects` is every project, the first first, with what its record says about
- * each running or planned experiment (its write-up, mostly), by id: a place in line is that experiment when the text
- * names its queue script, note or results folder. Failing that, the number its analysis job was given
- * (`--experiment 60`) is believed if it is in the texts. A plain record of texts is the first project's alone.
+ * each running or planned experiment (its write-up, mostly), by key: a place in line is that experiment when the text
+ * names its queue script, note or results folder. Failing that, the experiment its analysis job was given
+ * (`--experiment 60`, a key or a started one's number) is believed if it is in the texts. A plain record of texts is the first project's alone.
  */
 export function buildQueue(raw: string, projects: QueueProject[] | Record<string, string>, host: string, readAt: number): GpuQueueView {
   const known: QueueProject[] = Array.isArray(projects) ? projects : [{ id: FIRST_PROJECT, root: '', texts: projects }];
@@ -187,8 +191,15 @@ export function buildQueue(raw: string, projects: QueueProject[] | Record<string
   const flatTexts = new Map(known.map((project) => [project.id, Object.entries(project.texts).map(([id, text]) => [id, flat(text)] as const)]));
   // In one project's record: the most exact name that only one experiment's text holds decides. A name several hold
   // (two experiments queued by one script) decides nothing, unless the number the job was given is one of them.
+  // The experiment the number its analysis job was given names: its key, or a started one's number.
+  const givenKey = (project: QueueProject, given: string | null): string | null => {
+    if (given === null) return null;
+    if (given in project.texts) return given;
+    const key = project.numbers?.[given];
+    return key !== undefined && key in project.texts ? key : null;
+  };
   const byName = (project: QueueProject, names: string[], given: string | null): { match: string | null; held: boolean } => {
-    const mine = given !== null && given in project.texts ? given : null;
+    const mine = givenKey(project, given);
     let shared: string[] = [];
     for (const name of names.map(flat).filter((each) => each.length >= 6)) {
       const holders = flatTexts.get(project.id)!.filter(([, text]) => text.includes(name)).map(([id]) => id);
@@ -203,7 +214,7 @@ export function buildQueue(raw: string, projects: QueueProject[] | Record<string
     const tried = (home ? [home] : known).map((project) => ({ project, ...byName(project, group.names, group.given) }));
     // Names first, in every project; only then the number the job was given, where no name was held.
     const hit = tried.find((t) => t.match !== null)
-      ?? tried.filter((t) => !t.held && group.given !== null && group.given in t.project.texts).map((t) => ({ ...t, match: group.given }))[0];
+      ?? tried.filter((t) => !t.held && givenKey(t.project, group.given) !== null).map((t) => ({ ...t, match: givenKey(t.project, group.given) }))[0];
     return { project: hit?.project.id ?? home?.id ?? null, experiment: hit?.match ?? null };
   };
   const nodes = groups.map((group): QueueNode => {

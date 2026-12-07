@@ -10,6 +10,7 @@ import { readStore } from './store';
 import { projectRoot, readProjects } from './projects';
 import { readWriteup } from './writeups';
 import { readLaunch } from './launches';
+import { shownNumber } from './types';
 
 const KEEP_MS = 15_000;
 const TIMEOUT_MS = 25_000;
@@ -77,8 +78,14 @@ function experimentTexts(project: string): Record<string, string> {
   }
   return texts;
 }
+/** A project's started experiments whose number is not their key: number to key. */
+function experimentNumbers(project: string): Record<string, string> {
+  try {
+    return Object.fromEntries(readStore(project).experiments.filter((e) => shownNumber(e) !== '' && shownNumber(e) !== e.id).map((e) => [shownNumber(e), e.id]));
+  } catch { return {}; }
+}
 /** Every project, the first first, as the line is told of it: where its checkout is and what its record says. */
-const queueProjects = (): QueueProject[] => readProjects().map((p) => ({ id: p.id, root: projectRoot(p), texts: experimentTexts(p.id) }));
+const queueProjects = (): QueueProject[] => readProjects().map((p) => ({ id: p.id, root: projectRoot(p), texts: experimentTexts(p.id), numbers: experimentNumbers(p.id) }));
 
 let kept: GpuQueueView | null = null;
 let keptJobs: QueueJob[] = [];

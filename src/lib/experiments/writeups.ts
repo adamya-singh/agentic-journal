@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { writeJsonFileAtomic } from '../backend-data.ts';
-import { ExperimentError, projectDir, readStore } from './store.ts';
+import { ExperimentError, experimentKey, projectDir } from './store.ts';
 import { projectFileName, QWEN_PROJECT } from './projects.ts';
 import { SEED_WRITEUPS } from './seed-writeups.ts';
 import { SEED_QWEN_WRITEUPS } from './seed-qwen.ts';
@@ -116,9 +116,12 @@ const schema = z.object({
   post: post.nullable().default(null),
 }).strict();
 
-/** Writes (or with null, removes) the write-up of an experiment. The whole write-up is given each time. */
-export function writeWriteup(id: string, input: unknown, now = new Date(), project: string = FIRST_PROJECT): Writeup | null {
-  if (!readStore(project).experiments.some((e) => e.id === id)) throw new ExperimentError(`There is no experiment ${id}.`, 404);
+/**
+ * Writes (or with null, removes) the write-up of an experiment, named by its key or its number; it is kept under the
+ * key. The whole write-up is given each time.
+ */
+export function writeWriteup(asked: string, input: unknown, now = new Date(), project: string = FIRST_PROJECT): Writeup | null {
+  const id = experimentKey(asked, project);
   const kept = readKept(project);
   if (input === null) {
     kept.writeups[id] = null;
@@ -143,7 +146,7 @@ export function writeWriteup(id: string, input: unknown, now = new Date(), proje
  * The write-up in a few lines, for what OpenClaw is told when a chat on the experiment starts (the chat's first
  * turn carries about 1,500 characters of notes): the outcome, each part's conclusion, and where the rest is.
  */
-export function writeupSummary(id: string, w: Writeup, project: string = FIRST_PROJECT): string {
+export function writeupSummary(id: string, w: Writeup, project: string = FIRST_PROJECT): string {   // id: the experiment's key
   const clip = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`);
   const lines = ['## Write-up'];
   if (w.outcome) lines.push(`Outcome: ${clip(w.outcome, 220)}`);

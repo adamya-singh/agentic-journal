@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { writeJsonFileAtomic } from '../backend-data.ts';
-import { ExperimentError, projectDir, readStore } from './store.ts';
+import { ExperimentError, experimentKey, projectDir } from './store.ts';
 import { projectFileName } from './projects.ts';
 import { chartSchema, readLaunch, wandbSchema, type LiveChart, type MonitorChart, type MonitorRun } from './launches.ts';
 import { FIRST_PROJECT } from './types.ts';
@@ -64,9 +64,9 @@ export function readChartsSpec(id: string, project: string = FIRST_PROJECT): Cha
   return { results: entry.results, wandb: entry.wandb, charts: entry.charts, ...(entry.baseline ? { baseline: entry.baseline } : {}) };
 }
 
-/** Saves (or with null, removes) the charts of an experiment. They replace the ones it had. */
-export function writeChartsSpec(id: string, input: unknown, now = new Date(), project: string = FIRST_PROJECT): ChartsSpec | null {
-  if (!readStore(project).experiments.some((e) => e.id === id)) throw new ExperimentError(`There is no experiment ${id}.`, 404);
+/** Saves (or with null, removes) the charts of an experiment, named by its key or its number; they are kept under the key and replace the ones it had. */
+export function writeChartsSpec(asked: string, input: unknown, now = new Date(), project: string = FIRST_PROJECT): ChartsSpec | null {
+  const id = experimentKey(asked, project);
   const kept = readKept(project);
   if (input === null) {
     delete kept.charts[id];

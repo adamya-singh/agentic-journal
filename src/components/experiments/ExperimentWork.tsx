@@ -7,7 +7,7 @@
 import React from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { PREDICTION_WORDS, type Experiment, type Writeup } from '@/lib/experiments/types';
+import { PREDICTION_WORDS, experimentWords, shownNumber, unstarted, type Experiment, type Writeup } from '@/lib/experiments/types';
 import { PostView } from './ExperimentPost';
 import { LaunchPanel } from './LaunchPanel';
 import { useRunCharts } from './RunCharts';
@@ -47,8 +47,12 @@ const Checks = ({ items }: { items: { text: string; ok: boolean }[] }) => (
 );
 const ASKS = ['tldr', 'Explain it to me like a new intern', 'How do we know for sure?', 'Was that a fair comparison?', 'What did we learn, and what next?'];
 
-/** What to hand Claude Code (or OpenClaw) so an experiment with no write-up gets one. */
-const request = (project: string, e: Experiment) => `Write up experiment ${e.id} ("${e.question}") for the Agentic Journal. Follow the experiment-analyze-explain skill's explanation order, then save it with PUT ${typeof location === 'undefined' ? '' : location.origin}/api/experiments/writeup as {"project": "${project}", "id": "${e.id}", "writeup": {...}}. The fields are in the journal's src/lib/experiments/writeups.ts (its zod schema).`;
+/**
+ * What to hand Claude Code (or OpenClaw) so an experiment with no write-up gets one. It names the experiment as the
+ * page does (its number, or its question while it has none) and gives its key, saying it is the key: the write-up is
+ * filed under the key, which is not the number.
+ */
+const request = (project: string, e: Experiment) => `Write up ${shownNumber(e) === '' ? `the planned experiment "${e.question}"` : `experiment ${shownNumber(e)} ("${e.question}")`} for the Agentic Journal. Follow the experiment-analyze-explain skill's explanation order, then save it with PUT ${typeof location === 'undefined' ? '' : location.origin}/api/experiments/writeup as {"project": "${project}", "id": "${e.id}", "writeup": {...}}. "${e.id}" is the experiment's key in the record, not its number. The fields are in the journal's src/lib/experiments/writeups.ts (its zod schema).`;
 
 export function UnderstandTab({ project, experiment: e, writeup: w, onChange, onAsk }: { project: string; experiment: Experiment; writeup: Writeup | null | undefined; onChange: Change; onAsk: Ask }) {
   const [error, setError] = React.useState('');
@@ -134,7 +138,7 @@ export function UnderstandTab({ project, experiment: e, writeup: w, onChange, on
                   {next.why && <span>{next.why}</span>}
                   <div className="xw-acts">
                     <button type="button" className="xw-b go" onClick={() => void follow(next)}>Add as experiment</button>
-                    <button type="button" className="xw-b" onClick={() => onAsk(`Plan this follow-up to experiment ${e.id} with me: ${next.title}. ${next.why}`.trim())}>Plan it with OpenClaw</button>
+                    <button type="button" className="xw-b" onClick={() => onAsk(`Plan this follow-up to ${experimentWords(e)} with me: ${next.title}. ${next.why}`.trim())}>Plan it with OpenClaw</button>
                   </div>
                 </div>
               ))}
@@ -221,6 +225,9 @@ export function RunTab({ experiment: e, writeup: w, onAsk }: { experiment: Exper
   );
 }
 
+/** A planned experiment's write-up may have been written when it was given a number ("65. Does …"): the number is left out until it starts. */
+const unnumbered = (key: string, title: string) => title.replace(new RegExp(`^(?:experiment\\s+)?${key}\\s*[.:·—-]\\s*`, 'i'), '');
+
 /** The one tab of an experiment's workspace. A launch plan puts its panel at the top (LaunchPanel.tsx); the link to W&B is under the status line and the charts of its runs are at the bottom (RunCharts.tsx). A new result says so first, with the button that marks it reviewed (ReviewMark.tsx). */
 export function WriteupTab({ project, experiment: e, writeup: w, onChange, onAsk }: { project: string; experiment: Experiment; writeup: Writeup | null | undefined; onChange: Change; onAsk: Ask }) {
   const [error, setError] = React.useState('');
@@ -243,9 +250,9 @@ export function WriteupTab({ project, experiment: e, writeup: w, onChange, onAsk
       <div className={`xw-status${running && !stale ? ' live' : ''}`}><b>{w.run.state || (running ? 'Running' : 'Finished')}</b><span>{w.run.line || e.day}</span></div>
       {stale && <p className="xw-stale">The record still says “Running”. Set its outcome in the brief.</p>}
       {charts.top}
-      <PostView post={w.post} acts={{
+      <PostView post={unstarted(e) ? { ...w.post, title: unnumbered(e.id, w.post.title) } : w.post} acts={{
         follow: (next) => void onChange({ op: 'create', experiment: { question: next.title, details: next.why, buildsOn: [e.id], direction: e.direction } }).then((problem) => setError(problem ?? '')),
-        plan: (next) => onAsk(`Plan this follow-up to experiment ${e.id} with me: ${next.title}. ${next.why}`.trim()),
+        plan: (next) => onAsk(`Plan this follow-up to ${experimentWords(e)} with me: ${next.title}. ${next.why}`.trim()),
       }} />
       {error !== '' && <p className="xw-err" role="alert">{error}</p>}
       <div className="xw-asks" role="group" aria-label="Ask OpenClaw about this experiment">

@@ -1480,7 +1480,7 @@ interface PaneSheet { id: string; label: string; tag?: string; node: React.React
 // A phone shows one part of the workspace at a time; these are the tabs at its foot.
 const PHONE_TABS = [['brief', 'Brief'], ['work', 'Work'], ['chat', 'Chat']] as const;
 
-export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, onUndo, startTab, startThread, onTab, briefHead, record = false, sheets, asker, pager, daily, step }: {
+export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, onUndo, startTab, startThread, onTab, briefHead, record = false, sheets, asker, pager, daily, step, back, named }: {
   /** A task's id, or a job's thread ("job-<listingId>", lib/interviews/thread.ts): its steps are tabs of it. */
   taskId: string;
   data: SunriseData;
@@ -1510,6 +1510,10 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
   daily?: { done: boolean };
   /** A job's workspace opened from one of its steps: that step's tab shows first. */
   step?: string;
+  /** A way back to the workspace this one was reached from ("‹ Planned"), at the top-left of the pane. Its looks are the page's. */
+  back?: { label: string; onBack: () => void };
+  /** What a workspace with no form on the sky is called until its brief has been read (the Planned workspace), so its title bar is never empty. */
+  named?: string;
 }) {
   // A job's thread: the job owns the workspace, its steps are tabs of it, and it is never done or let go itself.
   const jobMode = taskId.startsWith('job-');
@@ -1735,7 +1739,7 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
   const farTask = data.far?.tasks.find((t) => t.id === taskId);
   const theirs = farTask?.theirs === true && !approved;
   const listType = brief?.listType ?? form?.listType ?? item?.listType ?? farTask?.listType ?? 'have-to-do';
-  const title = brief?.title ?? item?.title ?? form?.name ?? farTask?.title ?? '';
+  const title = brief?.title ?? item?.title ?? form?.name ?? farTask?.title ?? named ?? '';
   const short = (brief?.short ?? item?.short ?? form?.name ?? farTask?.short ?? 'the task').replace(/[.…]+$/, '');
   const undated = brief ? brief.when.zone === 'undated' : !item;
   const when = brief?.when;
@@ -2242,8 +2246,11 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
     <div ref={root} className={`srp ws cols-${cols} scene-${scene}${rest.length === 2 ? ' desk' : ''}${phone ? ` on-${tab}${keyboard ? ' kb' : ''}` : ` wide${briefOpen ? ' brief-on' : ''}${chatsOpen ? ' chats-on' : ''}`}`} style={{ '--a': hue.a, '--glow': hue.glow, '--sky': hue.sky } as React.CSSProperties}>
       {phone && (
         <header className="srw-top">
-          <button type="button" className="srw-back" onClick={onClose} aria-label="Close the task, back to Sunrise">‹</button>
+          {back
+            ? <button type="button" className="srw-back srw-up" onClick={back.onBack} aria-label={`Back to ${back.label}`}><span aria-hidden="true">‹</span>{back.label}</button>
+            : <button type="button" className="srw-back" onClick={onClose} aria-label="Close the task, back to Sunrise">‹</button>}
           <b>{title || short}</b>
+          {back && <button type="button" className="srw-back srw-shut" onClick={onClose} aria-label="Close">✕</button>}
           {/* A daily is checked off from wherever he is: its one button rides in the bar, on every tab. */}
           {daily && (
             <span className="srp-acts srw-daily">
@@ -2256,6 +2263,7 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
       )}
       {!phone && (
         <header className="srw-bar">
+          {back && <button type="button" className="srw-ico srw-up" onClick={back.onBack} aria-label={`Back to ${back.label}`} title={`Back to ${back.label}`}><span aria-hidden="true">‹</span>{back.label}</button>}
           <button type="button" className="srw-ico" aria-pressed={briefOpen} onClick={() => showBrief(!briefOpen)} title="The brief: what the Journal and OpenClaw know about this task">
             <i className="pane" aria-hidden="true" /><span className="lbl">Brief</span>
           </button>

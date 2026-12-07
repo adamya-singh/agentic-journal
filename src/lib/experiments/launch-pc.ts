@@ -1,6 +1,8 @@
 // Sending a launch to the training machine, and reading its charts back, over the same ssh the GPU's queue is read
-// with (queue-read.ts). The Journal runs one fixed command there and nothing it is sent: the experiment's number,
-// a launch id it made itself and the position are checked here before the command is built.
+// with (queue-read.ts). The Journal runs one fixed command there and nothing it is sent: the experiment's key (what
+// the machine's tools name its files by: `<NN>` below; up to four digits, as a planned one's key is 9001 and up), a
+// launch id it made itself and the position are checked here before the command is built. A request may name the
+// experiment by its key or its number; the machine is always told the key.
 //
 //   send:   cd <root> && tools/journal_launch.sh send <NN> <launchId> <end|next>   prints `@@launch {json}`
 //   check:  cd <root> && tools/journal_launch.sh check <NN> <launchId>             the same receipt, or "no receipt"
@@ -17,9 +19,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PIPE_MARKER, inLoginShell, sshArgs, sshBinary, sshEnv } from '@/lib/code-agents/ssh';
 import { writeJsonFileAtomic } from '../backend-data.ts';
-import { ExperimentError, projectDir, readStore } from './store.ts';
+import { ExperimentError, experimentKey, lookupExperiment, projectDir } from './store.ts';
 import { projectRoot, requireProject } from './projects.ts';
-import { FIRST_PROJECT } from './types.ts';
+import { FIRST_PROJECT, unstarted } from './types.ts';
 import { chartsFor, wandbUrl, type ChartsView } from './charts.ts';
 import { withBaseline } from './baseline.ts';
 import { lastQueueJobs, queueHost, readGpuQueue } from './queue-read';
@@ -40,7 +42,8 @@ export { launchRoot } from './projects.ts';
 /** Why sending is off here, or ''. LAUNCH_DISABLED=1 turns it off. */
 export const launchDisabled = () => (process.env.LAUNCH_DISABLED === '1' ? 'Sending to the queue is turned off here' : '');
 
-const ID = /^\d{2,3}$/;
+/** An experiment's key, as the training machine's tools take it: 2 to 4 digits (a planned one's key is 9001 and up). */
+const ID = /^\d{2,4}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 function root(project: string): string {
   const dir = projectRoot(requireProject(project));
@@ -78,9 +81,10 @@ function onPc(script: string, input: string, timeoutMs: number): Promise<Ran> {
  * Sends a launch (or asks about one whose answer was lost) and records what came back. A second press while the
  * first is out is refused (409) before anything reaches the machine.
  */
-export async function sendLaunch(id: string, action: 'send' | 'check', sha: string, position: Position = 'end', options: { timeoutMs?: number; project?: string } = {}): Promise<LaunchView | null> {
+export async function sendLaunch(asked: string, action: 'send' | 'check', sha: string, position: Position = 'end', options: { timeoutMs?: number; project?: string } = {}): Promise<LaunchView | null> {
   const project = options.project ?? FIRST_PROJECT;
-  if (!ID.test(id)) throw new ExperimentError(`"${id}" is not an experiment number.`);
+  if (!ID.test(asked)) throw new ExperimentError(`"${asked}" is not an experiment number.`);
+  const id = experimentKey(asked, project);
   const tools = noLaunchTools(project);
   if (tools) throw new ExperimentError(`${tools}.`, 409);
   if (action === 'send' && launchDisabled()) throw new ExperimentError(`${launchDisabled()}.`, 403);
@@ -148,13 +152,14 @@ function readMetrics(id: string, charts: LiveChart[], fresh: boolean, project: s
  * read once and kept: the kept ones are shown until other charts are chosen or `fresh` asks to read again. Before
  * it has run nothing is read. null when no charts were chosen for it and it has no launch plan.
  */
-export async function chartsView(id: string, fresh = false, project: string = FIRST_PROJECT): Promise<ChartsView | null> {
-  if (!ID.test(id)) return null;
-  const experiment = readStore(project).experiments.find((e) => e.id === id);
+export async function chartsView(asked: string, fresh = false, project: string = FIRST_PROJECT): Promise<ChartsView | null> {
+  if (!ID.test(asked)) return null;
+  const experiment = lookupExperiment(asked, project);
+  const id = experiment?.id ?? asked;
   const found = experiment ? chartsFor(id, project) : null;
   if (!experiment || !found) return null;
   const { spec, source } = found;
-  const started = experiment.status !== 'planned' && experiment.status !== 'ready';
+  const started = !unstarted(experiment);
   const live = experiment.status === 'running';
   const base = { source, wandb: spec.wandb, wandbUrl: wandbUrl(spec.wandb), started, live };
   const empty = { ...base, runs: [], charts: spec.charts.map((c) => ({ ...c, series: [] })), readAt: 0, stale: false, error: '' };
@@ -173,9 +178,10 @@ export async function chartsView(id: string, fresh = false, project: string = FI
 }
 
 /** What the launch panel shows: the launch, whether it can be sent, and its place in line. Its charts are chartsView's. */
-export async function monitorView(id: string, project: string = FIRST_PROJECT): Promise<MonitorView | null> {
+export async function monitorView(asked: string, project: string = FIRST_PROJECT): Promise<MonitorView | null> {
   // A project whose checkout has no launch tools has no plans: there is nothing to show, and nothing is read.
   if (noLaunchTools(project)) return null;
+  const id = lookupExperiment(asked, project)?.id ?? asked;
   const launch = readLaunch(id, Date.now(), project);
   if (!launch) return null;
   const queue = await readGpuQueue();

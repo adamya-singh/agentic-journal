@@ -7,7 +7,8 @@ export type ExperimentStatus = typeof EXPERIMENT_STATUSES[number];
 export const STATUS_WORDS: Record<ExperimentStatus, string> = { worked: 'Worked', failed: "Didn't work", mixed: 'Partly', finding: 'Finding', running: 'Running', ready: 'Ready to queue', planned: 'Planned' };
 
 export interface Experiment {
-  id: string;            // "07": its number, in the order it was run
+  id: string;            // its key in the record, digits, kept for good: what its write-up, launch plan, charts and workspace are filed under. Not shown as a number while it is unstarted.
+  number?: string;       // the number it was given when it started (the order it was run), when that is not its id
   when: string;          // YYYY-MM-DD, the day it started
   day: string;           // the date as shown: "Aug 3", "Nov 12–17"
   order: number;         // breaks ties between experiments on the same day
@@ -25,6 +26,64 @@ export interface Experiment {
   model: string;         // the network it trained, drawn in its workspace: one of MODELS, or ''
   resultAt?: string;     // when its result came in (it stopped running and got an outcome), ISO; left out for results from before this was kept
   reviewedAt?: string;   // when he marked that result reviewed, ISO
+}
+
+// ---- Numbers. An experiment gets its number when it starts, not when it is planned: nobody knows yet when a planned
+// one will be run. Until then it has only its key (`id`), which is never shown as a number.
+/** Planned or ready to queue: it has not run, so it has no number, and it is not on the timeline under the horizon. */
+export const unstarted = (e: Pick<Experiment, 'status'>): boolean => e.status === 'planned' || e.status === 'ready';
+/** The number an experiment is shown by: '' while it is unstarted, then the number it was given at its start (older ones: their id). */
+export const shownNumber = (e: Pick<Experiment, 'id' | 'number' | 'status'>): string => (unstarted(e) ? '' : e.number ?? e.id);
+/**
+ * An experiment made as planned gets a key from here up, well clear of the numbers. When it starts it is given the next
+ * number and keeps its key. (Experiments planned before this was so have their old number as their key until
+ * scripts/migrate-experiment-plan-keys.ts gives them plan keys; before that, one that starts keeps its key as its number.)
+ */
+export const PLAN_KEYS_FROM = 9001;
+/** How an experiment is named in a line of words: "81 · question" once it has a number, the question alone before. */
+export const numbered = (e: Pick<Experiment, 'id' | 'number' | 'status'>, words: string): string => (shownNumber(e) === '' ? words : `${shownNumber(e)} · ${words}`);
+/** The Planned box has a workspace of its own (the planned experiments as cards, and chats about them), under this id. It is in no record. */
+export const plannedWorkspaceId = (project: string | undefined) => (project === undefined || project === FIRST_PROJECT ? 'exp-planned' : `exp-${project}-planned`);
+/** The project whose Planned workspace an id names, or null when the id is something else's. */
+export function plannedWorkspaceOf(taskId: string): string | null {
+  const found = /^exp-(?:([a-z0-9]+(?:-[a-z0-9]+)*)-)?planned$/.exec(taskId);
+  return found ? found[1] ?? FIRST_PROJECT : null;
+}
+/**
+ * The experiment someone outside names, by its key or by its number: the key first (what everything is filed
+ * under), then the number a started experiment is shown by. A tool may send either; files are always the key's.
+ */
+export function findExperiment<E extends Pick<Experiment, 'id' | 'number' | 'status'>>(experiments: readonly E[], asked: string): E | undefined {
+  return experiments.find((e) => e.id === asked) ?? (asked === '' ? undefined : experiments.find((e) => shownNumber(e) === asked));
+}
+const asNumber = (text: string | undefined) => { const n = Number.parseInt(text ?? '', 10); return Number.isFinite(n) ? n : -1; };
+/**
+ * The number the next experiment to start is given: one more than every number held, which is every started
+ * experiment's number, every number kept by one put back to planned, and every key under PLAN_KEYS_FROM (those were
+ * numbers once: the experiments planned before numbers were given at the start hold theirs).
+ */
+export function nextNumber(experiments: readonly Pick<Experiment, 'id' | 'number' | 'status'>[]): string {
+  let most = -1;
+  for (const e of experiments) {
+    const key = asNumber(e.id);
+    if (key >= 0 && key < PLAN_KEYS_FROM) most = Math.max(most, key);
+    if (e.number !== undefined) most = Math.max(most, asNumber(e.number));
+  }
+  return String(most + 1).padStart(2, '0');
+}
+/** The key an experiment made as planned (or ready) is given: the next free one from PLAN_KEYS_FROM up, in its project. */
+export function nextPlanKey(experiments: readonly Pick<Experiment, 'id'>[]): string {
+  return String(experiments.reduce((most, e) => Math.max(most, asNumber(e.id)), PLAN_KEYS_FROM - 1) + 1);
+}
+/** An experiment as a route answers with it: its key as `id` and the number it is shown by (null while it has none), so a tool can tell them apart. */
+export type ExperimentAnswer = Omit<Experiment, 'number'> & { number: string | null };
+export const experimentAnswer = (e: Experiment): ExperimentAnswer => ({ ...e, number: shownNumber(e) || null });
+/** How a sentence names one experiment: "experiment 81", or before it has a number, the planned experiment by its question. */
+export function experimentWords(e: Pick<Experiment, 'id' | 'number' | 'status' | 'question'>): string {
+  const shown = shownNumber(e);
+  if (shown !== '') return `experiment ${shown}`;
+  const q = e.question.replace(/\s+/g, ' ').trim();
+  return `the planned experiment "${q.length <= 60 ? q : `${q.slice(0, 59).trimEnd()}…`}"`;
 }
 
 /** The outcomes: what an experiment is once it has run. */
@@ -52,7 +111,7 @@ export interface ExperimentStore {
 // ---- Projects. The Experiments page keeps one record per project and shows one at a time.
 /** The project the page began with. Its files are where they always were, and a request that names no project means this one. */
 export const FIRST_PROJECT = 'so-arm-101';
-/** A project's id: lower-case letters, digits and single hyphens. "gpu" is taken: "exp-gpu" is the GPU's workspace. */
+/** A project's id: lower-case letters, digits and single hyphens. "gpu" and "planned" are taken: "exp-gpu" is the GPU's workspace, "exp-planned" the first project's Planned box's. */
 export const PROJECT_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export interface Project {
   id: string;
@@ -68,10 +127,11 @@ export interface ProjectNote { id: string; text: string; at: string }   // `at`:
 
 /**
  * The id an experiment goes by in the workspace's stores (its work, its tabs, its chats). The first project keeps the
- * id it always had ("exp-62": what is kept under it stays); any other project's is "exp-<project>-<number>" ("exp-qwen-00").
+ * id it always had ("exp-62": what is kept under it stays); any other project's is "exp-<project>-<key>" ("exp-qwen-00").
+ * It is made from the experiment's key, never its number, so a planned experiment keeps its chats when it starts.
  */
 export const workspaceId = (project: string | undefined, id: string) => (project === undefined || project === FIRST_PROJECT ? `exp-${id}` : `exp-${project}-${id}`);
-/** The experiment a workspace id names, or null when the id is a task's or the GPU's. Experiment ids are numbers ("07", "112"). */
+/** The experiment a workspace id names, by its key, or null when the id is a task's, the GPU's or a Planned box's. Keys are digits ("07", "9001"). */
 export function experimentOfWorkspace(taskId: string): { project: string; id: string } | null {
   const found = /^exp-(?:([a-z0-9]+(?:-[a-z0-9]+)*)-)?(\d+)$/.exec(taskId);
   return found ? { project: found[1] ?? FIRST_PROJECT, id: found[2]! } : null;

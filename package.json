@@ -17,6 +17,7 @@
     "deploy:status": "node scripts/deploy-queue.ts status",
     "deploy:cancel": "node scripts/deploy-queue.ts cancel",
     "migrate:journal-entry-mode": "node scripts/migrate-journal-entry-mode.mjs --write",
+    "migrate:experiment-plan-keys": "node --import ./scripts/test-register.mjs scripts/migrate-experiment-plan-keys.ts",
     "omi:transcribe": "dotenv -e .env -- node scripts/omi-transcribe-day.mjs",
     "omi:worker": "dotenv -e .env -- node scripts/omi-transcribe-worker.mjs",
     "build": "next build",
