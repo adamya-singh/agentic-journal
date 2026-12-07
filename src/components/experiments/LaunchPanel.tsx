@@ -14,15 +14,15 @@ const LOST = "Sent, but the PC's answer was lost.";
 
 type Change = (body: Record<string, unknown>) => Promise<string | void>;
 
-/** The launch panel's view: undefined while it loads, null when the experiment has no plan. Read every 45 s while in view. */
-function useMonitor(id: string): [MonitorView | null | undefined, (view: MonitorView | null) => void, () => void] {
+/** The launch panel's view: undefined while it loads, null when the experiment has no plan. Read every 45 s while in view. `project` is the experiment's project's id. */
+function useMonitor(project: string, id: string): [MonitorView | null | undefined, (view: MonitorView | null) => void, () => void] {
   const [view, setView] = React.useState<MonitorView | null | undefined>(undefined);
   const load = React.useCallback(() => {
     if (document.visibilityState !== 'visible') return;
-    fetch(`/api/experiments/launch?id=${encodeURIComponent(id)}`, { cache: 'no-store' }).then((r) => r.json())
+    fetch(`/api/experiments/launch?project=${encodeURIComponent(project)}&id=${encodeURIComponent(id)}`, { cache: 'no-store' }).then((r) => r.json())
       .then((json) => { if (json.success) setView(json.data as MonitorView | null); else setView((was) => was ?? null); })
       .catch(() => setView((was) => was ?? null));
-  }, [id]);
+  }, [project, id]);
   React.useEffect(() => {
     load();
     document.addEventListener('visibilitychange', load);
@@ -160,8 +160,8 @@ export function LaunchCard({ m, writeup: w, c }: { m: MonitorView; writeup: Writ
   );
 }
 
-export function LaunchPanel({ experiment: e, writeup: w, onChange }: { experiment: Experiment; writeup: Writeup | null | undefined; onChange: Change }) {
-  const [m, setM, load] = useMonitor(e.id);
+export function LaunchPanel({ project, experiment: e, writeup: w, onChange }: { project: string; experiment: Experiment; writeup: Writeup | null | undefined; onChange: Change }) {
+  const [m, setM, load] = useMonitor(project, e.id);
   const [confirming, setConfirming] = React.useState(false);
   const [position, setPosition] = React.useState<Position>('end');
   const [busy, setBusy] = React.useState(false);
@@ -175,7 +175,7 @@ export function LaunchPanel({ experiment: e, writeup: w, onChange }: { experimen
     setError('');
     setM({ ...m, launch: { ...m.launch, state: 'sending' } });
     try {
-      const json = await fetch('/api/experiments/launch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: e.id, action, planSha: m.launch.planSha, position }) }).then((r) => r.json());
+      const json = await fetch('/api/experiments/launch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project, id: e.id, action, planSha: m.launch.planSha, position }) }).then((r) => r.json());
       if (!json.success) setError(json.error || 'That did not go through.');
       // Queued makes the experiment running: the record is read again (an empty change answers with it).
       else if (json.data?.state === 'queued') await onChange({ op: 'update', id: e.id, patch: {} });

@@ -1,12 +1,16 @@
 // The GPU's history: one reading every half minute, kept 30 days, so the GPU's workspace on the Experiments page can
 // draw how it has been used. A reading is one line of experiments/gpu-history/<day>.jsonl under the backend data
 // dir: [time in s, busy %, memory MiB, heat °C, power W, fan % or null, what was on it or null, and of the machine:
-// processors busy %, memory in use MiB, busiest processor %]. What was on it is an experiment's id, or "~name" for
-// jobs the Journal could not place. Lines from before the machine was read (Nov 29 2026) end at what was on it.
+// processors busy %, memory in use MiB, busiest processor %]. What was on it is a first-project (SO-ARM-101)
+// experiment's bare id ("60", as every line before projects says it), "<project>:<id>" for another project's
+// ("qwen:00"), or "~name" for jobs the Journal could not place. Lines from before the machine was read (Nov 29 2026)
+// end at what was on it.
 import fs from 'node:fs';
 import path from 'node:path';
 import { experimentsDir } from './store.ts';
 import type { GpuQueueView } from './queue.ts';
+import { FIRST_PROJECT } from './types.ts';
+export { onGpuOf } from './types.ts';
 
 export const KEEP_DAYS = 30;
 /** The hottest a 3090 may run before it slows itself down: what "percent of its limit" means for heat. */
@@ -44,10 +48,15 @@ function linesOf(day: string): Line[] {
   return out;
 }
 
-/** What is on the GPU in a reading of the queue: the running experiment's id, "~name" when it is not in the record, or null. */
+/**
+ * What is on the GPU in a reading of the queue: the running experiment's id ("60" in the first project, "qwen:00" in
+ * another), "~name" when it is in no record, or null.
+ */
 export function onGpu(view: GpuQueueView): string | null {
   const running = view.nodes.find((node) => node.running);
-  return running ? running.experiment ?? `~${running.name}` : null;
+  if (!running) return null;
+  if (running.experiment === null) return `~${running.name}`;
+  return running.project === null || running.project === FIRST_PROJECT ? running.experiment : `${running.project}:${running.experiment}`;
 }
 
 /** Keeps one reading. Days older than 30 are dropped when a new day starts. */

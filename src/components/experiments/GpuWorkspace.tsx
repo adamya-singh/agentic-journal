@@ -4,14 +4,17 @@
 // gets (TaskPane, under the id "exp-gpu"), whose one sheet is the GPU's history: every measure on one graph as a
 // percent of its limit (memory of what the card has, heat of where it slows itself down, power of its cap; and of
 // the machine around it the processors and its own memory), with
-// the real values under the pointer, and under the graph what was on the GPU at each moment.
+// the real values under the pointer, and under the graph what was on the GPU at each moment. The GPU serves every
+// project: what was on it may be another project's experiment, named with its project, and pressing it shows that
+// project and opens it.
 import React from 'react';
 import { TaskPane } from '@/components/sunrise/TaskPane';
-import type { ExperimentsView } from '@/lib/experiments/types';
+import { experimentOfWorkspace, numbered, onGpuOf, shownNumber, type ExperimentsView } from '@/lib/experiments/types';
 import type { GpuQueueView } from '@/lib/experiments/queue';
 import type { GpuHistory, GpuPoint } from '@/lib/experiments/gpu-history';
 import { HUES } from './experiments-css';
-import { clock, span } from './GpuQueue';
+import { clock, placeOf, span, type OpenIn, type Others } from './GpuQueue';
+import { short } from './naming';
 
 type Week = { working: number; idle: number; unread: number; mostMemory: number; readings: number };
 type Gpu = { queue: GpuQueueView; history: GpuHistory; week: Week };
@@ -56,17 +59,25 @@ function useGpu(hours: number, live: boolean): Gpu | null {
   return gpu;
 }
 
-/** Who was on the GPU, in words and in its direction's colour. */
-function onWords(on: string, view: ExperimentsView): { id: string | null; label: string; words: string; colour: string } {
-  if (on.startsWith('~')) return { id: null, label: '?', words: `${on.slice(1)} (not in the record)`, colour: '#a3aec6' };
-  const experiment = view.experiments.find((e) => e.id === on), direction = experiment && view.directions.find((d) => d.id === experiment.direction);
-  return { id: experiment ? on : null, label: on, words: experiment ? `${on} · ${experiment.question}` : `experiment ${on}`, colour: HUES[(direction?.hue ?? 9) % 10] };
+/**
+ * Who was on the GPU, in words and in its direction's colour. The history keeps the first project's experiments by
+ * their number ("62"), another project's with its id ("qwen:11"), and jobs not in any record as "~name".
+ */
+function onWords(on: string, view: ExperimentsView, others: Others): { id: string | null; project: string; label: string; words: string; colour: string } {
+  const was = onGpuOf(on);
+  if (!was || 'name' in was) return { id: null, project: view.id, label: '?', words: `${was ? was.name : on} (not in the record)`, colour: '#a3aec6' };
+  // The history keeps an experiment by its key; it is shown by its number (one with none yet, by its question).
+  const { project, id } = was, { tag, experiment, direction } = placeOf(project, id, view, others);
+  const number = experiment ? shownNumber(experiment) : id;
+  const label = tag === null ? number : number === '' ? project : `${project}:${number}`;
+  const words = experiment ? `${tag === null ? '' : `${tag} `}${numbered(experiment, experiment.question)}` : `experiment ${tag === null ? id : `${tag} ${id}`}`;
+  return { id: experiment ? id : null, project, label, words, colour: HUES[(direction?.hue ?? 9) % 10] };
 }
 
 const W = 1000, H = 320, LEFT = 46, RIGHT = 12, TOP = 10, BOTTOM = 8, STRIP = 26;
 
-function HistorySheet({ gpu, view, hours, setHours, live, setLive, onGoto }: {
-  gpu: Gpu | null; view: ExperimentsView; hours: number; setHours: (hours: number) => void; live: boolean; setLive: (live: boolean) => void; onGoto: (id: string) => void;
+function HistorySheet({ gpu, view, others, hours, setHours, live, setLive, onGoto }: {
+  gpu: Gpu | null; view: ExperimentsView; others: Others; hours: number; setHours: (hours: number) => void; live: boolean; setLive: (live: boolean) => void; onGoto: OpenIn;
 }) {
   const [on, setOn] = React.useState<Set<Key>>(() => new Set<Key>(['busy']));
   const [table, setTable] = React.useState(false);
@@ -172,7 +183,7 @@ function HistorySheet({ gpu, view, hours, setHours, live, setLive, onGoto }: {
                       <div key={m.key} className={`r${on.has(m.key) ? '' : ' dim'}`} style={{ '--c': m.colour } as React.CSSProperties}><i />{m.name}<b>{m.value(under, limits)}</b><small>{value === null ? '' : `${Math.round(value)} %`}</small></div>
                     ); })
                     : <div className="r dim">No reading here.</div>}
-                  <div className="on">{underSpan ? <>On it: <b>{onWords(underSpan.on, view).words}</b></> : under ? 'Nothing on it.' : ''}</div>
+                  <div className="on">{underSpan ? <>On it: <b>{onWords(underSpan.on, view, others).words}</b></> : under ? 'Nothing on it.' : ''}</div>
                 </div>
               )}
             </div>
@@ -183,10 +194,10 @@ function HistorySheet({ gpu, view, hours, setHours, live, setLive, onGoto }: {
           <p className="gh-label">What was on it</p>
           <div className="gh-strip" style={{ height: STRIP }}>
             {history.spans.map((s) => {
-              const who = onWords(s.on, view), left = x(s.from) / W * 100, width = Math.max(0.3, (x(s.to) - x(s.from)) / W * 100);
+              const who = onWords(s.on, view, others), left = x(s.from) / W * 100, width = Math.max(0.3, (x(s.to) - x(s.from)) / W * 100);
               const style = { left: `${left}%`, width: `${width}%`, background: who.colour } as React.CSSProperties;
               return who.id
-                ? <button key={`${s.from}-${s.on}`} type="button" style={style} title={`${who.words}. Opens its workspace.`} onClick={() => onGoto(who.id!)}>{width > 3 ? who.label : ''}</button>
+                ? <button key={`${s.from}-${s.on}`} type="button" style={style} title={`${who.words}. Opens its workspace.`} onClick={() => onGoto(who.id!, who.project)}>{width > 3 ? who.label : ''}</button>
                 : <span key={`${s.from}-${s.on}`} style={style} title={who.words}>{width > 3 ? who.label : ''}</span>;
             })}
           </div>
@@ -200,12 +211,11 @@ function HistorySheet({ gpu, view, hours, setHours, live, setLive, onGoto }: {
   );
 }
 
-function Brief({ gpu, view, onGoto }: { gpu: Gpu | null; view: ExperimentsView; onGoto: (id: string) => void }) {
+function Brief({ gpu, view, others, onGoto }: { gpu: Gpu | null; view: ExperimentsView; others: Others; onGoto: OpenIn }) {
   if (!gpu) return <div className="xp"><div className="xp-in"><p className="xp-d">Reading the GPU…</p></div></div>;
   const { queue, week, history } = gpu, card = queue.gpu, now = queue.readAt;
   const running = queue.nodes.find((n) => n.running), waiting = queue.nodes.filter((n) => !n.running);
-  const experimentOf = (id: string | null) => (id === null ? null : view.experiments.find((e) => e.id === id) ?? null);
-  const first = experimentOf(running?.experiment ?? null);
+  const first = running ? placeOf(running.project, running.experiment, view, others) : null, firstOne = first?.experiment ?? null;
   return (
     <div className="xp">
       <div className="xp-in">
@@ -229,10 +239,10 @@ function Brief({ gpu, view, onGoto }: { gpu: Gpu | null; view: ExperimentsView; 
         <div>
           <h3 className="xp-h">On it now</h3>
           {running
-            ? first
-              ? <button type="button" className="gh-now" onClick={() => onGoto(first.id)}>
-                  <span className="row"><b>{first.id}</b> Running · stage {running.stage + 1} of {running.stages.length}</span>
-                  <span className="q">{first.question}</span>
+            ? first && firstOne
+              ? <button type="button" className="gh-now" onClick={() => onGoto(firstOne.id, first.project)}>
+                  <span className="row"><b>{first.tag !== null && `${first.tag} `}{shownNumber(firstOne)}</b> Running · stage {running.stage + 1} of {running.stages.length}</span>
+                  <span className="q">{firstOne.question}</span>
                   <span className="sub">{running.leftSeconds !== null ? `about ${span(running.leftSeconds)} left · ` : ''}opens its workspace</span>
                 </button>
               : <p className="xp-d">{running.name} (not in the record)</p>
@@ -242,9 +252,9 @@ function Brief({ gpu, view, onGoto }: { gpu: Gpu | null; view: ExperimentsView; 
           <div>
             <h3 className="xp-h">Next in line</h3>
             <p className="xp-rel">
-              {waiting.map((node) => { const e = experimentOf(node.experiment); return (
+              {waiting.map((node) => { const { project, tag, experiment: e } = placeOf(node.project, node.experiment, view, others); return (
                 <span key={node.key} className="gh-next">
-                  {e ? <button type="button" className="xp-link" onClick={() => onGoto(e.id)}>{e.id}</button> : <b>{node.name}</b>}
+                  {e ? <button type="button" className="xp-link" title={e.question} onClick={() => onGoto(e.id, project)}>{tag !== null && `${tag} `}{short(e)}</button> : <b>{node.name}</b>}
                   {node.leftSeconds !== null ? ` about ${span(node.leftSeconds)}` : ` ${node.jobs.total - node.jobs.done - node.jobs.failed} jobs`}{node.startsAt !== null && `, from ${clock(node.startsAt, now)}`}
                 </span>
               ); })}
@@ -263,8 +273,8 @@ function Brief({ gpu, view, onGoto }: { gpu: Gpu | null; view: ExperimentsView; 
   );
 }
 
-/** The GPU's workspace. `onGoto` opens an experiment's workspace in its place. */
-export function GpuWorkspace({ view, onGoto, onClose }: { view: ExperimentsView; onGoto: (id: string) => void; onClose: () => void }) {
+/** The GPU's workspace. `onGoto` opens an experiment's workspace in its place, showing its project first when that is another. */
+export function GpuWorkspace({ view, others, onGoto, onClose }: { view: ExperimentsView; others: Others; onGoto: OpenIn; onClose: () => void }) {
   const [hours, setHours] = React.useState(6);
   const [live, setLive] = React.useState(true);
   const gpu = useGpu(hours, live);
@@ -273,10 +283,10 @@ export function GpuWorkspace({ view, onGoto, onClose }: { view: ExperimentsView;
       taskId="exp-gpu"
       data={view.sunrise}
       record
-      briefHead={<Brief gpu={gpu} view={view} onGoto={onGoto} />}
-      sheets={[{ id: 'history', label: 'History', tag: live ? 'live' : undefined, node: <HistorySheet gpu={gpu} view={view} hours={hours} setHours={setHours} live={live} setLive={setLive} onGoto={onGoto} /> }]}
+      briefHead={<Brief gpu={gpu} view={view} others={others} onGoto={onGoto} />}
+      sheets={[{ id: 'history', label: 'History', tag: live ? 'live' : undefined, node: <HistorySheet gpu={gpu} view={view} others={others} hours={hours} setHours={setHours} live={live} setLive={setLive} onGoto={onGoto} /> }]}
       onClose={onClose}
-      onGoto={(id) => onGoto(id.replace(/^exp-/, ''))}
+      onGoto={(id) => { const found = experimentOfWorkspace(id); if (found) onGoto(found.id, found.project); }}
       onChanged={() => {}}
       onLetGo={() => {}}
       onUndo={() => {}}

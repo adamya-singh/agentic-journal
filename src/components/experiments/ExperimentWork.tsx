@@ -7,7 +7,7 @@
 import React from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { PREDICTION_WORDS, type Experiment, type Writeup } from '@/lib/experiments/types';
+import { PREDICTION_WORDS, experimentWords, shownNumber, unstarted, type Experiment, type Writeup } from '@/lib/experiments/types';
 import { PostView } from './ExperimentPost';
 import { LaunchPanel } from './LaunchPanel';
 import { useRunCharts } from './RunCharts';
@@ -16,12 +16,12 @@ import { ReviewBar } from './ReviewMark';
 type Change = (body: Record<string, unknown>) => Promise<string | void>;
 export type Ask = (text: string) => void;
 
-/** The write-up of an experiment: undefined while it loads, null when there is none. */
-export function useWriteup(id: string): Writeup | null | undefined {
+/** The write-up of an experiment of a project (its id): undefined while it loads, null when there is none. */
+export function useWriteup(project: string, id: string): Writeup | null | undefined {
   const [writeup, setWriteup] = React.useState<Writeup | null | undefined>(undefined);
   React.useEffect(() => {
     let gone = false;
-    const load = () => fetch(`/api/experiments/writeup?id=${encodeURIComponent(id)}`, { cache: 'no-store' })
+    const load = () => fetch(`/api/experiments/writeup?project=${encodeURIComponent(project)}&id=${encodeURIComponent(id)}`, { cache: 'no-store' })
       .then((r) => r.json())
       .then((json) => { if (!gone) setWriteup(json.success ? (json.data as Writeup | null) : null); })
       .catch(() => { if (!gone) setWriteup((was) => was ?? null); });
@@ -30,7 +30,7 @@ export function useWriteup(id: string): Writeup | null | undefined {
     const seen = () => { if (document.visibilityState === 'visible') void load(); };
     document.addEventListener('visibilitychange', seen);
     return () => { gone = true; document.removeEventListener('visibilitychange', seen); };
-  }, [id]);
+  }, [project, id]);
   return writeup;
 }
 
@@ -47,10 +47,14 @@ const Checks = ({ items }: { items: { text: string; ok: boolean }[] }) => (
 );
 const ASKS = ['tldr', 'Explain it to me like a new intern', 'How do we know for sure?', 'Was that a fair comparison?', 'What did we learn, and what next?'];
 
-/** What to hand Claude Code (or OpenClaw) so an experiment with no write-up gets one. */
-const request = (e: Experiment) => `Write up experiment ${e.id} ("${e.question}") for the Agentic Journal. Follow the experiment-analyze-explain skill's explanation order, then save it with PUT ${typeof location === 'undefined' ? '' : location.origin}/api/experiments/writeup as {"id": "${e.id}", "writeup": {...}}. The fields are in the journal's src/lib/experiments/writeups.ts (its zod schema).`;
+/**
+ * What to hand Claude Code (or OpenClaw) so an experiment with no write-up gets one. It names the experiment as the
+ * page does (its number, or its question while it has none) and gives its key, saying it is the key: the write-up is
+ * filed under the key, which is not the number.
+ */
+const request = (project: string, e: Experiment) => `Write up ${shownNumber(e) === '' ? `the planned experiment "${e.question}"` : `experiment ${shownNumber(e)} ("${e.question}")`} for the Agentic Journal. Follow the experiment-analyze-explain skill's explanation order, then save it with PUT ${typeof location === 'undefined' ? '' : location.origin}/api/experiments/writeup as {"project": "${project}", "id": "${e.id}", "writeup": {...}}. "${e.id}" is the experiment's key in the record, not its number. The fields are in the journal's src/lib/experiments/writeups.ts (its zod schema).`;
 
-export function UnderstandTab({ experiment: e, writeup: w, onChange, onAsk }: { experiment: Experiment; writeup: Writeup | null | undefined; onChange: Change; onAsk: Ask }) {
+export function UnderstandTab({ project, experiment: e, writeup: w, onChange, onAsk }: { project: string; experiment: Experiment; writeup: Writeup | null | undefined; onChange: Change; onAsk: Ask }) {
   const [error, setError] = React.useState('');
   if (w === undefined) return <div className="xw"><p className="xw-dim">Opening…</p></div>;
   const asks = (
@@ -74,7 +78,7 @@ export function UnderstandTab({ experiment: e, writeup: w, onChange, onAsk }: { 
         <div className="xw-none">
           <b>Nobody has written this one up yet.</b>
           <p>A write-up gives this tab the setup, each part with its table and conclusion, whether to trust it and what comes next. It is written where the run was analysed and saved here.</p>
-          <div className="xw-acts"><Copy text={request(e)}>Copy the request for Claude Code</Copy></div>
+          <div className="xw-acts"><Copy text={request(project, e)}>Copy the request for Claude Code</Copy></div>
         </div>
         {asks}
       </div>
@@ -134,7 +138,7 @@ export function UnderstandTab({ experiment: e, writeup: w, onChange, onAsk }: { 
                   {next.why && <span>{next.why}</span>}
                   <div className="xw-acts">
                     <button type="button" className="xw-b go" onClick={() => void follow(next)}>Add as experiment</button>
-                    <button type="button" className="xw-b" onClick={() => onAsk(`Plan this follow-up to experiment ${e.id} with me: ${next.title}. ${next.why}`.trim())}>Plan it with OpenClaw</button>
+                    <button type="button" className="xw-b" onClick={() => onAsk(`Plan this follow-up to ${experimentWords(e)} with me: ${next.title}. ${next.why}`.trim())}>Plan it with OpenClaw</button>
                   </div>
                 </div>
               ))}
@@ -221,15 +225,18 @@ export function RunTab({ experiment: e, writeup: w, onAsk }: { experiment: Exper
   );
 }
 
+/** A planned experiment's write-up may have been written when it was given a number ("65. Does …"): the number is left out until it starts. */
+const unnumbered = (key: string, title: string) => title.replace(new RegExp(`^(?:experiment\\s+)?${key}\\s*[.:·—-]\\s*`, 'i'), '');
+
 /** The one tab of an experiment's workspace. A launch plan puts its panel at the top (LaunchPanel.tsx); the link to W&B is under the status line and the charts of its runs are at the bottom (RunCharts.tsx). A new result says so first, with the button that marks it reviewed (ReviewMark.tsx). */
-export function WriteupTab({ experiment: e, writeup: w, onChange, onAsk }: { experiment: Experiment; writeup: Writeup | null | undefined; onChange: Change; onAsk: Ask }) {
+export function WriteupTab({ project, experiment: e, writeup: w, onChange, onAsk }: { project: string; experiment: Experiment; writeup: Writeup | null | undefined; onChange: Change; onAsk: Ask }) {
   const [error, setError] = React.useState('');
-  const charts = useRunCharts(e.id);
+  const charts = useRunCharts(project, e.id);
   if (w === undefined) return <div className="xw"><p className="xw-dim">Opening…</p></div>;
   if (!w?.post || w.post.sections.length === 0) {
     return <>
-      <div className="xw"><ReviewBar experiment={e} onChange={onChange} /><LaunchPanel experiment={e} writeup={w} onChange={onChange} />{charts.top}</div>
-      <UnderstandTab experiment={e} writeup={w} onChange={onChange} onAsk={onAsk} />
+      <div className="xw"><ReviewBar experiment={e} onChange={onChange} /><LaunchPanel project={project} experiment={e} writeup={w} onChange={onChange} />{charts.top}</div>
+      <UnderstandTab project={project} experiment={e} writeup={w} onChange={onChange} onAsk={onAsk} />
       {(w !== null || e.status === 'running') && <RunTab experiment={e} writeup={w} onAsk={onAsk} />}
       {charts.band && <div className="xw">{charts.band}</div>}
     </>;
@@ -239,13 +246,13 @@ export function WriteupTab({ experiment: e, writeup: w, onChange, onAsk }: { exp
   return (
     <div className="xw">
       <ReviewBar experiment={e} onChange={onChange} />
-      <LaunchPanel experiment={e} writeup={w} onChange={onChange} />
+      <LaunchPanel project={project} experiment={e} writeup={w} onChange={onChange} />
       <div className={`xw-status${running && !stale ? ' live' : ''}`}><b>{w.run.state || (running ? 'Running' : 'Finished')}</b><span>{w.run.line || e.day}</span></div>
       {stale && <p className="xw-stale">The record still says “Running”. Set its outcome in the brief.</p>}
       {charts.top}
-      <PostView post={w.post} acts={{
+      <PostView post={unstarted(e) ? { ...w.post, title: unnumbered(e.id, w.post.title) } : w.post} acts={{
         follow: (next) => void onChange({ op: 'create', experiment: { question: next.title, details: next.why, buildsOn: [e.id], direction: e.direction } }).then((problem) => setError(problem ?? '')),
-        plan: (next) => onAsk(`Plan this follow-up to experiment ${e.id} with me: ${next.title}. ${next.why}`.trim()),
+        plan: (next) => onAsk(`Plan this follow-up to ${experimentWords(e)} with me: ${next.title}. ${next.why}`.trim()),
       }} />
       {error !== '' && <p className="xw-err" role="alert">{error}</p>}
       <div className="xw-asks" role="group" aria-label="Ask OpenClaw about this experiment">

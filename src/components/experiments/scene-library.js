@@ -62,7 +62,8 @@ function flow(g, blocks, o = {}) { let x = 0, k = 0; const lab = o.labels !== fa
   blocks.forEach((b, i) => { let w = .3, h = 1; const grp = new T.Group(); g.add(grp);
     if (b.map) { const [hh, , ch] = b.map, s = Math.pow(hh / 256, .45) * 2.1; w = Math.min(1.3, .1 + ch / 64 * .5); h = s; const n = Math.max(1, Math.min(6, Math.round(ch / 10)));
       box(grp, w, s, s, b.c || C, 0, 0, 0, { op: .1, eo: .7 }); for (let j = 0; j < n; j++) plane(grp, s * .94, s * .94, heatTex(i * 31 + j * 7 + 3, Math.max(6, Math.min(24, hh / 8))), -w / 2 + w * (j + .5) / n, 0, 0, { ry: Math.PI / 2, ec: b.c || C }); }
-    else if (b.vec) { const n = Math.max(3, Math.min(18, Math.round(Math.log2(b.vec) * 1.5))); w = .16; h = n * .15; const r = rng(i * 13 + 5); tiles(grp, 1, n, .12, .03, () => b.out ? Y : inf(.15 + r() * .8), { ry: Math.PI / 2 }); }
+    else if (b.vec) { const n = Math.max(3, Math.min(18, Math.round(Math.log2(b.vec) * 1.5))); w = .16; h = n * .15; const r = rng(i * 13 + 5); tiles(grp, 1, n, .12, .03, () => b.out ? Y : b.tap ? (r() > .5 ? C : 0x2b8fa6) : inf(.15 + r() * .8), { ry: Math.PI / 2 }); }   /* b.tap: a vector taken out of a network */
+    else if (b.sparse) { const ny = 26, r = rng(i * 19 + 3), lit = new Set(); while (lit.size < 4) lit.add(r() * ny | 0); w = .12; h = ny * .11; tiles(grp, 1, ny, .09, .02, (a, j) => lit.has(j) ? Y : 0x232a3c, { ry: Math.PI / 2 }); }   /* b.sparse: a long, mostly dark feature vector, a few lit */
     else if (b.tokens) { const [n, d] = b.tokens, ny = Math.max(6, Math.min(15, Math.round(n / 6))), nz = Math.max(3, Math.min(9, Math.round(Math.log2(d)))); w = .16; h = ny * .15; const r = rng(i * 17 + 1); tiles(grp, nz, ny, .12, .03, (a, j) => b.out ? (j % 3 === 0 ? 0xffd77a : Y) : inf(.1 + r() * .85), { ry: Math.PI / 2 }); }
     else if (b.op) { [w, h] = b.op; const d = b.op[2]; box(grp, w, h, d, b.c || VI, 0, 0, 0, { op: b.solid ? .55 : .16, eo: .9 }); const n = b.layers || 0; for (let j = 0; j < n; j++) box(grp, w / n * .5, h * .9, d * .9, b.c || VI, -w / 2 + w * (j + .5) / n, 0, 0, { op: .35, eo: .5 });
       if (b.attn) { const r = rng(i * 7), a = []; for (let j = 0; j < 26; j++) a.push(-w / 2, (r() - .5) * h * .85, (r() - .5) * d * .85, w / 2, (r() - .5) * h * .85, (r() - .5) * d * .85); segs(grp, a, Y, .4); } }
@@ -75,6 +76,8 @@ const F = {
   chunk: [{ vec: 14, label: 'state', sub: 'joints + cube position' }, { op: [.9, 1.9, 1.9], c: B, layers: 3, label: 'MLP', sub: 'trained with input noise' }, { tokens: [90, 6], out: 1, label: 'plan', sub: '90 steps × 6 joints' }],
   cnn: [{ map: [256, 256, 3], label: 'wrist frame', sub: '256×256×3' }, { map: [64, 64, 16], label: 'conv 4×4 /4', sub: '64×64×16' }, { map: [32, 32, 32], label: 'conv 3×3 /2', sub: '32×32×32' }, { map: [16, 16, 64], label: 'conv 3×3 /2', sub: '16×16×64' }, { map: [8, 8, 64], label: 'conv 3×3 /2', sub: '8×8×64' }, { vec: 4128, label: 'flatten + state', sub: '4096 + 32' }, { vec: 512, label: 'linear', sub: '512' }, { vec: 512, label: 'linear', sub: '512' }, { tokens: [90, 6], out: 1, label: 'plan', sub: '90 steps × 6 joints' }],
   act: [{ map: [256, 256, 3], label: 'wrist frame', sub: '256×256×3' }, { op: [1.1, 1.7, 1.7], c: O, solid: 1, layers: 4, label: 'ResNet-18', sub: '11.2M · ImageNet start' }, { map: [8, 8, 512], c: O, label: 'feature map', sub: '8×8×512' }, { tokens: [66, 512], label: 'tokens', sub: '64 image + state + style' }, { op: [1.4, 2, 2], c: VI, layers: 4, attn: 1, label: 'encoder ×4', sub: '17.3M · self-attention' }, { tokens: [66, 512], label: 'memory', sub: '66×512' }, { op: [.7, 1.8, 1.8], c: P, layers: 1, attn: 1, label: 'decoder ×1', sub: '5.4M · 90 queries' }, { tokens: [90, 512], label: 'action tokens', sub: '90×512' }, { tokens: [90, 6], out: 1, label: 'plan', sub: 'run first 30 of 90' }],
+  /* Qwen Feature Playground: Qwen3-8B with a sparse autoencoder on its layer-36 activations */
+  'qwen-sae': [{ tokens: [48, 64], label: 'your chat', sub: '2,048 tokens at a time' }, { op: [2.6, 2.4, 2.2], c: VI, layers: 9, attn: 1, label: 'Qwen3-8B · 36 layers', sub: 'frozen · bfloat16' }, { vec: 4096, tap: 1, label: 'tap at layers.35', sub: '4,096 wide' }, { op: [.8, 1.8, 1.8], c: O, layers: 1, label: 'SAE encoder', sub: '4,096 → 65,536' }, { sparse: [65536, 64], label: '64 of 65,536', sub: 'TopK: the rest are zero' }, { op: [.8, 1.8, 1.8], c: P, layers: 1, label: 'decoder', sub: '65,536 → 4,096' }, { vec: 4096, out: 1, label: 'layer-36 activation', sub: 'rewritten' }],
   pi05: [{ map: [256, 256, 3], label: 'wrist frame', sub: 'camera image' }, { vec: 12, label: 'task text', sub: 'prompt tokens' }, { op: [2.6, 2.6, 2.4], c: VI, layers: 9, attn: 1, label: 'pi0.5 backbone', sub: 'pretrained · LoRA rank 16' }, { op: [1.2, 1.9, 1.8], c: O, layers: 4, label: 'action expert', sub: 'flow matching' }, { tokens: [90, 6], out: 1, label: 'residual chunk', sub: 'correction to the plan' }],
 };
 const S = {};
@@ -159,6 +162,67 @@ S.offsets = g => { table(g); const a = arm(g, { x: -1.2, lift: -.35, elbow: -1.3
 S.probe = (g, P, ups) => { table(g, 3.2, 2.4); cube(g, -.4, 0, .24, Y, 0, { op: .25 }); const c = cube(g, .5, 0, .24); arrow(g, [-.2, .12, .35], [.4, .12, .35], Y, .02); tube(g, [[-1.3, 1.7, 0], [-.9, 1.1, 0], [-.5, .6, 0], [-.4, .3, 0]], RD, .025); tube(g, [[-1.3, 1.7, 0], [-.9, 1.1, 0], [-.1, .75, 0], [.5, .3, 0]], G, .03); label(g, '20 mm', .1, .5, .7, .22, '#f2b441'); ups.push(t => { c.position.x = .05 + Math.min(1, Math.max(0, Math.sin(t * .8) * 1.5 + .5)) * .45; }); return { az: .25, el: .4 }; };
 S.stack = g => { box(g, 1.1, .5, 1.1, B, -.62, .25, 0, { op: .85 }); box(g, 1.1, .5, 1.1, O, .62, .25, 0, { op: .85 }); box(g, 2.0, .5, 1.1, P, 0, .82, 0, { op: .5 }); box(g, 1.2, .5, 1.1, WH, 0, 1.39, 0, { op: .1 }); label(g, 'follow', -.62, .25, .7, .18); label(g, 'soft elbow', .62, .25, .7, .18); label(g, 'both at once', 0, .82, .7, .18); label(g, 'next?', 0, 1.39, .7, .18, '#9fb0cc'); return { az: .35, el: .3 }; };
 
+
+/* Qwen Feature Playground's pictures: a sparse autoencoder over Qwen's layer-36 activations. */
+S.sae = g => { const lit = [4, 11, 19, 27, 33, 40, 46, 51], n = 56, z0 = -2.1, dz = 4.2 / (n - 1), zs = Array.from({ length: n }, (_, k) => z0 + k * dz);
+  const col = (x, seed) => { const q = rng(seed); tiles(g, 1, 10, .15, .03, () => inf(.2 + q() * .75), { x, y: .95, ry: Math.PI / 2 }); return Array.from({ length: 10 }, (_, j) => .95 + (j - 4.5) * .18); };
+  const ya = col(-1.7, 3), yb = col(1.7, 7);
+  dots(g, zs.map(z => [0, .02, z]), .11, k => lit.includes(k) ? Y : 0x2a3144, { flat: 1 });
+  const hi = rng(5); lit.forEach(k => bar(g, .25 + hi() * .7, Y, 0, zs[k], .08, { em: .45 }));
+  const a = [], b = []; ya.forEach(y => lit.forEach(k => a.push(-1.7, y, 0, 0, .04, zs[k]))); yb.forEach(y => lit.forEach(k => b.push(0, .04, zs[k], 1.7, y, 0)));
+  segs(g, a, C, .16); segs(g, b, P, .16);
+  label(g, '64 of 65,536', 0, 1.35, -2.3, .22, '#f2b441'); label(g, '4,096', -1.7, 2.15, 0, .2); return { az: .62, el: .32 }; };
+S.fire = g => { box(g, 3.7, .05, 2.6, TB, 0, -.025, 0, { em: 0, ec: 0x46557a }); const r = rng(52), pts = [];
+  for (let i = 0; i < 36; i++) for (let j = 0; j < 24; j++) pts.push([-1.68 + i * .096, .02, -1.1 + j * .096]);
+  const v = pts.map(() => r());
+  dots(g, pts, .07, i => v[i] > .985 ? Y : v[i] > .56 ? inf(.28 + (v[i] - .56) * .55) : 0x1d2436, { flat: 1 });
+  pts.forEach((p, i) => { if (v[i] > .985) bar(g, .22 + (v[i] - .985) * 40, Y, p[0], p[2], .07, { em: .5 }); });
+  label(g, '28,968 of 65,536', 0, .95, -1.25, .22, '#f2b441'); return { az: .45, el: .72 }; };
+S.tokens = g => { const words = ['I', 'want', 'my', 'own', 'SAE', 'for', 'Qwen', '.'], act = [.05, .2, .35, .55, 1, .3, .7, .08], xs = words.map((_, i) => -1.89 + i * .54);
+  box(g, 4.5, .04, 1.4, TB, 0, -.02, 0, { em: 0, ec: 0x46557a });
+  words.forEach((w, i) => { box(g, .46, .08, .46, 0x2a3144, xs[i], .04, .32, { ec: 0x8794b3, em: .05 }); label(g, w, xs[i], .16, .62, .17, '#dfe3ee'); bar(g, act[i] * 1.5, inf(.25 + act[i] * .7), xs[i], -.22, .3, { em: .3 }); });
+  tube(g, xs.map((x, i) => [x, act[i] * 1.5 + .1, -.22]), Y, .016, { op: .85 }); xs.forEach((x, i) => sph(g, .045, Y, x, act[i] * 1.5 + .1, -.22, { em: .7 }));
+  return { az: .18, el: .32, sway: .25 }; };
+S.tap = g => { for (let i = 0; i < 36; i++) { const top = i === 35; box(g, 1.7, .03, 1.2, top ? Y : B, 0, i * .075, 0, { op: top ? .9 : .2, em: top ? .45 : .15, eo: top ? .9 : .3 }); }
+  tube(g, [[0, -.2, 0], [0, 2.85, 0]], C, .03); tube(g, [[0, 2.62, 0], [.6, 2.72, .25], [1.4, 2.78, .5], [1.95, 2.72, .6]], C, .028); sph(g, .1, C, 0, 2.62, 0, { em: .7 });
+  const r = rng(12); tiles(g, 1, 9, .12, .03, () => inf(.25 + r() * .7), { x: 2.2, y: 2.72, z: .6, ry: Math.PI / 2 });
+  label(g, 'layer 36 of 36', -1.25, 3.05, 0, .22, '#f2b441'); label(g, 'layer 1', -1.3, .05, 0, .18, '#9fb0cc'); return { az: .55, el: .22 }; };
+S.cofire = g => { const r = rng(61), n = 34, pts = [];
+  for (let i = 0; i < n; i++) { const a = r() * 6.283, d = .35 + r() * 1.55; pts.push([Math.cos(a) * d, .9 + (r() - .5) * 1.5, Math.sin(a) * d * .8]); }
+  const dist = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]), e = [];
+  pts.forEach((p, i) => pts.map((q, j) => [dist(p, q), j]).sort((x, y) => x[0] - y[0]).slice(1, 3 + (r() * 2 | 0)).forEach(([, j]) => { if (j > i) e.push(...p, ...pts[j]); }));
+  segs(g, e, C, .4); const hubs = pts.filter((_, i) => i % 7 === 0);
+  hubs.forEach((p, i) => hubs.slice(i + 1).forEach(q => { if (dist(p, q) < 2.2) tube(g, [p, q], Y, .014, { op: .8 }); }));
+  pts.forEach((p, i) => sph(g, i % 7 === 0 ? .11 : .062, i % 7 === 0 ? Y : i % 3 ? VI : C, ...p, { em: i % 7 === 0 ? .6 : .3 }));
+  return { az: .4, el: .28 }; };
+S.byhand = g => { const r = rng(71), n = 28, diff = [7, 8, 19], a = [], b = [];
+  for (let i = 0; i < n; i++) { const base = .3 + .18 * Math.sin(i * .55) + r() * .22; a.push(base); b.push(diff.includes(i) ? Math.min(.98, base + .5) : base + (r() - .5) * .05); }
+  const x = i => (i - (n - 1) / 2) * .14;
+  tiles(g, n, 3, .12, .02, i => inf(a[i]), { rx: -Math.PI / 2, z: -.42, th: .04 }); tiles(g, n, 3, .12, .02, i => inf(b[i]), { rx: -Math.PI / 2, z: .42, th: .04 });
+  diff.forEach(i => box(g, .15, .32, 1.36, RD, x(i), .16, 0, { op: .14, eo: .95 }));
+  label(g, 'prompt A', -2.55, .05, -.42, .17, '#9fb0cc'); label(g, 'prompt B', -2.55, .05, .42, .17, '#9fb0cc'); label(g, 'they differ here', x(8), .7, 0, .2, '#e5566b'); return { az: .12, el: .62, sway: .25 }; };
+S.dict = g => { box(g, 3.5, .05, 2.5, TB, 0, -.025, 0, { em: 0, ec: 0x46557a }); const r = rng(81);
+  for (let i = 0; i < 14; i++) for (let j = 0; j < 9; j++) { const x = -1.5 + i * .23, z = -.95 + j * .24, v = r();
+    if (v < .22) box(g, .14, .02, .14, 0x151a26, x, .01, z, { em: 0, ec: 0x2a3144, eo: .5 });
+    else if (v > .93) bar(g, .55 + r() * .5, Y, x, z, .14, { em: .45 });
+    else bar(g, .06 + r() * .26, inf(.18 + v * .45), x, z, .14, { em: .15, edges: false }); }
+  const p = []; for (let k = 0; k <= 30; k++) p.push([-1.6 + k * .107, 1.05 + .9 * Math.exp(-k / 6), -1.35]); tube(g, p, C, .025);
+  label(g, 'loss', -1.7, 2.15, -1.35, .18, '#4cc3d9'); label(g, 'dead atoms', 1.2, .35, 1.35, .18, '#9fb0cc'); return { az: .5, el: .42 }; };
+S.steer = g => { box(g, 4.3, .04, 1.9, TB, 0, -.02, 0, { em: 0, ec: 0x46557a }); const bx = k => -1.85 + k * .26;
+  [.25, .4, 1.3, .3, .22, .16].forEach((h, k) => bar(g, h, k === 2 ? Y : B, bx(k), .35, .18, k === 2 ? { em: .45 } : { op: .75, em: .2 }));
+  arrow(g, [bx(2) + .24, .5, .35], [bx(2) + .24, 1.45, .35], O, .02);
+  const flat = [], bent = []; for (let k = 0; k <= 24; k++) { const t = k / 24, x = -.35 + t * 2.4, u = Math.max(0, t - .3); flat.push([x, .3, -.3]); bent.push([x, .3 + u * u * 2.2, -.3 - u * .6]); }
+  tube(g, flat, WH, .02, { op: .3 }); tube(g, bent, Y, .035); bent.forEach((p, k) => { if (k % 4 === 0) sph(g, .06, k > 8 ? Y : WH, p[0], p[1], p[2], { em: .5 }); });
+  label(g, 'pushed', bx(2), 1.7, .35, .2, '#f2b441'); label(g, 'what Qwen writes', 1.0, .05, .55, .18, '#9fb0cc'); return { az: .28, el: .3 }; };
+
+S.lora = g => { box(g, 1.7, 1.7, 1.7, 0x5c6884, -.35, .85, 0, { op: .22, em: .05, eo: .55 }); for (let i = 0; i < 6; i++) box(g, .12, 1.5, 1.5, 0x5c6884, -1.05 + i * .28, .85, 0, { op: .28, em: .04, eo: .35 });
+  [[.85, Y], [1.12, O]].forEach(([x, c]) => box(g, .06, 1.5, 1.5, c, x, .85, 0, { op: .85, em: .55 }));
+  const a = []; for (let k = 0; k < 6; k++) { const y = .3 + k * .22; a.push(.52, y, -.4, .82, y, -.4, .52, y, .4, .82, y, .4); } segs(g, a, Y, .55);
+  box(g, 3.4, .04, 2.2, TB, 0, -.02, 0, { em: 0, ec: 0x46557a }); label(g, 'frozen', -.35, 2.0, 0, .2, '#9fb0cc'); label(g, 'rank 16', 1.0, 1.95, 0, .2, '#f2b441'); return { az: .55, el: .3 }; };
+S.memory = (g, P, ups) => { box(g, 4.4, .04, 2.2, TB, 0, -.02, 0, { em: 0, ec: 0x46557a }); const r = rng(91), kept = [3, 8, 13];
+  for (let i = 0; i < 16; i++) { const x = -2 + i * .26, up = kept.includes(i); if (!up) box(g, .2, .05, .34, i % 2 ? C : 0x8794b3, x, .03, -.45, { op: .85, em: .2 }); else { box(g, .2, .05, .34, Y, x, .03, -.45, { op: .2, em: .1 }); tube(g, arc([x, .1, -.45], [1.55, .12 + kept.indexOf(i) * .09, .6], .9, 16), Y, .012, { op: .6 }); } }
+  kept.forEach((_, k) => box(g, .5, .07, .5, Y, 1.55, .05 + k * .09, .6, { em: .45 }));
+  label(g, 'kept', 1.55, .75, .9, .2, '#f2b441'); label(g, 'conversations', -1.2, .3, -.95, .18, '#9fb0cc'); return { az: .35, el: .42 }; };
 
 
 return { S };

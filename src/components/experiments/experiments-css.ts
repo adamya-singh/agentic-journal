@@ -25,10 +25,8 @@ const DAYLIGHT_CSS = `
 /* The Planned box: under "+ Experiment", on the sky's own dark glass in both themes. */
 .xb{float:right;clear:both;box-sizing:border-box;width:min(100%,280px);margin-top:10px;color:#f3efe7;background:rgba(10,14,24,.62);border:1px solid rgba(255,255,255,.16);border-radius:12px;backdrop-filter:blur(6px);font:12.5px/1.3 var(--sans);overflow:hidden}
 .xb-head{display:flex;align-items:center;gap:8px;box-sizing:border-box;width:100%;padding:9px 12px 6px;border:0;background:none;color:#e9dcc6;font:600 10.5px var(--mono);letter-spacing:.09em;text-transform:uppercase;text-align:left;cursor:pointer}
-.xb-head i{flex:none;width:5px;height:5px;margin:-3px 2px 0 auto;border:solid #a9b4c4;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
-.xb.open .xb-head i{margin-top:3px;transform:rotate(-135deg)}
+.xb-head i{flex:none;width:5px;height:5px;margin:0 3px 0 auto;border:solid #a9b4c4;border-width:0 1.5px 1.5px 0;transform:rotate(-45deg)}
 .xb-list{list-style:none;margin:0;padding:0 4px 5px}
-.xb.open .xb-list{max-height:min(46svh,330px);overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.25) transparent}
 .xb-row{display:flex;align-items:baseline;gap:8px;box-sizing:border-box;width:100%;min-width:0;padding:4px 8px;border:0;border-radius:7px;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .xb-row b{flex:none;font:600 11.5px var(--mono);color:#b9aee0}
 .xb-q{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -37,13 +35,11 @@ const DAYLIGHT_CSS = `
 .xb-row:hover,.xb-head:hover,.xb-more:hover{color:#fff}
 .xb-row:hover{background:rgba(255,255,255,.08)}
 .xb :is(.xb-head,.xb-row,.xb-more):focus-visible{outline:2px solid #ffd2a8;outline-offset:-2px;border-radius:7px}
-@media (prefers-reduced-motion:no-preference){.xb-head i{transition:transform .18s ease,margin .18s ease}}
-/* A phone: shut, it is a chip beside "+ Experiment"; open, the list drops under the two and the sky stays put. */
+/* A phone: the box is a chip beside "+ Experiment"; pressed, it opens the Planned workspace. */
 .narrow .xb{float:left;clear:none;width:auto;margin-top:0;border:0;background:none;backdrop-filter:none;overflow:visible}
 .narrow .xb-head{width:auto;padding:9px 13px;border:1px solid rgba(255,255,255,.2);border-radius:999px;background:rgba(10,14,24,.55);backdrop-filter:blur(6px)}
 .narrow .xb-head i{margin-left:2px}
-.narrow .xb:not(.open) :is(.xb-list,.xb-more){display:none}
-.narrow .xb.open .xb-list{position:absolute;left:0;right:0;top:calc(100% + 8px);padding:5px 4px;max-height:min(50svh,340px);background:rgba(10,14,24,.92);border:1px solid rgba(255,255,255,.16);border-radius:12px}
+.narrow .xb :is(.xb-list,.xb-more){display:none}
 .narrow .xb-row{padding:11px 10px;font-size:13.5px}
 /* The New results box, above it: the same glass, lit. */
 .xb.xb-new{border-color:rgba(255,210,168,.5)}
@@ -52,6 +48,61 @@ const DAYLIGHT_CSS = `
 .xb-new .xb-row b{color:#ffd2a8}
 .narrow .xb.xb-new{margin-right:8px}
 .narrow .xb-new .xb-head{border-color:rgba(255,210,168,.5)}
+/* The project switch, at the top-left of the sky above the headline, in the sky's own pills (.sr-ctl). The showing
+   project is lit as a pressed .sr-ctl pill is ("Locked in"). It never reaches the controls at the top centre
+   (--xs-room, measured by ExperimentsView): past its room it scrolls sideways inside itself. */
+.xs-proj{position:absolute;left:3%;top:9px;z-index:9;display:flex;gap:6px;align-items:center;box-sizing:border-box;max-width:min(36%,calc(97% - 340px),var(--xs-room,calc(47% - 172px)));padding:3px;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:none;touch-action:pan-x}
+.xs-proj::-webkit-scrollbar{display:none}
+.xs-proj button{flex:none;display:inline-flex;align-items:center;gap:6px;border:1px solid rgba(255,255,255,.2);background:rgba(10,14,24,.5);color:rgba(243,239,231,.78);border-radius:999px;padding:4px 12px;font:500 11px var(--mono);cursor:pointer;white-space:nowrap;transition:border-color .15s ease,color .15s ease,background .15s ease}
+.xs-proj button:hover,.xs-proj button:focus-visible{border-color:#ffd2a8;color:#fff}
+.xs-proj button:focus-visible{outline:2px solid #ffd2a8;outline-offset:1px}
+.xs-proj button[aria-pressed=true]{background:#ffd2a8;border-color:#ffd2a8;color:#1b0d05}
+.xs-proj small{font:500 10px var(--mono);opacity:.6}
+.xs-proj .xs-wait{display:inline-flex;align-items:center;gap:5px;color:#ffd2a8}
+.xs-proj .xs-wait i{flex:none;width:7px;height:7px;border-radius:50%;background:#ffd2a8;box-shadow:0 0 0 2px rgba(255,210,168,.22),0 0 10px 2px rgba(255,170,90,.75)}
+.xs-proj .xs-more{background:none;border-color:rgba(255,255,255,.13);color:rgba(243,239,231,.55)}
+.xs-proj input{flex:none;width:190px;box-sizing:border-box;font:500 11px var(--mono);color:#f3efe7;background:rgba(10,14,24,.75);border:1px solid #ffd2a8;border-radius:999px;padding:4px 12px;outline:none}
+.xs-proj input::placeholder{color:rgba(243,239,231,.45)}
+.xs-proj[data-more=l]{-webkit-mask-image:linear-gradient(90deg,transparent,#000 28px);mask-image:linear-gradient(90deg,transparent,#000 28px)}
+.xs-proj[data-more=r]{-webkit-mask-image:linear-gradient(270deg,transparent,#000 28px);mask-image:linear-gradient(270deg,transparent,#000 28px)}
+.xs-proj[data-more=lr]{-webkit-mask-image:linear-gradient(90deg,transparent,#000 28px calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,transparent,#000 28px calc(100% - 28px),transparent)}
+.sr-hero.xs-projects .sr-say{top:46px}
+.narrow .xs-proj{left:12px;top:4px;gap:4px;max-width:min(calc(100% - 64px),var(--xs-room,100%))}
+.narrow .xs-proj :is(button,input){height:36px;padding:0 13px;background:rgba(10,14,24,.86);border-color:rgba(255,255,255,.3);color:#f3efe7;box-shadow:0 4px 14px -6px rgba(0,0,0,.7)}
+.narrow .xs-proj button[aria-pressed=true]{background:#ffd2a8;border-color:#ffd2a8;color:#1b0d05}
+.narrow .xs-proj input{border-color:#ffd2a8}
+.sr-hero.xs-projects .narrow .sr-say{top:54px}
+.sr-hero.xs-projects .narrow .sr-say h1::before{content:none}
+.hz-on3d .xs-proj,.working .xs-proj{display:none}
+/* A place in the GPU's line that belongs to a project not showing: its name in the brow, a little quieter. */
+.gq-proj{flex:none;max-width:58%;font:600 9px/1.5 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#e9dcc6;border:1px solid rgba(233,220,198,.32);border-radius:4px;padding:0 5px}
+.gq-node.other{opacity:.72;transition:opacity .15s ease}
+button.gq-node.other:hover,button.gq-node.other:focus-visible{opacity:1}
+.gq-node.on .gq-proj{color:#7a6656;border-color:rgba(60,30,10,.28)}
+/* His notes on the showing project (ProjectNotes.tsx), at the foot of the page, on the history's dark ground. */
+.xn{background:#0b0807;color:#f3efe7;font:14px/1.45 var(--sans);border-top:1px solid rgba(255,210,168,.12);padding:26px 0 56px;--serif:var(--font-instrument-serif),'Instrument Serif',Georgia,serif;--sans:var(--font-geist-sans),Geist,system-ui,sans-serif;--mono:var(--font-geist-mono),'Geist Mono',ui-monospace,monospace}
+.xn-in{display:grid;gap:14px;max-width:1180px;margin:0 auto;padding:0 max(16px,env(safe-area-inset-right,0px)) 0 max(16px,env(safe-area-inset-left,0px))}
+.xn h2{margin:0;font:400 30px/1.1 var(--serif)}
+.xn h2 em{color:#ffd2a8;font-style:italic}
+.xn-none{margin:0;color:#a9998a;font-size:13.5px}
+.xn-list{list-style:none;margin:0;padding:0;display:grid;gap:22px}
+.xn-list:empty{display:none}
+.xn-q{all:unset;display:block;box-sizing:border-box;max-width:min(100%,29em);cursor:text;border-radius:8px;font:400 21px/1.42 var(--serif);color:#f3efe7}
+.xn-q blockquote{margin:0;border-left:2px solid rgba(255,210,168,.5);padding:2px 0 2px 18px}
+.xn-q p{margin:0;text-wrap:pretty}
+.xn-q p+p{margin-top:.6em}
+.xn-q:hover blockquote{border-left-color:#ffd2a8}
+.xn-q:focus-visible{outline:2px solid #ffd2a8;outline-offset:6px}
+.xn-by{margin:8px 0 0 20px;font:500 11px var(--mono);letter-spacing:.02em;color:#a9998a}
+.xn-edit{display:grid;gap:10px;max-width:min(100%,620px)}
+.xn-edit textarea{box-sizing:border-box;width:100%;min-height:150px;resize:vertical;font:400 19px/1.42 var(--serif);color:#f3efe7;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.2);border-radius:12px;padding:12px 14px}
+.xn-edit textarea:focus-visible{outline:none;border-color:#ffd2a8}
+.xn-edit textarea::placeholder{color:#7d6f63}
+.xn .xn-save{border-color:#ffd2a8;background:rgba(255,210,168,.14)}
+.xh-dir:disabled{opacity:.5;cursor:default}
+.xn-hint{font:11px var(--mono);color:#a9998a}
+.xn-err{margin:0;color:#ffb4a6;font-size:13px}
+@media (max-width:600px){.xn h2{font-size:26px}.xn-q{font-size:19px}}
 .xs-err{position:absolute;left:50%;bottom:96px;transform:translateX(-50%);z-index:31;font:12.5px var(--sans);color:#ffd9d2;background:rgba(60,14,10,.9);border:1px solid rgba(255,140,120,.5);border-radius:999px;padding:6px 14px}
 
 /* The journal's brief, chat and done components were drawn for Dawn's night sky; they read these (as on home). */
@@ -512,6 +563,77 @@ const CHARTS_DARK_CSS = `
 .dark .xw-live .xw-stale{color:#a37e2d}
 `;
 
+// The Planned workspace's sheet (PlannedWorkspace.tsx): the planned experiments as cards on the workspace's ground,
+// white in daylight and the history's dark cards under .dark, written out for both (darkCss() turns only .xp/.xw/.xo).
+// And the way back to it, "‹ Planned", at the top-left of an unstarted experiment's workspace (TaskPane's `back`).
+const PLANNED_CSS = `
+.xb-planned{cursor:pointer}
+.srp .srw-bar .srw-up{gap:3px;padding:0 13px 0 8px;font-weight:600}
+.srw-up span{font:300 22px/1 var(--sans);margin-top:-3px}
+.srp .srw-back.srw-up{width:auto;display:inline-flex;align-items:center;gap:1px;padding:0 10px 2px 6px;font:500 15px var(--sans)}
+.srp .srw-back.srw-up span{font:300 34px/1 var(--sans);margin-top:-4px}
+.srp .srw-back.srw-shut{width:44px;font:400 19px/1 var(--sans)}
+.xq{max-width:1100px;margin:0 auto;display:grid;grid-template-columns:minmax(0,1fr);gap:14px;color:#22130a;font:14px/1.45 var(--sans)}
+.xq-head{display:grid;gap:4px}
+.xq-head h2{margin:0;font:400 30px/1.1 var(--serif);letter-spacing:-.01em;color:#22130a}
+.xq-head h2 em{font-style:italic;color:#a8541c}
+.xq-head p{margin:0;max-width:70ch;color:#7a6656;font-size:13.5px}
+.xq-dirs{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.xq-dir{--c:#7a6656;display:inline-flex;align-items:center;gap:7px;font:500 12.5px var(--sans);color:#22130a;background:#fff;border:1px solid rgba(60,30,10,.16);border-radius:999px;padding:4px 11px 4px 9px;cursor:pointer}
+.xq-dir:first-child{padding-left:12px}
+.xq-dir i{width:9px;height:9px;border-radius:50%;background:var(--c);flex:none}
+.xq-dir small{font:11px var(--mono);color:#9a8676}
+.xq-dir[aria-pressed=true]{border-color:var(--c);background:color-mix(in srgb,var(--c) 16%,#fff)}
+.xq-dir:hover,.xq-dir:focus-visible{border-color:#e07a3a;outline:none}
+.xq-quiet{margin:0;color:#7a6656;font-size:14px}
+.xq-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr));gap:14px;align-items:start}
+.xq-card{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;align-content:start;min-width:0;box-sizing:border-box;padding:8px 8px 13px;text-align:left;color:inherit;font:inherit;background:#fff;border:1px solid rgba(60,30,10,.13);border-radius:14px;box-shadow:0 1px 2px rgba(80,40,10,.06),0 10px 26px -20px rgba(80,40,10,.45);cursor:pointer}
+.xq-card:hover,.xq-card:focus-visible{border-color:var(--c);outline:none;box-shadow:0 0 0 1px var(--c),0 12px 30px -20px rgba(80,40,10,.5)}
+.xq-pic.xh-pic{display:block;width:100%;height:auto;aspect-ratio:16/7;border-radius:9px}
+.xq-text{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;padding:0 6px}
+.xq-of{display:inline-flex;align-items:center;gap:7px;font:500 11.5px var(--mono);color:#7a6656}
+.xq-of i{width:8px;height:8px;border-radius:50%;background:var(--c);flex:none}
+.xq-q{font:400 21px/1.15 var(--serif);letter-spacing:-.005em;color:#22130a;text-wrap:balance}
+.xq-d{font-size:13.5px;color:#4a382c;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.xq-on{font-size:12.5px;color:#7a6656;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.xq-note{font:italic 13px/1.4 var(--sans);color:#5d4a3c;border-left:2px solid var(--c);padding-left:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.xq-tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:2px}
+.xq-tag{font:600 9.5px var(--mono);letter-spacing:.07em;text-transform:uppercase;border-radius:5px;padding:2px 7px}
+.xq-tag.wait{background:#fdeacc;color:#9a4a12}
+.xq-tag.ok{background:rgba(31,122,74,.13);color:#1f7a4a}
+.xq-tag.flag{background:#c2410c;color:#fff}
+.xq-card.xq-plan{place-content:center;justify-items:center;gap:4px;min-height:120px;padding:18px;text-align:center;background:none;border:1.5px dashed rgba(60,30,10,.22);box-shadow:none;color:#7a6656}
+.xq-plan span{font:500 14px var(--sans);color:#5d4a3c}
+.xq-plan small{font-size:12px;max-width:30ch}
+.xq-card.xq-plan:hover,.xq-card.xq-plan:focus-visible{border-color:#e07a3a;box-shadow:none}
+.xq-plan:disabled{opacity:.6;cursor:default}
+.xq-err{margin:0;color:#a3361a;font-size:13px}
+.xq-counts{display:flex;flex-wrap:wrap;gap:6px 14px;margin:0;padding:0;list-style:none;font:500 12.5px var(--sans)}
+.xq-counts b{margin-left:4px;font:600 11.5px var(--mono);color:#7a6656}
+.dark .xq{color:#f3efe7}
+.dark .xq-head h2{color:#f3efe7}
+.dark .xq-head h2 em{color:#ffd2a8}
+.dark :is(.xq-head p,.xq-quiet,.xq-of,.xq-on){color:#a9998a}
+.dark .xq-dir{color:#f3efe7;background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.14)}
+.dark .xq-dir small{color:#a9998a}
+.dark .xq-dir[aria-pressed=true]{border-color:var(--c);background:color-mix(in srgb,var(--c) 14%,transparent)}
+.dark .xq-dir:first-child{--c:#e9dcc6}
+.dark .xq-dir:hover,.dark .xq-dir:focus-visible{border-color:#ffd2a8}
+.dark .xq-card{background:#1a140f;border-color:rgba(255,255,255,.12);box-shadow:0 10px 26px -18px rgba(0,0,0,.8)}
+.dark .xq-card:hover,.dark .xq-card:focus-visible{background:#211912;border-color:var(--c);box-shadow:0 0 0 1px var(--c),0 12px 30px -18px rgba(0,0,0,.85)}
+.dark .xq-q{color:#f3efe7}
+.dark .xq-d{color:#cdbfb2}
+.dark .xq-note{color:#d8c8b8}
+.dark .xq-tag.wait{background:rgba(255,210,168,.15);color:#ffd2a8}
+.dark .xq-tag.ok{background:rgba(87,199,138,.15);color:#8fe0b0}
+.dark .xq-tag.flag{background:#ff8a4c;color:#1a0d05}
+.dark .xq-card.xq-plan{background:none;border-color:rgba(255,255,255,.2);color:#a9998a;box-shadow:none}
+.dark .xq-plan span{color:#e9dcc6}
+.dark .xq-card.xq-plan:hover,.dark .xq-card.xq-plan:focus-visible{border-color:#ffd2a8}
+.dark .xq-err{color:#ffb4a6}
+.dark .xq-counts b{color:#a9998a}
+`;
+
 // The workspace parts (the brief's head, the write-up, its post) follow the site's dark theme; the sky and the
 // history under the horizon are night already.
-export const EXPERIMENTS_CSS = DAYLIGHT_CSS + darkCss(DAYLIGHT_CSS, { under: '.dark', only: /\.(xp|xw|xo)(?![a-z])/, keep: /\.(xp-stage|look-scene|xh-pic|xw-tile|xw-cmd)(?![\w-])/ }) + CHARTS_DARK_CSS;
+export const EXPERIMENTS_CSS = DAYLIGHT_CSS + darkCss(DAYLIGHT_CSS, { under: '.dark', only: /\.(xp|xw|xo)(?![a-z])/, keep: /\.(xp-stage|look-scene|xh-pic|xw-tile|xw-cmd)(?![\w-])/ }) + CHARTS_DARK_CSS + PLANNED_CSS;

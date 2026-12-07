@@ -104,7 +104,7 @@ function load(file: string, stubs: Record<string, unknown>): Record<string, unkn
 }
 const css = { HUES, STATUS_COLOURS };
 const SceneCanvas = () => React.createElement('canvas');
-const queue = load('GpuQueue.tsx', { './experiments-css': css, './SceneCanvas': { SceneCanvas } });
+const queue = load('GpuQueue.tsx', { '@/lib/experiments/types': types, './experiments-css': css, './SceneCanvas': { SceneCanvas } });
 const mark = load('ReviewMark.tsx', { '@/lib/experiments/types': types, './experiments-css': css, './GpuQueue': queue });
 const ReviewBox = mark.ReviewBox as React.ComponentType<Record<string, unknown>>, ReviewBar = mark.ReviewBar as React.ComponentType<Record<string, unknown>>;
 const History = load('ExperimentHistory.tsx', { '@/lib/experiments/types': types, './experiments-css': css, './SceneCanvas': { SceneCanvas } }).ExperimentHistory as React.ComponentType<Record<string, unknown>>;

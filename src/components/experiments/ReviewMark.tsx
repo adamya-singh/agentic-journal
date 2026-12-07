@@ -5,7 +5,7 @@
 // the result came in and when he reviewed it). Here: the box on the sky that lists the ones waiting, and the bar at
 // the top of an experiment's Write-up tab with the button.
 import React from 'react';
-import { STATUS_WORDS, needsReview, type Experiment, type ExperimentsView } from '@/lib/experiments/types';
+import { STATUS_WORDS, needsReview, shownNumber, type Experiment, type ExperimentsView } from '@/lib/experiments/types';
 import { STATUS_COLOURS } from './experiments-css';
 import { span } from './GpuQueue';
 
@@ -28,8 +28,8 @@ export function ReviewBox({ view, onOpen }: { view: Pick<ExperimentsView, 'exper
       <ul className="xb-list" aria-label="Results you have not reviewed, the newest first">
         {all.map((e) => (
           <li key={e.id}>
-            <button type="button" className="xb-row" title={e.question} onClick={() => onOpen(e.id)} aria-label={`New result: experiment ${e.id}, ${STATUS_WORDS[e.status]}: ${e.question}`}>
-              <b>{e.id}</b><span className="xb-q">{e.question}</span><em style={{ color: STATUS_COLOURS[e.status] }}>{STATUS_WORDS[e.status]}</em>
+            <button type="button" className="xb-row" title={e.question} onClick={() => onOpen(e.id)} aria-label={`New result: experiment ${shownNumber(e)}, ${STATUS_WORDS[e.status]}: ${e.question}`}>
+              <b>{shownNumber(e)}</b><span className="xb-q">{e.question}</span><em style={{ color: STATUS_COLOURS[e.status] }}>{STATUS_WORDS[e.status]}</em>
             </button>
           </li>
         ))}

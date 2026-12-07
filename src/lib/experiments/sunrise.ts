@@ -6,15 +6,17 @@
 // last two weeks. Everything else is history, under the horizon. The engine's ring program holds 16 things, so
 // the sky holds at most that many; the rest of what is recent stays in the history.
 //
-// Planned experiments are not on the sky: they wait in the Planned box, the next to do first. One that is ready to
-// queue (its launch plan's rehearsal passed) is on the sky, though it is still planned and has not run.
+// Planned experiments are not on the sky: they wait in the Planned box, in the order they were planned. One that is
+// ready to queue (its launch plan's rehearsal passed) is on the sky, though it is still planned and has not run.
+// Neither has a number yet (types.ts's shownNumber): a form names one by its question alone.
 import type { HorizonItem, HorizonZone } from '../horizon.ts';
 import type { FormSpec } from '../sunrise/form-spec.ts';
 import type { SunriseData } from '../sunrise/data.ts';
-import { STATUS_WORDS, needsReview, type Direction, type Experiment, type ExperimentStatus, type ExperimentStore, type ExperimentsView, type PlanReadiness, type PlannedEntry } from './types.ts';
+import { FIRST_PROJECT, STATUS_WORDS, needsReview, numbered, shownNumber, workspaceId, type Direction, type Experiment, type ExperimentStatus, type ExperimentStore, type ExperimentsView, type PlanReadiness, type PlannedEntry } from './types.ts';
 
-// On the sky and in the workspace an experiment goes by "exp-<number>" (lib/experiments/brief.ts reads the same id).
-const taskId = (id: string) => `exp-${id}`;
+// On the sky and in the workspace an experiment goes by its workspace id, made from its key: "exp-<key>" in the first
+// project, "exp-<project>-<key>" in any other (types.ts's workspaceId; lib/experiments/brief.ts reads the same id).
+const taskId = (id: string, project?: string) => workspaceId(project, id);
 
 const SKY_MAX = 16;
 const RECENT_DAYS = 14;
@@ -56,13 +58,14 @@ export function placedStatus(e: Experiment, plans?: PlanReadiness): ExperimentSt
   return e.status === 'ready' && plans !== undefined && plans[e.id] !== 'ok' ? 'planned' : e.status;
 }
 
-const number = (id: string) => { const n = Number.parseInt(id, 10); return Number.isFinite(n) ? n : Infinity; };
-
-/** The Planned box: every experiment placed as planned, by number (they are planned in order, so the next to do is first). */
+/**
+ * The Planned box: every experiment placed as planned, in the order they were planned, the oldest first. They have no
+ * number to sort by: a number is given when one starts.
+ */
 export function plannedBox(store: ExperimentStore, plans?: PlanReadiness): PlannedEntry[] {
   return store.experiments
     .filter((e) => placedStatus(e, plans) === 'planned')
-    .sort((a, b) => number(a.id) - number(b.id) || byTime(a, b))
+    .sort((a, b) => a.order - b.order || byTime(a, b))
     .map((e) => ({ id: e.id, hint: plans?.[e.id] === 'blocked' ? 'needs a rehearsal' : e.status === 'ready' ? 'no launch plan' : '' }));
 }
 
@@ -86,9 +89,11 @@ export function skyRings(store: ExperimentStore, plans?: PlanReadiness): Record<
 }
 
 /** An experiment as a Sunrise form: its direction and outcome, its question, and its answer as the line under it. */
-export function experimentForm(e: Experiment, direction: Direction | undefined, ring: number | undefined): FormSpec {
-  // Its number leads the name, so a card can be told from its neighbours and matched to the record at a glance.
-  const question = clip(e.question, 60), name = `${e.id} · ${clip(e.question, 60 - e.id.length - 3)}`;
+export function experimentForm(e: Experiment, direction: Direction | undefined, ring: number | undefined, project?: string): FormSpec {
+  // Its number leads the name, so a card can be told from its neighbours and matched to the record at a glance. One
+  // that has not started has no number yet: its question alone.
+  const shown = shownNumber(e);
+  const question = clip(e.question, 60), name = numbered(e, clip(e.question, shown === '' ? 60 : 60 - shown.length - 3));
   const next = e.status === 'running' ? 'Running now' : e.status === 'ready' ? 'Ready to queue' : e.status === 'planned' ? 'Planned' : needsReview(e) ? 'New result' : ring === 1 ? 'Needs follow-up' : clip(e.answer, 60);
   // Its 3D picture comes first, and shows however small the form is: on the sky every experiment is its picture
   // with its name beside it, as a tile is.
@@ -96,7 +101,7 @@ export function experimentForm(e: Experiment, direction: Direction | undefined, 
   if (e.numbers.length > 0) parts.push({ kind: 'chips', items: e.numbers.slice(0, 4).map((n) => clip(n, 40)) });
   if (e.notes.trim() !== '') parts.push({ kind: 'quote', text: clip(e.notes, 160), by: 'your note' });
   return {
-    id: taskId(e.id), listType: 'want-to-do', shape: 'tile', icon: e.status === 'running' ? 'timer' : e.status === 'ready' ? 'flame' : e.status === 'planned' ? 'clock' : e.status === 'worked' ? 'check' : e.status === 'finding' ? 'spark' : 'chart',
+    id: taskId(e.id, project), listType: 'want-to-do', shape: 'tile', icon: e.status === 'running' ? 'timer' : e.status === 'ready' ? 'flame' : e.status === 'planned' ? 'clock' : e.status === 'worked' ? 'check' : e.status === 'finding' ? 'spark' : 'chart',
     kind: `${direction?.name ?? 'No direction'} · ${STATUS_WORDS[e.status].toLowerCase()}`, name, next,
     what: clip(e.answer || e.details || 'No result yet.', 240), did: [],
     say: [question.replace(/[.…]*$/, ''), e.status === 'running' ? 'Running now.' : e.status === 'ready' ? 'Ready to queue: one press sends its jobs.' : e.status === 'planned' ? 'Planned, not started.' : clip(e.answer, 120)],
@@ -112,7 +117,7 @@ export function experimentsView(store: ExperimentStore, now: Date, plans?: PlanR
   const sky = skyRings(store, plans);
   const forms: Record<string, FormSpec> = {};
   // A form says what is true of it now: one marked ready that can't be sent reads as planned.
-  for (const e of experiments) forms[taskId(e.id)] = experimentForm({ ...e, status: placedStatus(e, plans) }, directionOf.get(e.direction), sky[e.id]);
+  for (const e of experiments) forms[taskId(e.id, store.id)] = experimentForm({ ...e, status: placedStatus(e, plans) }, directionOf.get(e.direction), sky[e.id], store.id);
   const items: HorizonItem[] = [];
   for (const ring of [0, 1, 2, 3]) {
     // Within a ring the newest sits nearest the sun.
@@ -121,7 +126,7 @@ export function experimentsView(store: ExperimentStore, now: Date, plans?: PlanR
       const through = here.length < 2 ? 0.4 : 0.12 + 0.76 * index / (here.length - 1);
       const name = directionOf.get(e.direction)?.name ?? 'Other';
       items.push({
-        id: taskId(e.id), listType: 'want-to-do', title: e.question, short: clip(e.question, 44), label: name, group: name,
+        id: taskId(e.id, store.id), listType: 'want-to-do', title: e.question, short: clip(e.question, 44), label: name, group: name,
         weight: 5 - ring, due: '', implied: false, hours: ringHours(ring, through), zone: ZONES[ring]!, day: e.day, left: '',
       });
     });
@@ -135,6 +140,7 @@ export function experimentsView(store: ExperimentStore, now: Date, plans?: PlanR
     forms, today: [], current: {}, started: {},
   };
   return {
+    id: store.id ?? FIRST_PROJECT,
     project: store.project,
     directions: [...store.directions].sort((a, b) => a.order - b.order).map((d) => ({ ...d, active: active.has(d.id), count: experiments.filter((e) => e.direction === d.id).length })),
     experiments, sky, planned: plannedBox(store, plans), sunrise,

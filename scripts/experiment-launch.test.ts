@@ -121,7 +121,9 @@ beforeEach(() => {
   queueRead.forgetQueue();
   launch.forgetMetrics();
   mode('ok');
-  assert.equal(addExperiment({ question: 'Does the launch button work?', status: 'planned' }, '2026-11-30').id, '54');
+  // Planned as production's are, before numbers were given at the start: its key is its old number, 54.
+  assert.equal(addExperiment({ question: 'Does the launch button work?', status: 'running' }, '2026-11-30').id, '54');
+  updateExperiment('54', { status: 'planned' });
 });
 const planned = async () => { assert.equal((await json(await put({ id: '54', plan: PLAN }))).status, 200); return readLaunch('54')!; };
 
@@ -482,7 +484,9 @@ test('the real chart answer for runs that have not started (nulls for step, step
 });
 
 test('the real plan of experiment 75 (35 rehearsal checks, 5 charts) is accepted as it will be PUT', async () => {
-  while (addExperiment({ question: 'Filler', status: 'planned' }, '2026-11-30').id !== '75') { /* the record grows to 75 */ }
+  // The record grows to 75, and 75 is planned as production's was, before numbers were given at the start.
+  while (addExperiment({ question: 'Filler', status: 'worked' }, '2026-11-30').id !== '75') { /* the record grows to 75 */ }
+  updateExperiment('75', { status: 'planned' });
   const plan = JSON.parse(fs.readFileSync(path.join(FIXTURES, 'plan75.json'), 'utf8'));
   const saved = await json(await put({ id: '75', plan }));
   assert.equal(saved.status, 200, saved.body.error);

@@ -16,18 +16,18 @@ import { span } from './GpuQueue';
 const EVERY_MS = 45_000;
 const BAND_ID = 'xw-charts';
 
-/** The charts' view: undefined while it loads, null when the experiment has no charts. Read every 45 s while it runs, in view and not paused. */
-function useCharts(id: string, paused: boolean): [ChartsView | null | undefined, (fresh?: boolean) => void, boolean] {
+/** The charts' view: undefined while it loads, null when the experiment has no charts. Read every 45 s while it runs, in view and not paused. `project` is the experiment's project's id. */
+function useCharts(project: string, id: string, paused: boolean): [ChartsView | null | undefined, (fresh?: boolean) => void, boolean] {
   const [view, setView] = React.useState<ChartsView | null | undefined>(undefined);
   const [reading, setReading] = React.useState(false);
   const load = React.useCallback((fresh = false) => {
     if (document.visibilityState !== 'visible') return;
     if (fresh) setReading(true);
-    fetch(`/api/experiments/charts?id=${encodeURIComponent(id)}${fresh ? '&fresh=1' : ''}`, { cache: 'no-store' }).then((r) => r.json())
+    fetch(`/api/experiments/charts?project=${encodeURIComponent(project)}&id=${encodeURIComponent(id)}${fresh ? '&fresh=1' : ''}`, { cache: 'no-store' }).then((r) => r.json())
       .then((json) => { if (json.success) setView(json.data as ChartsView | null); else setView((was) => was ?? null); })
       .catch(() => setView((was) => was ?? null))
       .finally(() => { if (fresh) setReading(false); });
-  }, [id]);
+  }, [project, id]);
   React.useEffect(() => {
     const seen = () => load();
     seen();
@@ -119,9 +119,9 @@ export function ChartsBand({ v, c }: { v: ChartsView; c: ChartsControls }) {
 }
 
 /** The two parts of an experiment's charts, for its Write-up tab: the line for the top, and the charts for the bottom. */
-export function useRunCharts(id: string): { top: React.ReactNode; band: React.ReactNode } {
+export function useRunCharts(project: string, id: string): { top: React.ReactNode; band: React.ReactNode } {
   const [paused, setPaused] = React.useState(false);
-  const [view, load, reading] = useCharts(id, paused);
+  const [view, load, reading] = useCharts(project, id, paused);
   const [now, setNow] = React.useState(() => Date.now());
   React.useEffect(() => { const tick = window.setInterval(() => setNow(Date.now()), 5_000); return () => window.clearInterval(tick); }, []);
   if (!view) return { top: null, band: null };

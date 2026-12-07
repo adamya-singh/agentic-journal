@@ -5,6 +5,11 @@
 // A queue script ends each experiment's jobs with an `[analysis]` job that names their id range (`--jobs 513-541`,
 // or `--stage analysis 290-428`). While that job has not run, the range is one place in line. Jobs waiting outside
 // any range are grouped by the first word of their label.
+//
+// There is one GPU for every project, so the line is every project's. A place belongs to a project when its jobs run
+// inside that project's checkout (the path is in their commands); then only that project's record is searched for the
+// experiment. With no checkout in the commands, each project's record is tried in turn, the first project first.
+import { FIRST_PROJECT } from './types.ts';
 
 export interface QueueJob {
   id: number;
@@ -25,7 +30,8 @@ export interface QueueStage {
 
 export interface QueueNode {
   key: string;
-  experiment: string | null;   // the experiment's id in the record, when the Journal can tell
+  project: string | null;      // whose jobs these are: the project's id, when the Journal can tell (its record names them, or the commands run in its checkout)
+  experiment: string | null;   // the experiment's id in that project's record, when the Journal can tell
   name: string;                // what the queue calls it: "zero shift 20261129"
   analysis: number | null;     // the id of its [analysis] job; null for jobs no analysis job speaks for
   running: boolean;
@@ -125,12 +131,33 @@ function namesIn(command: string): string[] {
 }
 
 /**
- * The line, the one on the GPU first. `texts` is what the record says about each running or planned experiment
- * (its write-up, mostly), by id: a place in line is that experiment when the text names its queue script, note or
- * results folder. Failing that, the number its analysis job was given (`--experiment 60`) is believed if it is in
- * `texts`.
+ * One project as the line is told of it: its checkout on the training machine ('' for none) and what its record says
+ * about each experiment that can be in line, by key. `numbers`: a started experiment's number, when it is not its
+ * key, to its key, so `--experiment 82` finds the one filed under 9001.
  */
-export function buildQueue(raw: string, texts: Record<string, string>, host: string, readAt: number): GpuQueueView {
+export interface QueueProject { id: string; root: string; texts: Record<string, string>; numbers?: Record<string, string> }
+
+const escaped = (text: string) => text.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&');
+/** The project whose checkout the commands run in: its path is in one of them (the longest path, when checkouts nest). */
+function projectInCommands(projects: QueueProject[], commands: string[]): QueueProject | null {
+  let found: QueueProject | null = null;
+  for (const project of projects) {
+    const root = project.root.replace(/\/+$/, '');
+    if (root === '' || (found && found.root.length >= root.length)) continue;
+    const at = new RegExp(`${escaped(root)}(?=[/\\s'";&|)]|$)`);
+    if (commands.some((command) => at.test(command))) found = project;
+  }
+  return found;
+}
+
+/**
+ * The line, the one on the GPU first. `projects` is every project, the first first, with what its record says about
+ * each running or planned experiment (its write-up, mostly), by key: a place in line is that experiment when the text
+ * names its queue script, note or results folder. Failing that, the experiment its analysis job was given
+ * (`--experiment 60`, a key or a started one's number) is believed if it is in the texts. A plain record of texts is the first project's alone.
+ */
+export function buildQueue(raw: string, projects: QueueProject[] | Record<string, string>, host: string, readAt: number): GpuQueueView {
+  const known: QueueProject[] = Array.isArray(projects) ? projects : [{ id: FIRST_PROJECT, root: '', texts: projects }];
   const { gpu, machine, now, jobs, starts } = parseReading(raw);
   const clock = now ?? readAt;
   const byId = new Map(jobs.map((job) => [job.id, job]));
@@ -161,7 +188,35 @@ export function buildQueue(raw: string, texts: Record<string, string>, host: str
   for (const job of jobs) if (active(job) && !taken.has(job.id)) loose.set(prefixOf(job.label) || job.label || 'job', [...(loose.get(prefixOf(job.label) || job.label || 'job') ?? []), job]);
   for (const [prefix, members] of loose) groups.push({ key: `loose-${prefix}`, names: [prefix], given: null, analysis: null, members });
 
-  const flatTexts = Object.entries(texts).map(([id, text]) => [id, flat(text)] as const);
+  const flatTexts = new Map(known.map((project) => [project.id, Object.entries(project.texts).map(([id, text]) => [id, flat(text)] as const)]));
+  // In one project's record: the most exact name that only one experiment's text holds decides. A name several hold
+  // (two experiments queued by one script) decides nothing, unless the number the job was given is one of them.
+  // The experiment the number its analysis job was given names: its key, or a started one's number.
+  const givenKey = (project: QueueProject, given: string | null): string | null => {
+    if (given === null) return null;
+    if (given in project.texts) return given;
+    const key = project.numbers?.[given];
+    return key !== undefined && key in project.texts ? key : null;
+  };
+  const byName = (project: QueueProject, names: string[], given: string | null): { match: string | null; held: boolean } => {
+    const mine = givenKey(project, given);
+    let shared: string[] = [];
+    for (const name of names.map(flat).filter((each) => each.length >= 6)) {
+      const holders = flatTexts.get(project.id)!.filter(([, text]) => text.includes(name)).map(([id]) => id);
+      if (holders.length === 1) return { match: holders[0], held: true };
+      if (holders.length > 1 && shared.length === 0) shared = holders;
+    }
+    return { match: mine !== null && shared.includes(mine) ? mine : null, held: shared.length > 0 };
+  };
+  /** Whose jobs a place is, and which experiment of that project's record. */
+  const placeOf = (group: { names: string[]; given: string | null; members: QueueJob[] }): { project: string | null; experiment: string | null } => {
+    const home = projectInCommands(known, group.members.map((job) => job.command));
+    const tried = (home ? [home] : known).map((project) => ({ project, ...byName(project, group.names, group.given) }));
+    // Names first, in every project; only then the number the job was given, where no name was held.
+    const hit = tried.find((t) => t.match !== null)
+      ?? tried.filter((t) => !t.held && givenKey(t.project, group.given) !== null).map((t) => ({ ...t, match: givenKey(t.project, group.given) }))[0];
+    return { project: hit?.project.id ?? home?.id ?? null, experiment: hit?.match ?? null };
+  };
   const nodes = groups.map((group): QueueNode => {
     const members = [...group.members].sort((a, b) => a.id - b.id);
     const stages: QueueStage[] = [];
@@ -183,19 +238,11 @@ export function buildQueue(raw: string, texts: Record<string, string>, host: str
       return started === undefined ? each : Math.max(0, each - (clock - started) / 1000);
     });
     const ran = members.filter((job) => !active(job) && starts.has(job.id)).map((job) => starts.get(job.id)!);
-    // The most exact name that only one experiment's text holds decides. A name several hold (two experiments
-    // queued by one script) decides nothing, unless the number the job was given is one of them.
-    const given = group.given !== null && group.given in texts ? group.given : null;
-    let match: string | null = null, shared: string[] = [];
-    for (const name of group.names.map(flat).filter((each) => each.length >= 6)) {
-      const holders = flatTexts.filter(([, text]) => text.includes(name)).map(([id]) => id);
-      if (holders.length === 1) { match = holders[0]; break; }
-      if (holders.length > 1 && shared.length === 0) shared = holders;
-    }
-    if (match === null) match = shared.length > 0 ? (given !== null && shared.includes(given) ? given : null) : given;
+    const place = placeOf(group);
     return {
       key: group.key,
-      experiment: match,
+      project: place.project,
+      experiment: place.experiment,
       name: (group.names[group.names.length - 1] ?? 'jobs').replace(/[_-]+/g, ' '),
       analysis: group.analysis,
       running: current !== null,

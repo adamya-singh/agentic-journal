@@ -3,8 +3,10 @@
 // On the GPU: the training machine's queue as a line of experiments, the one on the GPU at the left, then who is
 // next, each a box that opens its experiment's workspace. The line is read from the machine's task spooler
 // (lib/experiments/queue.ts); the times with "about" are estimates from how long finished jobs of the same kind took.
+// One GPU serves every project, so the line is the same whichever project shows: a place of another project carries
+// that project's name and is drawn a little quieter, and pressing it shows that project.
 import React from 'react';
-import type { ExperimentsView } from '@/lib/experiments/types';
+import { shownNumber, type Direction, type Experiment, type ExperimentsView, type ProjectSummary } from '@/lib/experiments/types';
 import type { GpuQueueView, QueueNode, QueueStage } from '@/lib/experiments/queue';
 import { HUES } from './experiments-css';
 import { SceneCanvas } from './SceneCanvas';
@@ -37,9 +39,26 @@ const pipStyle = (stage: QueueStage): React.CSSProperties => {
   return done <= 0 ? {} : { background: `linear-gradient(90deg,${colour} ${done}%,var(--gq-rest) ${done}%)` };
 };
 
-function Node({ node, place, next, view, now, onOpen }: { node: QueueNode; place: number; next: boolean; view: ExperimentsView; now: number; onOpen: (id: string) => void }) {
-  const experiment = node.experiment === null ? null : view.experiments.find((e) => e.id === node.experiment) ?? null;
-  const direction = experiment ? view.directions.find((d) => d.id === experiment.direction) : undefined;
+/** The projects not showing, for the places of theirs: every project's name, and the records of the others. */
+export interface Others { projects: ProjectSummary[]; views: Record<string, ExperimentsView> }
+/** Opens an experiment of a project: the showing one's in place, another's by showing that project first. */
+export type OpenIn = (id: string, project: string) => void;
+
+/**
+ * Who a place on the GPU is for: the experiment, its direction and its project, and the project's name when it is not
+ * the one showing. A place whose project the Journal could not tell is read against the showing record.
+ */
+export function placeOf(project: string | null, id: string | null, view: ExperimentsView, others: Others): { project: string; tag: string | null; experiment: Experiment | null; direction: Direction | undefined } {
+  const whose = project ?? view.id, own = whose === view.id;
+  const record = own ? view : others.views[whose] ?? null;
+  const experiment = id === null || record === null ? null : record.experiments.find((e) => e.id === id) ?? null;
+  const direction = experiment && record ? record.directions.find((d) => d.id === experiment.direction) : undefined;
+  return { project: whose, tag: own ? null : others.projects.find((p) => p.id === whose)?.name ?? whose, experiment, direction };
+}
+
+/** One place in the GPU's line. */
+export function QueuePlace({ node, place, next, view, others, now, onOpen }: { node: QueueNode; place: number; next: boolean; view: ExperimentsView; others: Others; now: number; onOpen: OpenIn }) {
+  const { project, tag, experiment, direction } = placeOf(node.project, node.experiment, view, others);
   const stage = node.stages[node.stage];
   const left = node.jobs.total - node.jobs.done - node.jobs.failed;
   const state = node.running
@@ -51,8 +70,8 @@ function Node({ node, place, next, view, now, onOpen }: { node: QueueNode; place
       <span className="gq-top">
         <span className="gq-pic xh-pic"><SceneCanvas scene={experiment?.picture || 'stack'} sharp={2} label="" /></span>
         <span className="gq-who">
-          <span className="gq-brow">{experiment && <b>{experiment.id}</b>}<span className="gq-state">{state}</span></span>
-          <span className="gq-brow"><span>{experiment ? direction?.name ?? 'No direction' : 'Not in the record'}</span></span>
+          <span className="gq-brow">{experiment && shownNumber(experiment) !== '' && <b>{shownNumber(experiment)}</b>}<span className="gq-state">{state}</span></span>
+          <span className="gq-brow">{tag !== null && <span className="gq-proj">{tag}</span>}<span>{experiment ? direction?.name ?? 'No direction' : 'Not in the record'}</span></span>
         </span>
       </span>
       <span className="gq-q">{experiment ? experiment.question : node.name}</span>
@@ -76,13 +95,13 @@ function Node({ node, place, next, view, now, onOpen }: { node: QueueNode; place
     </>
   );
   const style = { '--c': HUES[(direction?.hue ?? 9) % 10] } as React.CSSProperties;
-  const words = `Place ${place} in line, ${node.running ? 'running now' : 'waiting'}: ${experiment ? `experiment ${experiment.id}, ${experiment.question}` : node.name}`;
+  const words = `Place ${place} in line, ${node.running ? 'running now' : 'waiting'}: ${experiment ? `${tag !== null ? `${tag}, ` : ''}${shownNumber(experiment) === '' ? 'a planned experiment' : `experiment ${shownNumber(experiment)}`}, ${experiment.question}` : node.name}`;
   return experiment
-    ? <button type="button" className={`gq-node${node.running ? ' on' : ''}`} style={style} aria-label={`${words}. Opens its workspace.`} onClick={() => onOpen(experiment.id)}>{inside}</button>
+    ? <button type="button" className={`gq-node${node.running ? ' on' : ''}${tag === null ? '' : ' other'}`} style={style} aria-label={`${words}. ${tag === null ? 'Opens its workspace.' : `Shows ${tag} and opens its workspace.`}`} onClick={() => onOpen(experiment.id, project)}>{inside}</button>
     : <div className={`gq-node loose${node.running ? ' on' : ''}`} style={style} aria-label={words} title="The Journal could not tell which experiment these jobs belong to.">{inside}</div>;
 }
 
-export function GpuQueue({ view, onOpen, onOpenGpu }: { view: ExperimentsView; onOpen: (id: string) => void; onOpenGpu: () => void }) {
+export function GpuQueue({ view, others, onOpen, onOpenGpu }: { view: ExperimentsView; others: Others; onOpen: OpenIn; onOpenGpu: () => void }) {
   const [queue, setQueue] = React.useState<GpuQueueView | null>(null);
   const [now, setNow] = React.useState(() => Date.now());
   // Read on load, every 20 seconds while the tab is in view, and when it comes back.
@@ -140,7 +159,7 @@ export function GpuQueue({ view, onOpen, onOpenGpu }: { view: ExperimentsView; o
             {queue.nodes.map((node, index) => (
               <React.Fragment key={node.key}>
                 <span className={`gq-link${index === 0 && node.running ? ' hot' : ''}`} aria-hidden="true" />
-                <Node node={node} place={index + 1} next={index === queue.nodes.findIndex((n) => !n.running)} view={view} now={now} onOpen={onOpen} />
+                <QueuePlace node={node} place={index + 1} next={index === queue.nodes.findIndex((n) => !n.running)} view={view} others={others} now={now} onOpen={onOpen} />
               </React.Fragment>
             ))}
             {queue.nodes.length === 0 && <span className="gq-none">The GPU is idle.</span>}
