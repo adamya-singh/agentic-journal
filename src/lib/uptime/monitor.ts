@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { backendDataDir, writeJsonFileAtomic } from '@/lib/backend-data';
 import { parseJsonObjectOutput, runOpenClawCli } from '@/lib/openclaw-cron';
+import { lastOkFromRuns, recurringJobs, toCronJob, type CronJob, type RawCronJob } from './cron-jobs';
 import {
   addCronRun,
   addEventNotesToDays,
@@ -77,6 +78,12 @@ interface UptimeStore {
   runs: Record<string, DayMap>;
   cronCursor: Record<string, number>;
   cronJobs: CronJobMeta[];
+  /** Per job id, the newest ok run seen in the run log (ms). */
+  cronLastOk: Record<string, number>;
+  /** Per job id, the summary of the newest finished run seen in the run log (cut to 1,000 characters). */
+  cronLastSummary: Record<string, string>;
+  /** The recurring jobs as the last check read them; null when the gateway could not list them. */
+  crons: CronJob[] | null;
   current: Record<string, CurrentCheck>;
   lastSampleAt?: number;
 }
@@ -301,7 +308,7 @@ function storePath(): string {
 }
 
 function emptyStore(): UptimeStore {
-  return { version: 1, samples: {}, journal: {}, runs: {}, cronCursor: {}, cronJobs: [], current: {} };
+  return { version: 1, samples: {}, journal: {}, runs: {}, cronCursor: {}, cronJobs: [], cronLastOk: {}, cronLastSummary: {}, crons: null, current: {} };
 }
 
 function readStore(): UptimeStore {
@@ -470,23 +477,6 @@ async function probeGateway(checks: Checks): Promise<void> {
 /** Errors that mean the model, not the task, failed. */
 const MODEL_ERROR = /\b(429|503|quota|rate.?limit|resource.?exhausted|overloaded|vertex|model|provider|unavailable)\b/i;
 
-interface RawCronJob {
-  id?: string;
-  name?: string;
-  displayName?: string;
-  description?: string;
-  enabled?: boolean;
-  schedule?: { kind?: string };
-  state?: {
-    lastRunAtMs?: number;
-    lastRunStatus?: string;
-    consecutiveErrors?: number;
-    nextRunAtMs?: number;
-    runningAtMs?: number;
-    lastError?: string;
-  };
-}
-
 async function probeCron(store: UptimeStore, checks: Checks, now: number): Promise<void> {
   let jobs: RawCronJob[];
   try {
@@ -494,13 +484,14 @@ async function probeCron(store: UptimeStore, checks: Checks, now: number): Promi
     if (!parsed || !Array.isArray(parsed.jobs)) throw new Error('No job list');
     jobs = parsed.jobs as RawCronJob[];
   } catch {
+    store.crons = null;
     for (const job of store.cronJobs) {
       checks[cronComponentId(job.id)] = { status: 'unknown', detail: 'Could not read automations from the gateway' };
     }
     return;
   }
   // One-shot reminders aren't services; only recurring automations get a row.
-  const recurring = jobs.filter((job) => job.id && job.name && job.schedule?.kind !== 'at');
+  const recurring = recurringJobs(jobs);
   store.cronJobs = recurring.map((job) => ({
     id: job.id!,
     name: job.displayName || job.name!,
@@ -533,6 +524,10 @@ async function probeCron(store: UptimeStore, checks: Checks, now: number): Promi
     }
     await syncCronRuns(store, job);
   }
+  store.crons = recurring.map((job) => {
+    const lastOk = lastOkFromRuns(store.cronLastOk[job.id!], store.runs[cronComponentId(job.id!)], now);
+    return toCronJob(job, lastOk, store.cronLastSummary[job.id!]);
+  });
 }
 
 /** Pulls runs newer than the cursor so history outlives OpenClaw's capped run log. */
@@ -569,9 +564,12 @@ async function syncCronRuns(store: UptimeStore, job: RawCronJob): Promise<void> 
         break;
       }
       if (entry.action !== 'finished') continue;
+      if (ts > newest) store.cronLastSummary[job.id!] = typeof entry.summary === 'string' ? entry.summary.slice(0, 1000) : '';
       newest = Math.max(newest, ts);
+      const at = typeof entry.runAtMs === 'number' ? entry.runAtMs : ts;
+      if (entry.status === 'ok') store.cronLastOk[job.id!] = Math.max(store.cronLastOk[job.id!] ?? 0, at);
       addCronRun(days, {
-        at: typeof entry.runAtMs === 'number' ? entry.runAtMs : ts,
+        at,
         status: String(entry.status ?? 'ok'),
         error: typeof entry.error === 'string' ? entry.error : undefined,
       });

@@ -1,0 +1,222 @@
+import type { BookmarkMediaIndex, BookmarkSource, BookmarkState, BookmarkTranscripts } from '@/lib/bookmarks/types';
+import { jobOff } from '../kit/jobs';
+import type { LiveCheck, LiveContext } from '../kit/types';
+import { after, DAY_MS, day, HOUR_MS, latest, names, num, oldest, plural } from '../kit/words';
+
+/** The feed curator runs daily at 7:00 (src/lib/media/feed-cron.ts); a day and two hours allows for a slow pass. */
+const FEED_WITHIN_MS = 26 * HOUR_MS;
+/**
+ * A download in the manager's queue that has not finished in 3 days is stuck. The acquisition worker reconciles every
+ * 30 seconds and searches again every 6 hours when a search found nothing (src/lib/media/acquisition-worker.ts), so a
+ * season normally lands within a day.
+ */
+const STUCK_MS = 3 * DAY_MS;
+/** IMDb syncs only when he presses Refresh IMDb (docs/media.md): nothing in the app schedules it. */
+const IMDB_WITHIN_MS = 7 * DAY_MS;
+/** The X refresh is due 3 days after the last one and runs at the next Action Cards pass (7:30 or 17:30). */
+const BOOKMARKS_WITHIN_MS = 4 * DAY_MS;
+
+/** media/youtube.json (src/lib/media/youtube-store.ts): when the last sync finished. */
+interface YouTubeFile { lastSyncAt?: string }
+/** media/state.json (src/lib/media/store.ts): the media worker's jobs, oldest first, and the last IMDb library sync. */
+interface MediaState {
+  syncedAt?: string;
+  jobs?: { action: string; status: string; titleId?: string; createdAt: string; finishedAt?: string; error?: string }[];
+}
+/** media/feed.json (src/lib/media/feed-store.ts): the feed's items and the curator's passes, oldest first. */
+interface FeedFile { items: Record<string, { state: string }>; curator: { runs: { at: string; added: number }[] } }
+/** media/acquisition.json (src/lib/media/acquisition-store.ts): what he marked for download and what is on disk. */
+interface Acquisition {
+  title: string;
+  kind: 'film' | 'series';
+  seasons: number[];
+  wanted: boolean;
+  status: string;
+  note?: string;
+  items: { key: string }[];
+  searchedAt?: string;
+}
+interface AcquisitionFile { requests: Record<string, Acquisition> }
+/** media/unwind.json (src/lib/media/unwind-store.ts): each show's episodes, as the acquisition worker copies them. */
+interface UnwindFile { shows: Record<string, { episodes?: { key: string; season: number; airdate?: string }[] }> }
+/** media/tbpn.json (src/lib/media/tbpn.ts): the Diet TBPN playlist, refreshed when the page is open. */
+interface TbpnFile { syncedAt?: string; attemptedAt?: string; error?: string; episodes: Record<string, { publishedAt?: string }> }
+
+/**
+ * What a title still lacks: the aired episodes of its wanted seasons with no file, ['film'] for a film without its
+ * file, ['all'] for a series with no file whose episodes the worker has not listed yet.
+ */
+function missing(r: Acquisition, episodes: { key: string; season: number; airdate?: string }[], now: Date): string[] {
+  if (r.kind === 'film') return r.items.length ? [] : ['film'];
+  const have = new Set(r.items.map((item) => item.key));
+  const aired = episodes.filter((ep) => r.seasons.includes(ep.season) && ep.airdate && Date.parse(ep.airdate) <= now.getTime());
+  if (!aired.length) return r.items.length ? [] : ['all'];
+  return aired.filter((ep) => !have.has(ep.key)).map((ep) => ep.key);
+}
+
+/** Every title marked for download, with what it still lacks. */
+function wanted(ctx: LiveContext) {
+  const requests = ctx.json<AcquisitionFile>('media/acquisition.json')?.requests ?? {};
+  const shows = ctx.json<UnwindFile>('media/unwind.json')?.shows ?? {};
+  return Object.entries(requests)
+    .filter(([, r]) => r.wanted)
+    .map(([id, r]) => ({ ...r, missing: missing(r, shows[id]?.episodes ?? [], ctx.now) }));
+}
+
+export const checks: LiveCheck[] = [
+  {
+    // The media worker syncs once a day and retries every hour after a failure (src/lib/media/worker.ts).
+    result: 'media.youtube-sync',
+    check(ctx) {
+      const last = ctx.json<YouTubeFile>('media/youtube.json')?.lastSyncAt;
+      if (last && ctx.now.getTime() - Date.parse(last) < DAY_MS) {
+        return { state: 'arriving', detail: `Synced ${day(last)}.`, lastArrivedAt: last };
+      }
+      const since = last && after(last, DAY_MS);
+      const none = last ? `No sync since ${day(last)}.` : 'YouTube history has never synced.';
+      const sync = ctx.json<MediaState>('media/state.json')?.jobs?.filter((job) => job.action === 'youtube-sync').pop();
+      if (sync?.status === 'failed' && /sign in/i.test(sync.error ?? '')) {
+        return { state: 'waiting-on-you', detail: `${none} Sign in to YouTube in OpenClaw's browser.`, since, lastArrivedAt: last };
+      }
+      const why = sync?.status === 'failed' ? ` ${sync.error ?? 'The last sync failed.'}` : '';
+      return { state: 'not-arriving', detail: `${none}${why}`, since, lastArrivedAt: last };
+    },
+  },
+  {
+    result: 'media.feed-pass',
+    check(ctx) {
+      const feed = ctx.json<FeedFile>('media/feed.json');
+      const last = feed?.curator.runs.at(-1)?.at;
+      const fresh = Object.values(feed?.items ?? {}).filter((item) => item.state === 'new').length;
+      if (last && ctx.now.getTime() - Date.parse(last) < FEED_WITHIN_MS) {
+        if (fresh) return { state: 'arriving', detail: `Curated ${day(last)}; ${plural(fresh, 'new item')} to show.`, lastArrivedAt: last };
+        return { state: 'not-arriving', detail: `Curated ${day(last)}, but the feed has nothing new to show.`, lastArrivedAt: last };
+      }
+      const job = ctx.cron('Agentic Journal Feed Curator');
+      if (!job?.enabled) return { ...jobOff(job, 'The Feed Curator job'), lastArrivedAt: last };
+      const none = last ? `No curator pass since ${day(last)}.` : 'The feed has never had a curator pass.';
+      return { state: 'not-arriving', detail: `${none} ${job.lastError ?? ''}`, since: last && after(last, FEED_WITHIN_MS), lastArrivedAt: last };
+    },
+  },
+  {
+    // "Flagged" is Needs attention; "stuck" is any other state short of Ready. Either is wrong once every file is there.
+    result: 'media.download-clean',
+    check(ctx) {
+      const all = wanted(ctx);
+      const wrong = all.filter((r) => r.status !== 'ready' && r.missing.length === 0).map((r) => r.title);
+      if (wrong.length) {
+        return { state: 'not-arriving', detail: `${names(wrong)} ${wrong.length === 1 ? 'is' : 'are'} flagged or stuck with every file on disk.` };
+      }
+      return { state: 'arriving', detail: `No download is flagged while its files are present (${plural(all.length, 'title')}).` };
+    },
+  },
+  {
+    // searchedAt is when the worker sent the search for what he asked; it stays put once a file or a queue entry exists.
+    result: 'media.download',
+    check(ctx) {
+      const short = wanted(ctx).filter((r) => r.missing.length);
+      const choose = short.filter((r) => /choose seasons/i.test(r.note ?? '')).map((r) => r.title);
+      if (choose.length) return { state: 'waiting-on-you', detail: `Choose seasons to download for ${names(choose)}.` };
+      const stuck = short.filter((r) => r.searchedAt && ctx.now.getTime() - Date.parse(r.searchedAt) > STUCK_MS);
+      if (stuck.length) {
+        const first = oldest(stuck.map((r) => r.searchedAt!));
+        const what = stuck.map((r) => (r.kind === 'film' || r.missing[0] === 'all' ? r.title : `${r.title} (${plural(r.missing.length, 'episode')})`));
+        return { state: 'not-arriving', detail: `Searched ${day(first)}, still not on disk: ${names(what)}.`, since: after(first, STUCK_MS) };
+      }
+      if (short.length) return { state: 'arriving', detail: `${names(short.map((r) => r.title))} on the way; none older than 3 days.` };
+      return { state: 'arriving', detail: 'Everything marked for download is on disk.' };
+    },
+  },
+  {
+    result: 'media.imdb-in',
+    check(ctx) {
+      const media = ctx.json<MediaState>('media/state.json');
+      const last = media?.syncedAt;
+      if (last && ctx.now.getTime() - Date.parse(last) < IMDB_WITHIN_MS) {
+        return { state: 'arriving', detail: `IMDb library synced ${day(last)}.`, lastArrivedAt: last };
+      }
+      const none = last ? `No IMDb sync since ${day(last)}.` : 'The IMDb library has never synced.';
+      const sync = media?.jobs?.filter((job) => job.action === 'sync').pop();
+      const why = sync?.status === 'failed' ? ` ${sync.error ?? ''}` : ' Press Refresh IMDb on Media.';
+      return { state: 'waiting-on-you', detail: `${none}${why}`, since: last && after(last, IMDB_WITHIN_MS), lastArrivedAt: last };
+    },
+  },
+  {
+    // A failed IMDb write waits for an explicit retry (docs/media.md); a later success of the same change clears it.
+    result: 'media.imdb-out',
+    check(ctx) {
+      const jobs = (ctx.json<MediaState>('media/state.json')?.jobs ?? []).filter((job) => ['rating', 'seen', 'watchlist'].includes(job.action));
+      const left = jobs.filter(
+        (job, i) => job.status === 'failed' && !jobs.slice(i + 1).some((later) => later.action === job.action && later.titleId === job.titleId && later.status === 'succeeded'),
+      );
+      const lastOk = jobs.filter((job) => job.status === 'succeeded').pop()?.finishedAt;
+      if (!left.length) return { state: 'arriving', detail: 'No IMDb change failed and was left.', lastArrivedAt: lastOk };
+      const since = left[0].finishedAt ?? left[0].createdAt;
+      const what = `${plural(left.length, 'IMDb change')} failed since ${day(since)} and ${left.length === 1 ? 'waits' : 'wait'} for a retry.`;
+      // Every message the worker gives a write that could not reach IMDb asks him to check the sign-in or a CAPTCHA.
+      if (left.every((job) => /login|sign in|captcha|account/i.test(job.error ?? ''))) {
+        return { state: 'waiting-on-you', detail: `${what} Check IMDb in OpenClaw's browser.`, since, lastArrivedAt: lastOk };
+      }
+      return { state: 'not-arriving', detail: what, since, lastArrivedAt: lastOk };
+    },
+  },
+  {
+    // The page refreshes the playlist when it is opened and the list is over 30 minutes old (src/lib/media/tbpn.ts).
+    result: 'media.tbpn',
+    check(ctx) {
+      const tbpn = ctx.json<TbpnFile>('media/tbpn.json');
+      const last = tbpn?.syncedAt;
+      if (tbpn?.error && tbpn.attemptedAt !== last) {
+        return { state: 'not-arriving', detail: `Last refresh failed ${day(tbpn.attemptedAt!)}: ${tbpn.error}`, since: tbpn.attemptedAt, lastArrivedAt: last };
+      }
+      if (!last) return { state: 'not-arriving', detail: 'The TBPN playlist has never synced.' };
+      const from = Date.parse(last) - 60 * DAY_MS;
+      const recent = Object.values(tbpn.episodes).filter((ep) => ep.publishedAt && Date.parse(ep.publishedAt) >= from).length;
+      if (!recent) return { state: 'not-arriving', detail: `Synced ${day(last)}, but no episode is from the last 60 days.`, lastArrivedAt: last };
+      return { state: 'arriving', detail: `Synced ${day(last)} with ${plural(recent, 'episode')} from the last 60 days.`, lastArrivedAt: last };
+    },
+  },
+  {
+    // The Action Cards job refreshes from X when 3 days have passed (src/lib/action-cards/digest.ts) and never retries.
+    result: 'media.bookmarks-sync',
+    check(ctx) {
+      const state = ctx.json<BookmarkState>('bookmarks/state.json');
+      const last = state?.lastSyncAt;
+      if (last && ctx.now.getTime() - Date.parse(last) < BOOKMARKS_WITHIN_MS) {
+        return { state: 'arriving', detail: `Synced ${day(last)}.`, lastArrivedAt: last };
+      }
+      const none = last ? `No sync since ${day(last)}.` : 'X bookmarks have never synced.';
+      const since = last && after(last, BOOKMARKS_WITHIN_MS);
+      const job = state?.job;
+      // A paused sync blocks every new one until he resumes or cancels it (src/lib/bookmarks/sync.ts).
+      if (job?.status === 'paused') {
+        const why = (job.reason ?? '').split('. ')[0].replace(/\.$/, '');
+        return { state: 'waiting-on-you', detail: `${none} Paused ${day(job.updatedAt)} (${why}): resume or cancel it.`, since: job.updatedAt, lastArrivedAt: last };
+      }
+      if ((job?.status === 'running' || job?.status === 'queued') && ctx.now.getTime() - Date.parse(job.updatedAt) > HOUR_MS) {
+        return { state: 'not-arriving', detail: `${none} A sync has hung since ${day(job.updatedAt)}.`, since: job.updatedAt, lastArrivedAt: last };
+      }
+      const cron = ctx.cron('Agentic Journal Action Cards');
+      if (!cron?.enabled) {
+        const off = jobOff(cron, 'The Action Cards job');
+        return { ...off, detail: `${none} ${off.detail}`, lastArrivedAt: last };
+      }
+      return { state: 'not-arriving', detail: none, since, lastArrivedAt: last };
+    },
+  },
+  {
+    // Files and transcripts come from npm run bookmarks:videos and bookmarks:transcripts; nothing runs them on a schedule.
+    result: 'media.bookmarks-video',
+    check(ctx) {
+      const sources = ctx.json<Record<string, BookmarkSource>>('bookmarks/sources.json') ?? {};
+      const files = ctx.json<BookmarkMediaIndex>('bookmarks/media.json') ?? {};
+      const transcripts = ctx.json<BookmarkTranscripts>('bookmarks/transcripts.json') ?? {};
+      const videos = Object.values(sources).flatMap((post) => post.media.flatMap((m, i) => (m.type === 'photo' ? [] : [`${post.id}:${i}`])));
+      const lacking = videos.filter((key) => !files[key] || !(key in transcripts)).length;
+      const lastSaved = latest(Object.values(files).map((file) => file.savedAt));
+      if (!lacking) return { state: 'arriving', detail: `All ${plural(videos.length, 'bookmarked video')} have a file and a transcript.`, lastArrivedAt: lastSaved };
+      const saved = lastSaved ? ` None saved since ${day(lastSaved)}.` : '';
+      return { state: 'not-arriving', detail: `${num(lacking)} of ${plural(videos.length, 'bookmarked video')} lack a file or a transcript.${saved}`, lastArrivedAt: lastSaved };
+    },
+  },
+];

@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Info, Loader2, MinusSquare, PlusSquare, RefreshCw } from 'lucide-react';
 import { AppHeader } from '@/components/AppHeader';
+import { ResultsSection } from '@/components/ResultsSection';
 import type { BarLevel, ComponentStatus, DayBar } from '@/lib/uptime/history';
 import type { UptimeComponentView, UptimeGroupView, UptimeView } from '@/lib/uptime/monitor';
 
@@ -265,6 +266,8 @@ export default function UptimePage() {
             </ul>
           </div>
         )}
+
+        <ResultsSection />
 
         <p className="mb-2 mt-10 text-right text-sm text-gray-500 sm:mt-14 dark:text-gray-400">
           Uptime over the past <span className="sm:hidden">{MOBILE_DAYS}</span>
