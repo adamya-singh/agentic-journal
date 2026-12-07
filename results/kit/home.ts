@@ -1,0 +1,83 @@
+// The fake home a test Journal runs in: wiped and rebuilt for every Journal. It holds the live skills, the workspace
+// files the agent reads, and a copy of this checkout's Journal (code only, an empty data folder, node_modules linked);
+// then every production path in it is moved into the fake home and port 3000 becomes the test port.
+import { execFileSync } from 'child_process';
+import * as fs from 'fs';
+import * as path from 'path';
+
+export const SANDBOX = '/home/openclaw/aj-results-sandbox';
+export const JOURNAL = `${SANDBOX}/projects/agentic-journal`;
+export const DATA = `${JOURNAL}/src/backend/data`;
+export const WORKSPACE = `${SANDBOX}/.openclaw/workspace`;
+export const PORT = 3199;
+
+const LIVE_SKILLS = '/home/openclaw/agent-skills';
+const LIVE_WORKSPACE = '/home/openclaw/.openclaw/workspace';
+const WORKSPACE_FILES = [
+  'AGENTS.md', 'SOUL.md', 'USER.md', 'IDENTITY.md', 'MEMORY.md', 'AGENTIC-JOURNAL-CAPTURE-PRIORITIZE.md',
+  'AGENTIC-JOURNAL-CHECK-IN.md', 'AGENTIC-JOURNAL-JOB-POSTINGS-DAILY.md', 'AGENTIC-JOURNAL-MORNING-PICK.md',
+  'canvas_to_journal_skill_context.md', 'compass/short-term/compass.md',
+];
+const CHECKOUT = path.resolve(import.meta.dirname, '../..');
+// Of the suite, only its kit (the test server, OpenClaw's stand-in, the fence): the agent must never read a check,
+// a world or a stand-in.
+const JOURNAL_PARTS = ['src', 'scripts', 'results/kit', 'package.json', 'tsconfig.json'];
+const NOT_COPIED = /^src\/backend\/(data|node_modules|\.mastra)\/|(^|\/)\.env|\.db(-shm|-wal)?$/;
+const RELOCATION: [RegExp, string][] = [
+  [/\/home\/openclaw\/(?!aj-results-)/g, `${SANDBOX}/`],
+  [/(127\.0\.0\.1|localhost):3000\b/g, `127.0.0.1:${PORT}`],
+];
+const PRODUCTION = /\/home\/openclaw\/(projects|agent-skills|\.openclaw)\/|(127\.0\.0\.1|localhost):3000\b/;
+
+/** The files git knows in `repo` under `parts` (tracked, or new and not ignored). */
+const gitFiles = (repo: string, parts: string[]) =>
+  execFileSync('git', ['-C', repo, 'ls-files', '-co', '--exclude-standard', ...parts], { encoding: 'utf-8' })
+    .split('\n').filter((rel) => rel && fs.statSync(path.join(repo, rel), { throwIfNoEntry: false })?.isFile());
+
+function copy(from: string, to: string): void {
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.copyFileSync(from, to);
+}
+
+/** Every file under `dir`, never through a link (readdir's `recursive` follows them, into node_modules). */
+function filesUnder(dir: string): string[] {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const at = path.join(dir, entry.name);
+    return entry.isDirectory() ? filesUnder(at) : entry.isFile() ? [at] : [];
+  });
+}
+
+function relocate(dir: string): void {
+  for (const file of filesUnder(dir)) {
+    const bytes = fs.readFileSync(file);
+    if (bytes.subarray(0, 8192).includes(0)) continue;
+    const text = bytes.toString('utf-8');
+    const moved = RELOCATION.reduce((t, [from, to]) => t.replace(from, to), text);
+    if (moved !== text) fs.writeFileSync(file, moved);
+  }
+}
+
+/** The first text files under `dirs` that still name a production path or port 3000. */
+function leftovers(dirs: string[]): string[] {
+  return dirs.flatMap(filesUnder).filter((file) => PRODUCTION.test(fs.readFileSync(file, 'utf-8'))).slice(0, 3);
+}
+
+export function buildHome(): void {
+  if (SANDBOX !== '/home/openclaw/aj-results-sandbox') throw new Error(`refusing to wipe ${SANDBOX}`);
+  fs.rmSync(SANDBOX, { recursive: true, force: true });
+  for (const rel of gitFiles(LIVE_SKILLS, ['skills'])) copy(path.join(LIVE_SKILLS, rel), path.join(SANDBOX, 'agent-skills', rel));
+  fs.mkdirSync(path.join(WORKSPACE, 'skills'), { recursive: true });
+  // The workspace's skills are links into the skills checkout, as in production.
+  for (const name of fs.readdirSync(path.join(LIVE_WORKSPACE, 'skills'))) {
+    fs.symlinkSync(path.join(SANDBOX, 'agent-skills', 'skills', name), path.join(WORKSPACE, 'skills', name));
+  }
+  for (const rel of WORKSPACE_FILES) copy(path.join(LIVE_WORKSPACE, rel), path.join(WORKSPACE, rel));
+  for (const rel of gitFiles(CHECKOUT, JOURNAL_PARTS)) {
+    if (!NOT_COPIED.test(rel)) copy(path.join(CHECKOUT, rel), path.join(JOURNAL, rel));
+  }
+  fs.mkdirSync(DATA, { recursive: true });
+  fs.symlinkSync(fs.realpathSync(path.join(CHECKOUT, 'node_modules')), path.join(JOURNAL, 'node_modules'));
+  relocate(SANDBOX);
+  const left = leftovers([path.join(SANDBOX, 'agent-skills'), WORKSPACE, path.join(JOURNAL, 'src'), path.join(JOURNAL, 'scripts')]);
+  if (left.length) throw new Error(`a production path is left in the fake home: ${left.join(', ')}`);
+}

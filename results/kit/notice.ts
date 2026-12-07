@@ -1,18 +1,20 @@
 // The daily results notice: one Telegram message, at the first tick from 09:00 (never in quiet hours) that finds a
-// result not arriving, switched off or waiting on him; at most one a local day. Nothing goes when all is arriving.
+// result broken in test, not arriving, switched off or waiting on him; at most one a local day. Nothing goes when all
+// is arriving and nothing is broken in test.
 // Only the Journal on its own data folder sends it: a test or a throwaway instance runs with BACKEND_DATA_DIR set or
 // outside production, and the CLI never loads this file. RESULTS_NOTIFY=0 turns it off.
 // Sent straight to Telegram's bot API (src/lib/telegram.ts): `openclaw message send` never exits, so retries resent.
 import { journalOriginFor } from '@/lib/same-origin';
 import { localDay, quietHours } from '@/lib/task-work';
 import { telegramAvailable, telegramSend, telegramSendArgs, telegramTarget } from '@/lib/telegram';
+import { brokenInTest } from './report';
 import type { ResultsState } from './state';
-import type { LiveState, ResultsReport } from './types';
+import type { LiveState, ResultLine, ResultsReport } from './types';
 
 export const NOTICE_FROM_HOUR = 9;
 const MAX_LINES = 8;
 
-/** Not arriving first, then switched off, then waiting on you. */
+/** After the results broken in test: not arriving, then switched off, then waiting on you. */
 const TOLD: LiveState[] = ['not-arriving', 'switched-off', 'waiting-on-you'];
 
 const onThisJournal = () => process.env.NODE_ENV === 'production' && !process.env.BACKEND_DATA_DIR;
@@ -24,15 +26,22 @@ export function noticeDue(state: ResultsState, now: Date): boolean {
   return state.noticeDay !== localDay(now);
 }
 
-/** The message, or null when every checked result is arriving. */
+/** What failed in test: the app check's sentence, else the agent's last run. */
+const testDetail = (result: ResultLine) => (result.app?.passed === false ? result.app.detail : result.agent!.last.detail);
+
+/** The message, or null when every checked result is arriving and nothing is broken in test. */
 export function noticeMessage(report: ResultsReport): string | null {
   const all = report.areas.flatMap((area) => area.results);
-  const lines = TOLD.flatMap((state) =>
-    all.filter((result) => result.live?.state === state).map((result) => `• ${result.sentence} — ${result.live!.detail}`),
-  );
+  const lines = [
+    ...all.filter(brokenInTest).map((result) => `• ${result.sentence} — Broken in test. ${testDetail(result)}`),
+    ...TOLD.flatMap((state) =>
+      all.filter((result) => result.live?.state === state).map((result) => `• ${result.sentence} — ${result.live!.detail}`),
+    ),
+  ];
   if (lines.length === 0) return null;
-  const { notArriving, switchedOff, waitingOnYou } = report.counts;
+  const { brokenInTest: broken, notArriving, switchedOff, waitingOnYou } = report.counts;
   const head = [
+    broken && `${broken} broken in test`,
     notArriving && `${notArriving} not arriving`,
     switchedOff && `${switchedOff} switched off`,
     waitingOnYou && `${waitingOnYou} waiting on you`,

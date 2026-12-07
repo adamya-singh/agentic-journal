@@ -57,70 +57,15 @@ export async function register(): Promise<void> {
     syncJobEmailUpdatesCron().then((result) => {
       if (!result.success) console.error('Job email updates cron reconcile failed:', result.error);
     }).catch((error) => console.error('Job email updates cron reconcile failed:', error));
-    // OA links that still have no preview (OpenClaw opens them without starting): retried here.
-    const { wakeAssessmentPreviewsIfDue } = await import('./app/api/jobs/assessment-preview-utils');
-    const wakePreviews = () => {
-      wakeAssessmentPreviewsIfDue().catch((error) => console.error('OA preview wake failed:', error));
-    };
+    // The five-minute pass (src/lib/server-timer.ts); three of its parts also run once, soon after start.
+    const { fiveMinutesPass, recordAssessments, topUpWideNet, wakePreviews } = await import('./lib/server-timer');
     setTimeout(wakePreviews, 90_000).unref();
-    // The task worker's runs that died get recovered and closed tasks forgotten; then OpenClaw is woken when a task is
-    // claimable (its cron otherwise only ticks every six hours). TASK_WORKER_DISABLED=1 turns both declaring and waking off.
-    const { reconcileTaskWork } = await import('./app/api/tasks/work/actions');
-    const { ensureTaskWorkerCron, wakeTaskWorker } = await import('./app/api/tasks/work/cron');
-    // While the sweep is on, tasks nobody handed over are sorted 30 to an OpenClaw turn (no tools) before the sweep may
-    // claim one; and once a day, from 09:00, one Telegram message says what is waiting on Adamya. Neither throws.
-    const { runTaskSortIfDue } = await import('./app/api/tasks/work/sort');
-    const { notifyNeedsYou } = await import('./app/api/tasks/work/notify');
-    // The far side of Sunrise: OpenClaw ranks the tasks with no deadline (one turn at a time, paced), its request to
-    // repurpose a slice goes to Telegram once, and overdue tasks get OpenClaw's check after a few days. None throws.
-    const { runFarRankIfDue } = await import('./app/api/tasks/far/rank');
-    const { notifySliceRequest } = await import('./lib/far-side/writer');
-    const { runLateChecksIfDue } = await import('./app/api/tasks/late-check/run');
+    // TASK_WORKER_DISABLED=1 turns both declaring the task worker's cron and waking it off.
+    const { ensureTaskWorkerCron } = await import('./app/api/tasks/work/cron');
     ensureTaskWorkerCron().catch((error) => console.error('Task worker cron:', error));
-    const reconcileTasks = () => {
-      try {
-        reconcileTaskWork();
-      } catch (error) {
-        console.error('Task work reconcile failed:', error);
-      }
-      void wakeTaskWorker();
-      void runTaskSortIfDue().then((result) => { if (result.decision === 'sorted') void wakeTaskWorker(); });
-      void notifyNeedsYou();
-      void runFarRankIfDue().catch((error) => console.error('Far rank failed:', error));
-      void notifySliceRequest().catch((error) => console.error('Far slice request notify failed:', error));
-      void runLateChecksIfDue().catch((error) => console.error('Late checks failed:', error));
-    };
-    // The wide net: every few hours, top the queue of unjudged SWE/MLE postings up from the public feed.
-    const { runWideNetImportIfDue } = await import('./app/api/jobs/wide-net/store');
-    const topUpWideNet = () => {
-      runWideNetImportIfDue().catch((error) => console.error('Wide net check failed:', error));
-    };
     setTimeout(topUpWideNet, 120_000).unref();
-    // Once a day, from 09:00: which applications are drafted and when each sends itself.
-    const { notifyApplicationsReadyForReview } = await import('./app/api/jobs/applications/review-notify');
-    // A message to a founder or hiring manager goes to Telegram as soon as it is drafted, a day before it sends.
-    const { notifyMessagesReadyToSend } = await import('./app/api/jobs/applications/message-notify');
-    // An OA task completed anywhere (the page, the CLI, OpenClaw) is recorded on its application.
-    const { recordAssessmentCompletions } = await import('./app/api/jobs/assessment-completion-utils');
-    const recordAssessments = () => {
-      try {
-        recordAssessmentCompletions();
-      } catch (error) {
-        console.error('OA completion sync failed:', error);
-      }
-    };
     setTimeout(recordAssessments, 45_000).unref();
-    const interval = setInterval(() => {
-      recordAssessments();
-      reconcileAndWakeJobApplicationWorker().catch((error) => {
-        console.error('Scheduled job application reconcile failed:', error);
-      });
-      topUpWideNet();
-      void notifyApplicationsReadyForReview();
-      void notifyMessagesReadyToSend();
-      wakePreviews();
-      reconcileTasks();
-    }, RECONCILE_INTERVAL_MS);
+    const interval = setInterval(() => void fiveMinutesPass(), RECONCILE_INTERVAL_MS);
     interval.unref();
 
     // OpenClaw fills in Horizon briefs in the background; Horizon loads nudge it too, this covers idle hours.

@@ -1,0 +1,164 @@
+// npm run results:agent [-- <name>] [-- --stand-in] [-- --save]
+// Runs every Agent scenario in results/agent (or the one named), each in a fresh test Journal: the world, the act (the
+// real agent, or with --stand-in the scenario's stand-in, which calls no model), then every sentence's check on the end
+// state. Prints one line per sentence, "works", "broken: <why>" or "not checked: <why>", and a closing line with the
+// model, seconds, tokens and peak memory. With --save each checked sentence is recorded in the data folder's
+// results/runs.json (never for a --stand-in run). A run that does not all work, or that the fence refused something
+// in, keeps its scratch folder under /home/openclaw/aj-results-runs (the agent's prompts, output and fence log are in
+// its agent/ folder, for the owner; the checks never read them).
+import * as fs from 'fs';
+import * as path from 'path';
+import { randomUUID } from 'crypto';
+import { backendDataDir } from '@/lib/backend-data';
+import { agentTurn, type AgentTurn } from './agent';
+import { SetupFailed, type AgentScenario, type Doors } from './checks';
+import { doors } from './doors';
+import { buildFence, newScratch, refused, startJournal } from './launcher';
+import { readList } from './list';
+import { saveAgentRun } from './runs';
+import { num, plural } from './words';
+
+type Scenario = AgentScenario<unknown>;
+type Line = { result: string; kind: 'works' | 'broken' | 'not checked'; why: string };
+
+const AGENT = path.resolve(import.meta.dirname, '../agent');
+const CRON_LIMIT_SECONDS = 900;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+async function loadScenarios(only: string | undefined): Promise<Scenario[]> {
+  const listed = new Set(readList().flatMap((area) => area.results.map((result) => result.id)));
+  const scenarios: Scenario[] = [];
+  for (const file of fs.readdirSync(AGENT).filter((name) => name.endsWith('.ts')).sort()) {
+    const scenario = (await import(path.join(AGENT, file))).default as Scenario;
+    const unknown = Object.keys(scenario.results).find((result) => !listed.has(result));
+    if (unknown) throw new Error(`results/agent/${file} checks ${unknown}, which is not in results/list.md`);
+    scenarios.push(scenario);
+  }
+  const chosen = scenarios.filter((scenario) => !only || scenario.name === only);
+  if (!chosen.length) throw new Error(`no Agent scenario named ${only}`);
+  return chosen;
+}
+
+/** The message a cron job carries, from the Journal's own declaration of it (`openclaw cron add --name … --message …`). */
+async function declaredCron(d: Doors, name: string): Promise<string> {
+  for (let tries = 0; tries < 20; tries++) {
+    for (const call of await d.sent()) {
+      const flag = (f: string) => call.args[call.args.indexOf(f) + 1];
+      if (call.via === 'openclaw' && call.args[1] === 'add' && flag('--name') === name) return flag('--message');
+    }
+    await sleep(500);
+  }
+  throw new SetupFailed(`setup failed at the cron "${name}": the Journal never declared it to OpenClaw`);
+}
+
+/** The message as OpenClaw's scheduler hands it to the agent: a cron header, then the time. */
+function cronPrompt(name: string, text: string): string {
+  const now = new Date();
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const part = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+    timeZone: zone, weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', hourCycle: 'h12',
+  }).formatToParts(now).map((p) => [p.type, p.value]));
+  const d = Number(part.day);
+  const suffix = d % 100 >= 11 && d % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][d % 10] ?? 'th';
+  const time = `${part.weekday}, ${part.month} ${d}${suffix}, ${part.year} - ${part.hour}:${part.minute} ${part.dayPeriod}`;
+  const utc = `${now.toISOString().replace('T', ' ').slice(0, 16)} UTC`;
+  return `[cron:${randomUUID()} ${name}] ${text}\nCurrent time: ${time} (${zone})\nReference UTC: ${utc}`;
+}
+
+/** Answers the turns the Journal hands to OpenClaw (results/kit/openclaw.ts) until `done` is settled and none waits. */
+async function serveTurns(scratch: string, done: Promise<unknown>, take: (prompt: string, limit: number) => Promise<AgentTurn>) {
+  let settled = false;
+  void done.finally(() => { settled = true; }).catch(() => {});
+  const dir = path.join(scratch, 'turns');
+  for (;;) {
+    const waiting = fs.readdirSync(dir).filter((f) => /^\d+\.json$/.test(f) && !fs.existsSync(path.join(dir, f.replace('.json', '.reply.json'))));
+    if (!waiting.length && settled) return;
+    for (const file of waiting) {
+      const { message: prompt, timeoutSeconds } = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf-8'));
+      const turn = await take(prompt, timeoutSeconds);
+      const reply = path.join(dir, file.replace('.json', '.reply.json'));
+      fs.writeFileSync(`${reply}.tmp`, JSON.stringify(turn.ok ? { reply: turn.reply } : { error: turn.reply }));
+      fs.renameSync(`${reply}.tmp`, reply);
+    }
+    if (!waiting.length) await sleep(500);
+  }
+}
+
+async function runScenario(scenario: Scenario, standIn: boolean): Promise<{ lines: Line[]; closing: string; turns: AgentTurn[] }> {
+  const scratch = newScratch(scenario.name);
+  const journal = await startJournal(scratch, scenario.on ?? []);
+  const d = doors(journal);
+  const turns: AgentTurn[] = [];
+  let lines: Line[];
+  let agentFailed = '';
+  try {
+    const w = await scenario.world(d);
+    let queue = Promise.resolve();
+    /** One turn at a time, by the real agent or the stand-in. */
+    const take = (prompt: string, limit: number) => {
+      const next = queue.then(async (): Promise<AgentTurn> => {
+        if (!standIn) return agentTurn(scratch, turns.length + 1, prompt, limit);
+        const started = Date.now();
+        const [ok, reply] = await scenario.standIn(d, w, prompt).then((text) => [true, text] as const, (error) => [false, message(error)] as const);
+        return { ok, reply, model: 'stand-in', seconds: Math.round((Date.now() - started) / 1000), tokens: 0, peakMb: 0 };
+      }).then((turn) => {
+        turns.push(turn);
+        if (!turn.ok) agentFailed = turn.reply;
+        return turn;
+      });
+      queue = next.then(() => {});
+      return next;
+    };
+    const { act } = scenario;
+    const acting = 'cron' in act
+      ? declaredCron(d, act.cron).then((text) => take(cronPrompt(act.cron, text), CRON_LIMIT_SECONDS))
+      : act.journal(d, w);
+    await Promise.all([acting, serveTurns(scratch, acting, take)]);
+    lines = [];
+    for (const [result, check] of Object.entries(scenario.results)) {
+      lines.push(await check(d, w).then(
+        (): Line => ({ result, kind: 'works', why: '' }),
+        (error): Line => ({ result, kind: 'broken', why: message(error) }),
+      ));
+    }
+  } catch (error) {
+    const why = error instanceof SetupFailed ? error.message : `the act failed: ${message(error)}`;
+    lines = Object.keys(scenario.results).map((result) => ({ result, kind: 'not checked', why }));
+  }
+  const journalPeak = journal.stop();
+  const refusals = [...refused(scratch), ...refused(path.join(scratch, 'agent'))];
+  const keep = lines.some((line) => line.kind !== 'works') || refusals.length > 0 || agentFailed !== '';
+  if (!keep) fs.rmSync(scratch, { recursive: true });
+  const closing = `${scenario.name}: ${turns[0]?.model ?? 'no agent turn'}, ${plural(turns.length, 'turn')}, ${sum(turns, 'seconds')} s, ` +
+    `${num(sum(turns, 'tokens'))} tokens; peak ${Math.max(0, ...turns.map((t) => t.peakMb))} MB (agent), ${journalPeak} MB (Journal)` +
+    (agentFailed ? `; the agent failed: ${agentFailed}` : '') +
+    (refusals.length ? `; the fence refused ${refusals.length} things` : '') + (keep ? `; kept ${scratch}` : '');
+  return { lines, closing, turns };
+}
+
+const sum = (turns: AgentTurn[], key: 'seconds' | 'tokens') => turns.reduce((total, turn) => total + turn[key], 0);
+
+const args = process.argv.slice(2);
+const standIn = args.includes('--stand-in');
+const save = args.includes('--save') && !standIn;
+try {
+  const scenarios = await loadScenarios(args.find((arg) => !arg.startsWith('--')));
+  buildFence();
+  for (const scenario of scenarios) {
+    const { lines, closing, turns } = await runScenario(scenario, standIn);
+    for (const line of lines) console.log(`${line.result}: ${line.kind}${line.why ? `: ${line.why}` : ''}`);
+    console.log(closing);
+    if (save) {
+      for (const line of lines.filter((l) => l.kind !== 'not checked')) {
+        saveAgentRun(backendDataDir(), line.result, {
+          passed: line.kind === 'works', detail: line.why || 'works', at: new Date().toISOString(),
+          model: turns[0]?.model ?? '', seconds: sum(turns, 'seconds'), tokens: sum(turns, 'tokens'),
+        });
+      }
+    }
+  }
+} catch (error) {
+  console.error(`results:agent: ${message(error)}`);
+  process.exitCode = 1;
+}

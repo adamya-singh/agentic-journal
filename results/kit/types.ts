@@ -1,8 +1,9 @@
 // The shapes every results check and the report share. A result is one sentence in results/list.md; a live check
 // looks at the real system, read-only, and says whether that result is arriving.
 import type { CronJob } from '@/lib/uptime/cron-jobs';
+import type { AgentRun, SavedApp } from './runs';
 
-export type { CronJob };
+export type { AgentRun, CronJob, SavedApp };
 
 /** How a result stands on the real system. */
 export type LiveState =
@@ -48,13 +49,31 @@ export type SavedLive = LiveReading & { checkedAt: string };
 
 export interface ResultsReport {
   generatedAt: string;
-  counts: { total: number; arriving: number; notArriving: number; waitingOnYou: number; switchedOff: number; unknown: number; notChecked: number };
+  /**
+   * `brokenInTest`: its app check failed or its agent is broken. `worksInTest`: it has a test and none is broken.
+   * The live counts are of results with a live reading; `notChecked` is of results with no live, app or agent.
+   */
+  counts: {
+    total: number;
+    brokenInTest: number;
+    worksInTest: number;
+    arriving: number;
+    notArriving: number;
+    waitingOnYou: number;
+    switchedOff: number;
+    unknown: number;
+    notChecked: number;
+  };
   areas: Array<{ id: string; title: string; results: ResultLine[] }>;
 }
 
 export interface ResultLine {
   id: string;
   sentence: string;
-  /** Present when the result has a live check. Later: app, agent. */
+  /** Present when the result has a live check. */
   live?: SavedLive;
+  /** The last app check. */
+  app?: SavedApp;
+  /** The agent's record over its last runs (at most seven). broken: the last two runs failed, or the only run failed. */
+  agent?: { passed: number; of: number; last: AgentRun; broken: boolean };
 }

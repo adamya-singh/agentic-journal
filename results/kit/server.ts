@@ -1,0 +1,211 @@
+// The test Journal: the Journal's API route handlers served without Next, started only by results/kit/launcher.ts.
+//
+//   node --import <root>/scripts/test-register.mjs server.ts --root <journal> --port 3199 --log <access.jsonl> --sent <sent.jsonl>
+//
+// Serves /api/... by mapping URLs onto <root>/src/app/api/**/route.ts (static > [param] > [...param] > [[...param]]),
+// importing each route module on its first hit, and calling its exported GET/POST/PUT/PATCH/DELETE with a NextRequest
+// and { params } (a Promise that also carries the values, for old and new handler styles). Besides the API:
+//   POST /__test/five-minutes-pass  runs the Journal's five-minute pass (src/lib/server-timer.ts) and answers when done;
+//   GET  /__test/sent               every message that tried to leave (sent.jsonl);
+//   POST /telegram/bot<token>/sendMessage  Telegram's bot API, recorded into sent.jsonl and answered ok.
+// One JSON line per request goes to the access log: ts, method, path, status, ms, and for non-GET requests the body
+// (first 4 KB). Run with cwd = <root>; the Journal's instrumentation hook is never imported, so nothing runs on a timer.
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
+import { SANDBOX } from './home';
+
+type Seg = { kind: 'static'; name: string } | { kind: 'param' | 'catch' | 'optcatch'; name: string };
+type Route = { file: string; segs: Seg[]; rank: number[] };
+
+const args = process.argv.slice(2);
+const opt = (name: string): string => {
+  const value = args[args.indexOf(`--${name}`) + 1];
+  if (!args.includes(`--${name}`) || !value) {
+    console.error(`missing --${name}`);
+    process.exit(2);
+  }
+  return value;
+};
+const root = path.resolve(opt('root'));
+const port = Number(opt('port'));
+const logFile = opt('log');
+const sentFile = opt('sent');
+
+// Only a Journal inside the fake home, with its data there too: anywhere else the data is production's.
+const inside = (dir: string | undefined) => !!dir && path.resolve(dir).startsWith(`${SANDBOX}/`);
+if (process.cwd() !== root || ![root, process.env.BACKEND_DATA_DIR, process.env.JOB_APPLICATION_JOBS_DIR].every(inside)) {
+  console.error(`results server: the Journal, its cwd and its data must be inside ${SANDBOX}`);
+  process.exit(2);
+}
+
+const requireFromRoot = createRequire(path.join(root, 'package.json'));
+const { NextRequest } = requireFromRoot('next/server') as { NextRequest: new (input: string, init?: RequestInit) => Request };
+
+// ───────────── route table ─────────────
+const apiDir = path.join(root, 'src', 'app', 'api');
+function scan(dir: string, segs: string[], out: Route[]): void {
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (ent.isDirectory()) scan(path.join(dir, ent.name), [...segs, ent.name], out);
+    else if (ent.name === 'route.ts') {
+      const parsed: Seg[] = segs
+        .filter((s) => !/^\(.*\)$/.test(s)) // route groups do not appear in the URL
+        .map((s) => {
+          let m = /^\[\[\.\.\.(.+)\]\]$/.exec(s);
+          if (m) return { kind: 'optcatch', name: m[1] };
+          m = /^\[\.\.\.(.+)\]$/.exec(s);
+          if (m) return { kind: 'catch', name: m[1] };
+          m = /^\[(.+)\]$/.exec(s);
+          if (m) return { kind: 'param', name: m[1] };
+          return { kind: 'static', name: s };
+        });
+      const weight = { static: 0, param: 1, catch: 2, optcatch: 3 } as const;
+      out.push({ file: path.join(dir, ent.name), segs: parsed, rank: parsed.map((s) => weight[s.kind]) });
+    }
+  }
+}
+const routes: Route[] = [];
+scan(apiDir, [], routes);
+// Most specific first: compare segment kinds left to right, then longer first.
+routes.sort((a, b) => {
+  for (let i = 0; i < Math.min(a.rank.length, b.rank.length); i++) if (a.rank[i] !== b.rank[i]) return a.rank[i] - b.rank[i];
+  return b.rank.length - a.rank.length;
+});
+
+function match(parts: string[]): { route: Route; params: Record<string, string | string[]> } | null {
+  for (const route of routes) {
+    const params: Record<string, string | string[]> = {};
+    let i = 0;
+    let ok = true;
+    for (const seg of route.segs) {
+      if (seg.kind === 'static') {
+        if (parts[i] !== seg.name) { ok = false; break; }
+        i++;
+      } else if (seg.kind === 'param') {
+        if (parts[i] === undefined) { ok = false; break; }
+        params[seg.name] = parts[i++];
+      } else {
+        const rest = parts.slice(i);
+        if (seg.kind === 'catch' && rest.length === 0) { ok = false; break; }
+        if (rest.length) params[seg.name] = rest;
+        i = parts.length;
+      }
+    }
+    if (ok && i === parts.length) return { route, params };
+  }
+  return null;
+}
+
+const modules = new Map<string, Promise<Record<string, unknown>>>();
+function load(file: string): Promise<Record<string, unknown>> {
+  let p = modules.get(file);
+  if (!p) {
+    p = import(pathToFileURL(file).href) as Promise<Record<string, unknown>>;
+    modules.set(file, p);
+    p.catch(() => modules.delete(file));
+  }
+  return p;
+}
+
+// ───────────── the suite's own doors ─────────────
+const record = (entry: { by: 'journal' | 'agent'; via: string; args: string[] }) =>
+  fs.appendFileSync(sentFile, JSON.stringify(entry) + '\n');
+
+async function testDoor(method: string, parts: string[], body: Buffer): Promise<Response | null> {
+  if (method === 'POST' && parts.join('/') === '__test/five-minutes-pass') {
+    const { fiveMinutesPass } = await import('@/lib/server-timer');
+    await fiveMinutesPass();
+    return Response.json({ success: true });
+  }
+  if (method === 'GET' && parts.join('/') === '__test/sent') {
+    const lines = fs.readFileSync(sentFile, 'utf-8').split('\n').filter(Boolean);
+    return Response.json({ success: true, sent: lines.map((line) => JSON.parse(line)) });
+  }
+  if (method === 'POST' && parts[0] === 'telegram' && parts[2] === 'sendMessage') {
+    const message = JSON.parse(body.toString('utf-8')) as { chat_id: string; text: string };
+    record({ by: 'journal', via: 'telegram', args: [String(message.chat_id), message.text] });
+    return Response.json({ ok: true, result: { message_id: 1 } });
+  }
+  return null;
+}
+
+async function api(method: string, url: URL, parts: string[], reqHeaders: http.IncomingHttpHeaders, body: Buffer): Promise<Response> {
+  const found = parts[0] === 'api' ? match(parts.slice(1)) : null;
+  if (!found) return Response.json({ success: false, error: `No route for ${url.pathname}` }, { status: 404 });
+  const mod = await load(found.route.file);
+  const handler = mod[method] as ((r: Request, ctx: unknown) => Promise<Response> | Response) | undefined;
+  if (typeof handler !== 'function') return Response.json({ success: false, error: `Method ${method} not allowed` }, { status: 405 });
+  const headers = new Headers();
+  for (const [k, v] of Object.entries(reqHeaders)) {
+    if (v === undefined) continue;
+    for (const one of Array.isArray(v) ? v : [v]) headers.append(k, one);
+  }
+  const init: RequestInit & { duplex?: string } = { method, headers };
+  if (body.length && method !== 'GET' && method !== 'HEAD') {
+    init.body = body;
+    init.duplex = 'half';
+  }
+  const params = Object.assign(Promise.resolve(found.params), found.params);
+  return handler(new NextRequest(url.href, init), { params });
+}
+
+// ───────────── server ─────────────
+const BODY_LOG_MAX = 4096;
+function logLine(rec: Record<string, unknown>): void {
+  fs.appendFileSync(logFile, JSON.stringify(rec) + '\n');
+}
+
+const server = http.createServer(async (req, res) => {
+  const t0 = performance.now();
+  const method = (req.method || 'GET').toUpperCase();
+  const rawPath = req.url || '/';
+  const chunks: Buffer[] = [];
+  for await (const c of req) chunks.push(c as Buffer);
+  const body = Buffer.concat(chunks);
+  let status = 500;
+  let error: string | undefined;
+  try {
+    const url = new URL(rawPath, `http://${req.headers.host || `127.0.0.1:${port}`}`);
+    const parts = url.pathname.split('/').filter(Boolean).map((p) => decodeURIComponent(p));
+    const response = (await testDoor(method, parts, body)) ?? (await api(method, url, parts, req.headers, body));
+    status = response.status;
+    const outHeaders: Record<string, string | string[]> = {};
+    response.headers.forEach((v, k) => {
+      if (k === 'set-cookie') return;
+      outHeaders[k] = v;
+    });
+    const cookies = (response.headers as Headers & { getSetCookie?: () => string[] }).getSetCookie?.() ?? [];
+    if (cookies.length) outHeaders['set-cookie'] = cookies;
+    res.writeHead(status, outHeaders);
+    if (response.body && method !== 'HEAD') {
+      for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) res.write(chunk);
+    }
+    res.end();
+  } catch (err) {
+    status = 500;
+    error = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+    console.error(`results server: ${method} ${rawPath} failed:`, err);
+    if (!res.headersSent) res.writeHead(500, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ success: false, error: `results server: ${error}` }));
+  } finally {
+    const rec: Record<string, unknown> = {
+      ts: new Date().toISOString(), method, path: rawPath, status, ms: Math.round(performance.now() - t0),
+    };
+    if (method !== 'GET' && body.length) {
+      const text = body.toString('utf8');
+      rec.body = text.length > BODY_LOG_MAX ? text.slice(0, BODY_LOG_MAX) : text;
+      if (text.length > BODY_LOG_MAX) rec.bodyTruncated = true;
+    }
+    if (error) rec.error = error;
+    logLine(rec);
+  }
+});
+
+server.listen(port, '127.0.0.1', () => {
+  console.log(`results server: ${routes.length} routes from ${apiDir} on http://127.0.0.1:${port}; pid ${process.pid}`);
+});
+const stop = () => server.close(() => process.exit(0));
+process.on('SIGTERM', stop);
+process.on('SIGINT', stop);

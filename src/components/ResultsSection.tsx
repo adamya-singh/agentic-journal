@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { Loader2, MinusSquare, PlusSquare } from 'lucide-react';
+import { brokenInTest, failedRecord, mornings, worksInTest } from '../../results/kit/report';
 import type { LiveState, ResultLine, ResultsReport } from '../../results/kit/types';
 
 const REFRESH_MS = 60_000;
@@ -22,28 +23,80 @@ const STATES: Record<LineState, { label: string; count: string; text: string; do
     dot: 'bg-[#b3bac5] dark:bg-gray-700',
   },
 };
+const RED = STATES['not-arriving'];
+const GREEN = STATES.arriving;
+const QUIET = 'text-gray-500 dark:text-gray-400';
 
-/** The order counts are read in; the first four are the ones that need him. */
-const ORDER: LineState[] = ['not-arriving', 'switched-off', 'waiting-on-you', 'unknown', 'arriving', 'not-checked'];
-const NEEDS_YOU = ORDER.slice(0, 4);
+/** The live states that need him, in the order they are read. */
+const NEEDS_YOU: LiveState[] = ['not-arriving', 'switched-off', 'waiting-on-you', 'unknown'];
 
-const stateOf = (result: ResultLine): LineState => result.live?.state ?? 'not-checked';
+const notChecked = (result: ResultLine) => !result.live && !result.app && !result.agent;
 
-/** "3 not arriving · 21 arriving · 116 not checked yet": a zero count is left out, except arriving. */
+/**
+ * "1 broken in test · 3 not arriving · 21 arriving · 2 work in test · 116 not checked yet": a zero count is left out,
+ * except arriving. The ones that need him come first, in their colour.
+ */
 function Counts({ results }: { results: ResultLine[] }) {
-  const parts = ORDER.map((state) => ({ state, count: results.filter((r) => stateOf(r) === state).length })).filter(
-    ({ state, count }) => count > 0 || state === 'arriving',
-  );
+  const count = (test: (result: ResultLine) => boolean) => results.filter(test).length;
+  const parts = [
+    { key: 'broken', count: count(brokenInTest), words: 'broken in test', text: RED.text },
+    ...NEEDS_YOU.map((state) => ({
+      key: state,
+      count: count((r) => r.live?.state === state),
+      words: STATES[state].count,
+      text: STATES[state].text,
+    })),
+    { key: 'arriving', count: count((r) => r.live?.state === 'arriving'), words: 'arriving', text: undefined },
+    { key: 'works', count: count(worksInTest), words: 'work in test', text: undefined },
+    { key: 'not-checked', count: count(notChecked), words: STATES['not-checked'].count, text: undefined },
+  ].filter((part) => part.count > 0 || part.key === 'arriving');
   return (
     <>
-      {parts.map(({ state, count }, index) => (
-        <React.Fragment key={state}>
+      {parts.map((part, index) => (
+        <React.Fragment key={part.key}>
           {index > 0 && ' · '}
-          <span className={NEEDS_YOU.includes(state) ? STATES[state].text : undefined}>
-            {count} {STATES[state].count}
+          <span className={part.text}>
+            {part.count} {part.words}
           </span>
         </React.Fragment>
       ))}
+    </>
+  );
+}
+
+/** The dot of a result in an opened area: broken in test wins, then its live state, then works in test. */
+function dotOf(result: ResultLine): string {
+  if (brokenInTest(result)) return RED.dot;
+  if (result.live) return STATES[result.live.state].dot;
+  return worksInTest(result) ? GREEN.dot : STATES['not-checked'].dot;
+}
+
+/** One small line per way the result is checked: live, then app, then agent. */
+function WayLines({ result }: { result: ResultLine }) {
+  const { live, app, agent } = result;
+  if (notChecked(result)) {
+    return <span className={`block text-xs ${STATES['not-checked'].text}`}>{STATES['not-checked'].label}</span>;
+  }
+  return (
+    <>
+      {live && (
+        <span className="block text-xs">
+          <span className={STATES[live.state].text}>{STATES[live.state].label}</span>
+          <span className={QUIET}> · {live.detail}</span>
+        </span>
+      )}
+      {app && (
+        <span className="block text-xs">
+          <span className={app.passed ? GREEN.text : RED.text}>{app.passed ? 'Works in test' : 'Broken in test'}</span>
+          {!app.passed && <span className={QUIET}> · {app.detail}</span>}
+        </span>
+      )}
+      {agent && (
+        <span className="block text-xs">
+          <span className={agent.broken ? RED.text : GREEN.text}>{mornings(agent)}</span>
+          {agent.broken && <span className={QUIET}> · {agent.last.detail}</span>}
+        </span>
+      )}
     </>
   );
 }
@@ -79,23 +132,19 @@ function AreaRow({
       </button>
       {expanded && (
         <ul className="ml-1.5 mt-2 divide-y divide-gray-100 border-l border-gray-200 pl-4 sm:pl-6 dark:divide-gray-800 dark:border-gray-800">
-          {results.map((result) => {
-            const state = STATES[stateOf(result)];
-            return (
-              <li key={result.id} className="flex items-start gap-2.5 py-2.5 text-sm">
-                <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${state.dot}`} aria-hidden />
-                <span className="min-w-0">
-                  <span className={result.live ? 'text-gray-800 dark:text-gray-200' : 'text-gray-400 dark:text-gray-500'}>
-                    {result.sentence}
-                  </span>
-                  <span className="block text-xs">
-                    <span className={state.text}>{state.label}</span>
-                    {result.live && <span className="text-gray-500 dark:text-gray-400"> · {result.live.detail}</span>}
-                  </span>
+          {results.map((result) => (
+            <li key={result.id} className="flex items-start gap-2.5 py-2.5 text-sm">
+              <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${dotOf(result)}`} aria-hidden />
+              <span className="min-w-0">
+                <span
+                  className={`block ${notChecked(result) ? 'text-gray-400 dark:text-gray-500' : 'text-gray-800 dark:text-gray-200'}`}
+                >
+                  {result.sentence}
                 </span>
-              </li>
-            );
-          })}
+                <WayLines result={result} />
+              </span>
+            </li>
+          ))}
         </ul>
       )}
     </div>
@@ -127,7 +176,8 @@ export function ResultsSection() {
   }, [load]);
 
   const all = report?.areas.flatMap((area) => area.results) ?? [];
-  const needsYou = NEEDS_YOU.map((state) => ({ state, results: all.filter((r) => stateOf(r) === state) })).filter(
+  const broken = all.filter(brokenInTest);
+  const needsYou = NEEDS_YOU.map((state) => ({ state, results: all.filter((r) => r.live?.state === state) })).filter(
     (group) => group.results.length > 0,
   );
 
@@ -160,8 +210,27 @@ export function ResultsSection() {
       {report && (
         <>
           <div className="space-y-5 border-b border-gray-200 px-4 py-5 sm:px-8 dark:border-gray-800">
-            {needsYou.length === 0 && (
+            {needsYou.length === 0 && broken.length === 0 && (
               <p className="text-sm text-gray-500 dark:text-gray-400">Nothing needs you. Every checked result is arriving.</p>
+            )}
+            {broken.length > 0 && (
+              <div>
+                <h3 className={`text-sm font-semibold ${RED.text}`}>Broken in test</h3>
+                <ul className="mt-2 space-y-2.5">
+                  {broken.map(({ id, sentence, app, agent }) => (
+                    <li key={id} className="text-sm">
+                      <p className="text-gray-900 dark:text-gray-100">{sentence}</p>
+                      {app && !app.passed && <p className={QUIET}>{app.detail}</p>}
+                      {agent?.broken && (
+                        <>
+                          <p className={QUIET}>{agent.last.detail}</p>
+                          <p className={QUIET}>{failedRecord(agent)}</p>
+                        </>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
             {needsYou.map(({ state, results }) => (
               <div key={state}>

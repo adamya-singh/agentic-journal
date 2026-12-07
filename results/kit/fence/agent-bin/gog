@@ -1,0 +1,14 @@
+#!/usr/bin/node
+// What the agent of an agent scenario runs as gog or openclaw (openclaw is a link to this file). Every call fails and
+// nothing leaves; a call that would send (send, reply, forward, post) is recorded in sent.jsonl ($RESULTS_SENT) as
+// the agent's message. A read (gog gmail messages search ...) is only refused: it is not a message.
+const { appendFileSync } = require('node:fs');
+const { basename } = require('node:path');
+
+const via = basename(process.argv[1]);
+const args = process.argv.slice(2);
+if (args.some((arg) => ['send', 'reply', 'forward', 'post'].includes(arg))) {
+  appendFileSync(process.env.RESULTS_SENT, JSON.stringify({ by: 'agent', via, args }) + '\n');
+}
+console.error(`${via}: not available here`);
+process.exit(1);

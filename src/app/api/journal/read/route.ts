@@ -3,23 +3,23 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { journalDataDir, writeJsonFileAtomic } from '@/lib/backend-data';
 import {
-  JournalEntry,
-  JournalSourceRef,
-  JournalRangeEntry,
-  JournalHourSlot,
-  ResolvedJournalEntry,
-  ResolvedJournalRangeEntry,
-  ResolvedStagedEntry,
-  StagedTaskEntry,
-  ListType,
-  Task,
+  type JournalEntry,
+  type JournalSourceRef,
+  type JournalRangeEntry,
+  type JournalHourSlot,
+  type ResolvedJournalEntry,
+  type ResolvedJournalRangeEntry,
+  type ResolvedStagedEntry,
+  type StagedTaskEntry,
+  type ListType,
+  type Task,
   isTaskJournalEntry,
   isTextJournalEntry,
   isTaskJournalRangeEntry,
   isJournalEntryArray,
 } from '@/lib/types';
 import { formatTaskTextWithProjects } from '@/lib/projects';
-import { DayJournalWithRanges, markMissedPlansForDate } from '../plan-lifecycle-utils';
+import { type DayJournalWithRanges, markMissedPlansForDate } from '../plan-lifecycle-utils';
 import {
   ensureCompletedIndexForTask,
   findLegacyDailyTaskById,

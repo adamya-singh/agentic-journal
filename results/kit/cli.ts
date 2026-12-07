@@ -1,5 +1,6 @@
 // npm run results [-- --json] [-- --data <dir>]
-// Reads every live result now and prints the report. Writes nothing and sends nothing.
+// Reads every live result now, joins the last test runs (results/runs.json), and prints the report. Writes nothing
+// and sends nothing.
 import * as fs from 'fs';
 import * as path from 'path';
 import { backendDataDir } from '@/lib/backend-data';
@@ -8,9 +9,10 @@ import { lastOkFromRuns, recurringJobs, toCronJob, type CronJob, type RawCronJob
 import type { DayMap } from '@/lib/uptime/history';
 import { readList } from './list';
 import { liveContext, runLiveChecks } from './live';
-import { buildReport } from './report';
+import { brokenInTest, buildReport, failedRecord, mornings, worksInTest } from './report';
+import { readRuns } from './runs';
 import { readState, withReadings } from './state';
-import type { LiveState, ResultsReport } from './types';
+import type { LiveState, ResultLine, ResultsReport } from './types';
 
 /** What the uptime monitor has read of each job's run log (uptime/history.json, src/lib/uptime/monitor.ts). */
 interface UptimeRuns { cronLastOk?: Record<string, number>; cronLastSummary?: Record<string, string>; runs?: Record<string, DayMap> }
@@ -46,20 +48,39 @@ const HEADINGS: [LiveState, string][] = [
   ['unknown', 'Unknown'],
 ];
 
+/** The test lines of one result: "Broken in test · detail", "Failed the last 2 mornings; …", "6 of the last 7 mornings". */
+function testLines(result: ResultLine): string[] {
+  const lines: string[] = [];
+  if (result.app) lines.push(result.app.passed ? 'Works in test' : `Broken in test · ${result.app.detail}`);
+  if (result.agent) {
+    lines.push(result.agent.broken ? `${failedRecord(result.agent)} ${result.agent.last.detail}` : mornings(result.agent));
+  }
+  return lines;
+}
+
 function text(report: ResultsReport): string {
   const { counts } = report;
   const lines = [
-    `${counts.total} results: ${counts.arriving} arriving, ${counts.notArriving} not arriving, ${counts.waitingOnYou} waiting on you, ` +
+    `${counts.total} results: ${counts.brokenInTest} broken in test, ${counts.worksInTest} work in test, ` +
+      `${counts.arriving} arriving, ${counts.notArriving} not arriving, ${counts.waitingOnYou} waiting on you, ` +
       `${counts.switchedOff} switched off, ${counts.unknown} unknown, ${counts.notChecked} not checked yet`,
   ];
   const all = report.areas.flatMap((area) => area.results);
+  for (const [heading, here] of [
+    ['Broken in test', all.filter(brokenInTest)],
+    ['Works in test', all.filter(worksInTest)],
+  ] as const) {
+    if (here.length === 0) continue;
+    lines.push('', heading);
+    for (const result of here) lines.push(`  ${result.sentence}`, ...testLines(result).map((line) => `      ${line}`));
+  }
   for (const [state, heading] of HEADINGS) {
     const here = all.filter((result) => result.live?.state === state);
     if (here.length === 0) continue;
     lines.push('', heading);
     for (const result of here) lines.push(`  ${result.sentence}`, `      ${result.live!.detail}`);
   }
-  lines.push('', `${counts.arriving} arriving.`, `${counts.notChecked} not checked yet.`);
+  lines.push('', `${counts.arriving} arriving.`, `${counts.worksInTest} work in test.`, `${counts.notChecked} not checked yet.`);
   return lines.join('\n');
 }
 
@@ -68,5 +89,5 @@ const dataAt = args.indexOf('--data');
 const dataDir = dataAt >= 0 ? path.resolve(args[dataAt + 1]) : backendDataDir();
 const now = new Date();
 const readings = runLiveChecks(liveContext(dataDir, await readCrons(dataDir), now));
-const report = buildReport(readList(), withReadings(readState(dataDir), readings, now, false), now);
+const report = buildReport(readList(), withReadings(readState(dataDir), readings, now, false), now, readRuns(dataDir));
 console.log(args.includes('--json') ? JSON.stringify(report, null, 2) : text(report));

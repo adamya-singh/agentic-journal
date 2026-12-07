@@ -69,7 +69,8 @@ export async function telegramSend(args: string[]): Promise<string> {
   if (!token || !chat || !text) throw new Error('no Telegram bot token, chat or text');
   let response: Response;
   try {
-    response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+    // TELEGRAM_API_URL: the results suite's test Journal points it at its own recorder.
+    response = await fetch(`${process.env.TELEGRAM_API_URL || 'https://api.telegram.org'}/bot${token}/sendMessage`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ chat_id: chat, text, link_preview_options: { is_disabled: true } }),
