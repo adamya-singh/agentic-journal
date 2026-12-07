@@ -1,13 +1,14 @@
 // The line every chart of an experiment is compared against: the runs it names as its baseline (charts.ts), each
 // chart's metric of those runs. They are read from W&B, which has every run's whole history; the training machine
 // keeps the logged numbers of recent runs only, and a baseline is usually an older run. The runs are over, so they
-// are read once and kept (experiments/monitor/<id>.baseline.json) until other runs or charts are named, or the
+// are read once and kept (monitor/<id>.baseline.json in the project's folder) until other runs or charts are named, or the
 // charts are read again by hand. With no key (WANDB_API_KEY), or when W&B does not answer, the charts have no
 // baseline line and are otherwise whole.
 import fs from 'node:fs';
 import path from 'node:path';
 import { writeJsonFileAtomic } from '../backend-data.ts';
-import { experimentsDir } from './store.ts';
+import { projectDir } from './store.ts';
+import { FIRST_PROJECT } from './types.ts';
 import { thin, type LiveChart, type MonitorChart } from './launches.ts';
 import type { ChartsSpec } from './charts.ts';
 
@@ -92,9 +93,9 @@ export async function readBaseline(spec: ChartsSpec, most: number, ask: Ask = as
   return lines;
 }
 
-const keptFile = (id: string) => path.join(experimentsDir(), 'monitor', `${id}.baseline.json`);
-function readKept(id: string): Kept | null {
-  try { return JSON.parse(fs.readFileSync(keptFile(id), 'utf8')) as Kept; } catch { return null; }
+const keptFile = (id: string, project: string) => path.join(projectDir(project), 'monitor', `${id}.baseline.json`);
+function readKept(id: string, project: string): Kept | null {
+  try { return JSON.parse(fs.readFileSync(keptFile(id, project), 'utf8')) as Kept; } catch { return null; }
 }
 const reading = new Map<string, Promise<Lines>>();
 /** For the tests: forget the reads under way. */
@@ -105,16 +106,16 @@ export function forgetBaseline(): void { reading.clear(); }
  * when there are none, when other runs or charts were named since, or when `fresh` asks. When W&B can not be read
  * the kept ones stay, and with none the charts come back as they were.
  */
-export async function withBaseline(id: string, spec: ChartsSpec, charts: MonitorChart[], fresh: boolean, most: number, ask: Ask = askWandb): Promise<MonitorChart[]> {
+export async function withBaseline(id: string, spec: ChartsSpec, charts: MonitorChart[], fresh: boolean, most: number, ask: Ask = askWandb, project: string = FIRST_PROJECT): Promise<MonitorChart[]> {
   const baseline = spec.baseline;
   if (!baseline || baseline.runs.length === 0 || asks(spec.charts).length === 0) return charts;
-  const asked = askedOf(spec), kept = readKept(id);
+  const asked = askedOf(spec), kept = readKept(id, project);
   let lines: Lines = kept && kept.asked === asked ? kept.lines : {};
   if (fresh || !kept || kept.asked !== asked) {
-    const slot = `${id} ${asked}`;
+    const slot = `${project} ${id} ${asked}`;
     let read = reading.get(slot);
     if (!read) {
-      read = readBaseline(spec, most, ask).then((got) => { writeJsonFileAtomic(keptFile(id), { readAt: Date.now(), asked, lines: got } satisfies Kept); return got; })
+      read = readBaseline(spec, most, ask).then((got) => { writeJsonFileAtomic(keptFile(id, project), { readAt: Date.now(), asked, lines: got } satisfies Kept); return got; })
         .finally(() => reading.delete(slot));
       reading.set(slot, read);
     }

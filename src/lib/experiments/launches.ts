@@ -1,6 +1,6 @@
 // An experiment's launch: the plan its queue script was rehearsed with, kept under the experiment until he presses
-// "Send all jobs to the queue", and what came of sending it. experiments/launches.json under the backend data dir, by
-// experiment id; an experiment with no entry has no launch. Whoever rehearsed the script on the training machine
+// "Send all jobs to the queue", and what came of sending it. launches.json in the project's folder (projects.ts:
+// experiments/launches.json for the first project), by experiment id; an experiment with no entry has no launch. Whoever rehearsed the script on the training machine
 // writes the plan (PUT /api/experiments/launch); launch-pc.ts does the sending. Its charts are shown by charts.ts.
 //
 // Every function that changes the file is synchronous, as the record's store is: two presses of Send in this process
@@ -10,7 +10,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { writeJsonFileAtomic } from '../backend-data.ts';
-import { ExperimentError, experimentsDir, readStore, updateExperiment } from './store.ts';
+import { ExperimentError, projectDir, readStore, updateExperiment } from './store.ts';
+import { hasLaunchTools, projectFileName, requireProject } from './projects.ts';
+import { FIRST_PROJECT } from './types.ts';
 import type { QueueJob, QueueNode } from './queue.ts';
 
 /** One live chart of a running experiment: which metrics, of which runs, drawn against what. */
@@ -89,18 +91,27 @@ export interface MonitorView {
 
 // ---- The file
 
-const file = () => path.join(experimentsDir(), 'launches.json');
+const file = (project: string) => path.join(projectDir(project), 'launches.json');
 type Entry = LaunchState & { plan: LaunchPlan };
 type Kept = { version: 1; launches: Record<string, Entry> };
-function readKept(): Kept {
+function readKept(project: string): Kept {
   try {
-    return JSON.parse(fs.readFileSync(file(), 'utf8')) as Kept;
+    return JSON.parse(fs.readFileSync(file(project), 'utf8')) as Kept;
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { version: 1, launches: {} };
-    throw new ExperimentError('The launches could not be read. Check experiments/launches.json.', 500);
+    throw new ExperimentError(`The launches could not be read. Check ${projectFileName(project, 'launches.json')}.`, 500);
   }
 }
-const writeKept = (kept: Kept) => writeJsonFileAtomic(file(), kept);
+const writeKept = (kept: Kept, project: string) => writeJsonFileAtomic(file(project), kept);
+
+/**
+ * Why a project's experiments can't be launched from here, or '': its checkout on the training machine has no
+ * launch tools (only SO-ARM-101's has them today), so it has no plans.
+ */
+export function noLaunchTools(project: string = FIRST_PROJECT): string {
+  const known = requireProject(project);
+  return hasLaunchTools(known) ? '' : `${known.name}'s checkout on the training machine has no launch tools yet (tools/journal_launch.sh), so its experiments can't be sent to the queue from here`;
+}
 
 const AUDIT_MAX = 40;
 /** A send that has not finished after this long never will (the server stopped mid-send): it reads as unknown. */
@@ -123,14 +134,14 @@ function shown(entry: Entry, now: number): LaunchView {
 }
 
 /** The launch of an experiment, or null when it has none. */
-export function readLaunch(id: string, now = Date.now()): LaunchView | null {
-  const entry = readKept().launches[id];
+export function readLaunch(id: string, now = Date.now(), project: string = FIRST_PROJECT): LaunchView | null {
+  const entry = readKept(project).launches[id];
   return entry ? shown(entry, now) : null;
 }
 
 /** Every experiment that has a launch plan, and whether the plan can be sent as it stands. One read of the file. */
-export function planReadiness(): Record<string, 'ok' | 'blocked'> {
-  return Object.fromEntries(Object.entries(readKept().launches).map(([id, entry]) => [id, sendBlocked(entry) === '' ? 'ok' : 'blocked']));
+export function planReadiness(project: string = FIRST_PROJECT): Record<string, 'ok' | 'blocked'> {
+  return Object.fromEntries(Object.entries(readKept(project).launches).map(([id, entry]) => [id, sendBlocked(entry) === '' ? 'ok' : 'blocked']));
 }
 
 // ---- The plan, as whoever rehearsed it writes it
@@ -177,10 +188,12 @@ const planSchema = z.object({
  * Saves (or with null, removes) the plan an experiment will be sent with. A plan saved again starts over from
  * "ready"; one being sent or already in the queue can't change. A planned experiment becomes ready to queue.
  */
-export function writeLaunchPlan(id: string, input: unknown, now = new Date()): LaunchView | null {
-  const experiment = readStore().experiments.find((e) => e.id === id);
+export function writeLaunchPlan(id: string, input: unknown, now = new Date(), project: string = FIRST_PROJECT): LaunchView | null {
+  const experiment = readStore(project).experiments.find((e) => e.id === id);
   if (!experiment) throw new ExperimentError(`There is no experiment ${id}.`, 404);
-  const kept = readKept();
+  const kept = readKept(project);
+  const tools = noLaunchTools(project);
+  if (tools && input !== null) throw new ExperimentError(`${tools}.`, 409);
   const was = kept.launches[id] ? shown(kept.launches[id], now.getTime()) : null;
   if (was && (was.state === 'sending' || was.state === 'queued' || was.state === 'unknown')) {
     throw new ExperimentError(was.state === 'queued' ? `Experiment ${id} is in the queue already (jobs ${range(was.jobs!)}): its plan can't change now.`
@@ -189,7 +202,7 @@ export function writeLaunchPlan(id: string, input: unknown, now = new Date()): L
   }
   if (input === null) {
     delete kept.launches[id];
-    writeKept(kept);
+    writeKept(kept, project);
     return null;
   }
   const parsed = planSchema.safeParse(input);
@@ -200,8 +213,8 @@ export function writeLaunchPlan(id: string, input: unknown, now = new Date()): L
   const entry: Entry = { plan: parsed.data, state: 'ready', launchId: '', position: 'end', sentAt: null, jobs: null, error: '', retry: false, audit: was?.audit ?? [] };
   note(entry, `Plan saved: ${entry.plan.jobs} jobs, ${parsed.data.rehearsal.ok ? 'rehearsal passed' : 'rehearsal did not pass'}.`, now);
   kept.launches[id] = entry;
-  writeKept(kept);
-  if (experiment.status === 'planned') updateExperiment(id, { status: 'ready' });
+  writeKept(kept, project);
+  if (experiment.status === 'planned') updateExperiment(id, { status: 'ready' }, { project });
   return shown(entry, now.getTime());
 }
 
@@ -217,8 +230,10 @@ export function sendBlocked(launch: Pick<LaunchView, 'plan'>): string {
  * so a second press is refused. `check` asks after a send whose answer was lost. Answers with the id the training
  * machine is told.
  */
-export function beginSend(id: string, action: 'send' | 'check', sha: string, position: Position = 'end', now = new Date()): { launchId: string; position: Position } {
-  const kept = readKept();
+export function beginSend(id: string, action: 'send' | 'check', sha: string, position: Position = 'end', now = new Date(), project: string = FIRST_PROJECT): { launchId: string; position: Position } {
+  const tools = noLaunchTools(project);
+  if (tools) throw new ExperimentError(`${tools}.`, 409);
+  const kept = readKept(project);
   const entry = kept.launches[id];
   if (!entry) throw new ExperimentError(`Experiment ${id} has no launch plan.`, 404);
   const launch = shown(entry, now.getTime());
@@ -227,7 +242,7 @@ export function beginSend(id: string, action: 'send' | 'check', sha: string, pos
     if (!/^[0-9a-f-]{36}$/.test(entry.launchId)) throw new ExperimentError('There is no send to ask about.', 409);
     entry.state = 'sending';
     note(entry, 'Asked the training machine whether it was queued.', now);
-    writeKept(kept);
+    writeKept(kept, project);
     return { launchId: entry.launchId, position: entry.position ?? 'end' };
   }
   if (!POSITIONS.includes(position)) throw new ExperimentError('Say where the jobs go: end or next.');
@@ -243,7 +258,7 @@ export function beginSend(id: string, action: 'send' | 'check', sha: string, pos
   entry.position = position;
   entry.error = '';
   note(entry, `Sent ${entry.plan.jobs} jobs to the ${position === 'next' ? 'queue, next after the job running now' : 'end of the queue'} (launch ${entry.launchId}).`, now);
-  writeKept(kept);
+  writeKept(kept, project);
   return { launchId: entry.launchId, position };
 }
 
@@ -258,10 +273,10 @@ const localDay = (at: Date) => `${at.getFullYear()}-${String(at.getMonth() + 1).
  * Records what came of a send or a check. A receipt that says queued makes the experiment running from the day it
  * was sent. Silence before the command started is a send that never happened; after, nobody knows.
  */
-export function finishSend(id: string, launchId: string, action: 'send' | 'check', outcome: SendOutcome, now = new Date()): LaunchView | null {
-  const kept = readKept();
+export function finishSend(id: string, launchId: string, action: 'send' | 'check', outcome: SendOutcome, now = new Date(), project: string = FIRST_PROJECT): LaunchView | null {
+  const kept = readKept(project);
   const entry = kept.launches[id];
-  if (!entry || entry.state !== 'sending' || entry.launchId !== launchId) return readLaunch(id, now.getTime());
+  if (!entry || entry.state !== 'sending' || entry.launchId !== launchId) return readLaunch(id, now.getTime(), project);
   let running: string | null = null;
   if ('silent' in outcome) {
     if (action === 'check' || outcome.started) {
@@ -303,8 +318,8 @@ export function finishSend(id: string, launchId: string, action: 'send' | 'check
     entry.retry = outcome.receipt.retry;
     note(entry, `Not queued: ${entry.error}`, now);
   }
-  writeKept(kept);
-  if (running !== null) updateExperiment(id, { status: 'running', when: running });
+  writeKept(kept, project);
+  if (running !== null) updateExperiment(id, { status: 'running', when: running }, { project });
   return shown(entry, now.getTime());
 }
 

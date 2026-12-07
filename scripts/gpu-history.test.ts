@@ -21,7 +21,7 @@ afterEach(() => {
 
 const NOW = Date.UTC(2026, 10, 29, 12, 0, 0);
 const node = (experiment: string | null, running: boolean): QueueNode => ({
-  key: `k-${experiment}`, experiment, name: 'zero shift', analysis: null, running, stages: [], stage: 0, jobs: { total: 1, done: 0, failed: 0 }, current: null, startedAt: null, leftSeconds: null, startsAt: null,
+  key: `k-${experiment}`, project: null, experiment, name: 'zero shift', analysis: null, running, stages: [], stage: 0, jobs: { total: 1, done: 0, failed: 0 }, current: null, startedAt: null, leftSeconds: null, startsAt: null,
 });
 const reading = (minutesAgo: number, busy: number, on: string | null, memory = 2048): GpuQueueView => ({
   ok: true, error: '', host: 'win11', readAt: NOW - minutesAgo * 60_000,

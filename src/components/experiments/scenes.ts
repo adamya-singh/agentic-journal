@@ -14,6 +14,10 @@ export const PICTURES: Record<string, string> = {
   bullseye: 'Landing scatter on a target', seeds: 'Three bars', fork: 'Two diverging curves', cosine: 'Decaying curve', fan: 'Fan of camera frames',
   shift: 'Stack of shifted frames', pi05: 'Large pretrained model', versus: 'Two networks side by side', chunk: 'Action chunk ribbon', servo: 'Soft servo',
   springs: 'Row of springs', probe: 'Cube moved mid-episode', lattice: 'Grid of runs', registers: 'Table of values', sagfan: 'Fan of arm poses', recentre: 'Paths converging on the cube',
+  // Qwen Feature Playground's.
+  sae: 'Dense column through a sparse row', fire: 'Field of features, some lit', tokens: 'One feature across a sentence', tap: 'Probe at the top layer',
+  cofire: 'Features that fire together', byhand: 'Two activation strips, differences marked', dict: 'A dictionary in training', steer: 'One feature pushed, the text bending',
+  lora: 'Frozen model with two adapters', memory: 'Chats with a few kept',
 };
 
 const BUFFER_W = 1400, BUFFER_H = 900;

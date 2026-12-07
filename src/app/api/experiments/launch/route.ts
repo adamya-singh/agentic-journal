@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { ExperimentError } from '@/lib/experiments/store';
+import { ExperimentError, askedProject } from '@/lib/experiments/projects';
 import { writeLaunchPlan } from '@/lib/experiments/launches';
 import { monitorView, sendLaunch } from '@/lib/experiments/launch-pc';
 
@@ -13,33 +13,37 @@ const refuse = (e: unknown) => NextResponse.json(
 );
 
 /**
- * GET /api/experiments/launch?id=75: what its launch panel shows (lib/experiments/launches.ts's MonitorView): the
- * plan and its planSha, its place in the GPU's queue, and once sent its runs and live charts. null when it has no plan.
+ * GET /api/experiments/launch?id=75&project=so-arm-101 (no project: SO-ARM-101): what its launch panel shows
+ * (lib/experiments/launches.ts's MonitorView): the plan and its planSha, its place in the GPU's queue, and once sent
+ * its runs and live charts. null when it has no plan, as every experiment of a project without launch tools.
  */
 export async function GET(request: Request) {
-  try { return answer(await monitorView(new URL(request.url).searchParams.get('id') ?? '')); } catch (e) { return refuse(e); }
+  try {
+    const params = new URL(request.url).searchParams;
+    return answer(await monitorView(params.get('id') ?? '', askedProject(params.get('project'))));
+  } catch (e) { return refuse(e); }
 }
 
-/** PUT /api/experiments/launch {id, plan}: the plan it will be sent with (LaunchPlan), or null to remove it. */
+/** PUT /api/experiments/launch {id, plan, project?}: the plan it will be sent with (LaunchPlan), or null to remove it. */
 export async function PUT(request: Request) {
   try {
-    const body = await request.json().catch(() => null) as { id?: unknown; plan?: unknown } | null;
+    const body = await request.json().catch(() => null) as { id?: unknown; plan?: unknown; project?: unknown } | null;
     if (!body || typeof body.id !== 'string' || body.plan === undefined) throw new ExperimentError('Send {id, plan}.');
-    return answer(writeLaunchPlan(body.id, body.plan));
+    return answer(writeLaunchPlan(body.id, body.plan, new Date(), askedProject(body.project)));
   } catch (e) { return refuse(e); }
 }
 
 /**
- * POST /api/experiments/launch {id, action: 'send', planSha, position: 'end' | 'next'}: sends all its jobs to the
+ * POST /api/experiments/launch {id, action: 'send', planSha, position: 'end' | 'next', project?}: sends all its jobs to the
  * queue, once (a second send gets 409). {id, action: 'check'} asks the training machine about a send whose answer was
  * lost. Answers with the launch as it stands after.
  */
 export async function POST(request: Request) {
   try {
-    const body = await request.json().catch(() => null) as { id?: unknown; action?: unknown; planSha?: unknown; position?: unknown } | null;
+    const body = await request.json().catch(() => null) as { id?: unknown; action?: unknown; planSha?: unknown; position?: unknown; project?: unknown } | null;
     if (!body || typeof body.id !== 'string' || (body.action !== 'send' && body.action !== 'check')) throw new ExperimentError("Send {id, action: 'send' | 'check', planSha, position}.");
     const position = body.position ?? 'end';
     if (body.action === 'send' && position !== 'end' && position !== 'next') throw new ExperimentError("position is 'end' or 'next'.");
-    return answer(await sendLaunch(body.id, body.action, typeof body.planSha === 'string' ? body.planSha : '', position as 'end' | 'next'));
+    return answer(await sendLaunch(body.id, body.action, typeof body.planSha === 'string' ? body.planSha : '', position as 'end' | 'next', { project: askedProject(body.project) }));
   } catch (e) { return refuse(e); }
 }

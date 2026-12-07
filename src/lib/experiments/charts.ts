@@ -1,6 +1,6 @@
 // The charts an experiment's workspace shows beside its write-up: which of the metrics its runs logged (the ones
 // W&B has) are worth looking at, each with a line saying what it means, and where the experiment is on W&B.
-// experiments/charts.json under the backend data dir, by experiment id. Whoever queues the experiment writes them
+// charts.json in the project's folder (projects.ts: experiments/charts.json for the first project), by experiment id. Whoever queues the experiment writes them
 // (PUT /api/experiments/charts), so they are there from its first logged step, and whoever analyses it writes them
 // again once it is over. An experiment with no entry shows its launch plan's charts (launches.ts), when it has one.
 // launch-pc.ts reads the numbers from the training machine. An experiment can also name its baseline, the runs it is
@@ -9,8 +9,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { writeJsonFileAtomic } from '../backend-data.ts';
-import { ExperimentError, experimentsDir, readStore } from './store.ts';
+import { ExperimentError, projectDir, readStore } from './store.ts';
+import { projectFileName } from './projects.ts';
 import { chartSchema, readLaunch, wandbSchema, type LiveChart, type MonitorChart, type MonitorRun } from './launches.ts';
+import { FIRST_PROJECT } from './types.ts';
 
 export interface Wandb { entity: string; project: string; group: string }
 export interface ChartsSpec {
@@ -37,14 +39,14 @@ export interface ChartsView {
 
 export const CHARTS_MAX = 8;
 
-const file = () => path.join(experimentsDir(), 'charts.json');
+const file = (project: string) => path.join(projectDir(project), 'charts.json');
 type Kept = { version: 1; charts: Record<string, ChartsSpec & { at: string }> };
-function readKept(): Kept {
+function readKept(project: string): Kept {
   try {
-    return JSON.parse(fs.readFileSync(file(), 'utf8')) as Kept;
+    return JSON.parse(fs.readFileSync(file(project), 'utf8')) as Kept;
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { version: 1, charts: {} };
-    throw new ExperimentError('The charts could not be read. Check experiments/charts.json.', 500);
+    throw new ExperimentError(`The charts could not be read. Check ${projectFileName(project, 'charts.json')}.`, 500);
   }
 }
 
@@ -56,19 +58,19 @@ const specSchema = z.object({
 }).strict();
 
 /** The charts chosen for an experiment itself, or null when none were. */
-export function readChartsSpec(id: string): ChartsSpec | null {
-  const entry = readKept().charts[id];
+export function readChartsSpec(id: string, project: string = FIRST_PROJECT): ChartsSpec | null {
+  const entry = readKept(project).charts[id];
   if (!entry) return null;
   return { results: entry.results, wandb: entry.wandb, charts: entry.charts, ...(entry.baseline ? { baseline: entry.baseline } : {}) };
 }
 
 /** Saves (or with null, removes) the charts of an experiment. They replace the ones it had. */
-export function writeChartsSpec(id: string, input: unknown, now = new Date()): ChartsSpec | null {
-  if (!readStore().experiments.some((e) => e.id === id)) throw new ExperimentError(`There is no experiment ${id}.`, 404);
-  const kept = readKept();
+export function writeChartsSpec(id: string, input: unknown, now = new Date(), project: string = FIRST_PROJECT): ChartsSpec | null {
+  if (!readStore(project).experiments.some((e) => e.id === id)) throw new ExperimentError(`There is no experiment ${id}.`, 404);
+  const kept = readKept(project);
   if (input === null) {
     delete kept.charts[id];
-    writeJsonFileAtomic(file(), kept);
+    writeJsonFileAtomic(file(project), kept);
     return null;
   }
   const parsed = specSchema.safeParse(input);
@@ -77,15 +79,15 @@ export function writeChartsSpec(id: string, input: unknown, now = new Date()): C
   const twice = keys.find((key, i) => keys.indexOf(key) !== i);
   if (twice) throw new ExperimentError(`Two charts are called "${twice}".`);
   kept.charts[id] = { ...parsed.data, at: now.toISOString() };
-  writeJsonFileAtomic(file(), kept);
+  writeJsonFileAtomic(file(project), kept);
   return parsed.data;
 }
 
 /** The charts an experiment shows and where they came from: its own, else its launch plan's. null when it has neither. */
-export function chartsFor(id: string): { spec: ChartsSpec; source: ChartsView['source'] } | null {
-  const own = readChartsSpec(id);
+export function chartsFor(id: string, project: string = FIRST_PROJECT): { spec: ChartsSpec; source: ChartsView['source'] } | null {
+  const own = readChartsSpec(id, project);
   if (own) return { spec: own, source: 'charts' };
-  const plan = readLaunch(id)?.plan;
+  const plan = readLaunch(id, Date.now(), project)?.plan;
   if (!plan || (plan.charts.length === 0 && wandbUrl(plan.wandb) === '')) return null;
   return { spec: { results: plan.results, wandb: plan.wandb, charts: plan.charts }, source: 'launch' };
 }
@@ -98,8 +100,8 @@ export function wandbUrl(wandb: Wandb): string {
 }
 
 /** What a chat about the experiment is told of its charts: where it is on W&B and which metrics are drawn. */
-export function chartsSummary(id: string): string {
-  const found = chartsFor(id);
+export function chartsSummary(id: string, project: string = FIRST_PROJECT): string {
+  const found = chartsFor(id, project);
   if (!found) return '';
   const url = wandbUrl(found.spec.wandb);
   const charts = found.spec.charts.map((c) => `${c.title} (${c.metrics.join(', ')})`).join('; ');

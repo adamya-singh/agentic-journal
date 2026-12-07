@@ -52,6 +52,61 @@ const DAYLIGHT_CSS = `
 .xb-new .xb-row b{color:#ffd2a8}
 .narrow .xb.xb-new{margin-right:8px}
 .narrow .xb-new .xb-head{border-color:rgba(255,210,168,.5)}
+/* The project switch, at the top-left of the sky above the headline, in the sky's own pills (.sr-ctl). The showing
+   project is lit as a pressed .sr-ctl pill is ("Locked in"). It never reaches the controls at the top centre
+   (--xs-room, measured by ExperimentsView): past its room it scrolls sideways inside itself. */
+.xs-proj{position:absolute;left:3%;top:9px;z-index:9;display:flex;gap:6px;align-items:center;box-sizing:border-box;max-width:min(36%,calc(97% - 340px),var(--xs-room,calc(47% - 172px)));padding:3px;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:none;touch-action:pan-x}
+.xs-proj::-webkit-scrollbar{display:none}
+.xs-proj button{flex:none;display:inline-flex;align-items:center;gap:6px;border:1px solid rgba(255,255,255,.2);background:rgba(10,14,24,.5);color:rgba(243,239,231,.78);border-radius:999px;padding:4px 12px;font:500 11px var(--mono);cursor:pointer;white-space:nowrap;transition:border-color .15s ease,color .15s ease,background .15s ease}
+.xs-proj button:hover,.xs-proj button:focus-visible{border-color:#ffd2a8;color:#fff}
+.xs-proj button:focus-visible{outline:2px solid #ffd2a8;outline-offset:1px}
+.xs-proj button[aria-pressed=true]{background:#ffd2a8;border-color:#ffd2a8;color:#1b0d05}
+.xs-proj small{font:500 10px var(--mono);opacity:.6}
+.xs-proj .xs-wait{display:inline-flex;align-items:center;gap:5px;color:#ffd2a8}
+.xs-proj .xs-wait i{flex:none;width:7px;height:7px;border-radius:50%;background:#ffd2a8;box-shadow:0 0 0 2px rgba(255,210,168,.22),0 0 10px 2px rgba(255,170,90,.75)}
+.xs-proj .xs-more{background:none;border-color:rgba(255,255,255,.13);color:rgba(243,239,231,.55)}
+.xs-proj input{flex:none;width:190px;box-sizing:border-box;font:500 11px var(--mono);color:#f3efe7;background:rgba(10,14,24,.75);border:1px solid #ffd2a8;border-radius:999px;padding:4px 12px;outline:none}
+.xs-proj input::placeholder{color:rgba(243,239,231,.45)}
+.xs-proj[data-more=l]{-webkit-mask-image:linear-gradient(90deg,transparent,#000 28px);mask-image:linear-gradient(90deg,transparent,#000 28px)}
+.xs-proj[data-more=r]{-webkit-mask-image:linear-gradient(270deg,transparent,#000 28px);mask-image:linear-gradient(270deg,transparent,#000 28px)}
+.xs-proj[data-more=lr]{-webkit-mask-image:linear-gradient(90deg,transparent,#000 28px calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,transparent,#000 28px calc(100% - 28px),transparent)}
+.sr-hero.xs-projects .sr-say{top:46px}
+.narrow .xs-proj{left:12px;top:4px;gap:4px;max-width:min(calc(100% - 64px),var(--xs-room,100%))}
+.narrow .xs-proj :is(button,input){height:36px;padding:0 13px;background:rgba(10,14,24,.86);border-color:rgba(255,255,255,.3);color:#f3efe7;box-shadow:0 4px 14px -6px rgba(0,0,0,.7)}
+.narrow .xs-proj button[aria-pressed=true]{background:#ffd2a8;border-color:#ffd2a8;color:#1b0d05}
+.narrow .xs-proj input{border-color:#ffd2a8}
+.sr-hero.xs-projects .narrow .sr-say{top:54px}
+.sr-hero.xs-projects .narrow .sr-say h1::before{content:none}
+.hz-on3d .xs-proj,.working .xs-proj{display:none}
+/* A place in the GPU's line that belongs to a project not showing: its name in the brow, a little quieter. */
+.gq-proj{flex:none;max-width:58%;font:600 9px/1.5 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#e9dcc6;border:1px solid rgba(233,220,198,.32);border-radius:4px;padding:0 5px}
+.gq-node.other{opacity:.72;transition:opacity .15s ease}
+button.gq-node.other:hover,button.gq-node.other:focus-visible{opacity:1}
+.gq-node.on .gq-proj{color:#7a6656;border-color:rgba(60,30,10,.28)}
+/* His notes on the showing project (ProjectNotes.tsx), at the foot of the page, on the history's dark ground. */
+.xn{background:#0b0807;color:#f3efe7;font:14px/1.45 var(--sans);border-top:1px solid rgba(255,210,168,.12);padding:26px 0 56px;--serif:var(--font-instrument-serif),'Instrument Serif',Georgia,serif;--sans:var(--font-geist-sans),Geist,system-ui,sans-serif;--mono:var(--font-geist-mono),'Geist Mono',ui-monospace,monospace}
+.xn-in{display:grid;gap:14px;max-width:1180px;margin:0 auto;padding:0 max(16px,env(safe-area-inset-right,0px)) 0 max(16px,env(safe-area-inset-left,0px))}
+.xn h2{margin:0;font:400 30px/1.1 var(--serif)}
+.xn h2 em{color:#ffd2a8;font-style:italic}
+.xn-none{margin:0;color:#a9998a;font-size:13.5px}
+.xn-list{list-style:none;margin:0;padding:0;display:grid;gap:22px}
+.xn-list:empty{display:none}
+.xn-q{all:unset;display:block;box-sizing:border-box;max-width:min(100%,29em);cursor:text;border-radius:8px;font:400 21px/1.42 var(--serif);color:#f3efe7}
+.xn-q blockquote{margin:0;border-left:2px solid rgba(255,210,168,.5);padding:2px 0 2px 18px}
+.xn-q p{margin:0;text-wrap:pretty}
+.xn-q p+p{margin-top:.6em}
+.xn-q:hover blockquote{border-left-color:#ffd2a8}
+.xn-q:focus-visible{outline:2px solid #ffd2a8;outline-offset:6px}
+.xn-by{margin:8px 0 0 20px;font:500 11px var(--mono);letter-spacing:.02em;color:#a9998a}
+.xn-edit{display:grid;gap:10px;max-width:min(100%,620px)}
+.xn-edit textarea{box-sizing:border-box;width:100%;min-height:150px;resize:vertical;font:400 19px/1.42 var(--serif);color:#f3efe7;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.2);border-radius:12px;padding:12px 14px}
+.xn-edit textarea:focus-visible{outline:none;border-color:#ffd2a8}
+.xn-edit textarea::placeholder{color:#7d6f63}
+.xn .xn-save{border-color:#ffd2a8;background:rgba(255,210,168,.14)}
+.xh-dir:disabled{opacity:.5;cursor:default}
+.xn-hint{font:11px var(--mono);color:#a9998a}
+.xn-err{margin:0;color:#ffb4a6;font-size:13px}
+@media (max-width:600px){.xn h2{font-size:26px}.xn-q{font-size:19px}}
 .xs-err{position:absolute;left:50%;bottom:96px;transform:translateX(-50%);z-index:31;font:12.5px var(--sans);color:#ffd9d2;background:rgba(60,14,10,.9);border:1px solid rgba(255,140,120,.5);border-radius:999px;padding:6px 14px}
 
 /* The journal's brief, chat and done components were drawn for Dawn's night sky; they read these (as on home). */

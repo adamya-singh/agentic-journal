@@ -1,29 +1,33 @@
-// The write-up of each experiment, beside the record: experiments/writeups.json under the backend data dir, by
+// The write-up of each experiment, beside its project's record: writeups.json in the project's folder
+// (experiments/writeups.json for the first project, experiments/projects/<id>/writeups.json for another), by
 // experiment id. Whoever analysed the run writes it (Claude Code after the analysis, or OpenClaw), in the order
 // the experiment-analyze-explain skill explains a result. An experiment with none shows what the record knows.
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { writeJsonFileAtomic } from '../backend-data.ts';
-import { ExperimentError, experimentsDir, readStore } from './store.ts';
+import { ExperimentError, projectDir, readStore } from './store.ts';
+import { projectFileName, QWEN_PROJECT } from './projects.ts';
 import { SEED_WRITEUPS } from './seed-writeups.ts';
-import { POST_TONES, PREDICTION_RESULTS, PREDICTION_WORDS, STAGE_STATES, type Writeup } from './types.ts';
+import { SEED_QWEN_WRITEUPS } from './seed-qwen.ts';
+import { FIRST_PROJECT, POST_TONES, PREDICTION_RESULTS, PREDICTION_WORDS, STAGE_STATES, type Writeup } from './types.ts';
 
-const file = () => path.join(experimentsDir(), 'writeups.json');
+const file = (project: string) => path.join(projectDir(project), 'writeups.json');
+const SEEDS: Record<string, Record<string, Writeup>> = { [FIRST_PROJECT]: SEED_WRITEUPS, [QWEN_PROJECT]: SEED_QWEN_WRITEUPS };
 type Kept = { version: 1; writeups: Record<string, Writeup | null> };   // null: he removed a seeded one
-function readKept(): Kept {
+function readKept(project: string): Kept {
   try {
-    return JSON.parse(fs.readFileSync(file(), 'utf8')) as Kept;
+    return JSON.parse(fs.readFileSync(file(project), 'utf8')) as Kept;
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { version: 1, writeups: {} };
-    throw new ExperimentError('The write-ups could not be read. Check experiments/writeups.json.', 500);
+    throw new ExperimentError(`The write-ups could not be read. Check ${projectFileName(project, 'writeups.json')}.`, 500);
   }
 }
 
-/** The write-up of one experiment, or null when nobody has written one. */
-export function readWriteup(id: string): Writeup | null {
-  const kept = readKept().writeups;
-  return id in kept ? kept[id] ?? null : SEED_WRITEUPS[id] ?? null;
+/** The write-up of one experiment of a project, or null when nobody has written one. */
+export function readWriteup(id: string, project: string = FIRST_PROJECT): Writeup | null {
+  const kept = readKept(project).writeups;
+  return id in kept ? kept[id] ?? null : SEEDS[project]?.[id] ?? null;
 }
 
 const text = (max: number) => z.string().trim().max(max).default('');
@@ -113,12 +117,12 @@ const schema = z.object({
 }).strict();
 
 /** Writes (or with null, removes) the write-up of an experiment. The whole write-up is given each time. */
-export function writeWriteup(id: string, input: unknown, now = new Date()): Writeup | null {
-  if (!readStore().experiments.some((e) => e.id === id)) throw new ExperimentError(`There is no experiment ${id}.`, 404);
-  const kept = readKept();
+export function writeWriteup(id: string, input: unknown, now = new Date(), project: string = FIRST_PROJECT): Writeup | null {
+  if (!readStore(project).experiments.some((e) => e.id === id)) throw new ExperimentError(`There is no experiment ${id}.`, 404);
+  const kept = readKept(project);
   if (input === null) {
     kept.writeups[id] = null;
-    writeJsonFileAtomic(file(), kept);
+    writeJsonFileAtomic(file(project), kept);
     return null;
   }
   const parsed = schema.safeParse(input);
@@ -131,7 +135,7 @@ export function writeWriteup(id: string, input: unknown, now = new Date()): Writ
   if (wrong) throw new ExperimentError(wrong);
   const writeup: Writeup = { ...parsed.data, updated: now.toISOString() };
   kept.writeups[id] = writeup;
-  writeJsonFileAtomic(file(), kept);
+  writeJsonFileAtomic(file(project), kept);
   return writeup;
 }
 
@@ -139,7 +143,7 @@ export function writeWriteup(id: string, input: unknown, now = new Date()): Writ
  * The write-up in a few lines, for what OpenClaw is told when a chat on the experiment starts (the chat's first
  * turn carries about 1,500 characters of notes): the outcome, each part's conclusion, and where the rest is.
  */
-export function writeupSummary(id: string, w: Writeup): string {
+export function writeupSummary(id: string, w: Writeup, project: string = FIRST_PROJECT): string {
   const clip = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`);
   const lines = ['## Write-up'];
   if (w.outcome) lines.push(`Outcome: ${clip(w.outcome, 220)}`);
@@ -150,6 +154,6 @@ export function writeupSummary(id: string, w: Writeup): string {
   if (w.meaning) lines.push(`Means: ${clip(w.meaning, 200)}`);
   if (w.post?.tldr) lines.push(`In short: ${clip(w.post.tldr, 220)}`);
   if (w.run.state) lines.push(`Run: ${clip([w.run.state, w.run.line].filter(Boolean).join(' · '), 120)}`);
-  lines.push(`The whole write-up (tables, checks, files): GET /api/experiments/writeup?id=${id}`);
+  lines.push(`The whole write-up (tables, checks, files): GET /api/experiments/writeup?id=${id}${project === FIRST_PROJECT ? '' : `&project=${project}`}`);
   return lines.join('\n');
 }

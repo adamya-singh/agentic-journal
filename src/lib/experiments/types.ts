@@ -43,9 +43,49 @@ export interface Direction {
 
 export interface ExperimentStore {
   version: 1;
-  project: string;
+  id?: string;           // the project's id ("so-arm-101", "qwen"). Not kept in the first project's file: the store fills it in on reading.
+  project: string;       // the project's name, as shown
   directions: Direction[];
   experiments: Experiment[];
+}
+
+// ---- Projects. The Experiments page keeps one record per project and shows one at a time.
+/** The project the page began with. Its files are where they always were, and a request that names no project means this one. */
+export const FIRST_PROJECT = 'so-arm-101';
+/** A project's id: lower-case letters, digits and single hyphens. "gpu" is taken: "exp-gpu" is the GPU's workspace. */
+export const PROJECT_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export interface Project {
+  id: string;
+  name: string;
+  order: number;
+  root: string;          // its checkout on the training machine ("/home/win10ubuntu/projects/qwen-feature-playground"); '' when it has none
+  tools?: boolean;       // its checkout has the Journal's launch tools (tools/journal_launch.sh, journal_metrics.py). The first project's always has; left out, a project has none, so its experiments get no launch plan
+}
+/** One pill of the project switch: its name, how many experiments, and what waits in it. */
+export interface ProjectSummary { id: string; name: string; count: number; running: number; fresh: number }
+/** One of his own notes on a project, shown at the foot of its page, newest first. */
+export interface ProjectNote { id: string; text: string; at: string }   // `at`: ISO time it was written
+
+/**
+ * The id an experiment goes by in the workspace's stores (its work, its tabs, its chats). The first project keeps the
+ * id it always had ("exp-62": what is kept under it stays); any other project's is "exp-<project>-<number>" ("exp-qwen-00").
+ */
+export const workspaceId = (project: string | undefined, id: string) => (project === undefined || project === FIRST_PROJECT ? `exp-${id}` : `exp-${project}-${id}`);
+/** The experiment a workspace id names, or null when the id is a task's or the GPU's. Experiment ids are numbers ("07", "112"). */
+export function experimentOfWorkspace(taskId: string): { project: string; id: string } | null {
+  const found = /^exp-(?:([a-z0-9]+(?:-[a-z0-9]+)*)-)?(\d+)$/.exec(taskId);
+  return found ? { project: found[1] ?? FIRST_PROJECT, id: found[2]! } : null;
+}
+
+/**
+ * What the GPU's history says was on it ("60", "qwen:00", "~name" or null; gpu-history.ts), read: an experiment of a
+ * project (a bare number is the first project's), jobs in no record (by the queue's name for them), or nothing.
+ */
+export function onGpuOf(on: string | null): { project: string; id: string } | { name: string } | null {
+  if (on === null) return null;
+  if (on.startsWith('~')) return { name: on.slice(1) };
+  const colon = on.indexOf(':');
+  return colon < 0 ? { project: FIRST_PROJECT, id: on } : { project: on.slice(0, colon), id: on.slice(colon + 1) };
 }
 
 /** The networks the experiments trained: a name and a line about it, by key. */
@@ -55,6 +95,7 @@ export const MODELS: Record<string, readonly [string, string]> = {
   cnn: ['The vision policy (CNN, 2.71M weights)', 'The v2 trunk is shown. Runs before Sep 10 used the older v1 trunk, which shrank the image to a 4×4 grid.'],
   act: ['ACT (51.6M weights)', 'It runs the first 30 of its 90 planned steps, then looks again.'],
   pi05: ['pi0.5 with LoRA rank 16', 'A pretrained vision-language-action model; only small adapter weights were trained, for 10k steps.'],
+  'qwen-sae': ['Qwen3-8B with the layer-36 SAE (TopK 64, 65,536 features)', 'Qwen reads the chat; the SAE rewrites its layer-36 activations as 64 active features out of 65,536.'],
 };
 
 /** Which ring of the sky an experiment in play sits on, nearest the sun first. */
@@ -72,12 +113,13 @@ export type PlanReadiness = Record<string, 'ok' | 'blocked'>;
 export const PLANNED_SHOWN = 3;
 
 export interface ExperimentsView {
-  project: string;
+  id: string;                         // the project's id
+  project: string;                    // the project's name
   directions: (Direction & { active: boolean; count: number })[];
   experiments: Experiment[];          // all of them, oldest first
   sky: Record<string, number>;        // id -> ring, for the ones on the sky
   planned: PlannedEntry[];            // the Planned box: planned and not ready to queue, the next to do first
-  sunrise: SunriseData;               // the sky as Sunrise's engine reads it; there an experiment's id is "exp-<number>"
+  sunrise: SunriseData;               // the sky as Sunrise's engine reads it; there an experiment goes by its workspaceId ("exp-62", "exp-qwen-00")
 }
 
 // ---- The write-up of one experiment: what the "Write-up" tab of its workspace shows.

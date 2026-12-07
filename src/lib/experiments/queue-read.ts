@@ -4,9 +4,10 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import { inLoginShell, sshArgs, sshBinary, sshEnv } from '@/lib/code-agents/ssh';
-import { buildQueue, noReading, parseReading, type GpuQueueView, type QueueJob } from './queue';
+import { buildQueue, noReading, parseReading, type GpuQueueView, type QueueJob, type QueueProject } from './queue';
 import { appendReading } from './gpu-history';
 import { readStore } from './store';
+import { projectRoot, readProjects } from './projects';
 import { readWriteup } from './writeups';
 import { readLaunch } from './launches';
 
@@ -62,18 +63,22 @@ function readRaw(host: string): Promise<string> {
   });
 }
 
-/** What the record says about each experiment that can be in line: its fields, its write-up and the script its launch runs. */
-function experimentTexts(): Record<string, string> {
+/** What one project's record says about each experiment that can be in line: its fields, its write-up and the script its launch runs. */
+function experimentTexts(project: string): Record<string, string> {
   const texts: Record<string, string> = {};
-  for (const e of readStore().experiments) {
+  let experiments;
+  try { experiments = readStore(project).experiments; } catch { return texts; }   // an unreadable record names nothing
+  for (const e of experiments) {
     if (e.status !== 'running' && e.status !== 'ready' && e.status !== 'planned') continue;
     let writeup = '', launch = '';
-    try { writeup = JSON.stringify(readWriteup(e.id) ?? ''); } catch { /* an unreadable write-up names nothing */ }
-    try { const plan = readLaunch(e.id)?.plan; if (plan) launch = `${plan.script} ${plan.args.join(' ')} ${plan.command} ${plan.results}`; } catch { /* nor does an unreadable launch */ }
+    try { writeup = JSON.stringify(readWriteup(e.id, project) ?? ''); } catch { /* an unreadable write-up names nothing */ }
+    try { const plan = readLaunch(e.id, Date.now(), project)?.plan; if (plan) launch = `${plan.script} ${plan.args.join(' ')} ${plan.command} ${plan.results}`; } catch { /* nor does an unreadable launch */ }
     texts[e.id] = `${e.details} ${e.notes} ${writeup} ${launch}`;
   }
   return texts;
 }
+/** Every project, the first first, as the line is told of it: where its checkout is and what its record says. */
+const queueProjects = (): QueueProject[] => readProjects().map((p) => ({ id: p.id, root: projectRoot(p), texts: experimentTexts(p.id) }));
 
 let kept: GpuQueueView | null = null;
 let keptJobs: QueueJob[] = [];
@@ -87,7 +92,7 @@ export function readGpuQueue(keepMs = KEEP_MS): Promise<GpuQueueView> {
   const made = process.env.GPU_QUEUE_DISABLED === '1'
     ? Promise.resolve(noReading(host, 'Reading the GPU queue is turned off here.', Date.now()))
     : readRaw(host)
-      .then((raw) => { keptJobs = parseReading(raw).jobs; return buildQueue(raw, experimentTexts(), host, Date.now()); })
+      .then((raw) => { keptJobs = parseReading(raw).jobs; return buildQueue(raw, queueProjects(), host, Date.now()); })
       .catch((e: unknown) => noReading(host, e instanceof Error ? e.message : `${host} did not answer.`, Date.now()));
   reading = made.then((view) => { kept = view; reading = null; return view; });
   return reading;

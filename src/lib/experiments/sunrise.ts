@@ -11,10 +11,11 @@
 import type { HorizonItem, HorizonZone } from '../horizon.ts';
 import type { FormSpec } from '../sunrise/form-spec.ts';
 import type { SunriseData } from '../sunrise/data.ts';
-import { STATUS_WORDS, needsReview, type Direction, type Experiment, type ExperimentStatus, type ExperimentStore, type ExperimentsView, type PlanReadiness, type PlannedEntry } from './types.ts';
+import { FIRST_PROJECT, STATUS_WORDS, needsReview, workspaceId, type Direction, type Experiment, type ExperimentStatus, type ExperimentStore, type ExperimentsView, type PlanReadiness, type PlannedEntry } from './types.ts';
 
-// On the sky and in the workspace an experiment goes by "exp-<number>" (lib/experiments/brief.ts reads the same id).
-const taskId = (id: string) => `exp-${id}`;
+// On the sky and in the workspace an experiment goes by its workspace id: "exp-<number>" in the first project,
+// "exp-<project>-<number>" in any other (types.ts's workspaceId; lib/experiments/brief.ts reads the same id).
+const taskId = (id: string, project?: string) => workspaceId(project, id);
 
 const SKY_MAX = 16;
 const RECENT_DAYS = 14;
@@ -86,7 +87,7 @@ export function skyRings(store: ExperimentStore, plans?: PlanReadiness): Record<
 }
 
 /** An experiment as a Sunrise form: its direction and outcome, its question, and its answer as the line under it. */
-export function experimentForm(e: Experiment, direction: Direction | undefined, ring: number | undefined): FormSpec {
+export function experimentForm(e: Experiment, direction: Direction | undefined, ring: number | undefined, project?: string): FormSpec {
   // Its number leads the name, so a card can be told from its neighbours and matched to the record at a glance.
   const question = clip(e.question, 60), name = `${e.id} · ${clip(e.question, 60 - e.id.length - 3)}`;
   const next = e.status === 'running' ? 'Running now' : e.status === 'ready' ? 'Ready to queue' : e.status === 'planned' ? 'Planned' : needsReview(e) ? 'New result' : ring === 1 ? 'Needs follow-up' : clip(e.answer, 60);
@@ -96,7 +97,7 @@ export function experimentForm(e: Experiment, direction: Direction | undefined, 
   if (e.numbers.length > 0) parts.push({ kind: 'chips', items: e.numbers.slice(0, 4).map((n) => clip(n, 40)) });
   if (e.notes.trim() !== '') parts.push({ kind: 'quote', text: clip(e.notes, 160), by: 'your note' });
   return {
-    id: taskId(e.id), listType: 'want-to-do', shape: 'tile', icon: e.status === 'running' ? 'timer' : e.status === 'ready' ? 'flame' : e.status === 'planned' ? 'clock' : e.status === 'worked' ? 'check' : e.status === 'finding' ? 'spark' : 'chart',
+    id: taskId(e.id, project), listType: 'want-to-do', shape: 'tile', icon: e.status === 'running' ? 'timer' : e.status === 'ready' ? 'flame' : e.status === 'planned' ? 'clock' : e.status === 'worked' ? 'check' : e.status === 'finding' ? 'spark' : 'chart',
     kind: `${direction?.name ?? 'No direction'} · ${STATUS_WORDS[e.status].toLowerCase()}`, name, next,
     what: clip(e.answer || e.details || 'No result yet.', 240), did: [],
     say: [question.replace(/[.…]*$/, ''), e.status === 'running' ? 'Running now.' : e.status === 'ready' ? 'Ready to queue: one press sends its jobs.' : e.status === 'planned' ? 'Planned, not started.' : clip(e.answer, 120)],
@@ -112,7 +113,7 @@ export function experimentsView(store: ExperimentStore, now: Date, plans?: PlanR
   const sky = skyRings(store, plans);
   const forms: Record<string, FormSpec> = {};
   // A form says what is true of it now: one marked ready that can't be sent reads as planned.
-  for (const e of experiments) forms[taskId(e.id)] = experimentForm({ ...e, status: placedStatus(e, plans) }, directionOf.get(e.direction), sky[e.id]);
+  for (const e of experiments) forms[taskId(e.id, store.id)] = experimentForm({ ...e, status: placedStatus(e, plans) }, directionOf.get(e.direction), sky[e.id], store.id);
   const items: HorizonItem[] = [];
   for (const ring of [0, 1, 2, 3]) {
     // Within a ring the newest sits nearest the sun.
@@ -121,7 +122,7 @@ export function experimentsView(store: ExperimentStore, now: Date, plans?: PlanR
       const through = here.length < 2 ? 0.4 : 0.12 + 0.76 * index / (here.length - 1);
       const name = directionOf.get(e.direction)?.name ?? 'Other';
       items.push({
-        id: taskId(e.id), listType: 'want-to-do', title: e.question, short: clip(e.question, 44), label: name, group: name,
+        id: taskId(e.id, store.id), listType: 'want-to-do', title: e.question, short: clip(e.question, 44), label: name, group: name,
         weight: 5 - ring, due: '', implied: false, hours: ringHours(ring, through), zone: ZONES[ring]!, day: e.day, left: '',
       });
     });
@@ -135,6 +136,7 @@ export function experimentsView(store: ExperimentStore, now: Date, plans?: PlanR
     forms, today: [], current: {}, started: {},
   };
   return {
+    id: store.id ?? FIRST_PROJECT,
     project: store.project,
     directions: [...store.directions].sort((a, b) => a.order - b.order).map((d) => ({ ...d, active: active.has(d.id), count: experiments.filter((e) => e.direction === d.id).length })),
     experiments, sky, planned: plannedBox(store, plans), sunrise,
