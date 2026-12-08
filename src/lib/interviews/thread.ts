@@ -7,6 +7,7 @@
 import type { JobApplicationRecord, JobEmployerStage, JobStepTask, ListType } from '@/lib/types';
 import { linkedJobs, type TaskLike } from './tasks';
 import type { NoteKind, ProcessView, RoundKind, RoundState } from './types';
+import { parseProgress, type ProgressView as ThreadProgress } from '@/lib/task-progress';
 
 const PREFIX = 'job-';
 /** The id a job's thread goes by in the workspace's stores. */
@@ -63,24 +64,8 @@ export function stepKindOf(text: string): JobStepTask['kind'] {
   return 'other';
 }
 
-export interface ThreadProgress { next?: string; waitingOn?: string; log: string[] }
-
-/** The thread's "## Progress" section (lib/task-progress.ts writes it) as its parts; the log is oldest first. */
-export function parseProgress(markdown: string | undefined): ThreadProgress {
-  const out: ThreadProgress = { log: [] };
-  let inside = false;
-  for (const raw of (markdown ?? '').replace(/\r\n/g, '\n').split('\n')) {
-    const line = raw.trim();
-    if (/^#{1,2}\s/.test(line)) { inside = line.toLowerCase() === '## progress'; continue; }
-    if (!inside || line === '') continue;
-    const next = /^- \*\*Next:\*\*\s*(.*)$/i.exec(line);
-    const waiting = /^- \*\*Waiting on:\*\*\s*(.*)$/i.exec(line);
-    if (next) { if (next[1]) out.next = next[1]; else delete out.next; }
-    else if (waiting) { if (waiting[1]) out.waitingOn = waiting[1]; else delete out.waitingOn; }
-    else out.log.push(line.replace(/^-\s*/, ''));
-  }
-  return out;
-}
+// The thread's "## Progress" section is read as a task's is (lib/task-progress.ts, which writes it).
+export { parseProgress, type ThreadProgress };
 
 export interface ThreadStep {
   taskId: string;

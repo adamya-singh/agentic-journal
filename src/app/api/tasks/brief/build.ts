@@ -6,13 +6,17 @@ import * as path from 'path';
 import type { Task } from '@/lib/types';
 import { journalDataDir } from '@/lib/backend-data';
 import { buildTaskBrief, type BriefTaskRef, type JournalTaskEntry, type TaskBrief } from '@/lib/task-brief';
-import { mergeAgentLayer } from '@/lib/brief-agent';
+import { fillFingerprint, layerOrigin, mergeAgentLayer, type AgentRecord } from '@/lib/brief-agent';
+import { readBlocks, type HookWorkRecord } from '@/lib/hook-work';
+import { parseProgress } from '@/lib/task-progress';
+import { withFreshNext } from '@/lib/task-standing';
+import { readHookWorkRecords } from '../hook-work/store';
 import { readCompletedTaskIndex, readGeneralTasks } from '../today/today-store-utils';
 import { readJobListings } from '../../jobs/job-store-utils';
 import { readJobApplicationsStore } from '../../jobs/application-store-utils';
 import { readAgentRecord, readAgentRecords } from '../brief-agent/store';
 import { jobBrief, jobRef } from '../../jobs/thread/brief';
-import { adoptedListingOf } from '../../jobs/thread/store';
+import { adoptedListingOf, readThreads, type ThreadRecord } from '../../jobs/thread/store';
 import { getCompletedTaskFromIndex } from '../today/today-store-utils';
 import { waitingOnlyIds } from '../work/part-done';
 import { readMerges } from '../merge/store';
@@ -172,6 +176,21 @@ function withFolds(brief: TaskBrief, folds: MergeRecord[] | undefined): TaskBrie
   return { ...brief, flags: [...said, ...brief.flags] };
 }
 
+/**
+ * The brief with its next step no staler than where the task stands: its progress (a job step's is the job's) and
+ * its workspace's work, when either moved on after OpenClaw's fill read the task (lib/task-standing.ts).
+ */
+function standing(brief: TaskBrief, task: Task, record: AgentRecord | undefined, threads: Record<string, ThreadRecord>, work: HookWorkRecord | undefined): TaskBrief {
+  const listingId = adoptedListingOf(task.id, threads);
+  const jobProgress = listingId ? threads[listingId]?.progress ?? null : null;
+  return withFreshNext(brief, {
+    progress: parseProgress(listingId ? jobProgress ?? '' : task.notesMarkdown),
+    made: layerOrigin(record),
+    fingerprint: fillFingerprint(task, jobProgress),
+    work: work?.body ? { blocks: readBlocks(work.body), updatedAt: work.updatedAt } : null,
+  });
+}
+
 /** The brief as the Horizon shows it: the rules' brief with OpenClaw's layer merged in. */
 export function loadTaskBrief(taskId: string, now = new Date()): TaskBrief | null {
   // An experiment opens to the same workspace as a task; its brief comes from the experiment record.
@@ -191,7 +210,10 @@ export function loadTaskBrief(taskId: string, now = new Date()): TaskBrief | nul
   }
   const brief = loadRuleBrief(taskId, now, tasks);
   if (!brief) return null;
-  return withFolds(mergeAgentLayer(brief, readAgentRecord(taskId), { tasks: new Map(tasks.map((r) => [r.task.id, r])), now }), ruleFolds(now).get(taskId));
+  const record = readAgentRecord(taskId);
+  const task = tasks.find((r) => r.task.id === taskId)!.task;
+  const merged = mergeAgentLayer(brief, record, { tasks: new Map(tasks.map((r) => [r.task.id, r])), now });
+  return withFolds(standing(merged, task, record, readThreads(), readHookWorkRecords()[taskId]), ruleFolds(now).get(taskId));
 }
 
 /** Several briefs as the Horizon shows them, by task id: one read of everything, however many tasks. */
@@ -201,6 +223,11 @@ export function loadTaskBriefs(taskIds: string[], now = new Date()): Map<string,
   const ctx = { tasks: new Map(tasks.map((r) => [r.task.id, r])), now };
   const out = new Map<string, TaskBrief>();
   const folds = ruleFolds(now);
-  for (const [taskId, brief] of loadRuleBriefs(taskIds, now, tasks)) out.set(taskId, withFolds(mergeAgentLayer(brief, records[taskId], ctx), folds.get(taskId)));
+  const threads = readThreads();
+  const works = readHookWorkRecords();
+  for (const [taskId, brief] of loadRuleBriefs(taskIds, now, tasks)) {
+    const merged = mergeAgentLayer(brief, records[taskId], ctx);
+    out.set(taskId, withFolds(standing(merged, ctx.tasks.get(taskId)!.task, records[taskId], threads, works[taskId]), folds.get(taskId)));
+  }
   return out;
 }

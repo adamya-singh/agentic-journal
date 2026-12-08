@@ -28,6 +28,7 @@ import {type Point, type Tap, type TouchGesture, isDoubleTap, isTap, needsRestar
 import {createWheelReader, notchStep, notchZoom} from '@/lib/sunrise/wheel'
 import {type FormThing, formHeight, formSize, fullForm, smallForm} from './forms'
 import {glanceWidth} from './glance'
+import {dayWords, partyName} from '@/lib/sunrise/job-thread-view'
 
 export type Box = {left: number, top: number, width: number, height: number}
 /**
@@ -40,8 +41,11 @@ export type TrayKind = 'holds' | 'today' | 'dailies' | 'track' | 'openclaw' | 't
 /** OpenClaw's chip on the ground: how many things wait on him across tasks (0 draws it quiet). */
 export type WorkerChip = {count: number}
 export type EngineHost = {
-  /** A task was opened into the workspace (its id), or the workspace closed (null). */
-  onOpen(taskId: string | null): void
+  /**
+   * A task was opened into the workspace (its id), or the workspace closed (null). `at.step` is the step it was
+   * opened on: one of the steps standing behind its form was pressed.
+   */
+  onOpen(taskId: string | null, at?: {step?: string}): void
   /** A tray opened, or closed (null). A section's tray under the sun also names its section. */
   onTray(kind: TrayKind | null, track?: string): void
   /** The check on a daily's bead was pressed. */
@@ -171,7 +175,12 @@ const bundlesKey = 'sr-open-bundles'
 // A project's name from its id: "stanford-cs336-summer" reads "Stanford CS336 Summer".
 const projectName = (id: string) => id.split(/[-_]+/).filter(Boolean)
   .map(word => /^[a-z]{1,5}\d+[a-z]?$/i.test(word) ? word.toUpperCase() : word.charAt(0).toUpperCase() + word.slice(1)).join(' ')
-type SkyMote = MoteItem & {bundle?: {count: number, open: boolean}, theirs?: boolean}
+type SkyMote = MoteItem & {bundle?: {count: number, open: boolean}, theirs?: boolean, note?: string}
+// The steps after a hovered form's current one stand behind it as pills, each this far up and left of the one in
+// front (px; sunrise-css .gh --dx and --dy): the opened glance card's scale, not a resting form's.
+const ghostDx = 22, ghostDy = 26
+// How long a pointer may be off both the form and its steps (crossing from one to the other) before they go, in ms.
+const ghostGrace = 160
 // On the far side the lights start this far past the fourth ring, in px, clear of the slices' names at the rim
 // (motes.ts adds its own small margin).
 const farLightsPast = 64
@@ -309,6 +318,13 @@ export class SunriseEngine {
   private commit = () => {}
   private flatKey = ''
   private hotTimer = 0
+  // The steps behind the hovered form (paintGhosts): what they say, and the thing they stand behind.
+  private readonly ghostsEl: HTMLElement
+  // Where a hovered form rests, when its opened card was lifted off it (clear of the beads): the pointer still holds
+  // it open there. Under the beads, so they stay pressable.
+  private readonly bridgeEl: HTMLElement
+  private ghostKey = ''
+  private ghostFor: Thing | null = null
   private settleTimer = 0
   private saidSize = ''
   // A task picked up with the mouse to drop on another: where it was pressed, the chip that follows the pointer
@@ -333,7 +349,11 @@ export class SunriseEngine {
     this.labels = div('sr-labels')
     this.motesEl = div('sr-motes')
     this.glowEl = div('sr-glow')
-    this.labels.append(this.glowEl)
+    this.ghostsEl = div('sr-ghosts')
+    this.ghostsEl.inert = true
+    this.bridgeEl = div('sr-bridge')
+    this.bridgeEl.setAttribute('aria-hidden', 'true')
+    this.labels.append(this.glowEl, this.ghostsEl)
     // The four rings' names, the outer rings', and one for the lights past them (no date today, the rest of the ranking on the far side).
     this.zoneEls = [...ringZones, ...ringZones, 'lights'].map(() => {
       const zone = div('zl')
@@ -371,7 +391,7 @@ export class SunriseEngine {
     // the sky itself (the 3D world needs it there) and is moved with the same transform. The words, the capture
     // box, the workspace and the trays stay put on the screen.
     this.world = div('sr-world')
-    this.world.append(this.threads, this.motesEl, this.labels, this.arcsEl, this.sunButton, this.groundEl, this.streakEl)
+    this.world.append(this.threads, this.motesEl, this.labels, this.bridgeEl, this.arcsEl, this.sunButton, this.groundEl, this.streakEl)
     const control = (className: string) => { const button = document.createElement('button'); button.type = 'button'; button.className = className; return button }
     this.viewButton = control('sr-view')
     this.viewButton.hidden = true
@@ -425,6 +445,53 @@ export class SunriseEngine {
       const kept: unknown = JSON.parse(window.localStorage.getItem(bundlesKey) ?? '[]')
       if (Array.isArray(kept)) for (const id of kept) if (typeof id === 'string') this.openBundles.add(id)
     } catch { /* none kept */ }
+
+    // A step behind the hovered form opens its task on that step (the workspace lands on it where it can), and
+    // never leaves the Journal: the step's own link is the workspace's to follow. The last one, when it says how many
+    // more there are, opens the task.
+    this.ghostsEl.addEventListener('click', event => {
+      const ghost = event.target instanceof Element ? event.target.closest<HTMLElement>('.gh') : null
+      const thing = this.ghostFor
+      event.stopPropagation()
+      event.preventDefault()
+      if (ghost === null || thing === null || !thing.shown || thing.inert || this.open !== null) return
+      this.openTask(thing.id, ghost.dataset['step'])
+    }, {signal})
+    // A form can be reached with Tab: focused, it opens a little as under the pointer, its steps behind it are the
+    // next stops, and Enter or Space opens it.
+    this.labels.addEventListener('focusin', event => {
+      if (this.narrow || this.open !== null) return
+      const target = event.target instanceof Element ? event.target : null
+      if (target === null) return
+      if (this.ghostsEl.contains(target)) { window.clearTimeout(this.hotTimer); return }
+      const thing = target.classList.contains('thing') ? this.things.find(candidate => candidate.el === target) : undefined
+      if (thing === undefined || thing.inert || !thing.shown) return
+      window.clearTimeout(this.hotTimer)
+      this.setHot(thing)
+    }, {signal})
+    this.labels.addEventListener('focusout', event => {
+      const to = event.relatedTarget instanceof Element ? event.relatedTarget : null
+      if (this.hot === null || (to !== null && (this.ghostsEl.contains(to) || to === this.hot.el))) return
+      // Moving on to another form is that form's focusin; anywhere else, the focused form settles back.
+      window.clearTimeout(this.hotTimer)
+      this.hotTimer = window.setTimeout(() => {
+        const now = document.activeElement
+        if (now instanceof Element && (this.ghostsEl.contains(now) || (this.hot !== null && now === this.hot.el))) return
+        if (now instanceof Element && now.classList.contains('thing') && this.labels.contains(now)) return
+        if (this.labels.matches(':hover')) return
+        this.setHot(null)
+      }, 60)
+    }, {signal})
+    this.labels.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' && event.key !== ' ') return
+      const target = event.target instanceof HTMLElement ? event.target : null
+      const thing = target !== null && target.classList.contains('thing') ? this.things.find(candidate => candidate.el === target) : undefined
+      if (thing === undefined || !thing.shown || thing.inert) return
+      event.preventDefault()
+      this.openTask(thing.id)
+    }, {signal})
+    // Focus never scrolls the sky's own boxes: the camera is what moves it.
+    for (const box of [root, this.world, this.labels]) box.addEventListener('scroll', () => { if (box.scrollTop !== 0 || box.scrollLeft !== 0) { box.scrollTop = 0; box.scrollLeft = 0 } }, {signal, passive: true})
 
     // Press a task to open it where it is.
     this.labels.addEventListener('click', event => {
@@ -509,6 +576,8 @@ export class SunriseEngine {
     // A form under the pointer opens a little and the others step back, for as long as the pointer stays.
     this.labels.addEventListener('pointerover', event => {
       if (this.narrow || this.open !== null || event.pointerType === 'touch' || this.drag?.chip) return
+      // Over the steps standing behind it, the form stays open.
+      if (event.target instanceof Node && this.ghostsEl.contains(event.target)) { window.clearTimeout(this.hotTimer); return }
       // Over the bubble under a task the task does not grow: the bubble would move from under the pointer.
       if (event.target instanceof Element && event.target.closest('.tk-msg') !== null) {
         window.clearTimeout(this.hotTimer)
@@ -521,11 +590,27 @@ export class SunriseEngine {
       window.clearTimeout(this.hotTimer)
       if (thing !== this.hot) this.hotTimer = window.setTimeout(() => this.setHot(thing), this.hot === null ? 70 : 20)
     }, {signal})
+    // Where the form rests, under its lifted card, still holds it open; pressed, it opens the task as the form would.
+    this.bridgeEl.addEventListener('pointerover', () => window.clearTimeout(this.hotTimer), {signal})
+    this.bridgeEl.addEventListener('pointerout', event => {
+      const to = event.relatedTarget instanceof Node ? event.relatedTarget : null
+      if (to !== null && (this.ghostsEl.contains(to) || (this.hot !== null && this.hot.el.contains(to)))) return
+      window.clearTimeout(this.hotTimer)
+      this.hotTimer = window.setTimeout(() => this.setHot(null), ghostGrace)
+    }, {signal})
+    this.bridgeEl.addEventListener('click', event => {
+      event.stopPropagation()
+      const thing = this.hot
+      if (thing !== null && thing.shown && !thing.inert && this.open === null && performance.now() >= this.swallowUntil) this.openTask(thing.id)
+    }, {signal})
     this.labels.addEventListener('pointerout', event => {
+      // The form and the steps behind it are one place for the pointer: going from one to the other keeps it open.
+      if (event.relatedTarget instanceof Node && this.ghostsEl.contains(event.relatedTarget) && this.ghostFor !== null) { window.clearTimeout(this.hotTimer); return }
+      if (event.relatedTarget === this.bridgeEl && this.bridgeEl.classList.contains('on')) { window.clearTimeout(this.hotTimer); return }
       const to = event.relatedTarget instanceof Element ? event.relatedTarget.closest('.thing.form, .thing.hook') : null
       if (to !== null && to === this.hot?.el) return
       window.clearTimeout(this.hotTimer)
-      if (to === null) this.hotTimer = window.setTimeout(() => this.setHot(null), 110)
+      if (to === null) this.hotTimer = window.setTimeout(() => this.setHot(null), this.ghostFor !== null ? ghostGrace : 110)
     }, {signal})
     this.groundEl.addEventListener('scroll', () => this.groundEdges(), {signal, passive: true})
     this.groundEl.addEventListener('click', event => {
@@ -905,7 +990,7 @@ export class SunriseEngine {
   }
 
   /** Opens a task into the workspace, growing from its form (or from the sun, when it has none on the rings). */
-  openTask(taskId: string) {
+  openTask(taskId: string, step?: string) {
     if (this.destroyed) return
     // Asked before the sky has its size (a link that opens one thing, followed while the fonts are still coming
     // in): the workspace would be laid out on a stage of no width and stay that way. It opens once the sky is up.
@@ -933,7 +1018,7 @@ export class SunriseEngine {
     this.workBox = this.workRect(from)
     this.solve()
     requestAnimationFrame(() => { if (this.workBox !== null) this.placePane(this.workBox, true) })
-    this.host.onOpen(taskId)
+    this.host.onOpen(taskId, step === undefined || step === '' ? undefined : {step})
   }
 
   /** Moves the camera back until the outer rings, and the tasks further out on them, are in view. */
@@ -1022,8 +1107,12 @@ export class SunriseEngine {
     }
     // Past due, but his part is done and it only waits on a reply: a quiet star, not a red light on the horizon, and
     // not counted as overdue. (Older data has no such list.)
+    // It says who it waits on and since when (the progress's Waiting on, as OpenClaw's work record keeps it).
     for (const item of horizon.waiting ?? []) {
-      add({id: item.id, kind: 'waiting', name: trimDots(item.short), title: `${item.title} · waiting`, group: item.group, hours: 0})
+      const since = dayWords(item.waitingSince)
+      const note = item.waitingOn ? `waiting on ${partyName(item.waitingOn)}${since ? ` since ${since}` : ''}` : since ? `waiting since ${since}` : 'waiting'
+      const full = item.waitingOn ? `waiting on ${item.waitingOn}${since && !/\bsince\b/i.test(item.waitingOn) ? ` since ${since}` : ''}` : note
+      add({id: item.id, kind: 'waiting', name: trimDots(item.short), title: `${item.title} · ${full}`, group: item.group, hours: 0, note})
     }
     // A dated task the rings and the outer rings had no room for.
     for (const item of [...horizon.items, ...horizon.further]) {
@@ -1091,7 +1180,7 @@ export class SunriseEngine {
         const el = document.createElement('button')
         el.type = 'button'
         el.dataset['id'] = item.id
-        el.append(document.createElement('i'), document.createElement('span'))
+        el.append(document.createElement('i'), document.createElement('span'), document.createElement('small'))
         this.motesEl.append(el)
         mote = {el, kind: item.kind, group: item.group, at: null, transform: ''}
         this.motes.set(item.id, mote)
@@ -1106,8 +1195,10 @@ export class SunriseEngine {
       if (item.bundle !== undefined) mote.el.setAttribute('aria-expanded', String(item.bundle.open))
       if (mote.el.className !== className) mote.el.className = className
       if (mote.el.title !== item.title) { mote.el.title = item.title; mote.el.setAttribute('aria-label', item.title) }
-      const name = mote.el.lastElementChild!
+      const name = mote.el.children[1]!
       if (name.textContent !== item.name) { name.textContent = item.name; mote.el.dataset['name'] = item.name }
+      const note = mote.el.children[2]!
+      if (note.textContent !== (item.note ?? '')) note.textContent = item.note ?? ''
       mote.el.hidden = place === undefined
       mote.at = place === undefined ? null : {left: place.x - 6, top: place.y - 6, width: 12, height: 12}
       if (place === undefined) continue
@@ -2106,6 +2197,7 @@ export class SunriseEngine {
       thing.rest = null
       const isStarted = started[thing.id] !== undefined || this.startedHere.has(thing.id)
       el.className = `thing lv${level} ${thing.look}${isHook ? ' hook' : ''}${isBox ? ' form' : ''}${isBox && thing.id === this.leadId ? ' lead' : ''}${isHot ? ' hot' : ''}${isStarted ? ' started' : ''}`
+      this.keyReach(thing, (isBox || isHook) && thing.shown && !thing.inert && this.open === null && box !== null)
       if (pill !== undefined && !isHook) thing.lastBox = pill
       if (this.open === thing.id && box !== null && thing.shown) {
         // It grew into the workspace right where it was: its form waits underneath.
@@ -2170,6 +2262,12 @@ export class SunriseEngine {
     }
     this.glowEl.classList.toggle('on', glow !== null)
     if (glow !== null) { this.setBox(this.glowEl, glow); this.glowEl.style.borderRadius = glow.height < 110 ? `${Math.round(glow.height / 2)}px` : '20px' }
+    this.paintGhosts()
+    // A card lifted off where its form rests leaves that place holding it open (bridgeEl).
+    const hot = this.hot, lifted = hot !== null && this.open === null && !this.narrow && hot.at !== null && hot.rest !== null && hot.el.classList.contains('form')
+      && (hot.rest.top + hot.rest.height > hot.at.top + hot.at.height || hot.rest.top < hot.at.top)
+    this.bridgeEl.classList.toggle('on', lifted)
+    if (lifted) this.setBox(this.bridgeEl, hot.rest!)
     // A faint bubble never sits under something drawn: there it just goes.
     for (const thing of this.things) {
       const ghost = thing.lastBox
@@ -2217,7 +2315,8 @@ export class SunriseEngine {
       zone.style.opacity = kx < 0.6 || (outer && this.outerR <= 0) || (index === 8 && !stars) ? '0' : '1'
     })
   }
-  // A form under the pointer opens around its own centre, kept on the stage.
+  // A form under the pointer opens around its own centre, kept on the stage, with room above and to its left for
+  // the steps that stand behind it, and lifted clear of the dailies' beads on the sun.
   private grown(thing: Thing, rest: Box): Box {
     const open = this.fullBox(thing, 2)
     // A task's glance stays a glance: never taller than about half the sky.
@@ -2225,10 +2324,108 @@ export class SunriseEngine {
     const left = rest.left + rest.width / 2 - open.width / 2, top = rest.top + rest.height / 2 - open.height / 2
     // Out past the stage (the outer rings) it opens where it is.
     if (thing.outer || thing.under) return {left, top, ...open}
-    return {
-      left: Math.max(8, Math.min(this.stage.width - 8 - open.width, left)),
-      top: Math.max(8, Math.min(this.stage.horizonY - 6 - open.height, top)), ...open,
+    const behind = this.narrow ? 0 : Math.min(3, thing.form.spec.after?.steps.length ?? 0)
+    const x = Math.max(8 + behind * ghostDx, Math.min(this.stage.width - 8 - open.width, left))
+    let y = Math.max(8 + behind * ghostDy, Math.min(this.stage.horizonY - 6 - open.height, top))
+    // Opened over the sun it would lie on the beads: it rises until its bottom edge clears the highest bead (with
+    // its check) under it, as far as the top of the stage allows.
+    const beads = this.beadsTop(x, open.width)
+    if (y + open.height > beads) y = beads - open.height
+    return {left: x, top: Math.max(8, y), ...open}
+  }
+  /**
+   * The highest point of the dailies' beads (with the check at a bead's corner, and a small margin) across a run
+   * of the stage from `left`, `width` wide, in world px. Infinity when no bead is drawn there.
+   */
+  private beadsTop(left: number, width: number): number {
+    const dailies = this.data?.horizon.dailies ?? []
+    if (dailies.length === 0 || this.farSide || this.narrow) return Infinity
+    // A bead's check sits 8px out past its corner and is 17px wide (sunrise-css .bead-tick): 9px past the bead.
+    const tick = 9, margin = 6
+    let top = Infinity
+    dailies.forEach((_, index) => {
+      const at = this.beadAt(index, dailies.length)
+      const reach = at.d / 2 + tick
+      if (at.x + reach + margin <= left || at.x - reach - margin >= left + width) return
+      top = Math.min(top, at.y - reach - margin)
+    })
+    return top
+  }
+  /** A form he can reach with Tab, named for a screen reader with what is next and the steps after it, or not. */
+  private keyReach(thing: Thing, on: boolean) {
+    const el = thing.el
+    if (!on) {
+      if (el.hasAttribute('tabindex')) { el.removeAttribute('tabindex'); el.removeAttribute('role'); el.removeAttribute('aria-label') }
+      return
     }
+    const spec = thing.form.spec
+    const after = spec.after
+    const label = [trimDots(spec.name || thing.item.short), spec.next ? `Next: ${spec.next}` : '',
+      after !== undefined && after.steps.length > 0 ? `Then: ${after.steps.join('; ')}${after.more > 0 ? ` and ${after.more} more` : ''}` : ''].filter(Boolean).join('. ')
+    if (el.getAttribute('tabindex') !== '0') { el.setAttribute('tabindex', '0'); el.setAttribute('role', 'button') }
+    if (el.getAttribute('aria-label') !== label) el.setAttribute('aria-label', label)
+  }
+  /**
+   * The steps after the hovered (or focused) form's current one, standing behind its opened card: up and left of
+   * its top-left corner, one line each, fainter the further back. Each opens the task on that step. Only a form
+   * that opens on a wide screen has them; lib/task-standing.ts laterSteps says which steps they are.
+   */
+  private paintGhosts() {
+    const thing = this.hot
+    const box = thing?.at ?? null
+    const after = thing?.form.spec.after
+    const show = thing !== null && box !== null && this.open === null && !this.narrow && thing.el.classList.contains('form')
+      && thing.shown && !thing.inert && after !== undefined && after.steps.length > 0
+    const el = this.ghostsEl
+    if (!show) {
+      if (this.ghostFor !== null) {
+        el.classList.remove('on')
+        el.inert = true
+        // Focus on a step that goes away goes back to its form.
+        if (document.activeElement instanceof Node && el.contains(document.activeElement)) this.ghostFor.el.focus({preventScroll: true})
+        this.ghostFor = null
+      }
+      return
+    }
+    const key = `${thing.id}\n${after.steps.join('\n')}\n${after.more}`
+    if (this.ghostKey !== key) {
+      this.ghostKey = key
+      const last = after.steps.length
+      el.replaceChildren(...after.steps.map((step, index) => {
+        const i = index + 1
+        const button = document.createElement('button')
+        button.type = 'button'
+        button.className = 'gh'
+        button.style.setProperty('--i', String(i))
+        const words = document.createElement('span')
+        words.textContent = step
+        button.append(words)
+        const more = i === last && after.more > 0
+        if (more) {
+          const em = document.createElement('em')
+          em.textContent = `+${after.more} more`
+          button.append(em)
+          button.setAttribute('aria-label', `Then: ${step}, and ${after.more} more steps. Open the task`)
+          button.title = `${step} · and ${after.more} more: open the task`
+        } else {
+          button.dataset['step'] = step
+          button.setAttribute('aria-label', `Then: ${step}. Open the task on this step`)
+          button.title = step
+        }
+        return button
+      }))   // nearest first: Tab goes from the card to the step right behind it (sunrise-css draws it over the next)
+    }
+    el.style.translate = `${box.left.toFixed(1)}px ${box.top.toFixed(1)}px`
+    el.style.setProperty('--w', `${box.width.toFixed(1)}px`)
+    if (this.ghostFor !== thing) {
+      // Right after its form in the page, so Tab goes from the card to its steps; drawn again from nothing.
+      el.classList.remove('on')
+      if (el.previousElementSibling !== thing.el) thing.el.after(el)
+      void el.offsetWidth
+      this.ghostFor = thing
+    }
+    el.inert = false
+    el.classList.add('on')
   }
   /** Puts down a task that was being dragged, without merging anything. */
   private endDrag() {

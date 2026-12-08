@@ -8,6 +8,7 @@ import { loadTaskBriefs } from '../brief/build';
 import { readCurrentTaskIds } from '../current/current-store-utils';
 import { computeTodayTasksByList } from '../today/staged-sync-utils';
 import { readHookWorkRecords } from '../hook-work/store';
+import { readBlocks } from '@/lib/hook-work';
 import { readAllChatThreads, settleStaleChatTurns } from '../brief-chat/store';
 import { syncChatThreadsSoon } from '../brief-chat/sync';
 import { chatsGlance, chatsTalk } from '@/lib/task-chat';
@@ -49,13 +50,15 @@ export function loadSunrise(now = new Date()): SunriseData {
   const code = readAllCodeSessions();
   // A job's chats are shown under one of its open steps only, the first on the sky, not under every step.
   const bubbled = new Set<string>();
+  // The work in each task's workspace, as he and OpenClaw left it: the steps behind a form come from its checklist.
+  const works = readHookWorkRecords();
   for (const [taskId, brief] of loadTaskBriefs(ids, now)) {
     const id = chatsOf(taskId);
     const shows = id === taskId || !bubbled.has(id);
     if (id !== taskId) bubbled.add(id);
     const glance = skyChats(chatsGlance(shows ? chats[id] : undefined), shows ? code[id] : undefined, now.getTime());
     const talk = shows ? skyTalk(chatsTalk(chats[id]), code[id], now.getTime()) : null;
-    forms[taskId] = { ...formSpecFor(brief), ...(glance.count > 0 ? { chats: glance } : {}), ...(talk ? { talk } : {}) };
+    forms[taskId] = { ...formSpecFor(brief, readBlocks(works[taskId]?.body)), ...(glance.count > 0 ? { chats: glance } : {}), ...(talk ? { talk } : {}) };
   }
   // A job with no open step on the sky has no form to carry its chats: one waiting on him is listed in OpenClaw's tray.
   const threadChats: NonNullable<SunriseData['threadChats']> = [];
@@ -78,6 +81,6 @@ export function loadSunrise(now = new Date()): SunriseData {
     readCurrentTaskIds(listType).forEach((id, rank) => { current[id] = Math.min(current[id] ?? rank, rank); });
   }
   const started: Record<string, string> = {};
-  for (const record of Object.values(readHookWorkRecords())) started[record.taskId] = record.startedAt;
+  for (const record of Object.values(works)) started[record.taskId] = record.startedAt;
   return { horizon, forms, today, current, started, far, threads, ...(threadChats.length > 0 ? { threadChats } : {}) };
 }

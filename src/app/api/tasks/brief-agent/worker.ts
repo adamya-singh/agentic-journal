@@ -6,6 +6,7 @@
 // into one (lib/task-same-work.ts), at most one fold a pass.
 import {
   buildBriefAgentPrompt,
+  fillFingerprint,
   queueFills,
   validateAgentReply,
   BRIEF_PROMPT_VERSION,
@@ -24,7 +25,7 @@ import { HEAD_SIZE } from '@/lib/far-side/rank';
 import { loadRuleBrief, openTaskRefs } from '../brief/build';
 import { nextWorkRecord, workHash } from '@/lib/hook-work';
 import type { WorkBlock } from '@/lib/shapes/work';
-import { mutateHookWorkRecords } from '../hook-work/store';
+import { mutateHookWorkRecords, readHookWorkRecords } from '../hook-work/store';
 import { adoptedListingOf, readThreads } from '../../jobs/thread/store';
 import { mutateAgentRecords, readAgentRecord, readAgentRecords, type StoredAgentRecord } from './store';
 import { readHookWorkRecord } from '../hook-work/store';
@@ -87,19 +88,33 @@ export function scheduleBriefFills(opts: { force?: string; opened?: string } = {
   try {
     const open = new Map(openTaskRefs().map((r) => [r.task.id, r.task]));
     const ids = candidateTaskIds(now);
+    // A change to where a task stands (a job step's thread progress) or to the work in its workspace has it filled
+    // again, as an edit to the task does.
+    const progress = stepProgress();
+    const workAt = new Map(Object.values(readHookWorkRecords()).filter((work) => work.body !== null).map((work) => [work.taskId, work.updatedAt]));
     mutateAgentRecords((records) => {
       for (const id of Object.keys(records)) {
         if (open.has(id)) continue;
         keepStepWork(id, records[id]);
         delete records[id];
       }
-      queueFills(records, { open, background: ids, force: opts.force, opened: opts.opened, now });
+      queueFills(records, { open, background: ids, force: opts.force, opened: opts.opened, now, progress, workAt });
     });
   } catch (error) {
     console.error('Brief fill scheduling failed:', error);
     return;
   }
   void runWorker();
+}
+
+/** The progress of each adopted job thread, by the task id of each of its steps. */
+export function stepProgress(threads = readThreads()): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const record of Object.values(threads)) {
+    if (!record.adoptedAt || !record.progress?.trim()) continue;
+    for (const step of record.steps ?? []) out.set(step, record.progress);
+  }
+  return out;
 }
 
 function nextQueued(records: Record<string, StoredAgentRecord>, now: Date): StoredAgentRecord | null {
@@ -236,6 +251,9 @@ async function fillOne(taskId: string): Promise<void> {
     const r = records[taskId];
     if (r) Object.assign(r, { status: 'running', startedAt: now.toISOString(), error: null, runId });
   });
+  // What this fill reads, so its layer says what it was made from.
+  const jobProgress = stepProgress().get(taskId) ?? null;
+  const madeOf = { fingerprint: fillFingerprint(ref.task, jobProgress), at: now.toISOString() };
 
   const others = refs
     .filter((r) => r.task.id !== taskId)
@@ -244,6 +262,7 @@ async function fillOne(taskId: string): Promise<void> {
     brief, task: ref.task, otherTasks: others, now,
     previousHook: readAgentRecord(taskId)?.layer?.hook ?? null,
     userWork: readHookWorkRecord(taskId)?.body ?? null,
+    jobProgress,
   });
 
   let outcome: { layer: NonNullable<StoredAgentRecord['layer']> } | { error: string };
@@ -280,7 +299,7 @@ async function fillOne(taskId: string): Promise<void> {
     delete r.runId;
     if ('layer' in outcome) {
       // Actions are numbered per fill; a new fill starts with none done.
-      Object.assign(r, { status: 'done', finishedAt, error: null, failures: 0, layer: outcome.layer, doneActions: [], promptVersion: BRIEF_PROMPT_VERSION });
+      Object.assign(r, { status: 'done', finishedAt, error: null, failures: 0, layer: outcome.layer, doneActions: [], promptVersion: BRIEF_PROMPT_VERSION, layerOf: madeOf });
     } else {
       Object.assign(r, { status: 'failed', finishedAt, error: outcome.error, failures: r.failures + 1 });
     }

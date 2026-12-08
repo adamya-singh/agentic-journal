@@ -30,6 +30,12 @@ const rules = String.raw`
 .mote.want i{box-shadow:0 0 5px rgba(255,190,120,.5)}
 .mote.waiting{color:rgba(196,214,236,.6)}
 .mote.waiting i{background:transparent;box-shadow:inset 0 0 0 1.5px rgba(186,206,236,.7)}
+/* Under a waiting light's name: who it waits on and since when. */
+.mote small{display:none}
+.mote.waiting small{display:block;position:absolute;left:9px;top:7px;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:500 9.5px/12px var(--sans);color:rgba(196,214,236,.62);pointer-events:none}
+.mote.waiting:hover small,.mote.waiting:focus-visible small{top:13px;left:22px;color:rgba(226,236,250,.9)}
+.mote-far .mote.waiting small{opacity:0}
+.mote-far .mote.waiting:hover small,.mote-far .mote.waiting:focus-visible small{opacity:1}
 .mote.late{color:#ff8a66}
 .mote.late i{box-shadow:0 0 7px 2px rgba(255,90,50,.7)}
 .mote.late.recent i{left:-4px;top:-4px;width:8px;height:8px;background:#ff5a36;box-shadow:0 0 10px 3px rgba(255,80,40,.85)}
@@ -199,6 +205,34 @@ input.need{border-color:#e0572a!important;box-shadow:0 0 0 3px rgba(224,87,42,.2
 .sr-toast{position:absolute;left:50%;bottom:86px;z-index:30;transform:translate(-50%,10px);opacity:0;pointer-events:none;background:#24140a;color:#fff6ec;border-radius:999px;padding:7px 14px;font:13px var(--sans);transition:opacity .25s ease,transform .25s ease}
 .sr-toast.on{opacity:1;transform:translate(-50%,0)}
 .thing.hook.hot{z-index:6}
+/* While a form is open under the pointer it is drawn over everything in the sky: the dailies' beads and the sun
+   (.sr-arcs, .sr-sunbtn) and the headline and capture box in the corners. Only the ground and the controls stay over it. */
+.hovering .sr-labels,.settling .sr-labels{z-index:7}
+.hovering .sr-world,.settling .sr-world{z-index:8}
+.thing:focus-visible{outline:2px solid #ffd2a8;outline-offset:3px}
+/* The steps after a hovered form's current one, behind its opened card: up and left of its top-left corner, one line
+   each, fainter the further back (engine.ts paintGhosts). Each is a button that opens the task on that step. They
+   come in one after another and go at once; with reduced motion they only fade. */
+.sr-ghosts{position:absolute;left:0;top:0;width:0;height:0;z-index:5;pointer-events:none}
+.sr-bridge{position:absolute;left:0;top:0;width:0;height:0;z-index:6;pointer-events:none;cursor:pointer}
+.sr-bridge.on{pointer-events:auto}
+.gh{--dx:22px;--dy:26px;position:absolute;left:calc(var(--i) * var(--dx) * -1);top:calc(var(--i) * var(--dy) * -1);z-index:calc(10 - var(--i));
+  box-sizing:border-box;height:30px;width:max(160px,calc(var(--w,300px) - var(--i) * 14px));display:flex;align-items:center;gap:6px;margin:0;padding:0 14px 0 15px;
+  border-radius:999px;border:1px solid rgba(255,255,255,.95);background:rgba(255,246,236,.9);color:#2a170b;font:500 11.5px/1 var(--sans);text-align:left;
+  white-space:nowrap;cursor:pointer;pointer-events:none;box-shadow:0 10px 22px -14px rgba(20,10,0,.8);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
+  opacity:0;transform:translate(calc(var(--i) * var(--dx)),calc(var(--i) * var(--dy) + 14px)) scale(.97);transform-origin:0 100%;
+  transition:opacity .1s ease-in,transform .12s ease-in}
+.gh span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.gh em{flex:none;margin-left:auto;padding-left:4px;font:500 10px var(--mono);font-style:normal;color:#b4521a}
+.sr-ghosts.on .gh{pointer-events:auto;opacity:var(--o,.8);transform:none;
+  transition:opacity .2s ease calc(120ms + (var(--i) - 1) * 45ms),transform .28s cubic-bezier(.2,.8,.2,1) calc(120ms + (var(--i) - 1) * 45ms)}
+.gh[style*="--i: 1"],.gh[style*="--i:1"]{--o:.95}
+.gh[style*="--i: 2"],.gh[style*="--i:2"]{--o:.8}
+.gh[style*="--i: 3"],.gh[style*="--i:3"]{--o:.64}
+.sr-ghosts.on .gh:hover,.sr-ghosts.on .gh:focus-visible{opacity:1;outline:none;border-color:#fff;box-shadow:0 0 0 2px rgba(226,87,43,.45),0 12px 24px -12px rgba(20,10,0,.85)}
+@media (prefers-reduced-motion:reduce){
+  .gh,.sr-ghosts.on .gh{transform:none;transition:opacity .12s linear}
+}
 .hovering .thing.box:not(.hot),.hovering .thing.form:not(.hot),.hovering .thing.hook:not(.hot){scale:.9;opacity:.74}
 .hovering .thing,.settling .thing{--t:.26s}
 .thing.opened{opacity:0!important;pointer-events:none}

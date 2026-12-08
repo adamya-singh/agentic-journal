@@ -19,6 +19,29 @@ export const PROGRESS_LINE_MAX = 600;
 const NOTES_MAX = 20000;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
+/** Where a task stands, as its "## Progress" says: what comes next, who it waits on, and the log, oldest first. */
+export interface ProgressView { next?: string; waitingOn?: string; log: string[] }
+
+/**
+ * The "## Progress" section of a task's notes (or of a job thread's progress, which is the same section) as its
+ * parts. Empty lines say nothing; an empty Next or Waiting on clears it.
+ */
+export function parseProgress(markdown: string | undefined): ProgressView {
+  const out: ProgressView = { log: [] };
+  let inside = false;
+  for (const raw of (markdown ?? '').replace(/\r\n/g, '\n').split('\n')) {
+    const line = raw.trim();
+    if (/^#{1,2}\s/.test(line)) { inside = line.toLowerCase() === PROGRESS_HEADING.toLowerCase(); continue; }
+    if (!inside || line === '') continue;
+    const next = /^- \*\*Next:\*\*\s*(.*)$/i.exec(line);
+    const waiting = /^- \*\*Waiting on:\*\*\s*(.*)$/i.exec(line);
+    if (next) { if (next[1]) out.next = next[1]; else delete out.next; }
+    else if (waiting) { if (waiting[1]) out.waitingOn = waiting[1]; else delete out.waitingOn; }
+    else out.log.push(line.replace(/^-\s*/, ''));
+  }
+  return out;
+}
+
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, PROGRESS_LINE_MAX);
 const fact = (key: string) => new RegExp(`^- \\*\\*${key}:\\*\\*\\s*(.*)$`, 'i');
 

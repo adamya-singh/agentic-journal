@@ -20,6 +20,8 @@ export interface HorizonItem {
   zone: HorizonZone;
   day: string;            // "Tomorrow", "Fri", "Mon Oct 26"
   left: string;           // "2d", "8h", "11d over", or "waiting" for one whose part is done (HorizonData.waiting)
+  waitingOn?: string;     // waiting: who it waits on, as OpenClaw recorded it
+  waitingSince?: string;  // waiting: since when (ISO)
 }
 
 export interface HorizonUndated {
@@ -70,7 +72,7 @@ export interface HorizonData {
   further: HorizonItem[];   // later tasks the outer ring has no room for; the pulled-back view shows them
   holds: HorizonItem[];
   stale: HorizonItem[];     // overdue too long (or too many) to lead with; still listed under Overdue, most recent first
-  waiting: HorizonItem[];   // past due, but his part is done and it only waits on someone outside: not overdue, most recent first
+  waiting: HorizonItem[];   // his part is done and it only waits on someone outside, whatever its date: not a form, not overdue; most recent first
   undated: HorizonUndated[];
   undatedRest: HorizonUndated[];    // have-to-do tasks with no date that are not in his Current queue, in the list's order
   wants: HorizonWant[];             // want-to-do tasks with no date, the top of each section
@@ -254,9 +256,10 @@ export interface HorizonInputs {
   completed: { id: string; text: string; completedAt?: string }[];
   letGoThisWeek?: number;
   dailyDoneByDay?: string[][];   // ids of dailies checked off on each of the last 7 days, oldest first
-  // Tasks whose own part is done and that only wait on a reply (task-work `waiting.partDone`). Their date passing
-  // leaves nothing for him to clear, so they are listed apart rather than as overdue.
-  waitingOnly?: Iterable<string>;
+  // Tasks whose own part is done and that only wait on someone outside (app/api/tasks/work/part-done.ts), with who
+  // and since when when known. Nothing is left for him to do on them, whatever their date, so they are listed apart
+  // rather than as something to do or as overdue.
+  waitingOnly?: Iterable<string> | ReadonlyMap<string, { on: string; since?: string }>;
   now?: Date;
 }
 
@@ -265,7 +268,9 @@ export function buildHorizon(input: HorizonInputs): HorizonData {
   const items: HorizonItem[] = [];
   const stale: HorizonItem[] = [];
   const waiting: HorizonItem[] = [];
-  const waitingOnly = new Set(input.waitingOnly ?? []);
+  const waitingOnly: ReadonlyMap<string, { on: string; since?: string } | null> = input.waitingOnly instanceof Map
+    ? input.waitingOnly
+    : new Map([...(input.waitingOnly ?? []) as Iterable<string>].map((id) => [id, null]));
   const pending = (t: Task) => !t.completed && !t.isDaily;
 
   const add = (task: Task, listType: HorizonItem['listType']) => {
@@ -282,8 +287,9 @@ export function buildHorizon(input: HorizonInputs): HorizonData {
     const old = hours < -30 * 24 ||
       (hours < 0 && !implied && (/\battendance\b/i.test(task.text) || (hours < -HOLD_WINDOW_DAYS * 24 && weight < 5)));
     const { short, label } = shortenTask(task.text);
-    // Past due but only waiting on someone outside: not overdue. One still to come is dated as any other.
-    const waits = hours < 0 && waitingOnly.has(task.id);
+    // Only waiting on someone outside: nothing for him to do now, whatever the date, and not overdue once it passes.
+    const waits = waitingOnly.has(task.id);
+    const wait = waitingOnly.get(task.id);
     (waits ? waiting : old ? stale : items).push({
       id: task.id,
       listType,
@@ -298,6 +304,7 @@ export function buildHorizon(input: HorizonInputs): HorizonData {
       zone: waits ? 'orbit' : zoneFor(due, hours, now),
       day: dayLabel(due, now, implied),
       left: waits ? 'waiting' : fmtLeft(hours),
+      ...(wait ? { waitingOn: wait.on, ...(wait.since ? { waitingSince: wait.since } : {}) } : {}),
     });
   };
   flatten(input.haveToDo).filter(pending).forEach((t) => add(t, 'have-to-do'));

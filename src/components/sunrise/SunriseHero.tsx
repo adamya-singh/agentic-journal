@@ -177,6 +177,7 @@ export function SunriseHero() {
   const [checks, setChecks] = React.useState<LateCheckRecord[]>([]);
   const [checkAsk, setCheckAsk] = React.useState<Record<string, { starting: boolean; error: string | null }>>({});
   const startThread = React.useRef<string | null>(null);   // the chat the opening task was asked to show
+  const startStep = React.useRef<string | null>(null);   // the step the opening task was asked to land on (a ghost behind its form)
   const [proposals, setProposals] = React.useState<DoneProposalRecord[]>([]);
   const [undo, setUndo] = React.useState<{ text: string; run: () => Promise<unknown> } | null>(null);
   const undoTimer = React.useRef<number | null>(null);
@@ -428,7 +429,7 @@ export function SunriseHero() {
       const programs = await loadPrograms();
       if (disposed || !skyRef.current) return;
       const made = new Engine(skyRef.current, programs, {
-        onOpen: (id) => { setOpen(id); followOpen(id); },
+        onOpen: (id, at) => { followOpen(id); startStep.current = at?.step ?? null; setOpen(id); },
         onTray: (kind, track) => { setTray(kind); setTrayTrack(track ?? null); setTrayError(null); },
         onToggleDaily: (daily) => void hostRef.current.toggleDaily(daily),
         onLayout: () => hostRef.current.feedSpace(),
@@ -841,6 +842,7 @@ export function SunriseHero() {
           onUndo={offerUndo}
           startTab={startTab.current ?? undefined}
           startThread={startThread.current ?? undefined}
+          startStep={startStep.current ?? undefined}
           onTab={followTab}
         />,
         engine.slots.pane,

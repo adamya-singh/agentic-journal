@@ -22,7 +22,6 @@ import {
   quietHours,
   recordTaskWorkFailure,
   recoverExpiredLease,
-  replyCheckAfter,
   requireTaskWorkLease,
   setTaskWorkStatus,
   sortVerdict,
@@ -598,7 +597,7 @@ export function setSweepEnabled(enabled: boolean, now = new Date()): SweepView {
  * empty waitingOn stops the wait. Left alone while a run is working on it (the run reports through its update)
  * and when Adamya said hands off.
  */
-export function noteChatProgress(asked: string, waitingOn: string | undefined, now = new Date(), partDone = false): void {
+export function noteChatProgress(asked: string, waitingOn: string | undefined, now = new Date(), partDone = false, step?: string): void {
   if (waitingOn === undefined) return;
   const taskId = workId(asked);
   const task = workTask(taskId);
@@ -631,12 +630,22 @@ export function noteChatProgress(asked: string, waitingOn: string | undefined, n
     if (!record) {
       record = data.records[taskId] = createTaskWork('waiting', { reason: 'handed', grant: 'act-with-approval', why: `a chat said it waits on ${on}`, now });
       record.handedAt = at;
+    } else if (record.status === 'needs-you' && pendingItems(record).length > 0) {
+      // A question for him is open (a step took place?): it stays. The wait is kept beside it, so once he has
+      // answered the reply checks carry on (answerTaskWork).
     } else if (record.status !== 'waiting') {
       setTaskWorkStatus(record, 'waiting', `a chat said it waits on ${on}`, now);
     }
-    // A chat records this right after sending: the clock starts now.
-    // partDone: the chat said his part is finished, so only this wait is left and the task's date stops counting.
-    record.waiting = { on, since: at, checks: 0, checkAfter: replyCheckAfter(at, 0), ...(partDone ? { partDone: true } : {}) };
+    // A new party starts the clock now (a chat records this right after sending). The same party said again keeps
+    // its clock, its checks and what was said of it before (nextWaiting).
+    // partDone: the chat said his part is finished, so only this wait is left and the task shows as waiting.
+    // step: on a job's thread, the step it was said from. Said once, both hold while the wait is on the same party.
+    const next = nextWaiting(record, on, now);
+    const doneStep = partDone ? step : next.step;
+    record.waiting = {
+      on: next.on, since: next.since, checks: next.checks, checkAfter: next.checkAfter,
+      ...(partDone || next.partDone ? { partDone: true } : {}), ...(doneStep ? { step: doneStep } : {}),
+    };
     record.fingerprint = taskFingerprint(task);
     record.updatedAt = at;
   });

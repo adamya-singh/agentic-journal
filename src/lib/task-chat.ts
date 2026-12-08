@@ -387,8 +387,10 @@ function progressRule(taskId: string): string[] {
     '"did" names the specifics (who, which address, the subject, the amount; for a file you made, its full path). "next" and "waitingOn" are optional and replace the last ones; send "" to clear one. This only adds to the task’s notes under "## Progress".',
     'You are not running between his messages, so never say you will watch, monitor or check back later. When the next step is waiting for someone outside (a person, an office, a company: a reply, their decision, a date), say so in "waitingOn" and tell him the task now records it; the Journal then looks for their reply.',
     '"waitingOn" is only for someone outside. When it is Adamya you are waiting on (his approval, answer or decision), say so in "next" instead ("Next: Adamya confirms the 3 lenses") and leave "waitingOn" out.',
+    'When his own part is finished and only that wait is left (he submitted, sent or booked what was his to do), add "partDone": true to the call that sets "waitingOn": the task then shows as waiting on them, not as something for him to do. Leave it out while anything is still his to do now.',
     // A job's thread names which of its steps it was; a task is its own step.
     `When he tells you a dated thing took place (the interview was held, the exam was sat, the form went in), add "happened": ${taskId.startsWith('job-') ? '{"taskId": "<the id of the step that took place, from the steps listed below>", "at": "<when it ended, ISO time with offset>"}' : '{"at": "<when it ended, ISO time with offset>"}'} to that same call. You never mark a task done yourself: the Journal asks him to confirm it, and once only a wait is left it stops counting the date as overdue.`,
+    'Tell him the Journal will ask him to confirm only when the answer to that call has a non-null "data.asked" (the question he will see); when it is null nothing was asked, and when the call fails, say so and send what its error asks for.',
   ];
 }
 

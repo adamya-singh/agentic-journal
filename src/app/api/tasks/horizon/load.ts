@@ -7,7 +7,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { tasksDataDir } from '@/lib/backend-data';
 import { readWantTracks } from '@/lib/want-tracks';
-import { waitingOnlyIds } from '../work/part-done';
+import { waitingOnlyTasks } from '../work/part-done';
 
 /** The sections under the sun, with the projects tasks/want-tracks.json lists for each. He edits that file by hand. */
 function loadWantTracks() {
@@ -44,8 +44,9 @@ export function loadHorizon(): HorizonData {
     completed,
     letGoThisWeek: letGoSince(readLetGo(), new Date(now.getTime() - 7 * 864e5)).length,
     dailyDoneByDay,
-    // Past due but only waiting on someone outside (OpenClaw's task-work record): listed apart, not as overdue.
-    waitingOnly: waitingOnlyIds(),
+    // Only waiting on someone outside, his part done (OpenClaw's task-work record and the workspace): listed apart,
+    // with who and since when, not as something to do or as overdue.
+    waitingOnly: waitingOnlyTasks(),
     now,
   });
 }
