@@ -8,6 +8,7 @@ import React from 'react';
 import { SESSION_APP, sessionDates } from '@/components/horizon/CardSessions';
 import type { FinderView } from '@/lib/session-finder';
 import type { SessionRow, SessionsView } from '@/lib/session-index/types';
+import { AttachImages, chatImagesCss, DraftImages, postChat, SentImages, useChatImages } from '../chat-images/ChatImages';
 
 export const FINDER_CSS = `
 .srs-tabs{display:flex;gap:2px;padding:2px;border-radius:999px;background:rgba(34,19,10,.06);justify-self:start}
@@ -40,6 +41,12 @@ export const FINDER_CSS = `
 .srs-compose input{flex:1;min-width:0}
 .srp .srs-send{flex:none;height:34px;padding:0 14px;border-radius:999px;border:0;background:#22130a;color:#fff6ec;font:500 12.5px var(--sans);cursor:pointer}
 .srp .srs-send:disabled{opacity:.45;cursor:default}
+/* Images he sends: waiting above the field, and in the chat (chat-images/ChatImages.tsx). */
+${chatImagesCss('.srs-ask', { ink: '#22130a', dim: '#8a6a52', line: 'rgba(60,30,10,.16)', accent: 'var(--a)', ground: '#fff', chip: '#22130a', chipInk: '#fff6ec' })}
+.srs-log .cim-sent{justify-self:end;max-width:85%}
+.srs-log .cim-sent img,.srs-log .cim-sent a:only-child img{max-width:150px;max-height:110px}
+.srs-compose{align-items:center;border-radius:12px}
+.cols-1 .srs-compose .cim-attach{width:44px;height:44px}
 .srs-ask .row2{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;font-size:11.5px;color:#8a6a52}
 .cols-1 .srs-log{max-height:none;overflow:visible}
 .cols-1 .srs-frow{grid-template-columns:24px minmax(0,1fr)}
@@ -51,14 +58,14 @@ export const FINDER_CSS = `
 
 const POLL_MS = 2500;
 
-async function call(url: string, init?: RequestInit): Promise<{ data: FinderView | null; error: string | null }> {
-  const res = await fetch(url, init);
+async function answerOf(res: Response): Promise<{ data: FinderView | null; error: string | null }> {
   const json = await res.json().catch(() => ({})) as { success?: boolean; data?: FinderView; error?: string };
   if (res.ok && json.success) return { data: json.data ?? null, error: null };
   return { data: json.data ?? null, error: json.error || 'OpenClaw could not be asked just now.' };
 }
 
-const post = (body: Record<string, unknown>) => call('/api/session-index/finder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+const call = async (url: string, init?: RequestInit) => answerOf(await fetch(url, init));
+const post = async (body: Record<string, unknown>, images?: File[]) => answerOf(await postChat('/api/session-index/finder', body, images));
 
 function Found({ row, linked, onLink }: { row: SessionRow; linked: boolean; onLink: (row: SessionRow) => Promise<void> }) {
   const [busy, setBusy] = React.useState(false);
@@ -103,6 +110,7 @@ export function SessionFinder({ taskId, hidden, isLinked, onLink, onClose }: {
   const [draft, setDraft] = React.useState('');
   const [sending, setSending] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const images = useChatImages();
   const [now, setNow] = React.useState(() => Date.now());
   const log = React.useRef<HTMLDivElement>(null);
   const input = React.useRef<HTMLInputElement>(null);
@@ -129,10 +137,10 @@ export function SessionFinder({ taskId, hidden, isLinked, onLink, onClose }: {
   }, [count, pending]);
   React.useEffect(() => { if (!hidden) input.current?.focus(); }, [hidden]);
 
-  const act = async (body: Record<string, unknown>) => {
+  const act = async (body: Record<string, unknown>, files?: File[]) => {
     setSending(true);
     try {
-      const { data, error: e } = await post({ taskId, ...body });
+      const { data, error: e } = await post({ taskId, ...body }, files);
       if (data) setView(data);
       setError(e);
       return !e;
@@ -146,8 +154,10 @@ export function SessionFinder({ taskId, hidden, isLinked, onLink, onClose }: {
   };
   const send = async () => {
     const text = draft.trim();
-    if (!text || pending || sending) return;
-    if (await act({ action: 'send', text })) setDraft('');
+    const files = images.files();
+    if ((!text && !files.length) || pending || sending) return;
+    // If it does not go, the words and the images wait to be sent again.
+    if (await act({ action: 'send', text }, files)) { setDraft(''); images.clear(); }
   };
 
   const link = (row: SessionRow) => onLink(row).then(() => setError(null), (e: Error) => setError(e.message || 'That did not save.'));
@@ -161,7 +171,12 @@ export function SessionFinder({ taskId, hidden, isLinked, onLink, onClose }: {
       )}
       {(messages.length > 0 || pending) && (
         <div className="srs-log" ref={log} aria-live="polite">
-          {messages.map((m, i) => m.role === 'you' ? <div key={i} className="srs-you">{m.text}</div> : (
+          {messages.map((m, i) => m.role === 'you' ? (
+            <React.Fragment key={i}>
+              <SentImages names={m.images} />
+              {(m.text || !m.images?.length) && <div className="srs-you">{m.text}</div>}
+            </React.Fragment>
+          ) : (
             <div key={i} className="srs-oc">
               <p className="said"><b>OC</b><span>{m.text}</span></p>
               {m.sessions && m.sessions.length > 0 && (
@@ -181,18 +196,23 @@ export function SessionFinder({ taskId, hidden, isLinked, onLink, onClose }: {
           <button type="button" className="srs-not" disabled={sending} onClick={() => { void act({ action: 'retry' }); }}>Try again</button>
         </p>
       )}
-      {error && !view?.error && <p className="srs-err" role="alert">{error}</p>}
+      {(error ?? images.error) && !view?.error && <p className="srs-err" role="alert">{error ?? images.error}</p>}
       {unavailable ? <p className="srs-note">OpenClaw isn’t available on this server, so it cannot be asked. The search tab still works.</p>
         : empty ? <p className="srs-note">Nothing is indexed yet, so there is nothing for OpenClaw to search.</p> : (
-          <form className="srs-compose" onSubmit={(e) => { e.preventDefault(); void send(); }}>
+          <>
+          <DraftImages draft={images} />
+          <form className={`srs-compose${images.dragging ? ' cim-drop' : ''}`} onSubmit={(e) => { e.preventDefault(); void send(); }} {...images.dropProps}>
             <input ref={input} value={draft} maxLength={1000} disabled={!view}
               placeholder={messages.length ? 'Narrow it: “no, the earlier one”, “it was Claude Code”' : 'e.g. the Codex session last week on the Mac about the ESC firmware'}
               aria-label="Tell OpenClaw what you remember of the session"
               onChange={(e) => setDraft(e.target.value)}
+              onPaste={images.onPaste}
               onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape') onClose(); }}
               onKeyUp={(e) => e.stopPropagation()} />
-            <button type="submit" className="srs-send" disabled={!draft.trim() || pending || sending}>{pending ? 'Searching…' : 'Ask'}</button>
+            <AttachImages draft={images} disabled={!view || sending} />
+            <button type="submit" className="srs-send" disabled={(!draft.trim() && !images.list.length) || pending || sending}>{pending ? 'Searching…' : 'Ask'}</button>
           </form>
+          </>
         )}
       {(messages.length > 0 || (view?.missing.length ?? 0) > 0) && (
         <div className="row2">

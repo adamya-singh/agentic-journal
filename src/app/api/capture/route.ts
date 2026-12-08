@@ -12,12 +12,12 @@ import { addMiscTask } from '../tasks/misc/misc-store-utils';
 import { normalizeProjectList } from '@/lib/projects';
 import {
   CaptureImageError,
-  MAX_CAPTURE_IMAGES,
   captureImagesMarkdown,
   removeCaptureImages,
   saveCaptureImages,
   type CaptureImage,
 } from '@/lib/capture/images';
+import { readImageFiles } from '@/lib/images/store';
 import type { CaptureClassification, CaptureResponse } from '@/lib/capture/types';
 import type { ListType } from '@/lib/types';
 
@@ -142,13 +142,7 @@ async function readCaptureBody(
   }
   const form = await request.formData();
   const text = form.get('text');
-  const files = form.getAll('images').filter((value): value is File => typeof value !== 'string');
-  if (files.length > MAX_CAPTURE_IMAGES) {
-    throw new CaptureImageError(`Keep it to ${MAX_CAPTURE_IMAGES} images or fewer.`);
-  }
-  const images = await Promise.all(
-    files.map(async (file) => ({ data: Buffer.from(await file.arrayBuffer()), type: file.type })),
-  );
+  const images = await readImageFiles(form);
   return { text: typeof text === 'string' ? text.trim() : '', images };
 }
 

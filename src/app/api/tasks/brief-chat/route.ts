@@ -21,6 +21,8 @@ import {
   type TaskChatThread,
 } from '@/lib/task-chat';
 import { workspaceApiHelp, workspaceBrief, workspaceSignature } from '@/lib/task-workspace';
+import { withImagesNote } from '@/lib/chat-images';
+import { chatImages, ImageError, readChatPost, saveChatImages } from '@/lib/chat-images-store';
 import { loadTaskBrief, workspaceRef } from '../brief/build';
 import { adoptedThreadOf } from '../../jobs/thread/load';
 import { loadWorkspace } from '../workspace/load';
@@ -43,7 +45,7 @@ const viewOf = (thread: TaskChatThread) => ({ ...chatViewWithWork(thread), ...(c
 
 const BodySchema = z.discriminatedUnion('action', [
   z.object({
-    action: z.literal('send'), taskId: z.string().min(1), text: z.string().trim().min(1).max(MAX_CHAT_MESSAGE),
+    action: z.literal('send'), taskId: z.string().min(1), text: z.string().trim().max(MAX_CHAT_MESSAGE).default(''),
     threadId: z.string().min(1).optional(), fresh: z.boolean().optional(), about: z.unknown().optional(),
   }),
   z.object({ action: z.literal('new'), taskId: z.string().min(1), about: z.unknown().optional() }),
@@ -116,6 +118,9 @@ export async function GET(request: NextRequest) {
  * { action: 'send', taskId, text, threadId?, fresh?, about? }
  *     Send a message; OpenClaw's answer lands in the thread (poll GET). With threadId it goes to that chat; with
  *     fresh it starts a new one; with neither it goes to the task's most recent chat, or starts the first.
+ *     With images it is multipart: this JSON in the `body` field and the images as `images` files (at most 8, PNG,
+ *     JPEG, WebP or GIF, each under 15 MB; lib/images/rules.ts). Then `text` may be empty. A refused image answers
+ *     400 with the words the composer shows.
  *     `about` is the surface he was on ({ kind: 'work' | 'web', label, url? }). OpenClaw is told of the task's
  *     workspace with the turn: how it works the first time, how it stands whenever it changed, and the tab he is on.
  * { action: 'new', taskId, about? }      a new, empty chat in a fresh OpenClaw session; the others are kept
@@ -133,8 +138,16 @@ export async function GET(request: NextRequest) {
  */
 export async function POST(request: NextRequest) {
   try {
-    const parsed = BodySchema.safeParse(await request.json());
+    let posted: Awaited<ReturnType<typeof readChatPost>>;
+    try { posted = await readChatPost(request); } catch (error) {
+      if (error instanceof ImageError) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+      throw error;
+    }
+    const parsed = BodySchema.safeParse(posted.body);
     if (!parsed.success) return NextResponse.json({ success: false, error: 'Invalid message' }, { status: 400 });
+    // Images go with a message and nothing else; a message is words, images, or both.
+    if (posted.images.length && parsed.data.action !== 'send') return NextResponse.json({ success: false, error: 'Invalid message' }, { status: 400 });
+    if (parsed.data.action === 'send' && !parsed.data.text && !posted.images.length) return NextResponse.json({ success: false, error: 'Invalid message' }, { status: 400 });
     // A step of a job's thread keeps its chats in the thread's workspace.
     const body = { ...parsed.data, taskId: adoptedThreadOf(parsed.data.taskId) ?? parsed.data.taskId };
     const now = new Date();
@@ -214,6 +227,13 @@ export async function POST(request: NextRequest) {
     if (!isOpenClawCliAvailable()) {
       return NextResponse.json({ success: false, error: 'OpenClaw isn’t available here.' }, { status: 503 });
     }
+    // The images are kept beside the chats and handed to OpenClaw before the message is: a refused one sends nothing.
+    let images: { names: string[]; paths: string[] } = { names: [], paths: [] };
+    try { images = saveChatImages(posted.images); } catch (error) {
+      if (error instanceof ImageError) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+      console.error('brief chat: the images could not be kept or handed to OpenClaw:', error);
+      return NextResponse.json({ success: false, error: 'The images could not be handed to OpenClaw. Try again.' }, { status: 500 });
+    }
     const turn = mutateChatThreads((all) => {
       const list = (all[body.taskId] ??= []);
       let thread: TaskChatThread | undefined;
@@ -230,8 +250,8 @@ export async function POST(request: NextRequest) {
         list.push(thread);
       }
       const first = thread.messages.length === 0;
-      if (first) { thread.title = chatTitle(body.text); thread.about = about ?? thread.about; }
-      thread.messages.push({ role: 'you', text: body.text, at: now.toISOString(), ...(about ? { about } : {}) });
+      if (first) { thread.title = chatTitle(body.text, images.names.length); thread.about = about ?? thread.about; }
+      thread.messages.push({ role: 'you', text: body.text, at: now.toISOString(), ...(about ? { about } : {}), ...(images.names.length ? { images: images.names } : {}) });
       thread.pendingSince = now.toISOString();
       thread.updatedAt = now.toISOString();
       thread.seenAt = now.toISOString();
@@ -240,6 +260,7 @@ export async function POST(request: NextRequest) {
       thread.error = null;
       return { thread: structuredClone(thread), first };
     });
+    if (turn === 'gone' || turn === 'busy') chatImages.remove(images.names);
     if (turn === 'gone') return NextResponse.json({ success: false, error: 'That chat is gone.' }, { status: 404 });
     if (turn === 'busy') return NextResponse.json({ success: false, error: 'OpenClaw is still answering.' }, { status: 409 });
 
@@ -261,7 +282,7 @@ export async function POST(request: NextRequest) {
         workspace = workspaceBrief(loaded.view, told === undefined ? 'rules' : told !== workspaceSignature(loaded.view) ? 'state' : 'where', about);
       }
     } catch (error) { console.error('brief chat: could not load the workspace:', error); }
-    void answer(body.taskId, turn.thread.id, turn.thread.sessionKey, turn.thread.pendingSince, buildChatTurnMessage({ brief, text: body.text, first: turn.first, about, workspace }), workspace !== null && step === null);
+    void answer(body.taskId, turn.thread.id, turn.thread.sessionKey, turn.thread.pendingSince, buildChatTurnMessage({ brief, text: withImagesNote(body.text, images.paths), first: turn.first, about, workspace }), workspace !== null && step === null);
     return NextResponse.json({ success: true, data: viewOf(turn.thread) });
   } catch (error) {
     console.error('Error handling brief-chat request:', error);

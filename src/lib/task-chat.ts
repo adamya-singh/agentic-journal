@@ -8,6 +8,7 @@ import { LABEL_MAX, projectContext, STOPS_MAX } from './task-project';
 import { isModelKey, isThinkingLevel } from '@/lib/openclaw-models';
 import { pageKey } from '@/lib/task-surfaces';
 import type { ChatLive, ChatWork } from '@/lib/chat-steps';
+import { imagesWords, readImageNames, withoutImagesNote } from '@/lib/chat-images';
 
 /** What he was looking at in the task's workspace when he wrote: the work OpenClaw started, a page in OpenClaw's browser, or a file of the task. */
 export interface ChatSurfaceRef {
@@ -24,6 +25,7 @@ export interface TaskChatMessage {
   text: string;
   at: string;                    // ISO
   about?: ChatSurfaceRef;        // his messages only: the surface he sent it from
+  images?: string[];             // his messages only: the images he sent with it (lib/chat-images-store.ts names); `text` may then be ''
   from?: 'app';                  // said in this OpenClaw session outside the Journal (OpenClaw's own app), and read back from it
 }
 
@@ -119,10 +121,13 @@ export function chatSessionKey(taskId: string, now: Date): string {
   return `agent:main:journal-chat-${safe}-${now.getTime()}`;
 }
 
-/** A chat is named by what he first asked. */
-export function chatTitle(firstMessage: string): string {
-  return clip(firstMessage, TITLE_MAX) || 'New chat';
+/** A chat is named by what he first asked; a first message of images alone names it by them. */
+export function chatTitle(firstMessage: string, images = 0): string {
+  return clip(firstMessage, TITLE_MAX) || (images ? imagesWords(images) : 'New chat');
 }
+
+/** One message in a line: its words, or for images with no words, the images. */
+export const messageWords = (m: Pick<TaskChatMessage, 'text' | 'images'>) => m.text || (m.images?.length ? imagesWords(m.images.length) : '');
 
 /** A surface reference as it came over the wire, or null when it is not one. */
 export function parseSurfaceRef(raw: unknown): ChatSurfaceRef | null {
@@ -169,9 +174,9 @@ export function chatSummary(thread: TaskChatThread): ChatThreadSummary {
   const last = thread.messages[thread.messages.length - 1];
   const asked = thread.messages.findLast((m) => m.role === 'you');
   return {
-    id: thread.id, title: thread.title, last: last ? clip(last.text.replace(/[*_`#>]+/g, ''), LAST_MAX) : '', lastRole: last?.role ?? null,
+    id: thread.id, title: thread.title, last: last ? clip(messageWords(last).replace(/[*_`#>]+/g, ''), LAST_MAX) : '', lastRole: last?.role ?? null,
     count: thread.messages.length, state: chatState(thread), about: thread.about,
-    ask: asked ? clip(asked.text, ASK_MAX) : '', askAbout: asked?.about ?? null, sessionKey: thread.sessionKey,
+    ask: asked ? clip(messageWords(asked), ASK_MAX) : '', askAbout: asked?.about ?? null, sessionKey: thread.sessionKey,
     ...(thread.mergedFrom ? { mergedFrom: thread.mergedFrom } : {}),
     createdAt: thread.createdAt, updatedAt: thread.updatedAt,
   };
@@ -269,10 +274,11 @@ function readThread(raw: unknown, taskId: string, index: number): TaskChatThread
   const messages: TaskChatMessage[] = [];
   for (const m of r.messages as unknown[]) {
     if (!m || typeof m !== 'object') continue;
-    const { role, text, at, about, from } = m as Record<string, unknown>;
+    const { role, text, at, about, from, images } = m as Record<string, unknown>;
     if ((role !== 'you' && role !== 'openclaw') || typeof text !== 'string') continue;
     const said = parseSurfaceRef(about);
-    messages.push({ role, text, at: iso(at) ?? new Date(0).toISOString(), ...(said ? { about: said } : {}), ...(from === 'app' ? { from: 'app' as const } : {}) });
+    const shown = role === 'you' ? readImageNames(images) : [];
+    messages.push({ role, text, at: iso(at) ?? new Date(0).toISOString(), ...(said ? { about: said } : {}), ...(shown.length ? { images: shown } : {}), ...(from === 'app' ? { from: 'app' as const } : {}) });
   }
   // A version-1 thread has no dates of its own: its session key ends in the moment it began.
   const keyMs = Number(/-(\d{12,14})$/.exec(r.sessionKey)?.[1]);
@@ -284,7 +290,7 @@ function readThread(raw: unknown, taskId: string, index: number): TaskChatThread
   return {
     id: typeof r.id === 'string' && r.id ? r.id : Number.isFinite(keyMs) ? keyMs.toString(36) : `t${index}`,
     taskId,
-    title: typeof r.title === 'string' && r.title ? r.title : first ? chatTitle(first.text) : 'New chat',
+    title: typeof r.title === 'string' && r.title ? r.title : first ? chatTitle(first.text, first.images?.length) : 'New chat',
     sessionKey: r.sessionKey,
     messages,
     pendingSince: iso(r.pendingSince),
@@ -504,14 +510,28 @@ export function readChatHistory(raw: unknown): ChatHistory | null {
 /**
  * What he typed, out of what the Journal sent for it: the first turn of a thread carries the brief in front of his
  * message, a turn may say how the task's workspace stands first, and one sent from a web tab says which page
- * (buildChatTurnMessage).
+ * (buildChatTurnMessage). A message with images has the note naming them in front of his words (lib/chat-images.ts).
  */
 export function typedTextOf(sent: string): string {
   const mark = TYPED_MARK;
   const at = sent.lastIndexOf(mark);
-  if (at >= 0 && (sent.startsWith('Adamya is asking about one of the tasks in the Agentic Journal') || sent.startsWith('[Workspace of this task'))) return sent.slice(at + mark.length);
+  if (at >= 0 && (sent.startsWith('Adamya is asking about one of the tasks in the Agentic Journal') || sent.startsWith('[Workspace of this task'))) return withoutImagesNote(sent.slice(at + mark.length));
   const page = /^\[Adamya has this page open in your browser[\s\S]*?use your browser tool on it\.\]\n\n/.exec(sent);
-  return page ? sent.slice(page[0].length) : sent;
+  return withoutImagesNote(page ? sent.slice(page[0].length) : sent);
+}
+
+/**
+ * Whether a message he said in OpenClaw's history (what the Journal sent, as the history holds it) is the turn the
+ * Journal sent for one of his messages: 'exact' when his words read back the same, or the line names one of the
+ * message's images (their names are never reused); 'loose' when it holds his words somewhere, or is a Journal turn
+ * the history cut off; null otherwise. The history and the steps of each turn both pair his messages this way.
+ */
+export function sentMatch(sent: string, m: Pick<TaskChatMessage, 'text' | 'images'>): 'exact' | 'loose' | null {
+  const want = squash(m.text);
+  if (squash(typedTextOf(sent)) === want) return 'exact';
+  if (m.images?.some((name) => sent.includes(name))) return 'exact';
+  if ((want !== '' && squash(sent).includes(want)) || cutJournalTurn(sent)) return 'loose';
+  return null;
 }
 
 /**
@@ -555,9 +575,9 @@ export function mergeChatHistory(thread: TaskChatThread, history: ChatHistory, n
         if (used[i] || line.role !== 'you') return;
         const gap = Math.abs(line.ms - at);
         if (gap > MATCH_WINDOW_MS) return;
-        const exact = squash(typedTextOf(line.text)) === want;
-        if (!exact && !squash(line.text).includes(want) && !cutJournalTurn(line.text)) return;
-        const score = gap + (exact ? 0 : MATCH_WINDOW_MS);
+        const match = sentMatch(line.text, m);
+        if (!match) return;
+        const score = gap + (match === 'exact' ? 0 : MATCH_WINDOW_MS);
         if (score < best) { best = score; hit = i; }
       });
     } else {
@@ -599,7 +619,7 @@ export function mergeChatHistory(thread: TaskChatThread, history: ChatHistory, n
   // The turn was given up on ("never answered"), and here is its answer after all.
   if (thread.error && !thread.pendingSince && last.role === 'openclaw') thread.error = null;
   const first = thread.messages.find((m) => m.role === 'you');
-  if (thread.title === 'New chat' && first) thread.title = chatTitle(first.text);
+  if (thread.title === 'New chat' && first) thread.title = chatTitle(first.text, first.images?.length);
   return true;
 }
 

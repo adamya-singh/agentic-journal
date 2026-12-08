@@ -3,6 +3,7 @@
 import React from 'react';
 import { X, Zap } from 'lucide-react';
 import { useQuickCapture } from './QuickCaptureProvider';
+import { IMAGE_TYPES, MAX_IMAGES } from '@/lib/images/rules';
 
 interface QuickCaptureInputProps {
   variant: 'inline' | 'overlay';
@@ -15,13 +16,10 @@ interface PastedImage {
   file: File;
 }
 
-// Matches the server's limit in src/lib/capture/images.ts.
-const MAX_IMAGES = 8;
-const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
-
+// The server's limits, shared with the chats: src/lib/images/rules.ts.
 function imageFiles(items: DataTransferItemList | undefined): File[] {
   return [...(items ?? [])]
-    .filter((entry) => entry.kind === 'file' && IMAGE_TYPES.includes(entry.type))
+    .filter((entry) => entry.kind === 'file' && !!IMAGE_TYPES[entry.type])
     .map((entry) => entry.getAsFile())
     .filter((file): file is File => !!file);
 }

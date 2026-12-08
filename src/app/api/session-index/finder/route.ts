@@ -12,6 +12,8 @@ import {
   buildFinderTurn, finderAnswer, finderError, newFinderChat, startFinderTurn,
   FINDER_TEXT_MAX, FINDER_TURN_TIMEOUT_MS, type FinderChat, type FinderContext, type FinderView,
 } from '@/lib/session-finder';
+import { withImagesNote } from '@/lib/chat-images';
+import { chatImages, handChatImagesToOpenClaw, ImageError, readChatPost } from '@/lib/chat-images-store';
 import { loadTaskBrief } from '../../tasks/brief/build';
 import { mutateFinderChats, readFinderChat } from './store';
 
@@ -24,7 +26,7 @@ export const dynamic = 'force-dynamic';
 
 const TASK_ID = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 const BodySchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('send'), taskId: TASK_ID, text: z.string().trim().min(1).max(FINDER_TEXT_MAX) }).strict(),
+  z.object({ action: z.literal('send'), taskId: TASK_ID, text: z.string().trim().max(FINDER_TEXT_MAX).default('') }).strict(),
   z.object({ action: z.literal('retry'), taskId: TASK_ID }).strict(),
   z.object({ action: z.literal('reset'), taskId: TASK_ID }).strict(),
 ]);
@@ -45,7 +47,7 @@ function viewOf(chat: FinderChat | null): FinderView {
   return {
     messages: (chat?.messages ?? []).map((m) => {
       const sessions = (m.picks ?? []).flatMap((p) => { const s = indexedSession(p.uid); return s ? [toRow(s, 'matched', p.why, now)] : []; });
-      return { role: m.role, text: m.text, at: m.at, ...(m.picks ? { sessions } : {}), ...(m.invented ? { invented: m.invented } : {}), ...(m.loose ? { loose: true as const } : {}) };
+      return { role: m.role, text: m.text, at: m.at, ...(m.images ? { images: m.images } : {}), ...(m.picks ? { sessions } : {}), ...(m.invented ? { invented: m.invented } : {}), ...(m.loose ? { loose: true as const } : {}) };
     }),
     pending: !!chat?.pendingSince, pendingSince: chat?.pendingSince ?? null, error: chat?.error ?? null,
     openclaw: isOpenClawCliAvailable(), indexed: status.indexed, missing: missingDevices(status.hosts),
@@ -83,16 +85,24 @@ export async function GET(request: NextRequest) {
 
 /**
  * POST /api/session-index/finder
- * { action: 'send', taskId, text }   ask OpenClaw (a turn runs behind the answer; poll GET)
- * { action: 'retry', taskId }        send his last message again, after a failed turn
+ * { action: 'send', taskId, text }   ask OpenClaw (a turn runs behind the answer; poll GET). With images it is
+ *                                    multipart, as the task's chats take it (lib/chat-images-store.ts readChatPost),
+ *                                    and `text` may be empty.
+ * { action: 'retry', taskId }        send his last message again, with its images, after a failed turn
  * { action: 'reset', taskId }        start over in a new OpenClaw session
  * → the chat as GET gives it.
  */
 export async function POST(request: NextRequest) {
   if (!fromThisAppStrict(request.headers)) return fail(403, 'Only the Journal’s own pages may ask OpenClaw from here.');
-  const parsed = BodySchema.safeParse(await request.json().catch(() => null));
+  let posted: Awaited<ReturnType<typeof readChatPost>>;
+  try { posted = await readChatPost(request); } catch (error) {
+    if (error instanceof ImageError) return fail(400, error.message);
+    return fail(400, 'Send { action: send, taskId, text } or { action: retry | reset, taskId }.');
+  }
+  const parsed = BodySchema.safeParse(posted.body);
   if (!parsed.success) return fail(400, 'Send { action: send, taskId, text } or { action: retry | reset, taskId }.');
   const body = parsed.data;
+  if (posted.images.length ? body.action !== 'send' : body.action === 'send' && !body.text) return fail(400, 'Send { action: send, taskId, text } or { action: retry | reset, taskId }.');
   const now = new Date();
   try {
     if (body.action === 'reset') {
@@ -107,18 +117,38 @@ export async function POST(request: NextRequest) {
     if (!isOpenClawCliAvailable()) return fail(503, 'OpenClaw isn’t available on this server.', viewOf(readFinderChat(body.taskId)));
     if (!indexExists() || indexStatus().indexed === 0) return fail(409, 'Nothing is indexed yet, so there is nothing for OpenClaw to search.', viewOf(readFinderChat(body.taskId)));
     readFinderChat(body.taskId, now);   // a turn cut off by a restart is settled first
+    let saved: string[] = [];
+    try { saved = chatImages.save(posted.images); } catch (error) {
+      if (error instanceof ImageError) return fail(400, error.message);
+      throw error;
+    }
     const turn = mutateFinderChats((chats) => {
       const chat = (chats[body.taskId] ??= newFinderChat(body.taskId, now));
       if (chat.pendingSince) return 'busy' as const;
-      const started = startFinderTurn(chat, body.action === 'send' ? body.text : null, now);
+      const started = startFinderTurn(chat, body.action === 'send' ? body.text : null, now, saved);
       if (!started) return 'nothing' as const;
       // Until OpenClaw has answered once, the turn is the first: it carries everything he has said so far.
-      const text = started.first ? chat.messages.filter((m) => m.role === 'you').map((m) => m.text).join('\n\n') : started.text;
-      return { sessionKey: chat.sessionKey, sentAt: chat.pendingSince!, first: started.first, text };
+      const asked = chat.messages.filter((m) => m.role === 'you');
+      const text = started.first ? asked.map((m) => m.text).filter(Boolean).join('\n\n') : started.text;
+      const images = started.first ? asked.flatMap((m) => m.images ?? []) : started.images ?? [];
+      return { sessionKey: chat.sessionKey, sentAt: chat.pendingSince!, first: started.first, text, images };
     });
+    if (turn === 'busy' || turn === 'nothing') chatImages.remove(saved);
     if (turn === 'busy') return fail(409, 'OpenClaw is still looking.', viewOf(readFinderChat(body.taskId)));
     if (turn === 'nothing') return fail(400, 'There is nothing to send again.', viewOf(readFinderChat(body.taskId)));
-    const message = buildFinderTurn({ first: turn.first, text: turn.text, context: contextFor(body.taskId, journalSelfOrigin(request.headers.get('host')), now) });
+    // His images go to where OpenClaw reads them, and their paths in front of his words (lib/chat-images.ts).
+    let paths: string[];
+    try { paths = handChatImagesToOpenClaw(turn.images); } catch (error) {
+      const gone = error instanceof ImageError;
+      const text = gone ? error.message : 'The images could not be handed to OpenClaw.';
+      if (!gone) console.error('session finder: the images could not be handed to OpenClaw:', error);
+      mutateFinderChats((chats) => {
+        const chat = chats[body.taskId];
+        if (chat && chat.sessionKey === turn.sessionKey && chat.pendingSince === turn.sentAt) { chat.pendingSince = null; chat.error = { kind: 'failed', text }; }
+      });
+      return fail(gone ? 400 : 500, text, viewOf(readFinderChat(body.taskId)));
+    }
+    const message = buildFinderTurn({ first: turn.first, text: withImagesNote(turn.text, paths), context: contextFor(body.taskId, journalSelfOrigin(request.headers.get('host')), now) });
     void answer(body.taskId, turn.sessionKey, turn.sentAt, message);
     return ok(viewOf(readFinderChat(body.taskId)));
   } catch (error) {
