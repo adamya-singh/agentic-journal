@@ -30,6 +30,8 @@ export function confirmText(action: BriefAction, brief: TaskBrief): string {
       return 'Add this to the task’s notes?';
     case 'merge':
       return `Let go of ${action.titles.map((t) => `“${t}”`).join(', ')} and note them on this task?`;
+    case 'unmerge':
+      return `Bring back “${action.title}” as its own task? This task goes back to how it was before the fold, and what was changed in it since is undone.`;
   }
 }
 
@@ -73,5 +75,8 @@ export async function runBriefAction(action: BriefAction, brief: TaskBrief): Pro
       });
       return;
     }
+    case 'unmerge':
+      await post('/api/tasks/merge', { action: 'undo', mergeId: action.mergeId });
+      return;
   }
 }

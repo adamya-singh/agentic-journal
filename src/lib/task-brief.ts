@@ -35,7 +35,9 @@ export type BriefActionSpec =
   | { kind: 'add-task'; label: string; text: string; listType: 'have-to-do' | 'want-to-do'; dueDate?: string; dueTimeStart?: string; notesMarkdown?: string }
   | { kind: 'set-due'; label: string; dueDate: string; dueTimeStart?: string }
   | { kind: 'save-notes'; label: string; markdown: string }
-  | { kind: 'merge'; label: string; taskIds: string[]; titles: string[]; listTypes: ('have-to-do' | 'want-to-do')[] };
+  | { kind: 'merge'; label: string; taskIds: string[]; titles: string[]; listTypes: ('have-to-do' | 'want-to-do')[] }
+  // Never OpenClaw's: the Journal's own, on a task it folded another into by itself (app/api/tasks/brief/build.ts).
+  | { kind: 'unmerge'; label: string; mergeId: string; title: string };
 export type BriefAction = BriefActionSpec & { id: string; done: boolean };
 export interface BriefFlag { level: 'warn' | 'info' | 'gap'; text: string; src: BriefSource; action?: BriefAction; oc?: true }
 export interface BriefRelated { taskId: string; short: string; rel: string; day: string; state: BriefRelState; src: BriefSource; oc?: true }
