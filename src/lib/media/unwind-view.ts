@@ -14,7 +14,7 @@ import {
   type UnwindStore,
 } from './unwind-store.ts';
 
-// What /media/unwind shows. Pure over the stores, so the Tonight rules are testable.
+// What the Unwind tab of /media shows. Pure over the stores, so the Tonight rules are testable.
 
 export type Bucket = '30' | '60' | '120' | 'clips';
 export const BUCKETS: Bucket[] = ['30', '60', '120', 'clips'];

@@ -3,7 +3,7 @@ import { addItems, idFromUrl, page, readFeed, summarize, type FeedPage, type Fee
 import { lensesOf, type CompassKind, type Lens, type Track } from './feed-types.ts';
 import { readUnwind, tasteTarget } from './unwind-store.ts';
 
-// What /media/feed loads: the first page, what your votes taught it, and both compasses.
+// What the Pretrain tab of /media (and Unwind's clips) loads: the first page, what your votes taught it, and both compasses.
 export interface CompassView {
   kind: Lens;
   available: boolean;
@@ -12,6 +12,8 @@ export interface CompassView {
   excerpt: string;
   text: string;
   relation?: string;
+  /** Short titles of the short-term compass's Focus bets, in rank order (empty for the others). */
+  focus: string[];
   period?: Compass['period'];
   updatedAt?: string;
   source: string;
@@ -31,6 +33,7 @@ export function compassView(kind: CompassKind, judged: number): CompassView {
     excerpt: excerpt(c.text),
     text: c.text.slice(0, 8000),
     relation: c.relation ? excerpt(c.relation, 400) : undefined,
+    focus: c.focus || [],
     period: c.period,
     updatedAt: c.updatedAt,
     source: c.source,
@@ -45,9 +48,10 @@ export function tasteView(judged: number): CompassView {
     usable: judged > 0,
     title: 'Taste card',
     excerpt: excerpt(u.taste.summary),
+    focus: [],
     text: tasteTarget(u).text,
     updatedAt: u.taste.updatedAt,
-    source: '/media/unwind/taste',
+    source: '/media?tab=unwind&sheet=taste',
   };
 }
 export function feedView(q: PageQuery): FeedView {

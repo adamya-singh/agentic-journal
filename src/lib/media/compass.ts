@@ -8,9 +8,10 @@ import {
   readLongTermFiles,
   readShortTermCompass,
 } from '../compass/read.ts';
+import { splitTopLevelItems } from '../compass/markdown-sections.ts';
 import type { ShortTermCompass } from '../compass/types.ts';
 
-// The feed's view of OpenClaw's compasses, in the shape the judge, the digest and /media/feed were
+// The feed's view of OpenClaw's compasses, in the shape the judge, the digest and the Media page (Pretrain tab) were
 // built against. Parsing lives in src/lib/compass (the /compass page's reader); this file only adapts
 // its results. The long-term compass comes from the mirrors under $OPENCLAW_COMPASS_DIR/long-term/
 // and, until the mirror timer has run, from the live workspace USER.md / MEMORY.md / SOUL.md.
@@ -28,6 +29,7 @@ export interface Compass {
   forAgents?: string; // OpenClaw-only rules (feed judging hints), sent to the judge
   periodId?: string; // "<start>--<end>"; a new id means a new period
   version?: number; // bumps on every edit, resets to 1 when a period opens
+  focus?: string[]; // short titles of the Focus bets, in rank order
 }
 
 const workspace = () =>
@@ -63,6 +65,25 @@ const PERIOD_ID = /^\d{4}-\d{2}-\d{2}--/;
 // "## For agents" is OpenClaw's rulebook, not something to show you.
 const FOR_AGENTS = /^## For agents[\s\S]*?(?=^## |(?![\s\S]))/m;
 
+/**
+ * Short titles of the Focus bets, in rank order: each item's bold lead (else its first
+ * sentence), without its parentheses, cut at its first comma, colon or dash, no closing stop.
+ * "**Convert the job pipeline into offers (Spring 2027 …) in AI/ML, inference.** Done looks
+ * like: …" gives "Convert the job pipeline into offers in AI/ML".
+ */
+export function focusTitles(section: string | undefined): string[] {
+  if (!section) return [];
+  return splitTopLevelItems(section)
+    .items.map(({ text }) => {
+      const bold = text.match(/^\*\*([\s\S]+?)\*\*/)?.[1];
+      let t = (bold ?? text.split(/(?<=[.!?])\s/)[0]).replace(/\s+/g, ' ');
+      while (/\([^()]*\)/.test(t)) t = t.replace(/\s*\([^()]*\)/g, '');
+      t = t.split(/[,:;]\s|\s[—–-]\s/)[0];
+      return t.replace(/[*_`]/g, '').replace(/[\s.!?]+$/, '').trim();
+    })
+    .filter(Boolean);
+}
+
 function toCompass(c: ShortTermCompass): Omit<Compass, 'kind' | 'source' | 'available'> {
   const meta = c.frontMatter;
   const start = meta.start?.match(DATE)?.[0];
@@ -79,6 +100,7 @@ function toCompass(c: ShortTermCompass): Omit<Compass, 'kind' | 'source' | 'avai
     period:
       start || end || label ? { start, end, label: label || undefined } : undefined,
     relation: c.relation || undefined,
+    focus: focusTitles(c.sections.Focus),
   };
 }
 

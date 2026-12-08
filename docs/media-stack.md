@@ -59,7 +59,7 @@ Existing manager titles must have the `journal` tag before Journal adopts them. 
 
 ## Playback and operation
 
-The `Available` filter and Play buttons refer to imported files indexed by Jellyfin. A season can be partially available while the remaining episodes download. Compatible files stream directly with Range support; incompatible files use HLS remuxing/transcoding. The Journal player supports resume, seeking, audio selection, English subtitles, quality selection, and next-episode navigation. Journal remains authoritative for watch progress and existing IMDb completion behavior.
+The Ready group of the Library's On disk view and the Play buttons refer to imported files indexed by Jellyfin. A season can be partially available while the remaining episodes download. Compatible files stream directly with Range support; incompatible files use HLS remuxing/transcoding. The Journal player supports resume, seeking, audio selection, English subtitles, quality selection, and next-episode navigation. Journal remains authoritative for watch progress and existing IMDb completion behavior.
 
 Jellyfin tokens stay on the server. Short-lived Journal sessions proxy only media resources belonging to the selected item, including rewritten HLS playlists. Playback is private through the Journal's existing Tailscale HTTPS access. Expired sessions are reaped by the storage-guard service, which also ends abandoned transcodes. The original manual-file library worker remains available but skips the managed library to avoid duplicate conversions.
 
