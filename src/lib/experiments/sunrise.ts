@@ -8,11 +8,12 @@
 //
 // Planned experiments are not on the sky: they wait in the Planned box, in the order they were planned. One that is
 // ready to queue (its launch plan's rehearsal passed) is on the sky, though it is still planned and has not run.
-// Neither has a number yet (types.ts's shownNumber): a form names one by its question alone.
+// Neither has a number yet (types.ts's shownNumber): a form names one by its planned number ("P13", types.ts's
+// planNumber) and its question.
 import type { HorizonItem, HorizonZone } from '../horizon.ts';
 import type { FormSpec } from '../sunrise/form-spec.ts';
 import type { SunriseData } from '../sunrise/data.ts';
-import { FIRST_PROJECT, STATUS_WORDS, needsReview, numbered, shownNumber, workspaceId, type Direction, type Experiment, type ExperimentStatus, type ExperimentStore, type ExperimentsView, type PlanReadiness, type PlannedEntry } from './types.ts';
+import { FIRST_PROJECT, STATUS_WORDS, needsReview, numbered, shownLabel, workspaceId, type Direction, type Experiment, type ExperimentStatus, type ExperimentStore, type ExperimentsView, type PlanReadiness, type PlannedEntry } from './types.ts';
 
 // On the sky and in the workspace an experiment goes by its workspace id, made from its key: "exp-<key>" in the first
 // project, "exp-<project>-<key>" in any other (types.ts's workspaceId; lib/experiments/brief.ts reads the same id).
@@ -91,8 +92,8 @@ export function skyRings(store: ExperimentStore, plans?: PlanReadiness): Record<
 /** An experiment as a Sunrise form: its direction and outcome, its question, and its answer as the line under it. */
 export function experimentForm(e: Experiment, direction: Direction | undefined, ring: number | undefined, project?: string): FormSpec {
   // Its number leads the name, so a card can be told from its neighbours and matched to the record at a glance. One
-  // that has not started has no number yet: its question alone.
-  const shown = shownNumber(e);
+  // that has not started has no number yet: its planned number leads instead ("P13 · question").
+  const shown = shownLabel(e);
   const question = clip(e.question, 60), name = numbered(e, clip(e.question, shown === '' ? 60 : 60 - shown.length - 3));
   const next = e.status === 'running' ? 'Running now' : e.status === 'ready' ? 'Ready to queue' : e.status === 'planned' ? 'Planned' : needsReview(e) ? 'New result' : ring === 1 ? 'Needs follow-up' : clip(e.answer, 60);
   // Its 3D picture comes first, and shows however small the form is: on the sky every experiment is its picture

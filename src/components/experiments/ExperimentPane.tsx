@@ -3,7 +3,7 @@
 // What the record knows about one experiment, at the head of its workspace's brief: its 3D picture, what it asked
 // and found, the network it trained, what it built on and led to, and his own notes, groups and follow-up flag. Everything saves through `onChange`, which answers with an error or nothing.
 import React from 'react';
-import { EXPERIMENT_STATUSES, MODELS, STATUS_WORDS, experimentWords, needsReview, shownNumber, type Experiment, type ExperimentsView } from '@/lib/experiments/types';
+import { EXPERIMENT_STATUSES, MODELS, STATUS_WORDS, experimentWords, findExperiment, needsReview, planNumber, shownLabel, shownNumber, type Experiment, type ExperimentsView } from '@/lib/experiments/types';
 import { HUES, STATUS_COLOURS } from './experiments-css';
 import { short } from './naming';
 import { SceneCanvas } from './SceneCanvas';
@@ -55,8 +55,8 @@ export function ExperimentPane({ experiment: e, view, onGoto, onChange, fresh = 
     input.value = '';
     if (name !== '' && !e.groups.includes(name)) void update({ groups: [...e.groups, name] });
   };
-  // A number he writes is the started experiment's that has it; anything else is taken as a key.
-  const keyOf = (written: string) => view.experiments.find((other) => shownNumber(other) !== '' && shownNumber(other) === written)?.id ?? written;
+  // A number he writes is the started experiment's that has it, "P13" the planned one's; anything else is taken as a key.
+  const keyOf = (written: string) => view.experiments.find((other) => shownNumber(other) !== '' && shownNumber(other) === written)?.id ?? findExperiment(view.experiments, written)?.id ?? written;
   const saveEdit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -79,16 +79,16 @@ export function ExperimentPane({ experiment: e, view, onGoto, onChange, fresh = 
   // Another experiment goes by its number, or by its question while it has none; it is opened by its key.
   const byKey = new Map(view.experiments.map((other) => [other.id, other]));
   const link = (id: string) => { const other = byKey.get(id); return <button key={id} type="button" className="xp-link" title={other?.question} onClick={() => onGoto(id)}>{other ? short(other) : id}</button>; };
-  // The edit form writes what it builds on as numbers; one with no number yet is written by its key.
-  const asWritten = (id: string) => { const other = byKey.get(id); return other ? shownNumber(other) || id : id; };
-  const number = shownNumber(e);
+  // The edit form writes what it builds on as numbers, a planned one as "P13"; one with neither is written by its key.
+  const asWritten = (id: string) => { const other = byKey.get(id); return other ? shownLabel(other) || id : id; };
+  const number = shownNumber(e), plan = planNumber(e);
 
   return (
     <div className="xp">
       <div className="xp-in">
         <div className="xp-stage"><SceneCanvas scene={e.picture || 'stack'} drag label={`3D picture of ${experimentWords(e)}`} /></div>
         <div className="xp-top">
-          {number !== '' && <b>{number}</b>}<span>{e.day}</span>
+          {number !== '' && <b>{number}</b>}{plan !== '' && <span className="xp-pn" title="Its planned number, for telling the planned ones apart. It is given a number on the timeline when it starts.">{plan}</span>}<span>{e.day}</span>
           <span className="xp-dir" style={{ '--a': HUES[(direction?.hue ?? 9) % 10] } as React.CSSProperties}><i />{direction?.name ?? 'No direction'}</span>
           <span className="xp-st" style={{ '--s': STATUS_COLOURS[e.status] } as React.CSSProperties}>{STATUS_WORDS[e.status]}</span>
           {needsReview(e) && <span className="xp-new"><i aria-hidden="true" />New result</span>}
@@ -164,7 +164,7 @@ export function ExperimentPane({ experiment: e, view, onGoto, onChange, fresh = 
             </div>
             <label>Key numbers, separated by commas<input name="numbers" defaultValue={e.numbers.join(', ')} /></label>
             <label>Details<textarea name="details" defaultValue={e.details} /></label>
-            <label>Builds on (experiment numbers; the first is the one it grew out of)<input name="buildsOn" defaultValue={e.buildsOn.map(asWritten).join(', ')} placeholder="36, 39" /></label>
+            <label>Builds on (experiment numbers, or P13 for a planned one; the first is the one it grew out of)<input name="buildsOn" defaultValue={e.buildsOn.map(asWritten).join(', ')} placeholder="36, 39" /></label>
             <div className="two">
               <label>Picture
                 <select name="picture" defaultValue={e.picture || 'stack'}>{Object.entries(pictures).map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select>

@@ -16,7 +16,7 @@ import { projectRoot, readProjects, requireProject } from './projects.ts';
 import { readWriteup, writeupSummary } from './writeups.ts';
 import { chartsSummary } from './charts.ts';
 import {
-  FIRST_PROJECT, STATUS_WORDS, experimentOfWorkspace, findExperiment, numbered, plannedWorkspaceOf, shownNumber, unstarted, workspaceId,
+  FIRST_PROJECT, PLAN_KEYS_FROM, STATUS_WORDS, experimentOfWorkspace, findExperiment, numbered, planNumber, plannedWorkspaceOf, shownNumber, unstarted, workspaceId,
   type Experiment, type ExperimentStore, type PlanReadiness, type Project,
 } from './types.ts';
 import { HEAT_LIMIT, gpuHistoryDir, lastReading, onGpuOf, weekSummary } from './gpu-history.ts';
@@ -138,16 +138,22 @@ function keyWords(project: string, key: string): string {
   try { e = findExperiment(readStore(project).experiments, key); } catch { e = undefined; }
   if (!e || e.id !== key) return `experiment ${key}`;
   const shown = shownNumber(e);
-  return shown === '' ? `the planned experiment "${clip(e.question, 60)}" (key ${key})` : shown === key ? `experiment ${shown}` : `experiment ${shown} (key ${key})`;
+  const plan = planNumber(e);
+  return shown === '' ? `the planned experiment ${plan === '' ? '' : `${plan} `}"${clip(e.question, 60)}" (key ${key})` : shown === key ? `experiment ${shown}` : `experiment ${shown} (key ${key})`;
 }
 
 const FILED = "what its write-up, launch plan, charts and chats are filed under, and what the training machine's tools are given";
-/** Its number and date, and its key when that is not its number: a chat names it by the one and files by the other. */
+/** How a chat is told what "P13" means: he names a planned experiment by its planned number; API calls send the key. */
+const planWords = (plan: string, key: string) => `He calls it ${plan}, its planned number (only among the planned experiments: not a timeline number, and gone once it starts); in API calls send its key, ${key} (the routes take "${plan}" too).`;
+/**
+ * Its number and date, and its key when that is not its number: a chat names it by the one and files by the other.
+ * A planned one has no number: its planned number ("P13"), which is how he names it, and its key.
+ */
 function experimentFacts(e: Experiment): TaskBrief['facts'] {
-  const shown = shownNumber(e);
+  const shown = shownNumber(e), plan = planNumber(e);
   if (shown === '') return [
-    { k: 'Experiment', v: `Planned, no number yet (it is given one when it starts), ${e.day}`, src: 'rule' },
-    { k: 'Key', v: `${e.id}, not a number: ${FILED}`, src: 'rule' },
+    { k: 'Experiment', v: `${plan === '' ? 'Planned' : `${plan}, planned`}, no number yet (it is given one when it starts), ${e.day}`, src: 'rule' },
+    { k: 'Key', v: `${e.id}, not a number: ${FILED}.${plan === '' ? '' : ` ${planWords(plan, e.id)}`}`, src: 'rule' },
   ];
   return [
     { k: 'Experiment', v: `${shown}, ${e.day}`, src: 'rule' },
@@ -162,8 +168,9 @@ const PLANNED_DETAILS_MAX = 240;
 
 /**
  * The brief of a project's Planned box: what a chat about the planned experiments needs. Each one in the box's order
- * (the order they were planned), with its direction, what it builds on, whether it has a launch plan and whether that
- * plan's rehearsal passed, and its key: none has a number yet. The ones ready to queue (on the sky) follow.
+ * (the order they were planned), by its planned number ("P13", which is how he names it) and its key, with its
+ * direction, what it builds on, whether it has a launch plan and whether that plan's rehearsal passed: none has a
+ * number yet. The ones ready to queue (on the sky) follow.
  */
 function plannedBrief(taskId: string, project: Project, store: ExperimentStore, now: Date): TaskBrief {
   let plans: PlanReadiness | undefined;
@@ -173,9 +180,10 @@ function plannedBrief(taskId: string, project: Project, store: ExperimentStore, 
   const inBox = box.map((p) => byKey.get(p.id)!).filter(Boolean);
   const ready = store.experiments.filter((e) => unstarted(e) && !box.some((p) => p.id === e.id)).sort((a, b) => a.order - b.order);
   const directionOf = (id: string) => store.directions.find((d) => d.id === id)?.name ?? id;
-  const other = (key: string) => { const o = byKey.get(key); return o ? shownNumber(o) || `key ${o.id}` : key; };
+  const other = (key: string) => { const o = byKey.get(key); return o ? shownNumber(o) || planNumber(o) || `key ${o.id}` : key; };
   const plan = (e: Experiment) => (plans?.[e.id] === 'ok' ? 'launch plan, rehearsal passed' : plans?.[e.id] === 'blocked' ? 'launch plan, rehearsal not passed' : 'no launch plan');
-  const line = (e: Experiment) => `${clip(e.question, 90)} (${directionOf(e.direction)}; key ${e.id}${e.buildsOn.length > 0 ? `; builds on ${e.buildsOn.map(other).join(', ')}` : ''}; ${plan(e)})`;
+  // "P13: question (…; key 9013; …)"; one planned before plan keys has no planned number and goes by its key alone.
+  const line = (e: Experiment) => `${planNumber(e) === '' ? '' : `${planNumber(e)}: `}${clip(e.question, 90)} (${directionOf(e.direction)}; key ${e.id}${e.buildsOn.length > 0 ? `; builds on ${e.buildsOn.map(other).join(', ')}` : ''}; ${plan(e)})`;
   const query = project.id === FIRST_PROJECT ? '' : `?project=${project.id}`;
   const head = [
     `A planned experiment has no number: it is given the next number when it starts (running, or an outcome), and keeps its key for good. Its write-up, launch plan, charts and chats are filed under the key, and the training machine's tools are given the key.`,
@@ -184,7 +192,7 @@ function plannedBrief(taskId: string, project: Project, store: ExperimentStore, 
   const described = [...inBox, ...ready].filter((e) => e.details.trim() !== '');
   const title = '\n\nTheir details:';
   const each = described.length === 0 ? 0 : Math.min(PLANNED_DETAILS_MAX, Math.floor((PLANNED_NOTES_MAX - head.length - title.length) / described.length) - 14);
-  const details = each >= 30 ? described.map((e) => `\n- key ${e.id}: ${clip(e.details, each)}`).join('') : '';
+  const details = each >= 30 ? described.map((e) => `\n- ${planNumber(e) || `key ${e.id}`}: ${clip(e.details, each)}`).join('') : '';
   return {
     id: taskId, listType: 'want-to-do', kind: 'build', title: plannedTitle(project), short: 'Planned', group: project.name, course: null,
     when: { due: null, day: '', left: null, zone: 'undated', implied: false, where: null, note: null },
@@ -192,7 +200,9 @@ function plannedBrief(taskId: string, project: Project, store: ExperimentStore, 
     facts: [
       { k: 'Project', v: `${project.name} (id "${project.id}"; GET /api/experiments${query || `?project=${project.id}`})`, src: 'rule' },
       ...(projectRoot(project) ? [{ k: 'Checkout', v: `${projectRoot(project)} on the training machine (ssh win11)`, src: 'rule' as const }] : []),
-      { k: 'Planned', v: inBox.length === 0 ? 'nothing is planned' : `${inBox.length} in the box, the oldest first, none with a number yet`, src: 'rule' },
+      { k: 'Planned', v: inBox.length === 0 ? 'nothing is planned' : `${inBox.length} in the box, the oldest first, each by its planned number and key, none with a number yet`, src: 'rule' },
+      // How he names them: "P13" is the planned number, made from the key; a chat sends the key.
+      { k: 'Planned numbers', v: `He names a planned experiment by its planned number, P1, P2, …: P13 is key ${13 + PLAN_KEYS_FROM - 1} (the key less ${PLAN_KEYS_FROM - 1}). It is only for the planned ones, not a timeline number, and goes when one starts. In API calls send the key (the routes take "P13" too).`, src: 'rule' },
       ...inBox.map((e, index) => ({ k: index === 0 ? 'In the box' : '', v: line(e), src: 'rule' as const })),
       ...ready.map((e, index) => ({ k: index === 0 ? 'Ready to queue (on the sky)' : '', v: line(e), src: 'rule' as const })),
     ],

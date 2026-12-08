@@ -6,8 +6,8 @@ import { readWriteup, writeWriteup } from '@/lib/experiments/writeups';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-// `experiment`: the one asked about, by its key (`id`) and the number it is shown by (null before it starts); either may be sent as `id`.
-const answer = (data: unknown, experiment: { id: string; number: string | null } | null = null) => NextResponse.json({ success: true, data, experiment }, { headers: { 'Cache-Control': 'no-store' } });
+// `experiment`: the one asked about, by its key (`id`), the number it is shown by (null before it starts) and its planned number (`plan`, "P13" while it is planned, else null); any of the three may be sent as `id`.
+const answer = (data: unknown, experiment: { id: string; number: string | null; plan: string | null } | null = null) => NextResponse.json({ success: true, data, experiment }, { headers: { 'Cache-Control': 'no-store' } });
 const refuse = (e: unknown) => NextResponse.json(
   { success: false, error: e instanceof Error ? e.message : 'The write-up could not be saved.' },
   { status: e instanceof ExperimentError ? e.status : 500 },

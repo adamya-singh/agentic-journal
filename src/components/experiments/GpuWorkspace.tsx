@@ -9,7 +9,7 @@
 // project and opens it.
 import React from 'react';
 import { TaskPane } from '@/components/sunrise/TaskPane';
-import { experimentOfWorkspace, numbered, onGpuOf, shownNumber, type ExperimentsView } from '@/lib/experiments/types';
+import { experimentOfWorkspace, numbered, onGpuOf, shownLabel, shownNumber, type ExperimentsView } from '@/lib/experiments/types';
 import type { GpuQueueView } from '@/lib/experiments/queue';
 import type { GpuHistory, GpuPoint } from '@/lib/experiments/gpu-history';
 import { HUES } from './experiments-css';
@@ -66,9 +66,9 @@ function useGpu(hours: number, live: boolean): Gpu | null {
 function onWords(on: string, view: ExperimentsView, others: Others): { id: string | null; project: string; label: string; words: string; colour: string } {
   const was = onGpuOf(on);
   if (!was || 'name' in was) return { id: null, project: view.id, label: '?', words: `${was ? was.name : on} (not in the record)`, colour: '#a3aec6' };
-  // The history keeps an experiment by its key; it is shown by its number (one with none yet, by its question).
+  // The history keeps an experiment by its key; it is shown by its number (one with none yet, by its planned number).
   const { project, id } = was, { tag, experiment, direction } = placeOf(project, id, view, others);
-  const number = experiment ? shownNumber(experiment) : id;
+  const number = experiment ? shownLabel(experiment) : id;
   const label = tag === null ? number : number === '' ? project : `${project}:${number}`;
   const words = experiment ? `${tag === null ? '' : `${tag} `}${numbered(experiment, experiment.question)}` : `experiment ${tag === null ? id : `${tag} ${id}`}`;
   return { id: experiment ? id : null, project, label, words, colour: HUES[(direction?.hue ?? 9) % 10] };

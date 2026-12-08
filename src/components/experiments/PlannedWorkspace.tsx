@@ -4,17 +4,18 @@
 // workspace a task gets (TaskPane, under the project's plannedWorkspaceId, "exp-planned" or "exp-qwen-planned"), with
 // chats about what to run next, and one sheet, "Planned": every experiment that has not started, as a card, the ones
 // ready to queue first and then the box's own, oldest first. None has a number: an experiment is given its number when
-// it starts. Pressing a card puts that experiment's workspace in this one's place (ExperimentsView.tsx swaps them
+// it starts. Each card carries its planned number instead ("P13", types.ts's planNumber), which is only for telling
+// the planned ones apart, and the sheet can be narrowed to one by it ("P13", "p13", "13") or by words. Pressing a card puts that experiment's workspace in this one's place (ExperimentsView.tsx swaps them
 // without closing the pane), and its "‹ Planned" brings this one back with the cards where he left them.
 import React from 'react';
 import { TaskPane } from '@/components/sunrise/TaskPane';
-import { experimentOfWorkspace, numbered, plannedWorkspaceId, type Experiment, type ExperimentsView } from '@/lib/experiments/types';
+import { experimentOfWorkspace, numbered, planNumber, plannedWorkspaceId, type Experiment, type ExperimentsView } from '@/lib/experiments/types';
 import { HUES } from './experiments-css';
 import { SceneCanvas } from './SceneCanvas';
 import { clip } from './naming';
 
-/** Where he left the sheet: the direction he filtered by and how far down he was. Kept per project for the session. */
-export interface PlannedPlace { filter: string | null; scroll: number }
+/** Where he left the sheet: the direction he filtered by, what he typed in Find, and how far down he was. Kept per project for the session. */
+export interface PlannedPlace { filter: string | null; find?: string; scroll: number }
 const places = new Map<string, PlannedPlace>();
 const PLACE_KEY = 'experiments-planned-place';
 export function plannedPlace(project: string): PlannedPlace {
@@ -23,7 +24,7 @@ export function plannedPlace(project: string): PlannedPlace {
   try {
     const stored = JSON.parse(sessionStorage.getItem(PLACE_KEY) ?? '{}') as Record<string, PlannedPlace>;
     const one = stored[project];
-    if (one && typeof one.scroll === 'number') return { filter: typeof one.filter === 'string' ? one.filter : null, scroll: one.scroll };
+    if (one && typeof one.scroll === 'number') return { filter: typeof one.filter === 'string' ? one.filter : null, find: typeof one.find === 'string' ? one.find : '', scroll: one.scroll };
   } catch { /* nothing kept: the top of the sheet, every direction */ }
   return { filter: null, scroll: 0 };
 }
@@ -54,6 +55,17 @@ export function plannedCards(view: Pick<ExperimentsView, 'experiments' | 'planne
   }));
 }
 const firstLine = (text: string) => text.split('\n').map((line) => line.trim()).find((line) => line !== '') ?? '';
+/**
+ * Whether a card is what he typed in Find: a planned number ("P13", "p13" or "13") finds that one alone; other words
+ * are looked for in its question, details and notes.
+ */
+export function findsCard(e: Experiment, typed: string): boolean {
+  const needle = typed.trim().toLowerCase();
+  if (needle === '') return true;
+  const plan = /^p?\s*(\d+)$/.exec(needle);
+  if (plan) return planNumber(e) === `P${Number.parseInt(plan[1]!, 10)}`;
+  return `${planNumber(e)} ${e.question} ${e.details} ${e.notes}`.toLowerCase().includes(needle);
+}
 
 /** The "Planned" sheet: the cards, the direction pills over them, and "+ Plan an experiment". */
 export function PlannedSheet({ view, onOpen, onPlan }: {
@@ -74,7 +86,8 @@ export function PlannedSheet({ view, onOpen, onPlan }: {
     .filter(({ count }) => count > 0)
     .sort((a, b) => a.d.order - b.d.order);
   const filter = directions.some(({ d }) => d.id === place.filter) ? place.filter : null;
-  const shown = filter === null ? cards : cards.filter((c) => c.e.direction === filter);
+  const find = place.find ?? '';
+  const shown = cards.filter((c) => (filter === null || c.e.direction === filter) && findsCard(c.e, find));
 
   // Back where he was: the sheet scrolls in the workspace's surface, which is drawn with it.
   // The workspace lays itself out over its first frames (its columns follow the sky's width), so the place is put
@@ -105,6 +118,7 @@ export function PlannedSheet({ view, onOpen, onPlan }: {
     };
   }, [view.id]);
   const choose = (id: string | null) => { const next = { ...plannedPlace(view.id), filter: id }; keepPlace(view.id, next); setPlace(next); };
+  const look = (typed: string) => { const next = { ...plannedPlace(view.id), find: typed }; keepPlace(view.id, next); setPlace(next); };
   const plan = async () => {
     setBusy(true);
     setError((await onPlan(filter)) ?? '');
@@ -115,30 +129,37 @@ export function PlannedSheet({ view, onOpen, onPlan }: {
     <div className="xq" ref={root}>
       <div className="xq-head">
         <h2>Planned, <em>oldest first.</em></h2>
-        <p>None has a number yet: an experiment is given its number when it starts. Press one to open it.</p>
+        <p>None has a number yet: an experiment is given its number when it starts. Until then P1, P2, … tell the planned ones apart. Press one to open it.</p>
       </div>
-      {directions.length > 1 && (
-        <div className="xq-dirs" role="group" aria-label="Show the planned experiments of one direction">
-          <button type="button" className="xq-dir" aria-pressed={filter === null} onClick={() => choose(null)}>All<small>{cards.length}</small></button>
-          {directions.map(({ d, count }) => (
-            <button key={d.id} type="button" className="xq-dir" aria-pressed={filter === d.id} style={{ '--c': HUES[d.hue % 10] } as React.CSSProperties} onClick={() => choose(filter === d.id ? null : d.id)}>
-              <i />{d.name}<small>{count}</small>
-            </button>
-          ))}
+      {cards.length > 0 && (
+        <div className="xq-dirs">
+          {directions.length > 1 && (
+            <span className="xq-pills" role="group" aria-label="Show the planned experiments of one direction">
+              <button type="button" className="xq-dir" aria-pressed={filter === null} onClick={() => choose(null)}>All<small>{cards.length}</small></button>
+              {directions.map(({ d, count }) => (
+                <button key={d.id} type="button" className="xq-dir" aria-pressed={filter === d.id} style={{ '--c': HUES[d.hue % 10] } as React.CSSProperties} onClick={() => choose(filter === d.id ? null : d.id)}>
+                  <i />{d.name}<small>{count}</small>
+                </button>
+              ))}
+            </span>
+          )}
+          <input type="search" className="xq-find" value={find} placeholder="Find P13, or words" aria-label="Find a planned experiment by its P number or its words"
+            onChange={(event) => look(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape' && find !== '') { event.preventDefault(); look(''); } }} />
         </div>
       )}
       {cards.length === 0 && <p className="xq-quiet">Nothing is planned in {view.project}.</p>}
+      {cards.length > 0 && shown.length === 0 && <p className="xq-quiet">No planned experiment here is “{find.trim()}”.</p>}
       <div className="xq-grid">
         {shown.map(({ e, tags }) => {
           const direction = view.directions.find((d) => d.id === e.direction);
           const on = e.buildsOn.flatMap((id) => { const other = byKey.get(id); return other ? [numbered(other, clip(other.question, 48))] : []; });
-          const note = firstLine(e.notes);
+          const note = firstLine(e.notes), plan = planNumber(e);
           return (
             <button key={e.id} type="button" className="xq-card" style={{ '--c': HUES[(direction?.hue ?? 9) % 10] } as React.CSSProperties} onClick={() => onOpen(e.id)}
-              aria-label={`Planned experiment, ${direction?.name ?? 'no direction'}${tags.length > 0 ? `, ${tags.map((t) => t.word).join(', ')}` : ''}: ${e.question}`}>
+              aria-label={`Planned experiment${plan ? ` ${plan}` : ''}, ${direction?.name ?? 'no direction'}${tags.length > 0 ? `, ${tags.map((t) => t.word).join(', ')}` : ''}: ${e.question}`}>
               <span className="xq-pic xh-pic"><SceneCanvas scene={e.picture || 'stack'} sharp={2} label="" /></span>
               <span className="xq-text">
-                <span className="xq-of"><i />{direction?.name ?? 'No direction'}</span>
+                <span className="xq-of"><i />{direction?.name ?? 'No direction'}{plan !== '' && <span className="xq-pn">{plan}</span>}</span>
                 <span className="xq-q">{e.question}</span>
                 {e.details.trim() !== '' && <span className="xq-d">{e.details}</span>}
                 {on.length > 0 && <span className="xq-on">Builds on {on.join('; ')}</span>}
@@ -168,7 +189,7 @@ function PlannedBrief({ view }: { view: ExperimentsView }) {
       <div className="xp-in">
         <p className="xp-d">
           {cards.length === 0 ? `Nothing is planned in ${view.project}.` : `${cards.length - ready} planned${ready > 0 ? `, ${ready} ready to queue` : ''} in ${view.project}.`}
-          {' '}An experiment is given its number when it starts; until then it goes by its question.
+          {' '}An experiment is given its number when it starts; until then it goes by its planned number, P1, P2, …, and its question.
         </p>
         {counts.length > 0 && (
           <ul className="xq-counts">

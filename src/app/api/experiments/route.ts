@@ -29,8 +29,9 @@ export async function GET(request: Request) {
 
 /**
  * POST /api/experiments: one change to a project's record (`project`, SO-ARM-101 when left out), then that record again.
- * `id` is the experiment's key or its number. The changed experiment comes back as `experiment`, with its key as `id`
- * and the number it is shown by as `number` (null while it is planned or ready: it is given one when it starts).
+ * `id` is the experiment's key, its number or its planned number ("P13"). The changed experiment comes back as `experiment`, with its key as `id`
+ * and the number it is shown by as `number` (null while it is planned or ready: it is given one when it starts), and
+ * its planned number as `plan` ("P13" while it is planned or ready, else null).
  * {op: 'update', id, patch, seen?} · {op: 'review', id, reviewed: true | false} · {op: 'create', experiment?} · {op: 'remove', id} · {op: 'direction', id, active: true | false | null} · {op: 'add-direction', name}
  * · {op: 'add-project', name, root?}: a new project, empty; answers with its id as `project` and its record.
  */
