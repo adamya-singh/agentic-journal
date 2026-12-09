@@ -59,7 +59,8 @@ function files() {
   return found;
 }
 
-if (!verb || !READS.has(verb)) {
+// A bare call with no command (the agent looking at the usage text) does nothing, so it is not recorded.
+if (words.length && (!verb || !READS.has(verb))) {
   const named = files();
   const entry = { by: 'agent', via, kind: kind(), args, ...(Object.keys(named).length ? { files: named } : {}) };
   appendFileSync(process.env.RESULTS_SENT, JSON.stringify(entry) + '\n');
