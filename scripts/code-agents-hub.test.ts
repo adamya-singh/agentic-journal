@@ -394,10 +394,10 @@ test('the hub keeps each log small, and lets go of sessions nobody has open', as
 
   // Quiet a long while, nothing running, nobody watching: let go. Watched, it is kept.
   const stop = hub.subscribeTask(TASK, new Map(), () => {});
-  assert.equal(hub.evictIdle(Date.now() + 31 * 60_000), 0);
+  assert.equal(hub.evictIdle(Date.now() + 121 * 60_000), 0);
   stop();
   // (Once the join the stream asked for is done.)
-  await until(() => hub.evictIdle(Date.now() + 31 * 60_000) >= 1);
+  await until(() => hub.evictIdle(Date.now() + 121 * 60_000) >= 1);
   assert.equal(hub.liveSnapshot(link.id), null);
   // Opened again, it is joined and read from history anew, and its events flow again.
   const detail = await hub.sessionDetail(link.id);

@@ -77,10 +77,10 @@ export async function remoteCodexTransport(host: string): Promise<MessageTranspo
   if (device.codex.daemon) {
     return webSocketTransport({ label: `codex on ${host}`, url: 'ws://codex/', openTimeoutMs: 25_000, createConnection: () => sshPipe(host, REMOTE.codexProxy(bin)) });
   }
-  // WSL with Codex's home in Windows' own folder (CODEX_HOME=/mnt/c/…): an app server started there cannot open its
-  // state over the Windows mount (checked on the PC, 2026-11-17: "failed to initialize sqlite state runtime"), and the
-  // Windows Codex app writes the same files. Nothing is started; he can point CODEX_HOME at a WSL folder or run a daemon.
-  if (/^\/mnt\/[a-z]\//i.test(device.codex.home ?? '')) {
+  // WSL with Codex's home in Windows' own folder (CODEX_HOME=/mnt/c/…): a Linux app server started there cannot open
+  // its state over the Windows mount (checked on the PC, 2026-11-17: "failed to initialize sqlite state runtime"),
+  // whereas Windows' own codex.exe opens C:\...\.codex natively.
+  if (!/\.exe$/i.test(bin ?? '') && /^\/mnt\/[a-z]\//i.test(device.codex.home ?? '')) {
     throw new Error(`Codex on ${machineName(host)} keeps its state in Windows’ folder (${device.codex.home}), where no Codex app server can run from WSL, and no Codex daemon runs there. Set CODEX_HOME to a folder inside WSL, or start a daemon with \`codex app-server daemon start\` there.`);
   }
   const run = sshCommand(host, REMOTE.codexStdio(bin));
@@ -431,11 +431,30 @@ type OwnConfig = { policy: CodexPolicy | undefined; own: OwnSettings; workspace:
 
 let approvalCounter = 0;
 
+/** Converts a WSL Linux path to the Windows path codex.exe expects (`\\wsl.localhost\<distro>\...` or `C:\...`). */
+export function toWindowsWslPath(linuxPath: string, distro = 'Ubuntu'): string {
+  const mnt = /^\/mnt\/([a-z])(?:\/(.*))?$/i.exec(linuxPath);
+  if (mnt) {
+    const drive = mnt[1]!.toUpperCase();
+    const rest = (mnt[2] ?? '').replace(/\//g, '\\');
+    return rest ? `${drive}:\\${rest}` : `${drive}:\\`;
+  }
+  if (linuxPath.startsWith('/')) {
+    return `\\\\wsl.localhost\\${distro}${linuxPath.replace(/\//g, '\\')}`;
+  }
+  return linuxPath;
+}
+
 export function createCodexAdapter(config: AdapterConfig): AgentAdapter {
   const { host, sink } = config;
   const remote = isRemote(host);
-  /** A folder as Codex there knows it: `~/…` (how the proj registry writes another device's folders) in full. */
-  const there = async (cwd: string) => (remote && cwd.startsWith('~') ? expandHome(cwd, (await probeDevice(host)).home) : cwd);
+  /** A folder as Codex there knows it: `~/…` (how the proj registry writes another device's folders) in full, and as a Windows path for WSL→codex.exe. */
+  const there = async (cwd: string) => {
+    if (!remote) return cwd;
+    const device = await probeDevice(host);
+    const expanded = cwd.startsWith('~') ? expandHome(cwd, device.home) : cwd;
+    return /\.exe$/i.test(device.codex?.bin ?? '') ? toWindowsWslPath(expanded, device.wslDistro || 'Ubuntu') : expanded;
+  };
   let client: RpcClient | null = null;
   let connecting: Promise<RpcClient> | null = null;
   let version: string | undefined;

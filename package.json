@@ -48,7 +48,8 @@
     "library:worker": "node --env-file-if-exists=.env scripts/library-worker.ts",
     "feed:seed": "node --env-file-if-exists=.env scripts/feed-seed.ts",
     "media:stack": "node --env-file-if-exists=.env scripts/media-stack.ts",
-    "media:acquisition": "node --env-file-if-exists=.env scripts/acquisition-worker.ts"
+    "media:acquisition": "node --env-file-if-exists=.env scripts/acquisition-worker.ts",
+    "sessions": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/code-sessions.ts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^2.0.56",

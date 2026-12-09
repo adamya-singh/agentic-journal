@@ -56,7 +56,7 @@ export function sshArgs(alias: string, remoteCommand: string, options: { connect
     '-o', `ConnectTimeout=${options.connectTimeoutS ?? CONNECT_TIMEOUT_S}`,
     '-o', 'ServerAliveInterval=15',
     '-o', 'ServerAliveCountMax=4',
-    ...(control ? ['-o', 'ControlMaster=auto', '-o', `ControlPath=${path.join(control, '%C')}`, '-o', 'ControlPersist=600'] : []),
+    ...(control ? ['-o', 'ControlMaster=auto', '-o', `ControlPath=${path.join(control, '%C')}`, '-o', 'ControlPersist=7200'] : []),
     '--', alias, remoteCommand,
   ];
 }
@@ -92,11 +92,15 @@ export const probeScript = () => [
   `printf '%s\\n' ${PROBE_START}`,
   `printf 'home=%s\\n' "$HOME"`,
   `printf 'os=%s\\n' "$(uname -s 2>/dev/null)"`,
-  `{ [ -n "\${WSL_DISTRO_NAME:-}" ] || grep -qi microsoft /proc/version 2>/dev/null; } && printf 'wsl=1\\n'`,
+  `{ [ -n "\${WSL_DISTRO_NAME:-}" ] || grep -qi microsoft /proc/version 2>/dev/null; } && { printf 'wsl=1\\n'; [ -n "\${WSL_DISTRO_NAME:-}" ] && printf 'wsl_distro=%s\\n' "$WSL_DISTRO_NAME"; }`,
   // Codex: on the PATH, else a copy the desktop apps, Codex's own installs or the editors carry (codex-bin.ts), found
-  // in /bin/sh (zsh stops at a glob that matches nothing). Its daemon, and the daemon's own version, as that copy says.
+  // in /bin/sh (zsh stops at a glob that matches nothing). On WSL whose CODEX_HOME is in Windows (/mnt/c/...), prefer
+  // the Windows Codex app's own codex.exe over WSL's Linux binary so it opens C:\...\.codex natively without SQLite
+  // mount errors and shares the Windows desktop app's daemon.
   `aj_codex=$(${findCodexCommand(codexPlaces())} 2>/dev/null)`,
-  `if [ -n "$aj_codex" ]; then printf 'codex=%s\\n' "$("$aj_codex" --version 2>/dev/null | head -n 1)"; [ "$aj_codex" = codex ] || printf 'codex_bin=%s\\n' "$aj_codex"; printf 'codex_home=%s\\n' "\${CODEX_HOME:-$HOME/.codex}"; aj_daemon=$("$aj_codex" app-server daemon version 2>/dev/null); case "$aj_daemon" in *'"status":"running"'*) printf 'codex_daemon=1\\n'; printf 'codex_server=%s\\n' "$(printf '%s' "$aj_daemon" | sed -n 's/.*"appServerVersion":"\\([^"]*\\)".*/\\1/p' | head -n 1)";; esac; fi`,
+  `aj_codex_home="\${CODEX_HOME:-$HOME/.codex}"`,
+  `if [ -z "\${CODE_AGENTS_CODEX_PLACES:-}" ] && { [ -n "\${WSL_DISTRO_NAME:-}" ] || grep -qi microsoft /proc/version 2>/dev/null; }; then case "$aj_codex_home" in /mnt/[a-zA-Z]/*) aj_win=$(/bin/sh -c 'ls -d "/mnt/c/Program Files/WindowsApps"/OpenAI.Codex_*/app/resources/codex.exe 2>/dev/null | sort -V | tail -n 1'); if [ -n "$aj_win" ] && [ -x "$aj_win" ]; then aj_codex="$aj_win"; fi;; esac; fi`,
+  `if [ -n "$aj_codex" ]; then printf 'codex=%s\\n' "$("$aj_codex" --version 2>/dev/null | head -n 1)"; [ "$aj_codex" = codex ] || printf 'codex_bin=%s\\n' "$aj_codex"; printf 'codex_home=%s\\n' "$aj_codex_home"; aj_daemon=$("$aj_codex" app-server daemon version 2>/dev/null); case "$aj_daemon" in *'"status":"running"'*) printf 'codex_daemon=1\\n'; printf 'codex_server=%s\\n' "$(printf '%s' "$aj_daemon" | sed -n 's/.*"appServerVersion":"\\([^"]*\\)".*/\\1/p' | head -n 1)";; esac; fi`,
   `if command -v claude >/dev/null 2>&1; then printf 'claude=%s\\n' "$(claude --version 2>/dev/null | head -n 1)"; fi`,
   `if command -v node >/dev/null 2>&1; then printf 'node=%s\\n' "$(node --version 2>/dev/null)"; fi`,
   `if [ -x ${BRIDGE_DIR}/run ]; then printf 'bridge=installed\\n'; elif [ -f ${BRIDGE_REPO}/claude-bridge.ts ] && [ -d ${BRIDGE_REPO}/node_modules/ws ]; then printf 'bridge=repo\\n'; fi`,
@@ -142,7 +146,7 @@ function sshFailure(host: string, alias: string, stderr: string, fallback: strin
 
 const probes = new Map<string, { at: number; status: DeviceStatus } | { pending: Promise<DeviceStatus> }>();
 
-export function parseProbe(host: string, stdout: string): DeviceStatus & { home?: string; node?: string | null } {
+export function parseProbe(host: string, stdout: string): DeviceStatus & { home?: string; node?: string | null; wslDistro?: string } {
   const start = stdout.indexOf(`${PROBE_START}\n`);
   const body = start >= 0 ? stdout.slice(start + PROBE_START.length + 1) : '';
   const end = body.indexOf(PROBE_END);
@@ -158,6 +162,7 @@ export function parseProbe(host: string, stdout: string): DeviceStatus & { home?
     ...(kv.get('home') ? { home: kv.get('home') } : {}),
     ...(kv.get('os') ? { os: kv.get('os') } : {}),
     ...(kv.get('wsl') ? { wsl: true } : {}),
+    ...(kv.get('wsl_distro') ? { wslDistro: kv.get('wsl_distro') } : {}),
     codex: kv.has('codex')
       ? {
         version: version(kv.get('codex')), daemon: kv.get('codex_daemon') === '1',
@@ -176,7 +181,7 @@ export function parseProbe(host: string, stdout: string): DeviceStatus & { home?
  * and whether the bridge is there and running). Kept a minute (half that when it could not be reached); looks asked
  * for at once share one ssh. This machine is not looked at.
  */
-export async function probeDevice(host: string, options: { fresh?: boolean } = {}): Promise<DeviceStatus & { home?: string; node?: string | null }> {
+export async function probeDevice(host: string, options: { fresh?: boolean } = {}): Promise<DeviceStatus & { home?: string; node?: string | null; wslDistro?: string }> {
   if (!isRemote(host)) return { host, reachable: true, home: os.homedir() };
   const have = probes.get(host);
   if (have && 'pending' in have) return have.pending;
@@ -208,11 +213,12 @@ export function forgetProbes(): void {
 }
 
 /** What a device reports in the pane: the look, without its home folder (a Codex found under it reads `~/…`). */
-export function publicStatus(status: DeviceStatus & { home?: string; node?: string | null }): DeviceStatus {
-  const rest: DeviceStatus & { home?: string; node?: string | null } = { ...status };
+export function publicStatus(status: DeviceStatus & { home?: string; node?: string | null; wslDistro?: string }): DeviceStatus {
+  const rest: DeviceStatus & { home?: string; node?: string | null; wslDistro?: string } = { ...status };
   if (rest.codex?.bin) rest.codex = { ...rest.codex, bin: tildePath(rest.codex.bin, rest.home) };
   delete rest.home;
   delete rest.node;
+  delete rest.wslDistro;
   return rest;
 }
 
