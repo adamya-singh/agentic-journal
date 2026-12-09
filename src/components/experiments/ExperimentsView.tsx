@@ -18,7 +18,7 @@ import { SUNRISE_CSS } from '@/components/sunrise/sunrise-css';
 import { PANE_CSS } from '@/components/sunrise/TaskPane';
 import { BRIEF_CSS } from '@/components/horizon/TaskBriefCard';
 import { CHAT_CSS } from '@/components/horizon/BriefChat';
-import { FIRST_PROJECT, SKY_RINGS, needsReview, plannedWorkspaceId, plannedWorkspaceOf, unstarted, workspaceId, type ExperimentsView as View, type ProjectSummary } from '@/lib/experiments/types';
+import { FIRST_PROJECT, SKY_RINGS, findExperiment, needsReview, plannedWorkspaceId, plannedWorkspaceOf, unstarted, workspaceId, type ExperimentsView as View, type ProjectSummary } from '@/lib/experiments/types';
 import { EXPERIMENTS_CSS } from './experiments-css';
 import { mountScenesIn } from './scenes';
 import { ExperimentHistory } from './ExperimentHistory';
@@ -264,11 +264,13 @@ export function ExperimentsView() {
   React.useEffect(() => {
     if (!engine || !view || linked.current) return;
     linked.current = true;
-    // ?open= names an experiment by its key; ?open=planned is the Planned workspace, ?open=gpu the GPU's.
+    // ?open= names an experiment by its key (or its number, or "P13" for a planned one); ?open=planned is the Planned
+    // workspace, ?open=gpu the GPU's.
     const id = new URLSearchParams(location.search).get('open');
+    const named = id ? findExperiment(view.experiments, id) : undefined;
     if (id === 'gpu') engine.openTask('exp-gpu');
     else if (id === 'planned') engine.openTask(plannedWorkspaceId(view.id));
-    else if (id && view.experiments.some((e) => e.id === id)) engine.openTask(workspaceId(view.id, id));
+    else if (named) engine.openTask(workspaceId(view.id, named.id));
   }, [engine, view]);
   // An experiment of another project (pressed in the GPU's line) opens once its project shows.
   React.useEffect(() => {

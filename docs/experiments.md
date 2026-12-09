@@ -9,10 +9,10 @@ Sunrise's sky (see Projects below). Everything in this section is about the proj
   one ready to queue), then each direction's latest result, then other results from the last two weeks. The engine holds 16 things, so the sky holds at most that many.
 - **The Planned box** (`PlannedBox.tsx`) sits at the right of the sky, under "+ Experiment". Planned experiments are
   not on the sky: they wait in the box, in the order they were planned, the oldest first (they have no number to sort
-  by: see Numbers below). It shows "Planned · N"; pressing it opens the Planned workspace (below). With nothing
-  planned there is no box. An experiment that is `ready`
+  by: see Numbers below), each line led by its planned number ("P13", quiet: see Planned numbers below). It shows
+  "Planned · N"; pressing it opens the Planned workspace (below). With nothing planned there is no box. An experiment that is `ready`
   (its launch plan's rehearsal passed) leaves the box for the sky, marked "Ready to queue": it is still planned and
-  has not run, and has no number either. One marked ready whose plan can't be sent is placed as planned again, back
+  has not run, and has no number either; its card is named "P13 · question". One marked ready whose plan can't be sent is placed as planned again, back
   in the box with "needs a rehearsal" (or "no launch plan" when the plan was removed). `plannedBox` and
   `placedStatus` in `sunrise.ts` decide this from `planReadiness()` (`launches.ts`), which reads the Journal's own
   `launches.json` and asks the training machine nothing.
@@ -41,7 +41,8 @@ Sunrise's sky (see Projects below). Everything in this section is about the proj
   the experiment's brief, and `workspaceRef` (brief/build.ts) lets the work and workspace stores accept its id. The
   brief names the project and where its checkout is on the training machine, so a chat looks in the right one, and
   says the experiment's number ("Experiment: 81, Dec 9") and, when that is not its key, its key once, as what tools
-  file it under. A planned one's says "Planned, no number yet" and its key. Experiments are not tasks: they are on
+  file it under. A planned one's says its planned number ("Experiment: P13, planned, no number yet …") and its key,
+  with one line that he calls it P13 and that API calls send the key 9013. Experiments are not tasks: they are on
   no list and cannot be handed to OpenClaw's task work, done or let go.
 
 ## Numbers
@@ -49,7 +50,7 @@ Sunrise's sky (see Projects below). Everything in this section is about the proj
 An experiment's number is the order it was run in, so it is given when the experiment **starts**, not when it is
 planned: nobody knows yet when a planned experiment will be run. Until then it has no number, and the page and
 everything the Journal writes about it (its card on the sky, the Planned box, its brief, the GPU's brief) name it by
-its question alone. `shownNumber`, `numbered` and `unstarted` in `lib/experiments/types.ts` decide this. The numbers
+its planned number and its question ("P13 · question"; see Planned numbers below). `shownNumber`, `numbered` and `unstarted` in `lib/experiments/types.ts` decide this. The numbers
 on the timeline run without gaps, and the next experiment to start, whatever it is, gets the number after the last
 one that ran (the cleanup below closes a gap if one appears).
 
@@ -117,34 +118,54 @@ one that ran (the cleanup below closes a gap if one appears).
   `plan-keys-<date>.json` record and that folder, renames those files in a safe order, makes the same rewrites where
   the same text is there, sets the `experiment` field of a `.charts.json` or `.launch.json` to its new key, and adds
   the mapping to the folder's README.
-- **A key or a number.** Everything that takes an experiment from outside takes either: `POST /api/experiments`'s
-  `update`, `review` and `remove`, `buildsOn`, the write-up, charts and launch routes, and the GPU line's
-  `--experiment N`. The key is tried first, then the number a started experiment is shown by; whatever was sent,
-  files are read and written under the key. Each of those answers carries the experiment as `experiment`, with its
-  key as `id` and its number as `number` (null while it has none), so a tool can tell which is which. A workspace id
-  is always the key's.
+- **Planned numbers.** A planned or ready experiment is named among the planned ones by a number of its own, **P1,
+  P2, …**, so he can say "P13" in the Planned workspace and its chats. It is not kept: it is made from the plan key,
+  the key less 9000 (`PLAN_KEYS_FROM - 1`), so key 9013 is P13 and every project's first planned experiment is P1
+  (Qwen's three from its seed are P1 to P3). So it never shifts when another starts or is deleted, and it is never
+  given again: a project keeps the highest plan key it has given (`lastPlanKey` in its `experiments.json`, from the
+  first plan or removal after this was so), and the next plan key is past it, so deleting the newest planned one does
+  not hand its key, its P number or its workspace's chats to the next. It has nothing to do with the timeline's
+  numbers: it is shown with a "P", in the page's quiet mono label (a dashed box on a card and at the head of its
+  workspace), never as a timeline number is. When the experiment starts it is given its number and its P number is
+  gone from the page; put back to planned it shows it again. One planned before plan keys (a key under 9001) has
+  none. `planNumber`, `planKeyOf` and `shownLabel` (its number, else its P number) in `lib/experiments/types.ts`
+  decide this. It is shown on the Planned box's lines, the Planned workspace's cards (and found by its Find), the head
+  and title of the experiment's own workspace, the sky's "Ready to queue" card, "builds on" and "led to" links, and
+  the GPU's line and workspace when a planned one is there.
+- **A key or a number.** Everything that takes an experiment from outside takes any of the three: `POST
+  /api/experiments`'s `update`, `review` and `remove`, `buildsOn`, the write-up, charts and launch routes, the GPU
+  line's `--experiment N`, and `/experiments?open=`. The key is tried first, then the number a started experiment is
+  shown by, then "P13" or "p13" as the key it is made from (it still reaches the experiment after it starts, so a
+  chat that named it so keeps working); whatever was sent, files are read and written under the key. Each of those
+  answers carries the experiment as `experiment`, with its key as `id`, its number as `number` (null while it has
+  none) and its planned number as `plan` ("P13" while it is planned, else null), so a tool can tell which is which. A
+  workspace id is always the key's.
 
 ### The Planned workspace
 
 The Planned box opens a workspace of its own, `exp-planned` for SO-ARM-101 and `exp-<project>-planned` for another
 project (`exp-qwen-planned`; `plannedWorkspaceId` in `types.ts`), kept like the GPU's: chats with OpenClaw and tabs,
-in no record. It shows the project's planned experiments as cards, without numbers; pressing a card opens that
-experiment's workspace, and "‹ Planned" brings him back to the Planned workspace.
+in no record. It shows the project's planned experiments as cards, each with its planned number and no timeline
+number; pressing a card opens that experiment's workspace, and "‹ Planned" brings him back to the Planned workspace.
 
-On the page (`PlannedWorkspace.tsx`; `?open=planned` opens it): every unstarted experiment as a card, with no number,
-the ones ready to queue first and then the box's in its order, filterable by direction, with "+ Plan an experiment". A
-card opens that experiment in the same pane, and its "‹ Planned" (or Escape, while it is unstarted) brings the cards
-back where he left them (the direction he filtered by and how far down he was). Moving between workspaces while the
+On the page (`PlannedWorkspace.tsx`; `?open=planned` opens it): every unstarted experiment as a card, with its P
+number in a quiet label at the right of its direction, the ones ready to queue first and then the box's in its order,
+filterable by direction and by **Find** (`findsCard`: "P13", "p13" or "13" finds that one alone; other words are looked
+for in the question, details and notes), with "+ Plan an experiment". A card opens that experiment in the same pane,
+and its "‹ Planned" (or Escape, while it is unstarted) brings the cards back where he left them (the direction he
+filtered by, what he typed in Find, and how far down he was). Moving between workspaces while the
 pane is open is the page's alone (`goTo` in `ExperimentsView.tsx`): what shows in the pane is swapped in place and the
 engine is not asked to open it again, which would shrink the pane into the sky and grow it out again. A started
 experiment has no "‹ Planned"; when one starts while open, the control goes and its number appears.
 
 A chat there is told (`plannedBrief` in `lib/experiments/brief.ts`) the project and its checkout, how many are planned,
-and each planned experiment in the box's order: its question, its direction, its key, what it builds on (by number,
-or by key for one that has not started), and whether it has a launch plan and whether that plan's rehearsal passed;
-then the ones ready to queue. Its notes say that a planned experiment gets its number when it starts, how to change
-one or plan a new one, and as much of each one's details as fits in the 1,500 characters a chat's first turn
-carries.
+and each planned experiment in the box's order, as "P13: question (direction; key 9013; builds on …; launch plan)":
+its planned number, its question, its direction, its key, what it builds on (by number, or by P number for one that
+has not started), and whether it has a launch plan and whether that plan's rehearsal passed; then the ones ready to
+queue. A fact says what a P number is: how he names a planned one, P13 being key 9013, only for the planned ones and
+gone when one starts, and that API calls send the key (the routes take "P13" too). Its notes say that a planned
+experiment gets its number when it starts, how to change one or plan a new one, and as much of each one's details
+("- P13: …") as fits in the 1,500 characters a chat's first turn carries.
 
 ## Projects
 
@@ -190,7 +211,7 @@ first project), and **Qwen Feature Playground** (id `qwen`), his LLM project on 
   its words (it keeps its date), and `{project, id, text: ''}` removes it. Each answers with the project's notes.
 - **Qwen's start.** A machine with no Qwen files starts from `seed-qwen.ts`, as SO-ARM-101 starts from `seed.ts`: its
   three directions, experiment 00 (his ChatGPT export through the published SAE, with its write-up) and three planned
-  ones (his TODO list as questions) with plan keys 9001 to 9003 and no numbers, so the first of them to start
+  ones (his TODO list as questions) with plan keys 9001 to 9003 (P1 to P3) and no numbers, so the first of them to start
   becomes 01, and the note he gave the project on Dec 7 2026, kept word for word. The files
   are written on the first change.
 - **Launch tools.** Only SO-ARM-101's checkout has the Journal's launch tools today (`tools/journal_launch.sh`,

@@ -222,7 +222,7 @@ for (const project of readProjects()) {
 
   // Unstarted ones holding a number as their key get plan keys, in the Planned box's order.
   const planning = store.experiments.filter((e) => unstarted(e) && asInt(e.id) < PLAN_KEYS_FROM).sort((a, b) => a.order - b.order || byTime(a, b));
-  let next = Number(nextPlanKey(store.experiments));
+  let next = Number(nextPlanKey(store.experiments, store.lastPlanKey));
   for (const e of planning) {
     keys.set(e.id, String(next));
     moves.push({ project: project.id, old: e.id, new: String(next), question: e.question, status: e.status });

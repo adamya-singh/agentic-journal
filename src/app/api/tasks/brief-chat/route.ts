@@ -15,6 +15,7 @@ import {
   parseSurfaceRef,
   recordChatReply,
   settleStalePending,
+  CHAT_MODEL_TIMED_OUT,
   CHAT_TIMED_OUT,
   CHAT_TURN_TIMEOUT_MS,
   MAX_CHAT_MESSAGE,
@@ -316,9 +317,10 @@ async function answer(taskId: string, threadId: string, sessionKey: string, sent
   } catch (err) {
     if (stopped.has(sessionKey)) error = 'You stopped this turn.';
     else if (err instanceof OpenClawTurnTimeout) {
-      // Not a failure: the turn was still working when its time ran out, and its session keeps what it found.
-      console.warn(`brief chat ${taskId}: OpenClaw turn ran out of time (${sessionKey})`);
-      error = CHAT_TIMED_OUT;
+      // Not a failure: the turn was still working when its time ran out, and its session keeps what it found. One
+      // model call over OpenClaw's own limit (its "provider" phase) stops the turn long before the Journal's limit.
+      console.warn(`brief chat ${taskId}: OpenClaw turn ran out of time${err.phase ? ` (${err.phase})` : ''} (${sessionKey})`);
+      error = err.phase === 'provider' ? CHAT_MODEL_TIMED_OUT : CHAT_TIMED_OUT;
     } else {
       console.error(`brief chat ${taskId}: OpenClaw turn failed:`, err);
       error = 'OpenClaw couldn’t answer. Try again, or continue in OpenClaw.';

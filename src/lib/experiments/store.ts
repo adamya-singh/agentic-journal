@@ -6,7 +6,7 @@ import { SEED } from './seed.ts';
 import { SEED_QWEN } from './seed-qwen.ts';
 import { ExperimentError, QWEN_PROJECT, keepProject, projectDir, projectFileName, readProjects, requireProject } from './projects.ts';
 import {
-  EXPERIMENT_STATUSES, FIRST_PROJECT, PLAN_KEYS_FROM, PROJECT_ID, RESULT_STATUSES, STATUS_WORDS, experimentWords, findExperiment, needsReview, nextNumber, nextPlanKey, shownNumber, unstarted,
+  EXPERIMENT_STATUSES, FIRST_PROJECT, PLAN_KEYS_FROM, PROJECT_ID, RESULT_STATUSES, STATUS_WORDS, experimentWords, findExperiment, needsReview, nextNumber, nextPlanKey, planNumber, shownNumber, unstarted,
   type Direction, type Experiment, type ExperimentStore, type Project, type ProjectSummary,
 } from './types.ts';
 
@@ -18,8 +18,8 @@ import {
 //
 // An experiment is filed under its key (`id`), which never changes. It is given its number when it first starts
 // (types.ts's nextNumber); one made as planned gets a key from PLAN_KEYS_FROM up, so no number is spent on it before
-// anyone knows when it will run. Every function here that is given an experiment from outside takes its key or its
-// number (findExperiment): whatever was sent, the key is what is read and written.
+// anyone knows when it will run. Every function here that is given an experiment from outside takes its key, its
+// number or its planned number ("P13", findExperiment): whatever was sent, the key is what is read and written.
 
 export { ExperimentError, experimentsDir, projectDir } from './projects.ts';
 
@@ -98,12 +98,13 @@ export function lookupExperiment(asked: string, project: string = FIRST_PROJECT)
 }
 
 /**
- * The experiment a request named, as a route's answer carries it beside its data: its key and the number it is shown
- * by (null before it has one), so a tool that sent either can tell which is which. null when there is none.
+ * The experiment a request named, as a route's answer carries it beside its data: its key, the number it is shown
+ * by (null before it has one) and its planned number ("P13" while planned, else null), so a tool that sent any of
+ * them can tell which is which. null when there is none.
  */
-export function namedExperiment(asked: string, project: string = FIRST_PROJECT): { id: string; number: string | null } | null {
+export function namedExperiment(asked: string, project: string = FIRST_PROJECT): { id: string; number: string | null; plan: string | null } | null {
   const e = lookupExperiment(asked, project);
-  return e ? { id: e.id, number: shownNumber(e) || null } : null;
+  return e ? { id: e.id, number: shownNumber(e) || null, plan: planNumber(e) || null } : null;
 }
 
 /** What it builds on, as given (keys or numbers), as keys. One that names no other experiment is left as it was, for check to refuse. */
@@ -188,7 +189,8 @@ export function addExperiment(input: unknown, today: string, project: string = F
   // Made as planned or ready, it has not run: it is given a key, and its number when it starts. Made running or with
   // an outcome, its number is its key.
   const status = parsed.data.status ?? 'running';
-  const id = unstarted({ status }) ? nextPlanKey(store.experiments) : nextNumber(store.experiments);
+  const id = unstarted({ status }) ? nextPlanKey(store.experiments, store.lastPlanKey) : nextNumber(store.experiments);
+  if (unstarted({ status })) store.lastPlanKey = id;
   const last = [...store.experiments].sort((a, b) => a.order - b.order).at(-1);
   const when = parsed.data.when ?? today;
   const created: Experiment = {
@@ -207,6 +209,9 @@ export function addExperiment(input: unknown, today: string, project: string = F
 export function removeExperiment(asked: string, project: string = FIRST_PROJECT): void {
   const store = readStore(project);
   const id = found(store, asked).id;
+  // A plan key is not given again, nor the planned number made from it ("P13"): the highest one given is kept.
+  const last = Number(nextPlanKey(store.experiments, store.lastPlanKey)) - 1;
+  if (last >= PLAN_KEYS_FROM) store.lastPlanKey = String(last);
   store.experiments = store.experiments.filter((e) => e.id !== id).map((e) => ({ ...e, buildsOn: e.buildsOn.filter((other) => other !== id) }));
   writeStore(store);
 }

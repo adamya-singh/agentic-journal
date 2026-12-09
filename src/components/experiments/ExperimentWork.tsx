@@ -7,7 +7,7 @@
 import React from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { PREDICTION_WORDS, experimentWords, shownNumber, unstarted, type Experiment, type Writeup } from '@/lib/experiments/types';
+import { PREDICTION_WORDS, experimentWords, planNumber, shownNumber, unstarted, type Experiment, type Writeup } from '@/lib/experiments/types';
 import { PostView } from './ExperimentPost';
 import { LaunchPanel } from './LaunchPanel';
 import { useRunCharts } from './RunCharts';
@@ -52,7 +52,7 @@ const ASKS = ['tldr', 'Explain it to me like a new intern', 'How do we know for 
  * page does (its number, or its question while it has none) and gives its key, saying it is the key: the write-up is
  * filed under the key, which is not the number.
  */
-const request = (project: string, e: Experiment) => `Write up ${shownNumber(e) === '' ? `the planned experiment "${e.question}"` : `experiment ${shownNumber(e)} ("${e.question}")`} for the Agentic Journal. Follow the experiment-analyze-explain skill's explanation order, then save it with PUT ${typeof location === 'undefined' ? '' : location.origin}/api/experiments/writeup as {"project": "${project}", "id": "${e.id}", "writeup": {...}}. "${e.id}" is the experiment's key in the record, not its number. The fields are in the journal's src/lib/experiments/writeups.ts (its zod schema).`;
+const request = (project: string, e: Experiment) => `Write up ${shownNumber(e) === '' ? `the planned experiment ${planNumber(e) === '' ? '' : `${planNumber(e)} `}"${e.question}"` : `experiment ${shownNumber(e)} ("${e.question}")`} for the Agentic Journal. Follow the experiment-analyze-explain skill's explanation order, then save it with PUT ${typeof location === 'undefined' ? '' : location.origin}/api/experiments/writeup as {"project": "${project}", "id": "${e.id}", "writeup": {...}}. "${e.id}" is the experiment's key in the record, not its number. The fields are in the journal's src/lib/experiments/writeups.ts (its zod schema).`;
 
 export function UnderstandTab({ project, experiment: e, writeup: w, onChange, onAsk }: { project: string; experiment: Experiment; writeup: Writeup | null | undefined; onChange: Change; onAsk: Ask }) {
   const [error, setError] = React.useState('');

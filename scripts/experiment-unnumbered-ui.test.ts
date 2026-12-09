@@ -78,10 +78,11 @@ const STARTED = ['Are the joint zeros off?', 'Does ACT need its VAE?', 'Which AC
 const UNSTARTED = STORE.experiments.filter(types.unstarted);
 const one = (id: string) => STORE.experiments.find((e) => e.id === id)!;
 
-test('the Planned box lists the planned experiments, the first three, without numbers', () => {
+test('the Planned box lists the planned experiments, the first three, without numbers (each by its planned number, P2)', () => {
   const html = renderToStaticMarkup(React.createElement(PlannedBox as React.ComponentType<Record<string, unknown>>, { view: VIEW, onOpen: () => {}, onOpenAll: () => {} }));
   // The oldest first; the one whose launch plan failed its rehearsal says so.
-  assert.equal(words(html), 'Planned · 4 CNN policies: what do all our CNN results say? Does training order matter? Is generalization inherited? needs a rehearsal +1 more');
+  // The one planned before plan keys (key 64) has no planned number; the others lead with theirs, quiet.
+  assert.equal(words(html), 'Planned · 4 CNN policies: what do all our CNN results say? P2 Does training order matter? P3 Is generalization inherited? needs a rehearsal +1 more');
   assert.deepEqual(printedNumbers(html), []);
   assert.doesNotMatch(html, /<b>|9002|9003|9004|>64</);
   assert.equal((html.match(/class="xb-row"/g) ?? []).length, 3);
@@ -127,7 +128,7 @@ test('the timeline under the horizon shows only the started experiments and coun
   assert.doesNotMatch(words(html), /9001/);
 });
 
-test('the Planned workspace shows a card for each planned and ready experiment, with no number', () => {
+test('the Planned workspace shows a card for each planned and ready experiment, with no number but its planned number', () => {
   const html = show(PlannedSheet, { view: VIEW, onOpen: () => {}, onPlan: async () => {} });
   const cards = [...html.matchAll(/<button type="button" class="xq-card"[^>]*aria-label="([^"]+)"/g)].map((m) => m[1]!);
   assert.equal(cards.length, UNSTARTED.length);
@@ -138,10 +139,10 @@ test('the Planned workspace shows a card for each planned and ready experiment, 
   // What a card says: its direction, the question, the first lines of its details, what it builds on (by number, or by
   // question when that has none), his note's first line, and tags for what the record knows.
   const card = (question: string) => words([...html.matchAll(/<button type="button" class="xq-card"[\s\S]*?<\/button>/g)].map((m) => m[0]).find((one) => /aria-label="[^"]*"/.exec(one)![0].includes(`: ${question}`))!);
-  assert.equal(card('Does training order matter?'), 'ACT on the arm Does training order matter? Builds on 82 · How small can ACT be?; Is generalization inherited? Wait for the matched captures. follow-up');
+  assert.equal(card('Does training order matter?'), 'ACT on the arm P2 Does training order matter? Builds on 82 · How small can ACT be?; P3 · Is generalization inherited? Wait for the matched captures. follow-up');
   assert.equal(card('CNN policies'), 'ACT on the arm CNN policies: what do all our CNN results say? Write the CNN results up in one place. Then close the open loops.');
-  assert.equal(card('Is generalization inherited?'), 'Sim matches real Is generalization inherited? needs a rehearsal');
-  assert.equal(card('Does the retrained ACT'), 'Sim matches real Does the retrained ACT score as before? ready to queue');
+  assert.equal(card('Is generalization inherited?'), 'Sim matches real P3 Is generalization inherited? needs a rehearsal');
+  assert.equal(card('Does the retrained ACT'), 'Sim matches real P5 Does the retrained ACT score as before? ready to queue');
   // Three directions have planned work: a pill each, and "All".
   assert.equal(words(html.slice(html.indexOf('<div class="xq-dirs"'), html.indexOf('<div class="xq-grid"'))), 'All 5 ACT on the arm 2 Sim matches real 2 A robot hand 1');
   assert.match(words(html), /\+ Plan an experiment/);
@@ -168,8 +169,9 @@ test('a started experiment shows the number it was given, not its key', () => {
   assert.match(html, /class="xp-top"><b>82<\/b><span>Dec 5<\/span>/);
   assert.doesNotMatch(words(html), /9001/);
   assert.match(html, /aria-label="3D picture of experiment 82"/);
-  // What it builds on is named by its number, and what built on it (a planned one) by its question.
-  assert.match(words(html), /Builds on 63 · Led to “Does training order matter\?”/);
+  // What it builds on is named by its number, and what built on it (a planned one) by its planned number.
+  assert.match(words(html), /Builds on 63 · Led to P2/);
+  assert.match(html, /title="Does training order matter\?"[^>]*>P2<\/button>/);
   assert.match(html, /name="buildsOn" value="63"/);
   // An older one goes by its key, which was its number.
   assert.match(show(ExperimentWorkspace, { ...props, experiment: one('60') }), /class="xp-top"><b>60<\/b>/);

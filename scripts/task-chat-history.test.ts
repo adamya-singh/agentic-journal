@@ -6,7 +6,7 @@ import path from 'node:path';
 import { NextRequest } from 'next/server';
 import {
   buildChatTurnMessage, chatState, chatSummary, chatView, mergeChatHistory, newChatThread, readChatHistory, recordChatReply, typedTextOf,
-  CHAT_CONTINUE_TEXT, CHAT_TIMED_OUT,
+  CHAT_CONTINUE_TEXT, CHAT_MODEL_TIMED_OUT, CHAT_TIMED_OUT,
   type ChatSurfaceRef, type TaskChatThread,
 } from '../src/lib/task-chat';
 import { OpenClawTurnTimeout, turnRanOutOfTime } from '../src/lib/openclaw-agent';
@@ -69,7 +69,7 @@ test('what he typed is found inside what the Journal sent', () => {
 });
 
 test('the first turn and every workspace turn are told how long they have, and his words are still found', () => {
-  const told = /This turn is stopped 10 minutes after it starts/;
+  const told = /This turn may run for up to 2 hours; it is stopped then, and a stopped turn says nothing to him\. Long work is fine, but do not run it to the limit/;
   const first = buildChatTurnMessage({ brief: null, text: 'Which company is this?', first: true });
   const inWorkspace = buildChatTurnMessage({ brief: null, text: CHAT_CONTINUE_TEXT, first: false, workspace: '[Workspace of this task: he is on the Work tab.]' });
   for (const sent of [first, inWorkspace]) assert.match(sent, told);
@@ -97,6 +97,12 @@ test('a turn stopped at its time limit is told apart from one that failed', () =
   thread.pendingSince = null;
   thread.error = 'OpenClaw couldn’t answer. Try again, or continue in OpenClaw.';
   assert.equal(chatView(thread).timedOut, undefined);
+  // A turn OpenClaw gave up because one model call took too long can be continued too, and so can one stopped at
+  // the old ten-minute limit, whose words are kept in the thread.
+  thread.error = CHAT_MODEL_TIMED_OUT;
+  assert.equal(chatView(thread).timedOut, true);
+  thread.error = 'OpenClaw ran out of time on this turn (10 minutes). What it found is kept in this chat: Continue picks it up from there.';
+  assert.equal(chatView(thread).timedOut, true);
 });
 
 test('a Journal turn is paired with its history and nothing is added twice', () => {

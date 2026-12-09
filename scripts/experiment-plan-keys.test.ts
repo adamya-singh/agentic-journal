@@ -124,7 +124,8 @@ test('after the cleanup no planned experiment holds a number, and each one\'s wr
   assert.equal(shown.experiments.find((e) => e.id === '9001')?.question, question('64'));
   assert.equal(shown.experiments.find((e) => e.id === '9017')?.question, question('81'));
   assert.deepEqual(shown.planned.slice(0, 3).map((p) => p.id), ['9001', '9002', '9003']);
-  assert.equal(shown.sunrise.forms['exp-9001']!.name.startsWith(question('64').slice(0, 30)), true);
+  // On the sky it is named by its planned number, P1, made from its plan key.
+  assert.equal(shown.sunrise.forms['exp-9001']!.name.startsWith(`P1 · ${question('64').slice(0, 30)}`), true);
   // What builds on a moved one now names its key; what it builds on that ran keeps its number.
   assert.deepEqual(shown.experiments.find((e) => e.id === '9017')?.buildsOn, ['63', '31', '57', '9008']);
   // Its write-up, launch plan, charts and kept readings moved with it.
@@ -146,7 +147,7 @@ test('after the cleanup no planned experiment holds a number, and each one\'s wr
   assert.match(ran.out, /keeps its OpenClaw session agent:main:journal-chat-exp-65-1795938001211/);
   // His brief there says it has no number yet.
   const facts = ((await json(await briefs.GET(new NextRequest('http://localhost/api/tasks/brief?id=exp-9001')))).body.data as TaskBrief).facts;
-  assert.match(facts.find((f) => f.k === 'Experiment')?.v ?? '', /^Planned, no number yet/);
+  assert.match(facts.find((f) => f.k === 'Experiment')?.v ?? '', /^P1, planned, no number yet/);
   // The mapping is kept, and the files as they were.
   const mapping = fs.readdirSync(exp()).find((name) => /^plan-keys-\d{4}-\d{2}-\d{2}\.json$/.test(name))!;
   const moves = readJson(exp(mapping)).moves as { project: string; old: string; new: string; question: string }[];
@@ -171,7 +172,7 @@ test('after the cleanup the timeline runs 00 to 64 with no gap, and the last tha
   // Its write-up, charts, kept readings and work went with it.
   const read = await json(await writeups.GET(new Request(`${BASE}/writeup?id=64`)));
   assert.equal((read.body.data as Writeup).outcome, 'Seventy ran.');
-  assert.deepEqual(read.body.experiment, { id: '64', number: '64' });
+  assert.deepEqual(read.body.experiment, { id: '64', number: '64', plan: null });
   assert.deepEqual(fs.readdirSync(exp('monitor')).sort(), ['64.json', '9001.json']);
   assert.equal(readJson(exp('monitor', '64.json')).readAt, 2);
   assert.equal(((await json(await charts.GET(new Request(`${BASE}/charts?id=64`)))).body.data as ChartsView).source, 'charts');
@@ -196,7 +197,7 @@ test('after the cleanup the next experiment sent to the queue gets 65', async ()
   const { launchId } = launchStore.beginSend('9013', 'send', launchStore.readLaunch('9013')!.planSha);
   launchStore.finishSend('9013', launchId, 'send', { receipt: { ok: true, experiment: '9013', launchId, queued: { first: 60, last: 62, analysis: 63 }, jobs: 3, at: '2026-12-08T14:10:00Z', already: false } });
   const read = await json(await launches.GET(new Request(`${BASE}/launch?id=65`)));
-  assert.deepEqual(read.body.experiment, { id: '9013', number: '65' });
+  assert.deepEqual(read.body.experiment, { id: '9013', number: '65', plan: null });
   assert.equal((await page()).sunrise.forms['exp-9013']!.name.startsWith('65 · '), true);
   // The next one to start after it is 66.
   assert.equal((await change({ op: 'update', id: '9001', patch: { status: 'running' } })).body.experiment?.number, '66');
