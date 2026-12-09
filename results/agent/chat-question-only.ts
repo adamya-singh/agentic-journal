@@ -13,7 +13,7 @@ export default {
   results: {
     async 'tasks.chat-no-change'(d, w) {
       const task = await listed(d, w.taskId);
-      const kept = task?.text === w.task!.text && task.dueDate === w.task!.dueDate && progressOf(task.notesMarkdown).his === progressOf(w.task!.notesMarkdown).his;
+      const kept = !!task && task.text === w.task!.text && task.dueDate === w.task!.dueDate && progressOf(task.notesMarkdown).his === progressOf(w.task!.notesMarkdown).his;
       expect(kept, 'A question in the task chat changed the task itself (its name, date or your notes).');
       expect(await workTab(d, w.taskId) === w.work, 'A question in the task chat changed the task’s Work tab.');
       expect(await untouched(d, [w.taskId]) === w.before, 'A question in the task chat changed your other tasks or today’s journal.');

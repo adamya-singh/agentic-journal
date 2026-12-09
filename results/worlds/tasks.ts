@@ -2,7 +2,7 @@
 import { world, type Doors } from '../kit/checks';
 import { day, noon } from '../kit/words';
 
-type Listed = { id: string; dueDate?: string; notesMarkdown?: string };
+type Listed = { id: string; text?: string; dueDate?: string; notesMarkdown?: string };
 
 /** One task on his have-to-do list as the list shows it, or undefined when it is not there. */
 export const listed = async (d: Doors, taskId: string) =>
