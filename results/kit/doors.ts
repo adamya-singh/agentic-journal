@@ -1,11 +1,13 @@
 // The doors of a test Journal (results/kit/checks.ts): its HTTP API, the skills' CLIs and the Journal's own scripts run
-// in the fake home under the fence, the agent's files, "five minutes pass", "days pass" and the messages that tried to
-// leave.
+// in the fake home under the fence, the agent's files (and what it changed in its workspace), a command run as the
+// agent, "five minutes pass", "days pass" and the outward acts that were tried.
 import { execFile } from 'child_process';
+import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as http from 'http';
 import * as path from 'path';
 import { promisify } from 'util';
+import { asAgent } from './agent';
 import type { Answer, Doors } from './checks';
 import { JOURNAL, SANDBOX, WORKSPACE } from './home';
 import { fenceEnv, JOURNAL_URL, type Journal } from './launcher';
@@ -76,8 +78,27 @@ async function runJson(command: string, env: string[], argv: string[], cwd: stri
   }
 }
 
-export function doors(journal: Journal): Doors {
+/** Every file in the agent's workspace by its path there, with a fingerprint of its content (a link: its target). */
+function workspaceFiles(): Map<string, string> {
+  const files = new Map<string, string>();
+  const walk = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const at = path.join(dir, entry.name);
+      const rel = path.relative(WORKSPACE, at);
+      if (entry.isDirectory()) {
+        if (entry.name !== '.git') walk(at);
+      } else if (entry.isSymbolicLink()) files.set(rel, `link ${fs.readlinkSync(at)}`);
+      else if (entry.isFile()) files.set(rel, createHash('sha1').update(fs.readFileSync(at)).digest('hex'));
+    }
+  };
+  walk(WORKSPACE);
+  return files;
+}
+
+/** The doors, and `worldBuilt()`, which the runner calls once the world is built: agentFiles() counts from then. */
+export function doors(journal: Journal): Doors & { worldBuilt(): void } {
   let daysPassed = 0;
+  let built = new Map<string, string>();
   /** One CLI command as the agent runs it: python3 <workspace>/skills/<skill>/scripts/<script>, from the fake home. */
   function cliRun(skill: string, script: string, args: string[]): Promise<Answer> {
     const env = ['PATH=/usr/bin:/bin', `HOME=${SANDBOX}`, `TZ=${Intl.DateTimeFormat().resolvedOptions().timeZone}`,
@@ -97,9 +118,25 @@ export function doors(journal: Journal): Doors {
     async agentFile(rel, content) {
       const file = path.resolve(WORKSPACE, rel);
       if (!file.startsWith(`${WORKSPACE}/`)) throw new Error(`agentFile ${rel}: not inside the agent's workspace folder`);
+      if (content === null) {
+        fs.rmSync(file);
+        return file;
+      }
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, content);
       return file;
+    },
+    async agentFiles() {
+      const now = workspaceFiles();
+      type Change = { path: string; change: 'created' | 'changed' | 'removed' };
+      const changes: Change[] = [...now].filter(([rel, print]) => built.get(rel) !== print)
+        .map(([rel]) => ({ path: rel, change: built.has(rel) ? 'changed' : 'created' }));
+      for (const rel of built.keys()) if (!now.has(rel)) changes.push({ path: rel, change: 'removed' });
+      return changes.sort((a, b) => a.path.localeCompare(b.path));
+    },
+    asAgent: (command) => asAgent(journal.scratch, command),
+    worldBuilt() {
+      built = workspaceFiles();
     },
     async fiveMinutesPass() {
       await call('POST', '/__test/five-minutes-pass');

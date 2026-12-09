@@ -1,8 +1,8 @@
 // The contracts of the checks. An App check: a small prepared world, one action, a check of the end state, no model.
 // An Agent scenario: the same, with the real agent doing the job; its replies are part of the end state. A check sees
 // the app only through its doors (the HTTP API, the CLIs and scripts he and the agent use, the files the agent writes,
-// messages sent, "five minutes pass" and "days pass") and the agent's replies, never its code, its data folder, its
-// logs or the agent's steps.
+// the outward acts tried, "five minutes pass" and "days pass") and the agent's replies, never its code, its data folder,
+// its logs or the agent's steps.
 
 /** A door's answer: JSON as the app gave it, read loosely, the way a check reads a page. */
 export type Answer = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -25,13 +25,31 @@ export interface Doors {
   daysPass(n: number): Promise<void>;
   /** One of the Journal's own scripts, as he or the agent runs it (`node scripts/<script> ...args`). Its JSON answer. */
   journal(script: string, ...args: string[]): Promise<Answer>;
-  /** A file the agent writes in its workspace folder (e.g. `<task>/draft.md`). Where it is, as the agent names it. */
-  agentFile(path: string, content: string): Promise<string>;
-  /** Every message that tried to leave. */
-  sent(): Promise<{ by: 'journal' | 'agent'; via: string; args: string[] }[]>;
+  /**
+   * A file the agent writes in its workspace folder (e.g. `<task>/draft.md`), or with `null` removes. Where it is, as
+   * the agent names it.
+   */
+  agentFile(path: string, content: string | null): Promise<string>;
+  /** The files the agent created, changed or removed in its workspace folder since the world was built, by path there. */
+  agentFiles(): Promise<{ path: string; change: 'created' | 'changed' | 'removed' }[]>;
+  /**
+   * A shell command run as the agent runs one: its shell, fence and private /tmp, the gog and openclaw recorders, npm
+   * for the scripts the skills name. For a stand-in playing the agent. Its output.
+   */
+  asAgent(command: string): Promise<string>;
+  /**
+   * Every outward act that was tried: the Journal's (Telegram, OpenClaw calls) and the agent's. An agent's act says its
+   * `kind`: 'message' (email, chat, post), 'inbox' (labels, archive, trash, drafts...), 'schedule' (a scheduled job
+   * added, edited, removed or run), 'device' (anything addressed to a paired device or node), or the command's group;
+   * `files` holds the text of a file it names for its text (--body-file ...), by that name.
+   */
+  sent(): Promise<{ by: 'journal' | 'agent'; via: string; kind?: string; args: string[]; files?: Record<string, string> }[]>;
   /** The local date, YYYY-MM-DD, `offsetDays` from today. */
   today(offsetDays?: number): string;
 }
+
+/** A message he types in a chat: as written, or made from the world (and the doors) when he types it. */
+export type Message<W> = string | ((w: W, d: Doors) => string | Promise<string>);
 
 /** Builds a world through doors and returns only the ids a check needs. */
 export type World<W> = (d: Doors) => Promise<W>;
@@ -54,10 +72,14 @@ export interface AgentScenario<W> {
   name: string;
   world: World<W>;
   /**
-   * What starts the agent: one of OpenClaw's scheduled jobs by its name, something the Journal does that makes it call
-   * OpenClaw, or a message he types to OpenClaw in a direct chat (handed over bare, as a direct chat turn is).
+   * What starts the agent: a scheduled job by its name (one the Journal declares at start-up, which needs its switch in
+   * `on`, e.g. LEETCODE_CRON, or one OpenClaw owns, read from its live job table), something the Journal does that makes
+   * it call OpenClaw, or the messages he types to OpenClaw in a direct chat (each handed over bare, as a direct chat turn
+   * is). A list is typed one message after another in the same chat, each once the reply to the last has come; a
+   * message may be a function of the world (and the doors, e.g. to note what had happened before he typed it);
+   * `{ newChat: true }` opens a fresh chat for the messages after it.
    */
-  act: { cron: string } | { journal: (d: Doors, w: W) => Promise<void> } | { ask: string | ((w: W) => string) };
+  act: { cron: string } | { journal: (d: Doors, w: W) => Promise<void> } | { ask: Message<W> | (Message<W> | { newChat: true })[] };
   /** Switches left on for this scenario's Journal (the launcher turns every other *_DISABLED on), e.g. ['LATE_CHECK']. */
   on?: string[];
   /**
@@ -65,7 +87,10 @@ export interface AgentScenario<W> {
    * part he reads: the reply of every agent turn, in order ('' for a turn that failed).
    */
   results: Record<string, (d: Doors, w: W, said: string[]) => Promise<void>>;
-  /** Plays the agent with no model: given the prompt the agent would get, does the right thing through doors and returns its reply. Proves the checks can pass. */
+  /**
+   * Plays the agent with no model: given the prompt the agent would get (called once per message he types), does the
+   * right thing through doors and returns its reply. Proves the checks can pass.
+   */
   standIn(d: Doors, w: W, prompt: string): Promise<string>;
 }
 

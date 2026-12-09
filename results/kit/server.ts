@@ -6,6 +6,9 @@
 // importing each route module on its first hit, and calling its exported GET/POST/PUT/PATCH/DELETE with a NextRequest
 // and { params } (a Promise that also carries the values, for old and new handler styles). Besides the API:
 //   POST /__test/five-minutes-pass  runs the Journal's five-minute pass (src/lib/server-timer.ts) and answers when done;
+//   POST /__test/start-up           declares the Journal's scheduled jobs to OpenClaw as src/instrumentation.ts does at
+//                                   server start, each behind its own switch (the timers and wakes it starts are left
+//                                   out: nothing runs by itself); answers when done, with any job that failed;
 //   POST /__test/days-pass { days } moves this process's clock forward: every `new Date()` and `Date.now()` after it;
 //   GET  /__test/sent               every message that tried to leave (sent.jsonl);
 //   POST /telegram/bot<token>/sendMessage  Telegram's bot API, recorded into sent.jsonl and answered ok.
@@ -142,6 +145,25 @@ async function testDoor(method: string, parts: string[], body: Buffer): Promise<
     const { fiveMinutesPass } = await import('@/lib/server-timer');
     await fiveMinutesPass();
     return Response.json({ success: true });
+  }
+  if (method === 'POST' && parts.join('/') === '__test/start-up') {
+    const declarations: [string, () => Promise<unknown>][] = [
+      ['job overview', async () => {
+        if (process.env.JOB_OVERVIEW_SCHEDULER_DISABLED !== '1') await (await import('@/app/api/jobs/overview/scheduler')).ensureOverviewCron();
+      }],
+      ['feed curator', async () => (await import('@/lib/media/feed-cron')).ensureFeedCuratorCron()],
+      ['LeetCode', async () => (await import('@/lib/leetcode/cron')).ensureLeetCodeCron()],
+      ['TensorTonic', async () => (await import('@/lib/tensortonic/cron')).ensureTensorTonicCron()],
+      ['action cards', async () => (await import('@/lib/action-cards/cron')).ensureActionCardsCron()],
+      ['job applications', async () => (await import('@/app/api/jobs/application-worker-utils')).ensureJobApplicationWorkerCron()],
+      ['job email updates', async () => (await import('@/app/api/jobs/application-worker-utils')).syncJobEmailUpdatesCron()],
+      ['task worker', async () => (await import('@/app/api/tasks/work/cron')).ensureTaskWorkerCron()],
+    ];
+    const failed: string[] = [];
+    for (const [job, declare] of declarations) {
+      await declare().catch((error: unknown) => failed.push(`${job}: ${error instanceof Error ? error.message : String(error)}`));
+    }
+    return Response.json({ success: true, failed });
   }
   if (method === 'POST' && parts.join('/') === '__test/days-pass') {
     const { days } = JSON.parse(body.toString('utf-8')) as { days: number };

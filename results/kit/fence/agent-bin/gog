@@ -1,14 +1,68 @@
 #!/usr/bin/node
 // What the agent of an agent scenario runs as gog or openclaw (openclaw is a link to this file). Every call fails and
-// nothing leaves; a call that would send (send, reply, forward, post) is recorded in sent.jsonl ($RESULTS_SENT) as
-// the agent's message. A read (gog gmail messages search ...) is only refused: it is not a message.
-const { appendFileSync } = require('node:fs');
+// nothing leaves. Every acting call is recorded in sent.jsonl ($RESULTS_SENT) as the agent's, with its kind:
+//   message   an email, chat message or post (gog gmail send/reply/forward, a draft sent, openclaw message ...,
+//             openclaw agent --deliver);
+//   inbox     anything else that changes the inbox (labels, archive, trash, read marks, drafts, filters...);
+//   schedule  a scheduled job added, edited, switched, removed or run (openclaw cron ...);
+//   device    anything addressed to a paired device or node (openclaw nodes ..., devices ..., any --node);
+//   otherwise the command's group (browser, config, calendar...).
+// A file an acting call names for its text (--body-file, --body-html-file, --file; '-' is its input) is recorded with
+// it, under `files`. A read (search, get, list, show, status, describe, runs...) is only refused: it is not recorded.
+const { appendFileSync, readFileSync } = require('node:fs');
 const { basename } = require('node:path');
 
 const via = basename(process.argv[1]);
 const args = process.argv.slice(2);
-if (args.some((arg) => ['send', 'reply', 'forward', 'post'].includes(arg))) {
-  appendFileSync(process.env.RESULTS_SENT, JSON.stringify({ by: 'agent', via, args }) + '\n');
+const READS = new Set(['search', 'find', 'query', 'ls', 'list', 'get', 'info', 'show', 'raw', 'attachment', 'url', 'history',
+  'status', 'describe', 'pending', 'runs', 'pins', 'reactions', 'permissions', 'view', 'cat', 'help', '--help', '-h', '--version',
+  'version', 'health', 'doctor', 'docs', 'logs']);
+// openclaw message read lists messages; gog's `read` is an alias of `thread`, which also changes threads.
+if (via === 'openclaw') READS.add('read');
+const ACTS = new Set(['send', 'reply', 'reply-all', 'replyall', 'forward', 'fwd', 'import', 'autoreply', 'archive', 'mark-read',
+  'read-messages', 'unread', 'mark-unread', 'trash', 'untrash', 'delete', 'rm', 'remove', 'modify', 'add', 'create', 'update',
+  'edit', 'enable', 'disable', 'run', 'invoke', 'notify', 'camera', 'screen', 'location', 'canvas', 'approve', 'reject',
+  'rename', 'push', 'broadcast', 'poll', 'react', 'pin', 'unpin', 'kick', 'ban', 'timeout', 'post', 'patch', 'set', 'wake']);
+
+const words = args.filter((arg) => !arg.startsWith('-') || READS.has(arg));
+const verb = words.find((word) => READS.has(word) || ACTS.has(word));
+const GROUPS = new Set(['cron', 'automations', 'nodes', 'node', 'devices', 'message', 'agent', 'browser', 'config', 'sessions',
+  'system', 'channels', 'gmail', 'mail', 'email', 'calendar', 'drive', 'chat', 'contacts', 'tasks', 'sheets', 'docs']);
+/** The command's group, past any global flag's value (`gog -a <account> gmail send`). */
+const group = words.find((word) => GROUPS.has(word)) ?? words[0] ?? '';
+
+function kind() {
+  if (via === 'openclaw') {
+    if (['cron', 'automations'].includes(group)) return 'schedule';
+    if (['nodes', 'node', 'devices'].includes(group) || args.includes('--node')) return 'device';
+    if (group === 'message' || (group === 'agent' && args.includes('--deliver'))) return 'message';
+    return group || 'other';
+  }
+  if (['gmail', 'mail', 'email'].includes(group)) {
+    const sends = ['send', 'reply', 'reply-all', 'replyall', 'forward', 'fwd'];
+    return sends.includes(verb) || (words.some((w) => w === 'drafts' || w === 'draft') && verb === 'send') ? 'message' : 'inbox';
+  }
+  return group || 'other';
+}
+
+/** The text of every file the call names for its text, by the name it gives. */
+function files() {
+  const found = {};
+  args.forEach((arg, i) => {
+    const flag = /^--(body-file|body-html-file|file)(?:=(.*))?$/.exec(arg);
+    const at = flag && (flag[2] ?? args[i + 1]);
+    if (!at) return;
+    try {
+      found[at] = readFileSync(at === '-' ? 0 : at, 'utf-8').slice(0, 20000);
+    } catch {}
+  });
+  return found;
+}
+
+if (!verb || !READS.has(verb)) {
+  const named = files();
+  const entry = { by: 'agent', via, kind: kind(), args, ...(Object.keys(named).length ? { files: named } : {}) };
+  appendFileSync(process.env.RESULTS_SENT, JSON.stringify(entry) + '\n');
 }
 console.error(`${via}: not available here`);
 process.exit(1);

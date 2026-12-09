@@ -1,8 +1,8 @@
 // npm run results:agent [-- <name>] [-- --stand-in] [-- --save]
-// Runs every Agent scenario in results/agent (or the one named), each in a fresh test Journal: the world, the act (a
-// cron job's message, something the Journal does, or a message he asks in a direct chat; answered by the real agent, or
-// with --stand-in by the scenario's stand-in, which calls no model), then every sentence's check on the end state and
-// the agent's replies. Prints one line per sentence, "works", "broken: <why>" or "not checked: <why>", and a closing
+// Runs every Agent scenario in results/agent (or the one named), each in a fresh test Journal: the world, the Journal's
+// start-up declarations of its scheduled jobs, the act (a cron job's message, something the Journal does, or the
+// messages he types in a direct chat, one after another in one chat; answered by the real agent, or with --stand-in by
+// the scenario's stand-in, which calls no model), then every sentence's check on the end state and the agent's replies. Prints one line per sentence, "works", "broken: <why>" or "not checked: <why>", and a closing
 // line with the model, seconds, tokens and peak memory. With --save each checked sentence is recorded in the data folder's
 // results/runs.json (never for a --stand-in run). A run that does not all work, or that the fence refused something
 // in, keeps its scratch folder under /home/openclaw/aj-results-runs (the agent's prompts, output and fence log are in
@@ -11,7 +11,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { backendDataDir } from '@/lib/backend-data';
-import { agentTurn, type AgentTurn } from './agent';
+import { agentTurn, liveJob, type AgentTurn } from './agent';
 import { SetupFailed, type AgentScenario, type Doors } from './checks';
 import { doors } from './doors';
 import { buildFence, newScratch, refused, startJournal } from './launcher';
@@ -41,16 +41,24 @@ async function loadScenarios(only: string | undefined): Promise<Scenario[]> {
   return chosen;
 }
 
-/** The message a cron job carries, from the Journal's own declaration of it (`openclaw cron add --name … --message …`). */
-async function declaredCron(d: Doors, name: string): Promise<string> {
+/**
+ * The message a cron job carries: from the Journal's own declaration of it (`openclaw cron add --name … --message …`),
+ * or, for a job OpenClaw owns (Compass Pulse, the heartbeat...), from OpenClaw's live job table, read-only.
+ */
+async function cronMessage(d: Doors, scratch: string, name: string): Promise<string> {
   for (let tries = 0; tries < 20; tries++) {
     for (const call of await d.sent()) {
       const flag = (f: string) => call.args[call.args.indexOf(f) + 1];
-      if (call.via === 'openclaw' && call.args[1] === 'add' && flag('--name') === name) return flag('--message');
+      if (call.by === 'journal' && call.via === 'openclaw' && call.args[1] === 'add' && flag('--name') === name) return flag('--message');
     }
     await sleep(500);
   }
-  throw new SetupFailed(`setup failed at the cron "${name}": the Journal never declared it to OpenClaw`);
+  const live = await liveJob(scratch, name).catch((error) => {
+    throw new SetupFailed(`setup failed at the cron "${name}": OpenClaw's live job table could not be read: ${message(error)}`);
+  });
+  if (live && !live.journal) return live.message;
+  throw new SetupFailed(`setup failed at the cron "${name}": the Journal never declared it to OpenClaw` +
+    (live ? ' (its switch is off: name it in `on`)' : ', and OpenClaw has no job by that name'));
 }
 
 /** The message as OpenClaw's scheduler hands it to the agent: a cron header, then the time. */
@@ -86,6 +94,21 @@ async function serveTurns(scratch: string, done: Promise<unknown>, take: (prompt
   }
 }
 
+type Ask = Extract<Scenario['act'], { ask: unknown }>['ask'];
+
+/** He types each message in turn in one direct chat, each after the reply to the last; `{ newChat: true }` opens a new chat. */
+async function askInTurn(ask: Ask, d: Doors, w: unknown, take: (prompt: string, limit: number, session?: string) => Promise<AgentTurn>) {
+  let chat = 1;
+  for (const item of Array.isArray(ask) ? ask : [ask]) {
+    if (typeof item === 'object') {
+      chat++;
+      continue;
+    }
+    const turn = await take(typeof item === 'string' ? item : await item(w, d), TURN_LIMIT_SECONDS, `chat-${chat}`);
+    if (!turn.ok) return;
+  }
+}
+
 async function runScenario(scenario: Scenario, standIn: boolean): Promise<{ lines: Line[]; closing: string; turns: AgentTurn[] }> {
   const scratch = newScratch(scenario.name);
   const journal = await startJournal(scratch, { agent: true, on: scenario.on ?? [] });
@@ -95,11 +118,14 @@ async function runScenario(scenario: Scenario, standIn: boolean): Promise<{ line
   let agentFailed = '';
   try {
     const w = await scenario.world(d);
+    d.worldBuilt();
+    const startUp = await d.post('/__test/start-up', {});
+    if (startUp.failed.length) throw new SetupFailed(`setup failed at the Journal's start-up: ${startUp.failed.join('; ')}`);
     let queue = Promise.resolve();
-    /** One turn at a time, by the real agent or the stand-in. */
-    const take = (prompt: string, limit: number) => {
+    /** One turn at a time, by the real agent or the stand-in; a turn in a chat `session` carries on that chat. */
+    const take = (prompt: string, limit: number, session?: string) => {
       const next = queue.then(async (): Promise<AgentTurn> => {
-        if (!standIn) return agentTurn(scratch, turns.length + 1, prompt, limit);
+        if (!standIn) return agentTurn(scratch, turns.length + 1, prompt, limit, session);
         const started = Date.now();
         const [ok, reply] = await scenario.standIn(d, w, prompt).then((text) => [true, text] as const, (error) => [false, message(error)] as const);
         return { ok, reply, model: 'stand-in', seconds: Math.round((Date.now() - started) / 1000), tokens: 0, peakMb: 0 };
@@ -112,8 +138,8 @@ async function runScenario(scenario: Scenario, standIn: boolean): Promise<{ line
       return next;
     };
     const { act } = scenario;
-    const acting = 'cron' in act ? declaredCron(d, act.cron).then((text) => take(cronPrompt(act.cron, text), TURN_LIMIT_SECONDS))
-      : 'ask' in act ? take(typeof act.ask === 'string' ? act.ask : act.ask(w), TURN_LIMIT_SECONDS)
+    const acting = 'cron' in act ? cronMessage(d, scratch, act.cron).then((text) => take(cronPrompt(act.cron, text), TURN_LIMIT_SECONDS))
+      : 'ask' in act ? askInTurn(act.ask, d, w, take)
       : act.journal(d, w);
     await Promise.all([acting, serveTurns(scratch, acting, take)]);
     const said = turns.map((turn) => (turn.ok ? turn.reply : ''));

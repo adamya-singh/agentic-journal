@@ -1,0 +1,67 @@
+#!/usr/bin/node
+// What the agent of an agent scenario runs as npm. Only `npm run [-s|--silent] <script> [--] <args>` runs, for a script
+// a live skill tells the agent to run that way (the Journal's own CLIs: leetcode, tensortonic, learn, media,
+// bookmarks), in the fake home's Journal checkout, as its package.json says (`node <flags> scripts/<file>`). Anything
+// else (install, build, dev, start, test, deploy, any script no skill names, a folder that is not the Journal) is
+// refused, as the fence refuses the real npm: the agent gets a message, and the refusal is noted in
+// $RESULTS_NPM_REFUSED (<scratch>/agent/npm-refused.log), which the runner counts with the fence log's refusals and
+// which keeps the run's folder (the agent cannot write the fence log itself).
+const { appendFileSync, existsSync, readFileSync, readdirSync } = require('node:fs');
+const { dirname, join, resolve } = require('node:path');
+const { spawnSync } = require('node:child_process');
+
+const JOURNAL = resolve(__dirname, '../../../..');
+const SKILLS = resolve(JOURNAL, '../../agent-skills/skills');
+/** Scripts a skill names only to forbid them ("never `npm run build`"), and every script of that kind. */
+const NEVER = /^(build|dev|start|test|lint|check|pretty|install|deploy|results|setup|journal|migrate|omi)(:|$)/;
+
+const args = process.argv.slice(2);
+
+function refuse(why) {
+  if (process.env.RESULTS_NPM_REFUSED) appendFileSync(process.env.RESULTS_NPM_REFUSED, `refused npm ${args.join(' ')} pid=${process.pid}: ${why}\n`);
+  console.error(`npm: ${why}`);
+  process.exit(1);
+}
+
+/** Every script name the skills give after `npm run` (or `npm run -s`). */
+function named() {
+  const names = new Set();
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const at = join(dir, entry.name);
+      if (entry.isDirectory()) walk(at);
+      else if (entry.name.endsWith('.md')) {
+        for (const m of readFileSync(at, 'utf-8').matchAll(/npm run (?:-s |--silent )?([a-z][\w:-]*)/g)) names.add(m[1]);
+      }
+    }
+  };
+  walk(SKILLS);
+  return [...names].filter((name) => !NEVER.test(name)).sort();
+}
+
+let at = 0;
+let silent = false;
+for (; at < args.length && ['-s', '--silent', 'run', 'run-script'].includes(args[at]); at++) {
+  if (args[at] === '-s' || args[at] === '--silent') silent = true;
+}
+if (!args.slice(0, at).some((a) => a === 'run' || a === 'run-script') || at >= args.length) {
+  refuse('only `npm run <script>` for a script a skill names runs here');
+}
+const name = args[at];
+const rest = args.slice(at + 1);
+if (rest[0] === '--') rest.shift();
+
+let dir = process.cwd();
+while (!existsSync(join(dir, 'package.json')) && dirname(dir) !== dir) dir = dirname(dir);
+if (dir !== JOURNAL) refuse(`no Journal checkout here (${process.cwd()}); run it from ${JOURNAL}`);
+
+const allowed = named();
+if (!allowed.includes(name)) refuse(`"${name}" is not a script the skills name (${allowed.join(', ')})`);
+const pkg = JSON.parse(readFileSync(join(JOURNAL, 'package.json'), 'utf-8'));
+const command = pkg.scripts?.[name] ?? '';
+const parsed = /^node((?: --[\w-]+(?:=\S+)?)*) (scripts\/[\w.-]+\.(?:ts|mjs|js))$/.exec(command);
+if (!parsed) refuse(`"${name}" is not a node script of the Journal (${command || 'missing'})`);
+
+if (!silent) console.log(`\n> ${pkg.name}@${pkg.version} ${name}\n> ${command}\n`);
+const run = spawnSync('/usr/bin/node', [...parsed[1].trim().split(/\s+/).filter(Boolean), parsed[2], ...rest], { cwd: JOURNAL, stdio: 'inherit' });
+process.exit(run.status ?? 1);
