@@ -21,5 +21,7 @@ export default {
     // The Journal's own chat deletes through its removeJobListing tool, which posts here.
     'he asks the Journal chat to delete it, then the search finds it again': (d) => deletedThenFound(d, (id) =>
       d.post('/api/jobs/remove', { id })),
+    'he asks the agent to delete it, then the postings search finds it again': (d) => deletedThenFound(d, (id) =>
+      d.cli('agentic-journal-job-postings', 'jobs.py', 'remove', '--id', id)),
   },
 } satisfies AppCheck;
