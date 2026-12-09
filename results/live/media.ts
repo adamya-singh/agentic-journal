@@ -226,7 +226,8 @@ export const checks: LiveCheck[] = [
     },
   },
   {
-    // Files and transcripts come from npm run bookmarks:videos and bookmarks:transcripts; nothing runs them on a schedule.
+    // Files and transcripts come from the bookmark worker's daily pass (src/lib/bookmarks/daily-videos.ts, a daily cap)
+    // or npm run bookmarks:videos and bookmarks:transcripts.
     result: 'media.bookmarks-video',
     check(ctx) {
       const sources = ctx.json<Record<string, BookmarkSource>>('bookmarks/sources.json') ?? {};

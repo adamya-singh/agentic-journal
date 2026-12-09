@@ -7,7 +7,7 @@ import type { ListType, Task } from '@/lib/types';
 import { taskFingerprint } from '@/lib/brief-agent';
 import { isManualBrowserSessionActive } from '@/lib/openclaw-browser';
 import { readShortTermCompass } from '@/lib/compass/read';
-import { PROGRESS_LINE_MAX } from '@/lib/task-progress';
+import { parseProgress, PROGRESS_LINE_MAX } from '@/lib/task-progress';
 import {
   addItem,
   approvedItem,
@@ -597,7 +597,9 @@ export function setSweepEnabled(enabled: boolean, now = new Date()): SweepView {
  * empty waitingOn stops the wait. Left alone while a run is working on it (the run reports through its update)
  * and when Adamya said hands off.
  */
-export function noteChatProgress(asked: string, waitingOn: string | undefined, now = new Date(), partDone = false, step?: string): void {
+export function noteChatProgress(
+  asked: string, waitingOn: string | undefined, now = new Date(), partDone = false, step?: string, said = 'a chat said',
+): void {
   if (waitingOn === undefined) return;
   const taskId = workId(asked);
   const task = workTask(taskId);
@@ -612,7 +614,7 @@ export function noteChatProgress(asked: string, waitingOn: string | undefined, n
     if (on && waitsOnAdamya(on)) {
       // Waiting on Adamya himself: nobody outside to look for a reply from, so he is asked instead.
       if (!record) {
-        record = data.records[taskId] = createTaskWork('needs-you', { reason: 'handed', grant: 'act-with-approval', why: `a chat said it waits on Adamya`, now });
+        record = data.records[taskId] = createTaskWork('needs-you', { reason: 'handed', grant: 'act-with-approval', why: `${said} it waits on Adamya`, now });
         record.handedAt = at;
       }
       waitOnAdamya(record, on, now);
@@ -628,13 +630,13 @@ export function noteChatProgress(asked: string, waitingOn: string | undefined, n
       return;
     }
     if (!record) {
-      record = data.records[taskId] = createTaskWork('waiting', { reason: 'handed', grant: 'act-with-approval', why: `a chat said it waits on ${on}`, now });
+      record = data.records[taskId] = createTaskWork('waiting', { reason: 'handed', grant: 'act-with-approval', why: `${said} it waits on ${on}`, now });
       record.handedAt = at;
     } else if (record.status === 'needs-you' && pendingItems(record).length > 0) {
       // A question for him is open (a step took place?): it stays. The wait is kept beside it, so once he has
       // answered the reply checks carry on (answerTaskWork).
     } else if (record.status !== 'waiting') {
-      setTaskWorkStatus(record, 'waiting', `a chat said it waits on ${on}`, now);
+      setTaskWorkStatus(record, 'waiting', `${said} it waits on ${on}`, now);
     }
     // A new party starts the clock now (a chat records this right after sending). The same party said again keeps
     // its clock, its checks and what was said of it before (nextWaiting).
@@ -690,10 +692,25 @@ export function clearThreadWait(threadId: string, why: string, now = new Date())
 }
 
 /**
+ * Open tasks whose notes say "Waiting on: …" and that the task worker has no record of: a line written by hand, by
+ * the CLI, by a merge, or before the task worker existed. Only /api/tasks/progress schedules reply checks, so these
+ * would never be looked at again.
+ */
+function unwatchedWaits(records: Record<string, TaskWork>): { taskId: string; on: string }[] {
+  return openTaskRefs().flatMap(({ task }) => {
+    const on = parseProgress(task.notesMarkdown).waitingOn?.trim();
+    return on && !records[workId(task.id)] ? [{ taskId: task.id, on }] : [];
+  });
+}
+
+/**
  * Recovers runs whose lease ran out, asks after long silences, turns waits on Adamya into questions, and forgets
- * tasks that are no longer open (their records and sort verdicts).
+ * tasks that are no longer open (their records and sort verdicts). An open task whose notes say it waits on someone
+ * and that has no record gets its reply checks scheduled.
  */
 export function reconcileTaskWork(now = new Date()): { changed: boolean; pruned: string[] } {
+  // Their reply checks are scheduled as a chat's Progress line schedules them; his notes are left as they are.
+  for (const { taskId, on } of unwatchedWaits(readTaskWorkFile().records)) noteChatProgress(taskId, on, now, false, undefined, 'its notes said');
   const open = new Set([...openTaskRefs(), ...liveJobRefs()].map((r) => r.task.id));
   // A record with a live lease stays until its run reports, so the browser stays marked as taken.
   const gone = (records: Record<string, TaskWork>) => Object.keys(records).filter((id) => !open.has(id) && !leaseLive(records[id], now));

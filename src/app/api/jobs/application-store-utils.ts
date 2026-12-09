@@ -555,6 +555,16 @@ export function retryOrAskForHelp(
   message: string,
   now: string,
 ): string | undefined {
+  if (isAwaitingSubmissionConfirmation(application)) {
+    // Submit was clicked and never confirmed: a retry may apply twice, and no claim takes it (isApplicationClaimable),
+    // so a retry time would leave it with no outcome. Ask him instead.
+    askWhetherSubmitted(
+      application,
+      `${message} Submit had already been clicked, so the worker will not try again on its own: answer “submitted” if it went in, or “retry” to let it apply again.`,
+      now,
+    );
+    return undefined;
+  }
   if (streak >= JOB_APPLICATION_FAILURE_LIMIT) {
     application.questions = mergeApplicationQuestions(application.questions, [
       createActionQuestion({
@@ -574,6 +584,18 @@ export function retryOrAskForHelp(
   return application.nextRetryAt;
 }
 
+/**
+ * Submit was clicked, never confirmed, and the run is over: an employer email may already say it went in; otherwise
+ * Adamya is asked (the prompt text is load-bearing: the modal string-matches it for its submitted/retry dropdown).
+ */
+function askWhetherSubmitted(application: JobApplicationRecord, helpText: string, now: string): void {
+  if (confirmSubmissionFromEmployerEmail(application, now)) return;
+  application.questions = mergeApplicationQuestions(application.questions, [
+    createActionQuestion({ prompt: SUBMISSION_CONFIRM_PROMPT, helpText, now }),
+  ]);
+  setApplicationStatus(application, 'awaiting-user-input', now);
+}
+
 /** A run produced a real outcome, or Adamya stepped in: failures no longer run in a row. */
 export function resetApplicationFailureStreak(application: JobApplicationRecord): void {
   delete application.failureStreak;
@@ -588,6 +610,14 @@ export async function reconcileStaleJobApplicationLeases(): Promise<StaleLeaseRe
     Boolean(application.lease) &&
     Date.parse(application.lease!.expiresAt) <= nowMs;
 
+  // A run that reported `retry` after clicking Submit was once left in progress with a retry time no claim honours
+  // (isApplicationClaimable never claims an unconfirmed Submit), so nothing ever happened to it: ask him, as below.
+  const strandedAfterSubmit = (application: JobApplicationRecord): boolean =>
+    application.status === 'in-progress' &&
+    !application.lease &&
+    isAwaitingSubmissionConfirmation(application) &&
+    !application.questions.some((question) => question.prompt === SUBMISSION_CONFIRM_PROMPT && question.resolution === 'pending');
+
   // Lock-free pre-check so the every-5-minutes caller costs one file read.
   const preCheck = readJobApplicationsStore();
   const hasStaleSyncLease = (application: JobApplicationRecord, nowMs: number): boolean =>
@@ -595,7 +625,7 @@ export async function reconcileStaleJobApplicationLeases(): Promise<StaleLeaseRe
     Boolean(application.simplifySync.lease) &&
     Date.parse(application.simplifySync.lease!.expiresAt) <= nowMs;
   if (!Object.values(preCheck.applications).some((app) =>
-    hasStaleLease(app, Date.now()) || hasStaleSyncLease(app, Date.now()))) {
+    hasStaleLease(app, Date.now()) || hasStaleSyncLease(app, Date.now()) || strandedAfterSubmit(app))) {
     return { reconciled: [] };
   }
 
@@ -612,6 +642,15 @@ export async function reconcileStaleJobApplicationLeases(): Promise<StaleLeaseRe
         application.simplifySync.nextRetryAt = nowIso;
         delete application.simplifySync.lease;
         reconciled.push({ listingId: application.listingId, nextRetryAt: nowIso });
+      }
+      if (strandedAfterSubmit(application)) {
+        askWhetherSubmitted(
+          application,
+          `${application.lastError?.message ? `${application.lastError.message} ` : ''}The worker had clicked Submit before this, so it did not try again: answer “submitted” if it went in, or “retry” to let it apply again.`,
+          nowIso,
+        );
+        reconciled.push({ listingId: application.listingId });
+        continue;
       }
       if (!hasStaleLease(application, now.getTime())) {
         continue;
@@ -636,23 +675,14 @@ export async function reconcileStaleJobApplicationLeases(): Promise<StaleLeaseRe
       releaseApplicationLease(application);
       delete application.progress;
 
-      if (confirmSubmissionFromEmployerEmail(application, nowIso)) {
-        reconciled.push({ listingId: application.listingId });
-      } else if (application.submissionAttemptedAt && !application.submittedAt) {
+      if (isAwaitingSubmissionConfirmation(application)) {
         // The run died after submission-attempted: the final click may or may
-        // not have landed. Never retry automatically — hand the user the same
-        // confirm question the ambiguous-submission action produces (prompt
-        // text is load-bearing: the modal string-matches it for its
-        // submitted/retry dropdown).
-        application.questions = mergeApplicationQuestions(application.questions, [
-          createActionQuestion({
-            prompt: SUBMISSION_CONFIRM_PROMPT,
-            helpText:
-              'Open the application and answer “submitted” or “retry”. The worker will not click Submit again until you resolve this.',
-            now: nowIso,
-          }),
-        ]);
-        setApplicationStatus(application, 'awaiting-user-input', nowIso);
+        // not have landed. Never retry automatically.
+        askWhetherSubmitted(
+          application,
+          'Open the application and answer “submitted” or “retry”. The worker will not click Submit again until you resolve this.',
+          nowIso,
+        );
         reconciled.push({ listingId: application.listingId });
       } else {
         const nextRetryAt = retryOrAskForHelp(application, streak, application.lastError!.message, nowIso);

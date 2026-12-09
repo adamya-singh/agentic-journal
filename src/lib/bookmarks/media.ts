@@ -46,7 +46,7 @@ export async function downloadVideos(
     );
   });
   fs.mkdirSync(mediaDir(), { recursive: true, mode: 0o700 });
-  const result = { saved: 0, skipped: 0, failed: [] as string[], bytes: 0 };
+  const result = { saved: 0, skipped: 0, failed: [] as string[], errors: [] as { key: string; reason: string }[], bytes: 0 };
   for (const item of wanted) {
     const key = mediaKey(item.postId, item.index);
     if (readMediaIndex()[key] && localMediaFile(item.postId, item.index)) {
@@ -55,6 +55,7 @@ export async function downloadVideos(
     }
     if (new URL(item.url).hostname !== 'video.twimg.com') {
       result.failed.push(`${key} (unexpected host)`);
+      result.errors.push({ key, reason: 'unexpected host' });
       continue;
     }
     const file = `${item.postId}-${item.index}.mp4`,
@@ -93,6 +94,7 @@ export async function downloadVideos(
     } catch (e) {
       fs.rmSync(tmp, { force: true });
       result.failed.push(`${key} (${(e as Error).message})`);
+      result.errors.push({ key, reason: (e as Error).message });
       onProgress(`failed ${key}: ${(e as Error).message}`);
     }
   }
