@@ -131,26 +131,27 @@ export async function POST(request: NextRequest) {
     const journal = readJournalFile(date);
     const now = new Date();
     markMissedPlansForDate(journal, date, now);
-    const currentSlot = journal[hour];
     const nowIso = now.toISOString();
 
+    // Logging a task completes the earliest active plan for it AND still
+    // appends a distinct logged entry at the actual hour (same behavior as
+    // the CLI): the plan records intent, the logged entry records reality.
+    const planUpdatedInPlace =
+      Boolean(hasTaskRef) &&
+      entryMode === 'logged' &&
+      completeEarliestActiveTaskPlanInPlace(
+        journal,
+        date,
+        taskId,
+        { date, hour },
+        nowIso
+      );
+    // Read the hour only now: completing a plan in this hour replaces its slot.
+    const currentSlot = journal[hour];
+
     let updatedSlot: JournalHourSlot;
-    let planUpdatedInPlace = false;
 
     if (hasTaskRef) {
-      // Logging completes the earliest active plan for the task AND still
-      // appends a distinct logged entry at the actual hour (same behavior as
-      // the CLI): the plan records intent, the logged entry records reality.
-      planUpdatedInPlace =
-        entryMode === 'logged' &&
-        completeEarliestActiveTaskPlanInPlace(
-          journal,
-          date,
-          taskId,
-          { date, hour },
-          nowIso
-        );
-
       const newTaskEntry: JournalEntry = entryMode === 'planned'
         ? normalizePlannedTaskEntry({ taskId, listType, entryMode }, nowIso)
         : { taskId, listType, entryMode };

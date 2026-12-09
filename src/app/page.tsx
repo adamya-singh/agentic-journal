@@ -1173,9 +1173,9 @@ export default function HomePage() {
       },
       removeJobListing: {
         name: 'removeJobListing',
-        description: 'Remove a job listing from the OpenClaw-maintained job board by ID.',
+        description: 'Archive a job listing on the OpenClaw-maintained job board by ID. It is not deleted: it stays as archived so it is never added again.',
         argsSchema: z.object({
-          id: z.string().min(1).describe('The job listing ID to remove'),
+          id: z.string().min(1).describe('The job listing ID to archive'),
         }),
         execute: async (
           currentData: JobListingsData | null,
@@ -1190,7 +1190,7 @@ export default function HomePage() {
           const data = await response.json();
 
           if (!response.ok || !data.success) {
-            throw new Error(data.error || 'Failed to remove job listing');
+            throw new Error(data.error || 'Failed to archive job listing');
           }
 
           setValue({

@@ -266,7 +266,7 @@ export const UpdateSchema = z.discriminatedUnion('action', [
   z.object({ ...base, action: z.literal('waiting'), on: line, checkAfter: iso.optional() }),
   z.object({ ...base, action: z.literal('rest'), why: line, lookAgainAfter: iso.optional() }),
   z.object({ ...base, action: z.literal('continue'), why: line.optional() }),
-  z.object({ ...base, action: z.literal('ask'), questions: z.array(line).min(1).max(6) }),
+  z.object({ ...base, action: z.literal('ask'), questions: z.array(line).min(1).max(3) }),
   z.object({ ...base, action: z.literal('propose'), approvals: z.array(z.object({ text: line, detail })).min(1).max(6) }),
   z.object({ ...base, action: z.literal('looks-done'), text: line }),
   z.object({ ...base, action: z.literal('retry'), why: line }),

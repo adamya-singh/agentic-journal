@@ -6,7 +6,7 @@ type Lens = 'long' | 'taste';
 type Card = { id: string };
 
 /** One made-up YouTube video the curator judged for `lens`; `held` keeps it back as a candidate, not yet shown. */
-const video = (id: string, channel: string, confidence: number, lens: Lens = 'long', held = false) => ({
+export const video = (id: string, channel: string, confidence: number, lens: Lens = 'long', held = false) => ({
   id: `yt:${id}`,
   title: `${channel}: episode ${id.slice(-1)}`,
   creator: { key: channel.toLowerCase().replace(/\W+/g, '-'), name: channel },
@@ -15,7 +15,7 @@ const video = (id: string, channel: string, confidence: number, lens: Lens = 'lo
 });
 
 /** The curator adds these items, as its skill does. */
-async function curatorAdds(d: Doors, items: object[]) {
+export async function curatorAdds(d: Doors, items: object[]) {
   const file = await d.agentFile('feed-items.json', JSON.stringify(items));
   await d.journal('media.ts', 'feed-add', '--file', file, '--by', 'openclaw');
 }

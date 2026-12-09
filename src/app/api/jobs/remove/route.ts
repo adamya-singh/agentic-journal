@@ -22,24 +22,35 @@ export async function POST(request: NextRequest) {
     }
 
     const data = readJobListings();
-    const initialCount = data.listings.length;
-    data.listings = data.listings.filter((listing) => listing.id !== id);
+    const listingIndex = data.listings.findIndex((listing) => listing.id === id);
 
-    if (data.listings.length === initialCount) {
+    if (listingIndex === -1) {
       return NextResponse.json(
         { success: false, error: 'Job listing not found' },
         { status: 404 }
       );
     }
 
-    writeJobListings(data);
+    // Removing archives the posting rather than deleting it, so a later search
+    // still knows it and never adds it again (the same as jobs.py --status archived).
+    const listing = data.listings[listingIndex];
+    if (listing.status !== 'archived') {
+      const now = new Date().toISOString();
+      data.listings[listingIndex] = {
+        ...listing,
+        status: 'archived',
+        statusHistory: [...listing.statusHistory, { status: 'archived', changedAt: now }],
+        updatedAt: now,
+      };
+      writeJobListings(data);
+    }
 
     return NextResponse.json({
       success: true,
       listings: data.listings,
     });
   } catch (error) {
-    console.error('Error removing job listing:', error);
+    console.error('Error archiving job listing:', error);
     return NextResponse.json(
       { success: false, error: 'Internal server error' },
       { status: 500 }

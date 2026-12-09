@@ -69,7 +69,8 @@ export interface FeedState {
   items: Record<string, FeedItem>;
   // Judged not aligned under that compass; never re-judged under it.
   rejected: Record<string, { at: string; compass: Lens }[]>;
-  curator: { runs: CuratorRun[] };
+  // `addedOn`: how many new items OpenClaw's feed-add has added on that local day (it may add 12 a day).
+  curator: { runs: CuratorRun[]; addedOn?: { day: string; count: number } };
   // Unwind's tags, kept apart from Pretrain's vocabulary.
   tasteVocabulary?: string[];
   // The taste card version the `taste` judgments were made against.

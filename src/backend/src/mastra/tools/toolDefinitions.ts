@@ -444,7 +444,7 @@ export const UpdateJobListingSchema = z.object({
 });
 
 export const RemoveJobListingSchema = z.object({
-  id: z.string().min(1).describe('The job listing ID to remove'),
+  id: z.string().min(1).describe('The job listing ID to archive'),
 });
 
 export const RefreshJobListingsSchema = z.object({});
@@ -923,7 +923,7 @@ export const removeJobListingTool = createMastraToolForStateSetter(
   'removeJobListing',
   RemoveJobListingSchema,
   {
-    description: 'Remove a job listing from the OpenClaw-maintained job board by ID.',
+    description: 'Archive a job listing on the OpenClaw-maintained job board by ID. It is not deleted: it stays as archived so it is never added again.',
     toolId: 'removeJobListing',
     streamEventFn: streamJSONEvent,
     errorSchema: ErrorResponseSchema,

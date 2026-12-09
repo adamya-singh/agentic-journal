@@ -2,12 +2,13 @@ import fs from 'node:fs';
 import { z } from 'zod';
 import { readCompass } from './compass.ts';
 import {
-  addItems,
+  addTo,
   editVocabulary,
   promote,
   readFeed,
   recordRun,
   summarize,
+  withFeed,
   type NewItem,
 } from './feed-store.ts';
 import { learned, weights } from './feed-rank.ts';
@@ -171,11 +172,35 @@ const ItemIn = z
   .refine((i) => i.id || i.url, 'Each item needs an id or a url.');
 const FileIn = z.union([z.array(ItemIn), z.object({ items: z.array(ItemIn) })]);
 
-export async function addFromFile(file: string, by = 'openclaw') {
+// OpenClaw adds at most this many new items to the feed in one local day (its skill's "at most 12 new items");
+// your own adds are never capped. Past the cap the first items of a batch are kept and the rest refused.
+export const OPENCLAW_DAILY_NEW_ITEMS = 12;
+const localDay = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+export async function addFromFile(file: string, by = 'openclaw', now = new Date()) {
   const parsed = FileIn.parse(JSON.parse(fs.readFileSync(file, 'utf8')));
   const items = (Array.isArray(parsed) ? parsed : parsed.items) as NewItem[];
   if (items.length > 100) throw new Error('Add at most 100 items per call.');
-  return addItems(items, by);
+  return withFeed((f) => {
+    const res = addTo(f, items, by, now);
+    if (by !== 'openclaw') return res;
+    const day = localDay(now);
+    const before = f.curator.addedOn?.day === day ? f.curator.addedOn.count : 0;
+    const room = Math.max(0, OPENCLAW_DAILY_NEW_ITEMS - before);
+    const refused = res.added.slice(room);
+    for (const id of refused) delete f.items[id];
+    res.added = res.added.slice(0, room);
+    f.curator.addedOn = { day, count: before + res.added.length };
+    if (!refused.length) return res;
+    return {
+      ...res,
+      refused,
+      message:
+        `Kept ${res.added.length} new item${res.added.length === 1 ? '' : 's'} and refused ${refused.length}: ` +
+        `OpenClaw adds at most ${OPENCLAW_DAILY_NEW_ITEMS} new feed items a day and had already added ${before} today.`,
+    };
+  });
 }
 
 type Args = Record<string, string | true>;
