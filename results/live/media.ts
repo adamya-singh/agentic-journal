@@ -1,10 +1,14 @@
 import type { BookmarkMediaIndex, BookmarkSource, BookmarkState, BookmarkTranscripts } from '@/lib/bookmarks/types';
 import type { DailyVideosFile } from '@/lib/bookmarks/daily-videos';
+import { compassDir, readShortTermCompass } from '@/lib/compass/read';
+import { todayInNewYork } from '@/lib/compass/dates';
+import { summarize } from '@/lib/media/feed-store';
+import type { FeedState } from '@/lib/media/feed-types';
 import { jobOff } from '../kit/jobs';
 import { LABELS_PATH, parseLabels } from '../kit/labels';
 import { rateReading } from '../kit/rate';
 import type { LiveCheck, LiveContext } from '../kit/types';
-import { after, DAY_MS, day, HOUR_MS, latest, names, num, oldest, plural } from '../kit/words';
+import { after, DAY_MS, day, HOUR_MS, latest, names, noon, num, oldest, plural } from '../kit/words';
 
 /** The feed curator runs daily at 7:00 (src/lib/media/feed-cron.ts); a day and two hours allows for a slow pass. */
 const FEED_WITHIN_MS = 26 * HOUR_MS;
@@ -18,6 +22,13 @@ const STUCK_MS = 3 * DAY_MS;
 const IMDB_WITHIN_MS = 7 * DAY_MS;
 /** The X refresh is due 3 days after the last one and runs at the next Action Cards pass (7:30 or 17:30). */
 const BOOKMARKS_WITHIN_MS = 4 * DAY_MS;
+
+/** The feed is judged against a new compass by the curator's daily passes; three days allows a slow start. */
+const NEW_PERIOD_WITHIN_MS = 3 * DAY_MS;
+/** A show's episode list is read again from the catalog once it is a week old (src/lib/media/unwind-store.ts); a day more allows a slow refresh. */
+const EPISODES_WITHIN_MS = 8 * DAY_MS;
+/** media/unwind.json: the shows on Unwind, with when each one's episode list was last read from the catalog. */
+interface UnwindShows { shows: Record<string, { title: string; kind: string; state: string; episodesAt?: string }> }
 
 /** media/youtube.json (src/lib/media/youtube-store.ts): when the last sync finished. */
 interface YouTubeFile { lastSyncAt?: string }
@@ -250,6 +261,57 @@ export const checks: LiveCheck[] = [
         detail: `${num(lacking)} of ${plural(videos, 'bookmarked video')} are still to be saved (a file or a transcript).${notHad}${saved}`,
         lastArrivedAt: lastSaved,
       };
+    },
+  },
+  {
+    // A new period opens on the compass; the curator's pass judges the feed's items against it (feed-judge --compass
+    // short) and records the period it judged for (feed.json shortJudged); it is done once as many items carry a
+    // short-term judgment as a long-term one, up to 400 (the curator's own test, src/lib/media/feed-cli.ts).
+    result: 'media.feed-new-period',
+    check(ctx) {
+      const job = ctx.cron('Agentic Journal Feed Curator');
+      if (!job?.enabled) return jobOff(job, 'The feed curator');
+      const compass = readShortTermCompass(compassDir(), todayInNewYork(ctx.now));
+      const period = compass.period;
+      if (!period) return { state: 'unknown', detail: 'No short-term compass period is open.' };
+      const feed = ctx.json<FeedState>('media/feed.json');
+      if (!feed) return { state: 'unknown', detail: 'The feed could not be read.' };
+      const { judged } = summarize(feed, 'long', ctx.now.getTime());
+      const done = feed.shortJudged?.period === period.id && judged.short >= Math.min(judged.long, 400);
+      const opened = noon(compass.opened ?? period.start);
+      if (done) return { state: 'arriving', detail: `The feed is judged against the compass that opened ${day(opened)}.`, lastArrivedAt: feed.shortJudged!.at };
+      if (ctx.now.getTime() - Date.parse(opened) <= NEW_PERIOD_WITHIN_MS) {
+        return { state: 'arriving', detail: `The compass opened ${day(opened)}; the feed is being judged against it.` };
+      }
+      return {
+        state: 'not-arriving',
+        detail: feed.shortJudged?.period === period.id
+          ? `The compass opened ${day(opened)}; only ${num(judged.short)} of ${num(Math.min(judged.long, 400))} feed items are judged against it.`
+          : `The compass opened ${day(opened)} and the feed has not been judged against it.`,
+        since: after(opened, NEW_PERIOD_WITHIN_MS),
+      };
+    },
+  },
+  {
+    // Each show he is watching has its episode list read again from the catalog once it is a week old, so a new
+    // season is on Unwind within a week of being listed.
+    result: 'media.new-seasons',
+    check(ctx) {
+      const shows = Object.values(ctx.json<UnwindShows>('media/unwind.json')?.shows ?? {}).filter((s) => s.kind === 'series' && s.state === 'watching');
+      if (!shows.length) return { state: 'arriving', detail: 'You are watching no show on Unwind.' };
+      const stale = shows.filter((s) => !s.episodesAt || ctx.now.getTime() - Date.parse(s.episodesAt) > EPISODES_WITHIN_MS);
+      const last = latest(shows.flatMap((s) => (s.episodesAt ? [s.episodesAt] : [])));
+      if (stale.length) {
+        const read = stale.flatMap((s) => (s.episodesAt ? [s.episodesAt] : []));
+        const first = read.length ? oldest(read) : undefined;
+        return {
+          state: 'not-arriving',
+          detail: `${names(stale.map((s) => s.title))}: episodes not checked for new seasons${first ? ` since ${day(first)}` : ''}.`,
+          since: first && after(first, EPISODES_WITHIN_MS),
+          lastArrivedAt: last,
+        };
+      }
+      return { state: 'arriving', detail: `The ${plural(shows.length, 'show')} you are watching were checked for new episodes, the last ${day(last!)}.`, lastArrivedAt: last };
     },
   },
 ];
