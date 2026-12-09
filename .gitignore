@@ -58,3 +58,7 @@ src/backend/data
 
 # Isolated bookmark build verification
 /.next-bookmarks-verify/
+
+# Claude Code: local files (the shared settings and hooks in .claude/ are tracked)
+.claude/worktrees/
+.claude/settings.local.json

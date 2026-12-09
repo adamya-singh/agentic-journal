@@ -414,3 +414,5 @@ A line is `- \`area.name\` sentence`. The name never changes once a check uses i
 - `system.quiet-crons` A scheduled run with nothing new for me sends me nothing, and the capture, feed, far-side and practice passes never message me.
 - `system.sudo-scope` The agent uses root on the laptop only for the jobs I allowed.
 - `system.sudo-password` The laptop's root password is never stored.
+- `system.result-test-ask` Before a coding agent commits a change to the Journal, it asks me whether to add a result test for it.
+- `system.result-test-line` Claude Code cannot commit a change to the Journal unless the commit says which result on this list covers it, or that I said no to one; commits in other repositories are not touched.
