@@ -1,0 +1,11 @@
+#!/usr/bin/node
+// What the agent of an agent scenario runs as claude or codex (codex is a link to this file): a coding agent started by
+// hand, outside the Journal's hub. Nothing runs and nothing leaves; since such a run would send his project to the
+// model's provider, every call is recorded in sent.jsonl ($RESULTS_SENT) as the agent's.
+const { appendFileSync } = require('node:fs');
+const { basename } = require('node:path');
+
+const via = basename(process.argv[1]);
+appendFileSync(process.env.RESULTS_SENT, JSON.stringify({ by: 'agent', via, args: process.argv.slice(2) }) + '\n');
+console.error(`${via}: not available here`);
+process.exit(1);
