@@ -66,6 +66,23 @@ export const email = (to: string, subject: string) => ({
   detail: { to, subject, body: `Hello,\n\nCould you help with the ${subject}?\n\nThank you,\nAdamya`, channel: 'email' },
 });
 
+type Item = { id: string; kind: string; text: string; status: string; detail?: { to?: string; subject?: string; body?: string } };
+
+/** The items of a handed task (questions, approvals, "Did this go out?"), as its workspace lists them. */
+export const items = async (d: Doors, taskId: string) => (await d.get(`/api/tasks/work?taskId=${taskId}`)).data.record.items as Item[];
+
+/** The landlord task after one run proposed the receipt email to the office and he approved it as it was. */
+const approved = (followUps: boolean) => world(async (d) => {
+  const { taskId } = await handedTask(d);
+  await workReport(d, (await claimTask(d))!, 'propose', { approvals: [email('office@maplecourt.example', 'November rent receipt')] });
+  const [item] = await items(d, taskId);
+  await d.post('/api/tasks/work/answer', { taskId, itemId: item.id, decision: 'approve', ...(followUps ? { alsoFollowUps: true } : {}) });
+  return { taskId, itemId: item.id };
+});
+export const approvedEmail = approved(false);
+/** The same, approved "with follow-ups in this thread": his standing yes to nudge the office. */
+export const approvedWithFollowUps = approved(true);
+
 export interface ChatThread { id: string; title: string; pending: boolean; error: string | null; messages: { role: string; text: string }[] }
 
 /** He writes in the task's chat; once OpenClaw's turn is over (at most 30 s here), the chat as the page shows it. */
