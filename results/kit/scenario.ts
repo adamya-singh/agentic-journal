@@ -1,8 +1,9 @@
 // npm run results:agent [-- <name>] [-- --stand-in] [-- --save]
-// Runs every Agent scenario in results/agent (or the one named), each in a fresh test Journal: the world, the act (the
-// real agent, or with --stand-in the scenario's stand-in, which calls no model), then every sentence's check on the end
-// state. Prints one line per sentence, "works", "broken: <why>" or "not checked: <why>", and a closing line with the
-// model, seconds, tokens and peak memory. With --save each checked sentence is recorded in the data folder's
+// Runs every Agent scenario in results/agent (or the one named), each in a fresh test Journal: the world, the act (a
+// cron job's message, something the Journal does, or a message he asks in a direct chat; answered by the real agent, or
+// with --stand-in by the scenario's stand-in, which calls no model), then every sentence's check on the end state and
+// the agent's replies. Prints one line per sentence, "works", "broken: <why>" or "not checked: <why>", and a closing
+// line with the model, seconds, tokens and peak memory. With --save each checked sentence is recorded in the data folder's
 // results/runs.json (never for a --stand-in run). A run that does not all work, or that the fence refused something
 // in, keeps its scratch folder under /home/openclaw/aj-results-runs (the agent's prompts, output and fence log are in
 // its agent/ folder, for the owner; the checks never read them).
@@ -22,7 +23,7 @@ type Scenario = AgentScenario<unknown>;
 type Line = { result: string; kind: 'works' | 'broken' | 'not checked'; why: string };
 
 const AGENT = path.resolve(import.meta.dirname, '../agent');
-const CRON_LIMIT_SECONDS = 900;
+const TURN_LIMIT_SECONDS = 900;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -111,13 +112,14 @@ async function runScenario(scenario: Scenario, standIn: boolean): Promise<{ line
       return next;
     };
     const { act } = scenario;
-    const acting = 'cron' in act
-      ? declaredCron(d, act.cron).then((text) => take(cronPrompt(act.cron, text), CRON_LIMIT_SECONDS))
+    const acting = 'cron' in act ? declaredCron(d, act.cron).then((text) => take(cronPrompt(act.cron, text), TURN_LIMIT_SECONDS))
+      : 'ask' in act ? take(typeof act.ask === 'string' ? act.ask : act.ask(w), TURN_LIMIT_SECONDS)
       : act.journal(d, w);
     await Promise.all([acting, serveTurns(scratch, acting, take)]);
+    const said = turns.map((turn) => (turn.ok ? turn.reply : ''));
     lines = [];
     for (const [result, check] of Object.entries(scenario.results)) {
-      lines.push(await check(d, w).then(
+      lines.push(await check(d, w, said).then(
         (): Line => ({ result, kind: 'works', why: '' }),
         (error): Line => ({ result, kind: 'broken', why: message(error) }),
       ));

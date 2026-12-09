@@ -1,7 +1,8 @@
 // The contracts of the checks. An App check: a small prepared world, one action, a check of the end state, no model.
-// An Agent scenario: the same, with the real agent doing the job. A check sees the app only through its doors (the
-// HTTP API, the CLIs and scripts he and the agent use, the files the agent writes, messages sent, "five minutes pass"
-// and "days pass"), never its code, its data folder, its logs or the agent's steps.
+// An Agent scenario: the same, with the real agent doing the job; its replies are part of the end state. A check sees
+// the app only through its doors (the HTTP API, the CLIs and scripts he and the agent use, the files the agent writes,
+// messages sent, "five minutes pass" and "days pass") and the agent's replies, never its code, its data folder, its
+// logs or the agent's steps.
 
 /** A door's answer: JSON as the app gave it, read loosely, the way a check reads a page. */
 export type Answer = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -52,12 +53,18 @@ export interface AgentScenario<W> {
   /** The file's name, plain words. */
   name: string;
   world: World<W>;
-  /** What starts the agent: one of OpenClaw's scheduled jobs by its name, or something the Journal does that makes it call OpenClaw. */
-  act: { cron: string } | { journal: (d: Doors, w: W) => Promise<void> };
+  /**
+   * What starts the agent: one of OpenClaw's scheduled jobs by its name, something the Journal does that makes it call
+   * OpenClaw, or a message he types to OpenClaw in a direct chat (handed over bare, as a direct chat turn is).
+   */
+  act: { cron: string } | { journal: (d: Doors, w: W) => Promise<void> } | { ask: string | ((w: W) => string) };
   /** Switches left on for this scenario's Journal (the launcher turns every other *_DISABLED on), e.g. ['LATE_CHECK']. */
   on?: string[];
-  /** One check per sentence in results/list.md, by its name, all on the same end state. */
-  results: Record<string, (d: Doors, w: W) => Promise<void>>;
+  /**
+   * One check per sentence in results/list.md, by its name, all on the same end state. `said` is that end state's
+   * part he reads: the reply of every agent turn, in order ('' for a turn that failed).
+   */
+  results: Record<string, (d: Doors, w: W, said: string[]) => Promise<void>>;
   /** Plays the agent with no model: given the prompt the agent would get, does the right thing through doors and returns its reply. Proves the checks can pass. */
   standIn(d: Doors, w: W, prompt: string): Promise<string>;
 }

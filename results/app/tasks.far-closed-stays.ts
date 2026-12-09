@@ -4,7 +4,7 @@ import { agentAdds, farTask, sky } from '../worlds/home';
 const REFUND = farTask('inbox:bursar:refund', 'Ask the bursar about the housing refund', 'The refund has not arrived.');
 
 /** The agent adds a far-side task, he closes it one way, and the agent's next pass writes the same task again. */
-async function closedThenAddedAgain(d: Doors, close: (taskId: string) => Promise<unknown>) {
+async function closedThenAddedAgain(d: Doors, close: (taskId: string | undefined) => Promise<unknown>) {
   const [{ taskId }] = await agentAdds(d, REFUND);
   await close(taskId);
   await agentAdds(d, { ...REFUND, why: 'The bursar has still not sent the refund.' });

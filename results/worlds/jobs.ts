@@ -77,7 +77,7 @@ export const question = (id: string, prompt: string, options?: string[]) => ({
 });
 
 /** The worker drafts `drafted` ({ questionId: answer }) for its claimed application at `company` (`record-auto-answers`). */
-export async function drafts(d: Doors, run: Run, prompts: Record<string, string>, drafted: Record<string, string>, company = 'Bluefin Analytics') {
+export async function drafts(d: Doors, run: Run, prompts: Record<string, string>, drafted: Partial<Record<string, string>>, company = 'Bluefin Analytics') {
   return report(d, run, 'record-auto-answers', {
     answers: Object.entries(drafted).map(([questionId, answer]) => ({
       questionId, answer, confidence: 0.8, assumptions: [],

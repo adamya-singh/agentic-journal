@@ -4,7 +4,7 @@ import { listed } from '../worlds/tasks';
 
 type Task = { id: string; text: string; notesMarkdown?: string };
 /** One task on his want-to-do list, where the agent's tasks go. */
-const want = async (d: Doors, taskId: string) =>
+const want = async (d: Doors, taskId: string | undefined) =>
   ((await d.get('/api/tasks/list?listType=want-to-do')).tasks as Task[]).find((t) => t.id === taskId);
 
 export default {

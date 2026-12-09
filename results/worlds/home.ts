@@ -46,5 +46,5 @@ export async function agentAdds(d: Doors, ...tasks: object[]): Promise<{ action:
 }
 
 /** A task on the far side, as the sky shows it when he presses the sun; undefined when it is not there. */
-export const farShown = async (d: Doors, taskId: string) =>
+export const farShown = async (d: Doors, taskId: string | undefined) =>
   ((await sky(d)).far.tasks as { id: string; title: string; theirs: boolean }[]).find((t) => t.id === taskId);
