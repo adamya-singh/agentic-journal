@@ -135,7 +135,11 @@ export function queueFills(
 ): void {
   const { open, background, force, opened, now } = input;
   const asked = force ?? opened;
-  const ids = asked && !background.includes(asked) ? [...background, asked] : background;
+  const listed = asked && !background.includes(asked) ? [...background, asked] : background;
+  // A fill that failed is tried again after its wait (needsFill: an hour, then a day after MAX_FAILURES) wherever the
+  // task now ranks: one that slipped off the background list was otherwise never retried, its brief left empty.
+  const failed = Object.keys(records).filter((id) => records[id].status === 'failed' && !listed.includes(id));
+  const ids = [...listed, ...failed];
   ids.forEach((id, rank) => {
     const task = open.get(id);
     if (!task) return;

@@ -12,6 +12,7 @@ import {
   QbitClient,
   jellyCall,
   serviceFetch,
+  type ArrQueue,
   type ArrTitle,
   type JellyItem,
 } from './stack-clients.ts';
@@ -240,6 +241,15 @@ async function syncUnwind(client: ArrClient, r: Acquisition, remote: ArrTitle) {
   });
 }
 const RESEARCH_MS = 6 * 60 * 60_000;
+type ArrEpisode = { id: number; seasonNumber: number; monitored: boolean; hasFile?: boolean; airDateUtc?: string };
+/**
+ * A queue entry the manager keeps only because its files are already in the library: blocked as "already imported"
+ * or "not an upgrade". Nothing is downloading and nothing needs him.
+ */
+function leftOver(q: ArrQueue): boolean {
+  const said = (q.statusMessages ?? []).flatMap((m) => m.messages ?? []);
+  return said.length > 0 && said.every((m) => /already imported|not an? (custom format )?upgrade/i.test(m));
+}
 export async function reconcileAcquisitions(c = stackConfig()) {
   await migrateAcquisitions();
   const services = await stackHealth(c);
@@ -291,11 +301,19 @@ export async function reconcileAcquisitions(c = stackConfig()) {
       await client.call(`${client.resource()}/${remote.id}`, updated, 'PUT');
       // Sonarr fills episodes from TVDB asynchronously after an add; a SeasonSearch before then searches nothing.
       let searchSeasons = latest.seasons;
+      // The aired episodes of the wanted seasons, and those of them with no file.
+      let aired: ArrEpisode[] = [];
+      let missing: ArrEpisode[] = [];
       if (latest.kind === 'series') {
         // Explicitly set episode monitoring: changing a season alone does not reliably update existing episodes.
-        const episodes = await client.call<
-          { id: number; seasonNumber: number; monitored: boolean }[]
-        >(`episode?seriesId=${remote.id}`);
+        const episodes = await client.call<ArrEpisode[]>(`episode?seriesId=${remote.id}`);
+        aired = episodes.filter(
+          (ep) =>
+            latest.seasons.includes(ep.seasonNumber) &&
+            !!ep.airDateUtc &&
+            Date.parse(ep.airDateUtc) <= Date.now(),
+        );
+        missing = aired.filter((ep) => !ep.hasFile);
         for (const on of [false, true]) {
           const ids = episodes
             .filter(
@@ -309,15 +327,22 @@ export async function reconcileAcquisitions(c = stackConfig()) {
         }
         searchSeasons = latest.seasons.filter((n) => episodes.some((ep) => ep.seasonNumber === n));
       }
-      const queue = (await client.queue()).records.filter((q) =>
-        latest.kind === 'film' ? q.movieId === remote.id : q.seriesId === remote.id,
-      );
-      // A search that found nothing is repeated after a while instead of leaving the title searching forever.
+      // Entries for seasons he no longer wants, and ones left over after their files were imported, say nothing
+      // about what he asked for.
+      const queue = (await client.queue()).records.filter((q) => {
+        if (leftOver(q)) return false;
+        if (latest.kind === 'film') return q.movieId === remote.id;
+        const season = q.seasonNumber ?? q.episode?.seasonNumber;
+        return q.seriesId === remote.id && (season === undefined || latest.seasons.includes(season));
+      });
+      // A search that left something he wants missing (a film with no file, an aired episode of a wanted season with
+      // none) is repeated after a while instead of leaving it missing forever; at most once per RESEARCH_MS.
+      const lastSearch = latest.researchedAt ?? latest.searchedAt;
       const stale =
         latest.searchedRevision === latest.revision &&
-        !latest.items.length &&
+        (latest.kind === 'film' ? !latest.items.length : missing.length > 0) &&
         !queue.length &&
-        (!latest.searchedAt || Date.now() - Date.parse(latest.searchedAt) > RESEARCH_MS);
+        (!lastSearch || Date.now() - Date.parse(lastSearch) > RESEARCH_MS);
       const waiting = latest.kind === 'series' && !searchSeasons.length;
       if (
         ready &&
@@ -325,22 +350,37 @@ export async function reconcileAcquisitions(c = stackConfig()) {
         !waiting &&
         (latest.searchedRevision !== latest.revision || stale)
       ) {
+        const again = latest.searchedRevision === latest.revision;
         // Persist before sending a search. A timeout is reconciled without replaying a potentially successful command.
         await withAcquisitions((s) => {
           const r = s.requests[latest.id];
           if (r.revision !== latest.revision) return;
           r.searchedRevision = r.revision;
-          r.searchedAt = new Date().toISOString();
+          if (again) r.researchedAt = new Date().toISOString();
+          else {
+            r.searchedAt = new Date().toISOString();
+            r.researchedAt = undefined;
+          }
         });
         if (latest.kind === 'film')
           await client.call('command', { name: 'MoviesSearch', movieIds: [remote.id] });
         else
-          for (const season of searchSeasons)
-            await client.call('command', {
-              name: 'SeasonSearch',
-              seriesId: remote.id,
-              seasonNumber: season,
-            });
+          for (const season of searchSeasons) {
+            // Searched again, a season that has some of its files asks only for the episodes it lacks.
+            const lacking = missing.filter((ep) => ep.seasonNumber === season);
+            if (again && !lacking.length) continue;
+            if (again && lacking.length < aired.filter((ep) => ep.seasonNumber === season).length)
+              await client.call('command', {
+                name: 'EpisodeSearch',
+                episodeIds: lacking.map((ep) => ep.id),
+              });
+            else
+              await client.call('command', {
+                name: 'SeasonSearch',
+                seriesId: remote.id,
+                seasonNumber: season,
+              });
+          }
       }
       const items = jelly ? await matchJellyItems(c, latest, remote, jelly) : latest.items;
       const size = queue.reduce((n, q) => n + (q.size || 0), 0),

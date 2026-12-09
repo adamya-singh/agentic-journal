@@ -388,4 +388,12 @@ test('a task he opens or refreshes is filled ahead of the queue, on the backgrou
   assert.equal(records.ff.rank, -1);
   queueFills(records, { open, background: ['pres', 'ff'], opened: 'job-123', now });
   assert.equal(records['job-123'], undefined);
+
+  // A fill that failed is tried again after its wait wherever the task now ranks, off the list too, keeping its back-off.
+  records.movie = { ...done('movie', 69, now), status: 'failed', failures: 3, error: 'OpenClaw couldn’t be reached.' };
+  queueFills(records, { open, background: ['ff', 'pres'], now: later(3600_000) });
+  assert.equal(records.movie.status, 'failed');
+  queueFills(records, { open, background: ['ff', 'pres'], now: later(864e5 + 60_000) });
+  assert.equal(records.movie.status, 'queued');
+  assert.equal(records.movie.failures, 3);
 });

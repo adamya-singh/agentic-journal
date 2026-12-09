@@ -37,7 +37,7 @@ try {
     (line) => console.log(line),
   );
   console.log(
-    JSON.stringify({ ...result, megabytes: Math.round(result.bytes / 1048576), bytes: undefined }),
+    JSON.stringify({ ...result, megabytes: Math.round(result.bytes / 1048576), bytes: undefined, errors: undefined }),
   );
 } catch (e) {
   console.error((e as Error).message);

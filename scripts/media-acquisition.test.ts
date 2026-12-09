@@ -573,11 +573,13 @@ test('Sonarr queue seasonNumber identifies selected seasons without an embedded 
   assert.ok(stops.includes('series-download'));
 });
 
-test('new series waits for Sonarr episodes before SeasonSearch, and an empty search is retried later', async () => {
-  await requestAcquisition('tt1000002', [1, 2]);
-  let remote: ArrTitle | undefined,
-    episodes: { id: number; seasonNumber: number; monitored: boolean }[] = [];
-  const searches: number[] = [];
+type FakeEpisode = { id: number; seasonNumber: number; monitored: boolean; hasFile?: boolean; airDateUtc?: string };
+/**
+ * A ready stack (qBittorrent, Prowlarr, Jellyfin with no items, Radarr, Sonarr) whose Sonarr serves `episodes` and
+ * `queue` as they are at each call and records each command it is sent.
+ */
+function fakeStack(stack: { episodes: FakeEpisode[]; queue: object[]; commands: Record<string, unknown>[] }) {
+  let remote: ArrTitle | undefined;
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input)),
       route = url.pathname.replace('/api/v3/', '');
@@ -622,38 +624,97 @@ test('new series waits for Sonarr episodes before SeasonSearch, and an empty sea
     }
     if (route === 'series') return json(remote ? [remote] : []);
     if (route === 'series/3') return json(remote);
-    if (route === 'episode') return json(episodes);
+    if (route === 'episode') return json(stack.episodes);
     if (route === 'episode/monitor') {
       const body = JSON.parse(String(init?.body));
-      for (const ep of episodes) if (body.episodeIds.includes(ep.id)) ep.monitored = body.monitored;
+      for (const ep of stack.episodes) if (body.episodeIds.includes(ep.id)) ep.monitored = body.monitored;
       return json([]);
     }
     if (route === 'episodefile') return json([]);
     if (route === 'command') {
-      const body = JSON.parse(String(init?.body));
-      assert.equal(body.name, 'SeasonSearch');
-      searches.push(body.seasonNumber);
+      stack.commands.push(JSON.parse(String(init?.body)));
       return json({ id: 9 });
     }
-    if (route === 'queue') return json({ records: [] });
+    if (route === 'queue') return json({ records: url.port === '8989' ? stack.queue : [] });
     throw new Error('Unexpected route: ' + route);
   }) as typeof fetch;
+}
+const AIRED = '2020-01-01T00:00:00Z';
+
+test('new series waits for Sonarr episodes before SeasonSearch, and an empty search is retried later', async () => {
+  await requestAcquisition('tt1000002', [1, 2]);
+  const stack = { episodes: [] as FakeEpisode[], queue: [], commands: [] as Record<string, unknown>[] };
+  fakeStack(stack);
+  const searches = () => stack.commands.map((c) => (assert.equal(c.name, 'SeasonSearch'), c.seasonNumber));
   await reconcileAcquisitions();
-  assert.deepEqual(searches, []);
+  assert.deepEqual(searches(), []);
   assert.equal(readAcquisitions().requests.tt1000002.searchedRevision, undefined);
   assert.match(readAcquisitions().requests.tt1000002.note || '', /episodes/);
-  episodes = [1, 2].flatMap((season) =>
-    [1, 2].map((n) => ({ id: season * 10 + n, seasonNumber: season, monitored: false })),
+  stack.episodes = [1, 2].flatMap((season) =>
+    [1, 2].map((n) => ({ id: season * 10 + n, seasonNumber: season, monitored: false, airDateUtc: AIRED })),
   );
   await reconcileAcquisitions();
-  assert.deepEqual(searches, [1, 2]);
-  assert.ok(episodes.every((ep) => ep.monitored));
+  assert.deepEqual(searches(), [1, 2]);
+  assert.ok(stack.episodes.every((ep) => ep.monitored));
   await reconcileAcquisitions();
-  assert.deepEqual(searches, [1, 2]);
+  assert.deepEqual(searches(), [1, 2]);
   assert.equal(readAcquisitions().requests.tt1000002.status, 'searching');
   await withAcquisitions((s) => {
     s.requests.tt1000002.searchedAt = new Date(Date.now() - 7 * 60 * 60_000).toISOString();
   });
   await reconcileAcquisitions();
-  assert.deepEqual(searches, [1, 2, 1, 2]);
+  assert.deepEqual(searches(), [1, 2, 1, 2]);
+});
+
+test('an aired episode a season pack lacked is searched for again, at most once per six hours', async () => {
+  await requestAcquisition('tt1000002', [1, 2]);
+  const stack = {
+    // Season 1 is on disk but its episode 3; episode 4 has not aired; season 2 is on disk.
+    episodes: [
+      ...[1, 2, 3, 4].map((n) => ({ id: 10 + n, seasonNumber: 1, monitored: true, hasFile: n < 3, airDateUtc: n < 4 ? AIRED : '2100-01-01T00:00:00Z' })),
+      ...[1, 2].map((n) => ({ id: 20 + n, seasonNumber: 2, monitored: true, hasFile: true, airDateUtc: AIRED })),
+    ],
+    queue: [],
+    commands: [] as Record<string, unknown>[],
+  };
+  fakeStack(stack);
+  await reconcileAcquisitions();
+  assert.deepEqual(stack.commands.map((c) => c.name), ['SeasonSearch', 'SeasonSearch']);
+  await reconcileAcquisitions();
+  assert.equal(stack.commands.length, 2);
+  const searchedAt = new Date(Date.now() - 7 * 60 * 60_000).toISOString();
+  await withAcquisitions((s) => {
+    s.requests.tt1000002.searchedAt = searchedAt;
+  });
+  await reconcileAcquisitions();
+  assert.deepEqual(stack.commands.slice(2), [{ name: 'EpisodeSearch', episodeIds: [13] }]);
+  // Searched again within six hours: nothing more is sent, and the time of the search he asked for stays.
+  await reconcileAcquisitions();
+  assert.equal(stack.commands.length, 3);
+  assert.equal(readAcquisitions().requests.tt1000002.searchedAt, searchedAt);
+  assert.ok(readAcquisitions().requests.tt1000002.researchedAt);
+});
+
+test('queue entries for seasons he does not want, or left over after import, neither flag nor hold a title', async () => {
+  await requestAcquisition('tt1000002', [2]);
+  const stack = {
+    episodes: [1, 2].map((season) => ({ id: season * 10 + 1, seasonNumber: season, monitored: true, hasFile: season === 2, airDateUtc: AIRED })),
+    queue: [
+      { seriesId: 3, seasonNumber: 1, size: 10, sizeleft: 5, status: 'downloading', trackedDownloadStatus: 'warning', trackedDownloadState: 'downloading' },
+      {
+        seriesId: 3, seasonNumber: 2, size: 10, sizeleft: 0, status: 'completed', trackedDownloadStatus: 'warning', trackedDownloadState: 'importBlocked',
+        statusMessages: [{ title: 'S02E01.mkv', messages: ['Episode file already imported at 11/30/2026 6:30:00 PM'] }, { title: 'S02', messages: ['Not an upgrade for existing episode file(s). Existing quality: WEBDL-1080p'] }],
+      },
+    ] as object[],
+    commands: [] as Record<string, unknown>[],
+  };
+  fakeStack(stack);
+  await reconcileAcquisitions();
+  assert.notEqual(readAcquisitions().requests.tt1000002.status, 'attention');
+  assert.notEqual(readAcquisitions().requests.tt1000002.status, 'downloading');
+  assert.notEqual(readAcquisitions().requests.tt1000002.status, 'importing');
+  // A real problem with a wanted season still comes to him.
+  stack.queue.push({ seriesId: 3, seasonNumber: 2, size: 10, sizeleft: 0, status: 'completed', trackedDownloadStatus: 'warning', trackedDownloadState: 'importBlocked', statusMessages: [{ title: 'S02E01.mkv', messages: ['No files found are eligible for import'] }] });
+  await reconcileAcquisitions();
+  assert.equal(readAcquisitions().requests.tt1000002.status, 'attention');
 });

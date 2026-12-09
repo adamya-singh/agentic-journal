@@ -24,6 +24,7 @@ export interface ArrQueue {
   episode?: { seasonNumber: number };
   seasonNumber?: number;
   trackedDownloadStatus?: string;
+  statusMessages?: { title?: string; messages?: string[] }[];
 }
 export interface Torrent {
   hash: string;

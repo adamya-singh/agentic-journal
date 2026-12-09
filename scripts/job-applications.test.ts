@@ -783,6 +783,22 @@ describe('job application state', () => {
         createdAt: now,
         updatedAt: now,
       };
+      // Reported `retry` after clicking Submit, before that asked him (Dec 2026): no lease, a retry time no claim
+      // honours -> asked whether it went in.
+      data.applications.stranded = {
+        listingId: 'stranded',
+        status: 'in-progress',
+        resumeVariant: 'swe',
+        attemptCount: 1,
+        failureStreak: 1,
+        statusHistory: [{ status: 'in-progress', changedAt: now }],
+        questions: [],
+        submissionAttemptedAt: now,
+        nextRetryAt: '2020-01-01T00:00:00.000Z',
+        lastError: { code: 'page-load', message: 'Greenhouse returned 422.', occurredAt: now, retryable: true },
+        createdAt: now,
+        updatedAt: now,
+      };
       // Live run -> untouched.
       data.applications['saved-old'] = {
         listingId: 'saved-old',
@@ -803,6 +819,7 @@ describe('job application state', () => {
       'applied',
       'saved-new',
       'starred',
+      'stranded',
     ]);
 
     const data = store.readJobApplicationsStore();
@@ -847,6 +864,11 @@ describe('job application state', () => {
       ),
     );
 
+    const stranded = data.applications.stranded;
+    assert.equal(stranded.status, 'awaiting-user-input');
+    assert.ok(stranded.questions.some((question) =>
+      question.prompt === 'Confirm whether this application was submitted' && question.helpText?.startsWith('Greenhouse returned 422.')));
+
     const live = data.applications['saved-old'];
     assert.equal(live.status, 'in-progress');
     assert.equal(live.lease?.token, 'stale-token');
@@ -858,6 +880,9 @@ describe('job application state', () => {
     const second = await store.reconcileStaleJobApplicationLeases();
     assert.deepEqual(second.reconciled, []);
     assert.equal(readFileSync(path.join(jobsDir, 'applications.json'), 'utf8'), before);
+    await store.mutateJobApplicationsStore((data) => {
+      delete data.applications.stranded;
+    });
   });
 
   test('queue preview mirrors claim ordering and exclusions', () => {

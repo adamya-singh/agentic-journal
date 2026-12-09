@@ -26,7 +26,8 @@ export interface Acquisition {
   attempts: number;
   retryAt?: string;
   searchedRevision?: number;
-  searchedAt?: string;
+  searchedAt?: string; // when the search for what he asked was sent; a later search for what is still missing leaves it
+  researchedAt?: string; // when what was still missing was last searched for again
   updatedAt: string;
 }
 export interface StorageStatus {
