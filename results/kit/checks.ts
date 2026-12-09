@@ -13,6 +13,8 @@ export interface Doors {
   post(path: string, body: unknown): Promise<Answer>;
   /** A skill's CLI, run as the skill text says: a dry-run, then the same command with --apply. The applied answer. */
   cli(skill: string, script: string, ...args: string[]): Promise<Answer>;
+  /** A skill's CLI command that has no dry-run, run once as the skill text says: a read (find-tasks), or compass.py. Its answer. */
+  cliOnce(skill: string, script: string, ...args: string[]): Promise<Answer>;
   fiveMinutesPass(): Promise<void>;
   /**
    * `n` days pass in the test Journal: its clock (every `new Date()` and `Date.now()` of its server) moves forward,

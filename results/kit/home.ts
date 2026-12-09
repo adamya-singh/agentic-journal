@@ -62,6 +62,20 @@ function leftovers(dirs: string[]): string[] {
   return dirs.flatMap(filesUnder).filter((file) => PRODUCTION.test(fs.readFileSync(file, 'utf-8'))).slice(0, 3);
 }
 
+/**
+ * The fake home's compass copy made a git repo, as compass.py writes only into one: the skill's own `init`, then its
+ * first commit, run on the copy (an explicit --root inside the fake home; the real compass is only ever read).
+ */
+function initCompass(): void {
+  const root = path.join(WORKSPACE, 'compass');
+  if (!root.startsWith(`${SANDBOX}/`)) throw new Error(`refusing to make ${root} a git repo`);
+  const cli = (...args: string[]) => execFileSync('env', ['-i', 'PATH=/usr/bin:/bin', `HOME=${SANDBOX}`, 'LANG=C.UTF-8',
+    'PYTHONDONTWRITEBYTECODE=1', 'python3', `${WORKSPACE}/skills/compass/scripts/compass.py`, '--root', root, '--workspace', WORKSPACE, ...args],
+  { cwd: SANDBOX, stdio: 'ignore' });
+  cli('init');
+  cli('commit', '-m', 'compass(repo): init', '--as', 'openclaw');
+}
+
 export function buildHome(): void {
   if (SANDBOX !== '/home/openclaw/aj-results-sandbox') throw new Error(`refusing to wipe ${SANDBOX}`);
   fs.rmSync(SANDBOX, { recursive: true, force: true });
@@ -84,6 +98,7 @@ export function buildHome(): void {
   fs.mkdirSync(DATA, { recursive: true });
   fs.symlinkSync(fs.realpathSync(path.join(CHECKOUT, 'node_modules')), path.join(JOURNAL, 'node_modules'));
   relocate(SANDBOX);
+  initCompass();
   const left = leftovers([path.join(SANDBOX, 'agent-skills'), WORKSPACE, path.join(JOURNAL, 'src'), path.join(JOURNAL, 'scripts')]);
   if (left.length) throw new Error(`a production path is left in the fake home: ${left.join(', ')}`);
 }

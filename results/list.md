@@ -66,6 +66,7 @@ A line is `- \`area.name\` sentence`. The name never changes once a check uses i
 - `ask.coursework-proof` Canvas work the agent does for me is posted only after I approve, and its proof screenshots show the posted work.
 - `ask.collect-context` When I ask for an assignment's material, the folder has the Canvas files and a note with the instructions.
 - `ask.device` When I ask for a light or a device change, it happens, and the reply never claims what it did not check.
+- `ask.plan-first` When I ask for work on my MacBook or Windows PC, I get one plan first, and nothing is done there until I say yes.
 - `ask.why` When I ask why something happened in the system, the answer names the real cause.
 - `ask.recall` What I log about food, doses and times can be recalled exactly.
 - `ask.concise` Answers are short and plain.
@@ -109,7 +110,7 @@ A line is `- \`area.name\` sentence`. The name never changes once a check uses i
 - `school.everything-due` Everything due in my classes is in the Journal, including exams and projects posted as files or announcements.
 - `school.sync-running` Canvas has synced in the last day.
 - `school.blocked-says-why` A sync that is blocked says why in Telegram and writes nothing.
-- `school.no-repeat` The same proposal or notice is never sent twice.
+- `school.no-repeat` The same Canvas deadline notice is never handed to me twice.
 - `school.let-go-stays` A task I let go is not created again.
 - `school.lecture-log` A lecture I recorded becomes one journal entry named with the course label.
 - `school.lecture-running` Lecture logging is switched on and running.
@@ -178,7 +179,7 @@ A line is `- \`area.name\` sentence`. The name never changes once a check uses i
 - `system.deploy` A queued deploy ends with the new build live or the old one still serving, never neither.
 - `system.deploy-one` Two deploys never run at once, and a deploy waits while I am watching something or a chat is running.
 - `system.status-true` The Status page shows each part's real state.
-- `system.recovery` Work that was running when a process died is picked up again.
+- `system.recovery` A handed task whose worker run died is picked up again.
 - `system.backup` My Journal data was backed up to the PC in the last day.
 - `system.no-secrets` Nothing secret is written to a log or to the data folder.
 - `system.bug-capture` A bug or idea I capture from the header lands on the Bugs & Features page.

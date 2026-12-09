@@ -39,11 +39,28 @@ async function call(method: 'GET' | 'POST', path: string, body?: unknown): Promi
   });
 }
 
+/**
+ * A program's JSON answer: all of its output, or, for one that prints a line as each step is done before its answer
+ * (the Canvas sync's sync_batch.py --apply), the last JSON document in it.
+ */
+function lastJson(stdout: string): Answer {
+  try {
+    return JSON.parse(stdout);
+  } catch (error) {
+    for (let at = stdout.lastIndexOf('\n{'); at >= 0; at = at > 0 ? stdout.lastIndexOf('\n{', at - 1) : -1) {
+      try {
+        return JSON.parse(stdout.slice(at + 1));
+      } catch {}
+    }
+    throw error;
+  }
+}
+
 /** One program run with only `env`, from `cwd`; its JSON answer. A failure reads "<command>: <why>". */
 async function runJson(command: string, env: string[], argv: string[], cwd: string): Promise<Answer> {
   try {
     const { stdout } = await run('env', ['-i', ...env, ...argv], { cwd });
-    const answer = JSON.parse(stdout);
+    const answer = lastJson(stdout);
     if (answer?.success === false) throw Object.assign(new Error('refused'), { stdout });
     return answer;
   } catch (error) {
@@ -74,6 +91,7 @@ export function doors(journal: Journal): Doors {
       await cliRun(skill, script, args);
       return cliRun(skill, script, [...args, '--apply']);
     },
+    cliOnce: (skill, script, ...args) => cliRun(skill, script, args),
     // As the skills run them: `node scripts/<script>` from the Journal's folder, with the Journal's environment.
     journal: (script, ...args) => runJson(`${script} ${args.join(' ')}`, journal.env, ['node', `scripts/${script}`, ...args], JOURNAL),
     async agentFile(rel, content) {
