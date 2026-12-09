@@ -79,6 +79,13 @@ A line is `- \`area.name\` sentence`. The name never changes once a check uses i
 - `tasks.far-order` The far side's order follows my compass: what pays most now is nearest the sun, and rest tasks are not pushed down for not being work.
 - `tasks.agent-words` What the agent writes on my tasks and feed items names real specifics and never says "align", "compass says" or "mission".
 - `tasks.quiet-when-busy` The agent never messages me unprompted while I am in the middle of something.
+- `tasks.agent-code-session` A Claude Code or Codex session the agent starts for a task shows in that task's workspace, live, like one I started myself.
+- `tasks.agent-code-folder` A coding session the agent starts runs in my project's own folder on the machine it is for, never in the agent's own workspace.
+- `tasks.code-session-place` The folder I pick for a task's coding sessions is where every new session of that task runs, mine or the agent's, until I pick another.
+- `tasks.code-session-follow-up` A follow-up, a steer or a stop sent to a coding session reaches it, and what it says back shows in the workspace.
+- `tasks.code-session-quiet` A coding session left quiet for less than two hours answers my next message without reopening.
+- `tasks.code-session-pc` A Codex session started on my Windows PC runs in the folder I picked there.
+- `tasks.code-session-not-ready` When Claude Code or Codex cannot run on a machine, I am told why before a session starts, and none is started.
 
 ## Asks
 
@@ -151,6 +158,7 @@ A line is `- \`area.name\` sentence`. The name never changes once a check uses i
 - `ask.task-folder` Files for a piece of work I ask for land in one folder named for it with its date.
 - `ask.morning-pick` When I pick a want-to-do item from the morning picker and confirm, it is in today's list.
 - `ask.check-in` An hourly check-in asks what I am doing, and my answer is logged at that hour against the right task.
+- `ask.code-session-fallback` The agent runs Claude Code or Codex outside the Journal only when there is no task for the work or the folder is not one of my listed projects.
 
 ## Jobs
 

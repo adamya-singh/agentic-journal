@@ -9,6 +9,7 @@ import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as net from 'net';
 import * as path from 'path';
+import { codeAgentEnv } from './code-agents';
 import { buildHome, DATA, JOURNAL, PORT, SANDBOX, WORKSPACE } from './home';
 
 export const RUNS = '/home/openclaw/aj-results-runs';
@@ -159,8 +160,7 @@ function journalEnv(scratch: string, mode: JournalMode): string[] {
     `OPENCLAW_WORKSPACE_DIR=${WORKSPACE}`, `OPENCLAW_COMPASS_DIR=${WORKSPACE}/compass`,
     `OPENCLAW_AGENT_DB=${nowhere('openclaw-agent.sqlite')}`,
     `DEPLOY_QUEUE_DIR=${scratch}/deploy-queue`, `XDG_STATE_HOME=${scratch}/state`, `XDG_RUNTIME_DIR=${scratch}/runtime`,
-    `PROJ_REGISTRY_DIR=${nowhere('projects-index')}`, `MEDIA_STACK_CONFIG=${nowhere('media-stack.json')}`,
-    `CLAUDE_BRIDGE_SOCKET=${nowhere('claude.sock')}`, `CODEX_APP_SERVER_SOCKET=${nowhere('codex.sock')}`,
+    ...codeAgentEnv(), `MEDIA_STACK_CONFIG=${nowhere('media-stack.json')}`, `CODEX_APP_SERVER_SOCKET=${nowhere('codex.sock')}`,
     `CODEX_HOME=${nowhere('codex')}`, `CODEX_CLI_PATH=${nowhere('codex')}`, `SESSION_INDEX_CLI=${nowhere('session-index')}`,
     `LAUNCH_ROOT=${nowhere('launch')}`, `MEDIA_LIBRARY_DIR=${nowhere('library')}`,
     `AGENTIC_JOURNAL_URL=${JOURNAL_URL}`, `AGENTIC_JOURNAL_ORIGIN=${JOURNAL_URL}`,
