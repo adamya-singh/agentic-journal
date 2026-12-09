@@ -35,7 +35,9 @@ export type BriefActionSpec =
   | { kind: 'add-task'; label: string; text: string; listType: 'have-to-do' | 'want-to-do'; dueDate?: string; dueTimeStart?: string; notesMarkdown?: string }
   | { kind: 'set-due'; label: string; dueDate: string; dueTimeStart?: string }
   | { kind: 'save-notes'; label: string; markdown: string }
-  | { kind: 'merge'; label: string; taskIds: string[]; titles: string[]; listTypes: ('have-to-do' | 'want-to-do')[] };
+  | { kind: 'merge'; label: string; taskIds: string[]; titles: string[]; listTypes: ('have-to-do' | 'want-to-do')[] }
+  // Never OpenClaw's: the Journal's own, on a task it folded another into by itself (app/api/tasks/brief/build.ts).
+  | { kind: 'unmerge'; label: string; mergeId: string; title: string };
 export type BriefAction = BriefActionSpec & { id: string; done: boolean };
 export interface BriefFlag { level: 'warn' | 'info' | 'gap'; text: string; src: BriefSource; action?: BriefAction; oc?: true }
 export interface BriefRelated { taskId: string; short: string; rel: string; day: string; state: BriefRelState; src: BriefSource; oc?: true }
@@ -56,7 +58,7 @@ export interface TaskBrief {
     left: string | null;         // "2d", "5d over"
     zone: HorizonZone | 'undated';
     implied: boolean;            // assumed, not stated
-    waiting?: true;              // past due, but his part is done and it only waits on someone outside: not overdue
+    waiting?: true;              // his part is done and it only waits on someone outside: not something to do, not overdue
     where: string | null;        // room and time window
     whereOc?: true;              // the room/time came from OpenClaw
     note: string | null;         // why the date is what it is
@@ -108,7 +110,7 @@ export interface BriefInputs {
   completed: { id: string; text: string; completedAt?: string }[];
   journal: JournalTaskEntry[];   // entries that point at this task
   job?: BriefJobContext | null;
-  waitingOnly?: ReadonlySet<string>;   // tasks whose own part is done and only wait on a reply: their date passing is not overdue
+  waitingOnly?: ReadonlySet<string>;   // tasks whose own part is done and only wait on someone outside: waiting, whatever their date
   now?: Date;
 }
 
@@ -331,11 +333,11 @@ export function buildTaskBrief(input: BriefInputs): TaskBrief | null {
     }
   }
 
-  // When and where. A task that only waits on someone outside is not overdue once its date passes: it sits in the
-  // calmest dated zone, with no "over" count, and says it is waiting.
+  // When and where. A task that only waits on someone outside has nothing left for him whatever its date: it sits
+  // in the calmest dated zone, with no count of hours left or over, and says it is waiting.
   const waitingOnly = input.waitingOnly ?? new Set<string>();
   const waitingPast = (p: Placed) => p.hours < 0 && waitingOnly.has(p.ref.task.id);
-  const meWaiting = !!me.due && waitingPast(me);
+  const meWaiting = !!me.due && waitingOnly.has(me.ref.task.id);
   const zone: TaskBrief['when']['zone'] = !me.due ? 'undated' : meWaiting ? 'orbit' : zoneFor(me.due, me.hours, now);
   const room = /\b([A-Z]{2,4}-\d{2,4}[A-Z]?)\b(?:\s*\(([^)]+)\))?/.exec(notes);
   let where: string | null = null;
@@ -508,8 +510,9 @@ export function buildTaskBrief(input: BriefInputs): TaskBrief | null {
     const m = missedBlocks[0];
     flags.push({ level: 'info', text: `Your ${m.hour.toUpperCase()} block on ${fmtDay(fromYmd(m.date))} was missed${missedBlocks.length > 1 ? `, and ${missedBlocks.length - 1} more before it` : ''}.`, src: 'journal' });
   }
-  // Due soon with nothing planned for it, and what else lands the same day.
-  if (me.due && me.hours > 0 && me.hours <= 48) {
+  // Due soon with nothing planned for it, and what else lands the same day. Not when it only waits: there is
+  // nothing of his to plan time for.
+  if (me.due && me.hours > 0 && me.hours <= 48 && !meWaiting) {
     const today = ymd(now);
     const planned = input.journal.some((j) => j.entryMode === 'planned' && !j.autoPlanned && j.date >= today && j.date <= ymd(me.due!) && j.planStatus !== 'missed');
     const sameDay = others.filter((p) => p.due && ymd(p.due) === ymd(me.due!)).map((p) => p.short);

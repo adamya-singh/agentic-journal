@@ -10,6 +10,7 @@ import { openClawChatUrl } from '@/lib/openclaw-ui';
 import { CHAT_CONTINUE_TEXT, MAX_CHAT_MESSAGE, type ChatMessageView } from '@/lib/task-chat';
 import type { ChatLive } from '@/lib/chat-steps';
 import { chatWorkCss, DoneWork, LiveWork } from '../chat-work/ChatWork';
+import { AttachImages, chatImagesCss, DraftImages, postChat, SentImages, useChatImages } from '../chat-images/ChatImages';
 
 /** Width of the folded-out chat window. */
 export const FOLD_W = 300;
@@ -61,6 +62,15 @@ export const CHAT_CSS = `
 @media (prefers-reduced-motion:reduce){.hzc-dots i,.hzc-head b i{animation:none;opacity:.7}}
 /* What OpenClaw is doing in the turn that is out, and what it did for each answer (chat-work/ChatWork.tsx). */
 ${chatWorkCss('.hzc', { ink: '#f3efe7', mid: '#c9d1dd', dim: '#a9b4c4', line: 'rgba(255,255,255,.16)', accent: '#ffd2a8', fail: '#ff8a5c', term: 'rgba(0,0,0,.42)', termInk: '#dfe6f0', mono: 'var(--hz-mono)' })}
+/* Images he sends: waiting above the words, and in the thread (chat-images/ChatImages.tsx). */
+${chatImagesCss('.hzc', { ink: '#f3efe7', dim: '#a9b4c4', line: 'rgba(255,255,255,.22)', accent: '#ffd2a8', ground: 'rgba(0,0,0,.25)', chip: '#ffd2a8', chipInk: '#1b0d05' })}
+.hzc-bottom .cim-thumbs{padding:2px 2px 8px}
+.hzc-in .cim-attach{width:26px;height:26px}
+.hzc-in .cim-attach svg{width:15px;height:15px}
+.hzc-in.cim-drop{outline-offset:1px}
+.hzc .cim-sent{max-width:90%}
+.hzc .cim-sent img{max-width:118px;max-height:96px}
+.hzc .cim-sent a:only-child img{max-width:200px;max-height:150px}
 `;
 
 interface ChatView { sessionKey: string; messages: ChatMessageView[]; pending: boolean; error: string | null; timedOut?: true; live?: ChatLive }
@@ -68,16 +78,13 @@ interface ChatView { sessionKey: string; messages: ChatMessageView[]; pending: b
 const POLL_MS = 2500;
 const SUGGESTIONS = ['What should I do first?', 'How long will this take?', 'What am I missing?'];
 
-async function call(url: string, init?: RequestInit): Promise<ChatView | null> {
-  const res = await fetch(url, init);
+async function answerOf(res: Response): Promise<ChatView | null> {
   const json = await res.json().catch(() => ({}));
   if (!res.ok || !json.success) throw new Error(json.error || 'That didn’t send.');
   return json.data as ChatView | null;
 }
-
-const post = (body: object) => call('/api/tasks/brief-chat', {
-  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-});
+const call = async (url: string, init?: RequestInit) => answerOf(await fetch(url, init));
+const post = async (body: object, images?: File[]) => answerOf(await postChat('/api/tasks/brief-chat', body, images));
 
 export function BriefChat({ taskId, title, onClose }: { taskId: string; title: string; onClose: () => void }) {
   const [chat, setChat] = React.useState<ChatView | null>(null);
@@ -85,6 +92,7 @@ export function BriefChat({ taskId, title, onClose }: { taskId: string; title: s
   const [draft, setDraft] = React.useState('');
   const [sending, setSending] = React.useState(false);
   const [sendError, setSendError] = React.useState<string | null>(null);
+  const images = useChatImages();
   const logRef = React.useRef<HTMLDivElement>(null);
   const inputRef = React.useRef<HTMLTextAreaElement>(null);
 
@@ -135,14 +143,17 @@ export function BriefChat({ taskId, title, onClose }: { taskId: string; title: s
     el.style.height = `${el.scrollHeight}px`;
   }, [draft]);
 
-  const send = async (typed: string) => {
+  // The composer's Send takes the waiting images with the words; a suggestion or Continue does not.
+  const send = async (typed: string, withImages = false) => {
     const text = typed.trim();
-    if (!text || sending || pending) return;
+    const files = withImages ? images.files() : [];
+    if ((!text && !files.length) || sending || pending) return;
     setSending(true);
     setSendError(null);
     try {
-      setChat(await post({ action: 'send', taskId, text }));
+      setChat(await post({ action: 'send', taskId, text }, files));
       setDraft('');
+      if (files.length) images.clear();
     } catch (err) {
       setSendError(err instanceof Error ? err.message : 'That didn’t send.');
     } finally {
@@ -159,7 +170,7 @@ export function BriefChat({ taskId, title, onClose }: { taskId: string; title: s
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(draft); }
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(draft, true); }
   };
   // Escape steps back one layer: out of a draft, then folds the chat away, then (outside it) the card.
   const onEscape = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -170,7 +181,7 @@ export function BriefChat({ taskId, title, onClose }: { taskId: string; title: s
     else onClose();
   };
 
-  const error = sendError ?? chat?.error ?? null;
+  const error = sendError ?? images.error ?? chat?.error ?? null;
   return (
     <div className="hzc" role="region" aria-label="Chat with OpenClaw" onKeyDown={onEscape}>
       <div className="hzc-head">
@@ -195,7 +206,8 @@ export function BriefChat({ taskId, title, onClose }: { taskId: string; title: s
         {chat?.messages.map((m, i) => (
           <React.Fragment key={i}>
           {m.work && !m.work.unanswered && <DoneWork work={m.work} tight />}
-          <div className={`hzc-m ${m.role}`}>
+          {m.role === 'you' && <SentImages names={m.images} />}
+          {(m.role === 'openclaw' || m.text || !m.images?.length) && <div className={`hzc-m ${m.role}`}>
             {m.role === 'openclaw' ? (
               <ReactMarkdown
                 remarkPlugins={[remarkGfm]}
@@ -204,7 +216,7 @@ export function BriefChat({ taskId, title, onClose }: { taskId: string; title: s
                 {m.text}
               </ReactMarkdown>
             ) : m.text}
-          </div>
+          </div>}
           {m.work?.unanswered && <DoneWork work={m.work} tight />}
           </React.Fragment>
         ))}
@@ -214,12 +226,13 @@ export function BriefChat({ taskId, title, onClose }: { taskId: string; title: s
         {error && (
           <div className="hzc-err" role="alert">
             {error}
-            {!sendError && chat?.timedOut && <button type="button" disabled={sending} onClick={() => void send(CHAT_CONTINUE_TEXT)}>Continue</button>}
+            {!sendError && !images.error && chat?.timedOut && <button type="button" disabled={sending} onClick={() => void send(CHAT_CONTINUE_TEXT)}>Continue</button>}
           </div>
         )}
       </div>
       <div className="hzc-bottom">
-        <div className="hzc-in">
+        <DraftImages draft={images} />
+        <div className={`hzc-in${images.dragging ? ' cim-drop' : ''}`} {...images.dropProps}>
           <textarea
             ref={inputRef}
             rows={1}
@@ -229,10 +242,12 @@ export function BriefChat({ taskId, title, onClose }: { taskId: string; title: s
             aria-label="Message OpenClaw about this task"
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={onKeyDown}
+            onPaste={images.onPaste}
           />
+          <AttachImages draft={images} disabled={sending} />
           {pending
             ? <button type="button" className="hzc-send stop" aria-label="Stop OpenClaw" title="Stop what OpenClaw is doing" disabled={stopping} onClick={() => void stop()} />
-            : <button type="button" className="hzc-send" aria-label="Send" disabled={!draft.trim() || sending || pending} onClick={() => void send(draft)}>↑</button>}
+            : <button type="button" className="hzc-send" aria-label="Send" disabled={(!draft.trim() && !images.list.length) || sending || pending} onClick={() => void send(draft, true)}>↑</button>}
         </div>
         {chat && (
           <div className="hzc-foot">

@@ -49,7 +49,9 @@ Sunrise's sky (see Projects below). Everything in this section is about the proj
 An experiment's number is the order it was run in, so it is given when the experiment **starts**, not when it is
 planned: nobody knows yet when a planned experiment will be run. Until then it has no number, and the page and
 everything the Journal writes about it (its card on the sky, the Planned box, its brief, the GPU's brief) name it by
-its question alone. `shownNumber`, `numbered` and `unstarted` in `lib/experiments/types.ts` decide this.
+its question alone. `shownNumber`, `numbered` and `unstarted` in `lib/experiments/types.ts` decide this. The numbers
+on the timeline run without gaps, and the next experiment to start, whatever it is, gets the number after the last
+one that ran (the cleanup below closes a gap if one appears).
 
 - **Its key.** Every experiment has a key, its `id` in the record: digits, given once and never changed. Its
   write-up, launch plan, charts, kept chart readings (`monitor/<key>.json`) and workspace (its chats and tabs) are
@@ -63,24 +65,58 @@ its question alone. `shownNumber`, `numbered` and `unstarted` in `lib/experiment
   back to planned, and every key under 9001. It is kept in the record as `number`. Put back to planned it shows no
   number but keeps the one it had, so starting it again does not renumber it (`updateExperiment` in `store.ts`).
 - **Planned before this was so, and the cleanup.** The experiments planned before Dec 7 2026 (SO-ARM-101's 64 to 81,
-  77 ready) have an old number as their key. Until the cleanup is run the Journal is
-  safe with them as they are: they show no number while they wait, one that starts has its key as its number
-  (nothing is written for it), and the next number is one more than the largest of every started experiment's
-  number and every key under 9001, so their numbers are never handed to another (SO-ARM-101's next is 82). Reading
-  never writes. **The cleanup** frees those numbers: `npm run migrate:experiment-plan-keys` (a dry run: it only says
-  what it would do; `-- --write` does it; `-- --data-dir <dir>` points it at a copy) gives every planned or ready
-  experiment whose key is under 9001 a plan key, in the Planned box's order (64 becomes 9001, 81 becomes 9017), and
-  moves everything filed under the old key: the record (its `id` and every `buildsOn` naming it), `writeups.json`,
-  `launches.json`, `charts.json`, `monitor/<key>.*`, and every entry the workspace keeps under its workspace id in
-  the stores of `tasks/` (its work, its chats, its chat's model, its tabs). A chat keeps its OpenClaw session, whose
-  name still says the old id; the Journal's own record of it moves, so it opens as before. It copies the files it
-  changes into `experiments/backup-plan-keys-<time>/` first, writes the new ones beside them and renames them into
-  place last, and puts everything back if anything fails or a file changes meanwhile. It writes the mapping to
-  `experiments/plan-keys-<date>.json`, refuses to write while an experiment of the project is running or one it
-  would move has a launch in flight, and finds nothing to do the second time. It does not touch the training
-  machine: it prints the files there named by an old key (`notes/journal-writeups/<old>.json`, `.charts.json`,
-  `.launch.json`) to rename by hand. After it, the next number SO-ARM-101 gives is 71, the one after 70, the last
-  that ran.
+  77 ready) have an old number as their key, and the timeline has a gap: 00 to 63, then 70. Until the cleanup is run
+  the Journal is safe with them as they are: they show no number while they wait, one that starts has its key as its
+  number (nothing is written for it), and the next number is one more than the largest of every started
+  experiment's number and every key under 9001, so their numbers are never handed to another (SO-ARM-101's next is
+  82). Reading never writes. **The cleanup** (`scripts/migrate-experiment-plan-keys.ts`; `npm run
+  migrate:experiment-plan-keys` is a dry run: it only says what it would do; `-- --write` does it; `-- --data-dir
+  <dir>` points it at a copy; `-- --rewrites <file>` adds text rewrites, below) does two things in one run, in
+  every project:
+  - It gives every planned or ready experiment whose key is under 9001 a plan key, in the Planned box's order (64
+    becomes 9001, 81 becomes 9017), and takes back the number kept by one put back to planned (it is given a new
+    one when it starts).
+  - It closes the gaps: the started experiments, in the order of their numbers, are numbered on from the lowest one
+    there is (00 stays 00), so 70 becomes 64 and the next to start gets 65. A started experiment whose key is under
+    9001 has its number as its key, so its key moves too (70 becomes 64); one with a plan key keeps its key and only
+    its `number` changes.
+
+  Whatever key moves takes everything filed under it: the record (its `id` and every `buildsOn` naming it),
+  `writeups.json`, `launches.json`, `charts.json`, `monitor/<key>.*`, the GPU history's stretches
+  (`gpu-history/*.jsonl` says `70`, or `qwen:00` in another project), and every entry the workspace keeps under its
+  workspace id in the stores of `tasks/` (its work, its chats, its chat's model, its tabs). The moves are made all at
+  once, so a key another one takes (64 becomes 9001 while 70 becomes 64) is free when it is taken; a seeded write-up
+  is never shown under another key. A planned one's chat keeps its OpenClaw session, whose name still says the old
+  id; the Journal's own record of it moves, so it opens as before. A **started** one that moves and has chats (in
+  `brief-chats.json`, `code-sessions.json` or `chat-runs/`) is refused, and so is a workspace id it would take that
+  already has chats: those sessions call it by a number that is now another's or nobody's. The dry run lists the
+  chats under every workspace id that moves or becomes another's.
+
+  **Old numbers in text.** Text written before the run says "experiment 70" or "Experiments 64 and 65". The run lists
+  every mention (the word experiment, experiments or exp followed by numbers, lists and ranges; a post's title that
+  starts with its number; a training-machine file named by an old key) in the record's question, answer, numbers,
+  details and notes, the write-ups and the charts, of a number that moved or no longer belongs to the experiment the
+  text meant. `--rewrites <file>` is a JSON list of exact replacements made in the same run: `{ "project":
+  "so-arm-101", "file": "experiments.json" | "writeups.json" | "charts.json", "key": "<its key before the run>",
+  "from": "<exact text>", "to": "<the new text>", "count": <n> }` (`project` may be left out for SO-ARM-101). Each is
+  matched against the text as it was before the run, in that experiment's entry of that file, where `from` must
+  occur exactly `count` times; with `--write` one that does not, or one that would break a write-up's limits, refuses
+  the whole run before anything is changed. A mention a rewrite covers is no longer listed. Mentions are only listed,
+  never refused.
+
+  It copies the files it changes into `experiments/backup-plan-keys-<time>/` first, writes the new ones beside them
+  and renames them into place last (the GPU history, added to every half minute, is read again just before), and
+  puts everything back if anything fails or a file changes meanwhile. It writes `experiments/plan-keys-<date>.json`:
+  every key that moved, the planned ones given plan keys, the started ones renumbered, the numbers taken back and
+  the rewrites applied. It refuses to write while an experiment of the project is running or one it would move has
+  a launch in flight. Its last lines say what the next experiment to start is given in each project. It finds
+  nothing to do the second time, and it can be run again whenever a gap appears (an experiment removed, or one put
+  back to planned). It does not touch the training machine: it prints the files there named by an old key
+  (`notes/journal-writeups/<old>.json`, `.charts.json`, `.launch.json`). For the Dec 7 2026 run a standalone script
+  for the training machine, `pc_renumber.py` (Python, standard library only; not in this repo), takes the
+  `plan-keys-<date>.json` record and that folder, renames those files in a safe order, makes the same rewrites where
+  the same text is there, sets the `experiment` field of a `.charts.json` or `.launch.json` to its new key, and adds
+  the mapping to the folder's README.
 - **A key or a number.** Everything that takes an experiment from outside takes either: `POST /api/experiments`'s
   `update`, `review` and `remove`, `buildsOn`, the write-up, charts and launch routes, and the GPU line's
   `--experiment N`. The key is tried first, then the number a started experiment is shown by; whatever was sent,

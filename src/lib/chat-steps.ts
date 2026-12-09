@@ -2,7 +2,7 @@
 // session history the chat's words come from (`openclaw gateway call chat.history`). A chat shows them while the
 // turn is out (in place of three dots) and keeps them, folded, above the answer afterwards.
 // Pure: no filesystem, so the route and the tests share it.
-import { cutJournalTurn, typedTextOf, type TaskChatMessage } from '@/lib/task-chat';
+import { sentMatch, type TaskChatMessage } from '@/lib/task-chat';
 
 /** run: still going. ok: done. fail: it errored or exited non-zero. left: the command was left running in the background. cut: the turn ended before it came back. */
 export type ChatStepState = 'run' | 'ok' | 'fail' | 'left' | 'cut';
@@ -185,14 +185,13 @@ export function chatWork(messages: TaskChatMessage[], runs: ChatRun[], opts: { w
   messages.forEach((m, i) => {
     if (m.role !== 'you') return;
     const at = Date.parse(m.at);
-    const want = squash(m.text);
     let hit = -1, best = Infinity;
     for (let r = from; r < runs.length; r++) {
       const gap = Math.abs(runs[r].askedMs - at);
       if (gap > MATCH_WINDOW_MS) continue;
-      const exact = squash(typedTextOf(runs[r].asked)) === want;
-      if (!exact && !squash(runs[r].asked).includes(want) && !cutJournalTurn(runs[r].asked)) continue;
-      const score = gap + (exact ? 0 : MATCH_WINDOW_MS);
+      const match = sentMatch(runs[r].asked, m);
+      if (!match) continue;
+      const score = gap + (match === 'exact' ? 0 : MATCH_WINDOW_MS);
       if (score < best) { best = score; hit = r; }
     }
     if (hit < 0) return;

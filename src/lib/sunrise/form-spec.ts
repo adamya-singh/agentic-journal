@@ -7,6 +7,8 @@ import {GROUP_OTHER} from '@/lib/horizon'
 import {type IconName, type Part, type ShapeId, isEmptyPart} from '@/lib/shapes/catalog'
 import {iconForKind} from '@/lib/shapes/hook'
 import type {SkyChatsGlance, SkyTalk} from '@/lib/code-sessions-ui'
+import type {WorkBlock} from '@/lib/shapes/work'
+import {laterSteps, workChecklist} from '@/lib/task-standing'
 
 /**
  * The brief a form opens to under the pointer: enough to know the task at a glance, and nothing he has to read.
@@ -39,6 +41,9 @@ export type FormSpec = {
   glance?: FormGlance // tasks only; an action card opens to its own parts
   chats?: SkyChatsGlance // his chats about it with OpenClaw and the coding agents, when it has any (the route adds this from the chat and code-session stores)
   talk?: SkyTalk // the chat that waits on him, with what its agent last said, and the OpenClaw chats he can mark unread
+  // The steps after its next one, open ones only, in order (lib/task-standing.ts laterSteps): what stands behind the
+  // form under the pointer. At most three; `more` is how many come after those. Absent when there are none.
+  after?: {steps: string[], more: number}
 }
 
 const kindWords: Record<BriefKind, string> = {
@@ -87,7 +92,28 @@ export function glanceFor(brief: TaskBrief): FormGlance {
   }
 }
 
-export function formSpecFor(brief: TaskBrief): FormSpec {
+/**
+ * The form for a task's brief. `work` is the workspace's own version of its work when it has one (the Work tab's
+ * blocks); its checklist, else the brief's own, is where the steps behind the form come from.
+ */
+export function formSpecFor(brief: TaskBrief, work?: readonly WorkBlock[] | null): FormSpec {
+  const spec = formSpecOf(brief)
+  const shown = spec.next !== '' ? spec.next : stepOfParts(spec.parts)
+  const after = laterSteps({
+    next: shown,
+    checklist: workChecklist(work ?? brief.hook?.work?.blocks),
+    steps: brief.steps.map(step => ({text: step.text, done: step.done})),
+  })
+  return after.steps.length === 0 ? spec : {...spec, after: {steps: after.steps.map(step => clip(step, 90)), more: after.more}}
+}
+
+// The next step a list form shows when it has no line of its own: its first row still to do (forms.ts stepOf).
+function stepOfParts(parts: Part[]): string {
+  const rows = parts.find(part => part.kind === 'rows')
+  return rows?.kind === 'rows' ? rows.items.find(row => row.done !== true)?.text ?? '' : ''
+}
+
+function formSpecOf(brief: TaskBrief): FormSpec {
   const hook = brief.hook
   const filling = brief.agent?.status === 'queued' || brief.agent?.status === 'running'
   const base = {id: brief.id, listType: brief.listType, filling, glance: glanceFor(brief)}

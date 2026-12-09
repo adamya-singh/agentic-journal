@@ -4,18 +4,15 @@ import React from 'react';
 import {
   ArrowBigDown,
   ArrowBigUp,
-  Bookmark,
   Clapperboard,
   ExternalLink,
-  Folder,
   Link2,
-  RotateCcw,
   SkipForward,
   Sparkles,
   Star,
 } from 'lucide-react';
-import { ClipPlayer, YouTubePlayer } from './Player';
-import { addedByLabel, ago, clock, shortDate, type FeedCard } from './api';
+import { ClipPlayer } from './Player';
+import { clock, shortDate, type FeedCard } from './api';
 
 const AVATAR = ['bg-indigo-500', 'bg-teal-600', 'bg-amber-600', 'bg-rose-600', 'bg-sky-600', 'bg-violet-600', 'bg-emerald-600', 'bg-orange-600'];
 const avatarColor = (key: string) => AVATAR[[...key].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % AVATAR.length];
@@ -221,122 +218,5 @@ export function ImdbHero({ item }: { item: FeedCard }) {
         </div>
       </div>
     </div>
-  );
-}
-
-export function FeedCardView({
-  item,
-  active,
-  onActivate,
-  onVote,
-  onSkip,
-  onEnded,
-  onWatchlist,
-}: {
-  item: FeedCard;
-  active: boolean;
-  onActivate: () => void;
-  onVote: (v: 'up' | 'down' | null) => void;
-  onSkip: (undo?: boolean) => void;
-  onEnded?: () => void;
-  onWatchlist?: () => void;
-}) {
-  if (item.state === 'down' || item.state === 'skipped')
-    return (
-      <div className="flex items-center gap-3 rounded-2xl border border-dashed border-gray-200 px-4 py-3 text-sm text-gray-500 dark:border-white/10">
-        <SourceMark source={item.source} />
-        <span className="min-w-0 flex-1 truncate">
-          {item.state === 'down' ? 'Less like this: ' : 'Skipped: '}
-          <span className="text-gray-700 dark:text-gray-300">{item.title}</span>
-        </span>
-        <button type="button" onClick={() => (item.state === 'down' ? onVote(null) : onSkip(true))} className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-indigo-600 hover:bg-indigo-50 dark:text-indigo-300 dark:hover:bg-indigo-500/10">
-          <RotateCcw size={13} /> Undo
-        </button>
-      </div>
-    );
-  return (
-    <article
-      data-feed-id={item.id}
-      className={`overflow-hidden rounded-2xl border bg-white transition-shadow duration-300 dark:bg-gray-900 ${active ? 'border-indigo-200 shadow-[0_18px_50px_-24px_rgba(79,70,229,.45)] dark:border-indigo-400/30' : 'border-gray-200/80 shadow-[0_1px_2px_rgba(16,24,40,.04),0_10px_30px_-22px_rgba(16,24,40,.25)] dark:border-white/[0.07]'} ${item.state === 'up' ? '!border-emerald-300 dark:!border-emerald-500/40' : ''}`}
-    >
-      <header className="flex items-center gap-3 px-4 pb-3 pt-3.5">
-        <Avatar item={item} />
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-semibold leading-tight">{item.creator.name}</p>
-          <p className="truncate text-xs text-gray-500 dark:text-gray-400">{context(item)}</p>
-        </div>
-        <div className="flex shrink-0 items-center gap-2 text-[11px] text-gray-400">
-          <span className="hidden sm:inline" title={new Date(item.addedAt).toLocaleString()}>{addedByLabel(item.addedBy)}{item.addedBy === 'openclaw' ? ` · ${ago(item.addedAt)}` : ''}</span>
-          <SourceMark source={item.source} className={item.source === 'x' ? 'text-gray-900 dark:text-gray-100' : ''} />
-        </div>
-      </header>
-
-      {item.youtube && (
-        <YouTubePlayer
-          videoId={item.youtube.videoId}
-          thumbnail={item.youtube.thumbnail}
-          active={active}
-          title={item.title}
-          url={item.url}
-          short={item.youtube.short}
-          onEnded={onEnded}
-          onActivate={onActivate}
-        />
-      )}
-      {item.imdb && <ImdbHero item={item} />}
-
-      <div className="px-4 pb-1 pt-3.5">
-        {item.youtube && (
-          <a href={item.url} target="_blank" rel="noopener noreferrer" className="block text-[15px] font-semibold leading-snug hover:text-indigo-600 sm:text-base dark:hover:text-indigo-300">
-            {item.title}
-          </a>
-        )}
-        {item.x && (
-          <>
-            <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed sm:text-base">{item.x.text}</p>
-            <XMedia item={item} active={active} onActivate={onActivate} onEnded={onEnded} />
-            {item.x.folders.length > 0 && (
-              <p className="mt-2.5 flex flex-wrap gap-x-3 text-[11px] text-gray-400">
-                {item.x.folders.map((f) => (
-                  <span key={f} className="inline-flex items-center gap-1"><Folder size={11} /> {f}</span>
-                ))}
-              </p>
-            )}
-          </>
-        )}
-        <WhyLine item={item} className="mt-3" />
-        <div className="mt-2.5"><Tags tags={item.tags} /></div>
-      </div>
-      <VoteBar
-        item={item}
-        onVote={onVote}
-        onSkip={() => onSkip()}
-        className="border-t border-gray-100 px-2 py-1.5 sm:px-3 dark:border-white/[0.06]"
-        extra={
-          item.imdb ? (
-            <>
-              <button
-                type="button"
-                onClick={onWatchlist}
-                disabled={item.imdb.watchlist}
-                title={item.imdb.watchlist ? 'On your IMDb Watchlist' : 'Add to your IMDb Watchlist'}
-                className={`${voteBtn} !px-3 text-gray-500 hover:bg-gray-100 disabled:text-amber-500 dark:text-gray-400 dark:hover:bg-white/5`}
-              >
-                <Bookmark size={17} fill={item.imdb.watchlist ? 'currentColor' : 'none'} />
-              </button>
-              <a
-                href={`https://www.youtube.com/results?search_query=${encodeURIComponent(`${item.title} ${item.imdb.year || ''} trailer`)}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                title="Watch the trailer"
-                className={`${voteBtn} !px-3 text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-white/5`}
-              >
-                <Clapperboard size={17} />
-              </a>
-            </>
-          ) : null
-        }
-      />
-    </article>
   );
 }

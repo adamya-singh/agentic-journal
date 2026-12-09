@@ -120,9 +120,12 @@ interface RankerProps {
   focusId?: string;
   api: <T>(path: string, body?: unknown) => Promise<T>;
   onSaved: (view: MediaView) => void;
+  // Where the dialog mounts (default <body>). The Media page passes a layer that carries the
+  // `dark` class and stacks above its side panel and sheets.
+  container?: HTMLElement | null;
 }
 
-export function Ranker({ open, onOpenChange, data, focusId, api, onSaved }: RankerProps) {
+export function Ranker({ open, onOpenChange, data, focusId, api, onSaved, container }: RankerProps) {
   const [ranking, setRanking] = useState<Ranking>(data.ranking);
   const [bounds, setBounds] = useState<Bounds>();
   const [focusTier, setFocusTier] = useState<Tier>();
@@ -332,9 +335,9 @@ export function Ranker({ open, onOpenChange, data, focusId, api, onSaved }: Rank
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
+      <Dialog.Portal container={container}>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex max-h-[94dvh] w-[min(96vw,980px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-gray-900">
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex max-h-[94dvh] w-[min(96vw,980px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl bg-white text-gray-900 shadow-2xl dark:bg-gray-900 dark:text-gray-100">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-5 py-4 dark:border-gray-800">
             <div>
               <Dialog.Title className="text-lg font-semibold">

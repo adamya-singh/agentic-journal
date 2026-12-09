@@ -1,4 +1,4 @@
-// Seed pass for /media/feed: judges every item in your YouTube history, X
+// Seed pass for the Media feed (the Pretrain tab of /media): judges every item in your YouTube history, X
 // bookmarks and unwatched IMDb picks against a compass, then fills the feed.
 //
 //   npm run feed:seed -- judge [--compass long|short|taste] [--limit N] [--concurrency 4]

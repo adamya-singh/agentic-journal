@@ -51,6 +51,9 @@ export interface AgentRecord {
   doneActions: string[];
   promptVersion?: number;      // BRIEF_PROMPT_VERSION of the prompt that produced `layer`; absent means 1
   runId?: string;              // the run now filling it; only that run may write its outcome
+  // What `layer` was made from: the fill fingerprint it read and when its run started reading. A later fingerprint
+  // (the task, or a job step's thread progress, changed) or later work in the workspace makes it stale.
+  layerOf?: { fingerprint: string; at: string };
 }
 
 /** Raised when the prompt asks OpenClaw for something new, so finished briefs are filled again. 2: the hook. 3: no fill-in slots. */
@@ -70,8 +73,32 @@ export function taskFingerprint(task: Task): string {
     .slice(0, 16);
 }
 
-/** Whether this task needs (another) fill now. */
-export function needsFill(record: AgentRecord | undefined, fingerprint: string, now: Date): boolean {
+/**
+ * What a fill is fingerprinted by: the task, and for a step of an adopted job thread the thread's progress too (a
+ * step's progress is the job's, kept outside its notes). A task with none is fingerprinted as before.
+ */
+export function fillFingerprint(task: Task, progress?: string | null): string {
+  const base = taskFingerprint(task);
+  if (!progress?.trim()) return base;
+  return createHash('sha1').update(JSON.stringify([base, progress.trim()])).digest('hex').slice(0, 16);
+}
+
+/** Work in the workspace settles this long before it has the brief filled again, so a burst of ticks is one fill. */
+export const WORK_SETTLE_MS = 10 * 60_000;
+
+/** What the stored layer was made from (`layerOf`); a finished record from before it was kept made it from its own fingerprint. */
+export function layerOrigin(record: AgentRecord | undefined): { fingerprint: string; at: string } | null {
+  if (!record?.layer) return null;
+  if (record.layerOf) return record.layerOf;
+  return record.status === 'done' ? { fingerprint: record.fingerprint, at: record.startedAt ?? record.finishedAt ?? record.queuedAt } : null;
+}
+
+/**
+ * Whether this task needs (another) fill now. `workAt` is when the workspace's work was last written (by him, or
+ * by OpenClaw from a chat): work written after the fill read it, and settled since, has it filled again. The fill
+ * never writes the work itself, so this does not loop.
+ */
+export function needsFill(record: AgentRecord | undefined, fingerprint: string, now: Date, workAt?: string | null): boolean {
   if (!record) return true;
   if (record.fingerprint !== fingerprint) return true;
   if (record.status === 'queued') return false;
@@ -83,6 +110,9 @@ export function needsFill(record: AgentRecord | undefined, fingerprint: string, 
     return since > (record.failures < MAX_FAILURES ? RETRY_FAILED_AFTER_MS : REST_AFTER_FAILURES_MS);
   }
   if ((record.promptVersion ?? 1) < BRIEF_PROMPT_VERSION) return true;
+  const made = layerOrigin(record);
+  const wrote = Date.parse(workAt ?? '');
+  if (made && Number.isFinite(wrote) && wrote > Date.parse(made.at) && now.getTime() - wrote >= WORK_SETTLE_MS) return true;
   return now.getTime() - Date.parse(record.finishedAt ?? record.queuedAt) > REFILL_AFTER_MS;
 }
 
@@ -97,7 +127,11 @@ export type QueuedAgentRecord = AgentRecord & { rank: number };
  */
 export function queueFills(
   records: Record<string, QueuedAgentRecord>,
-  input: { open: Map<string, Task>; background: string[]; force?: string; opened?: string; now: Date },
+  input: {
+    open: Map<string, Task>; background: string[]; force?: string; opened?: string; now: Date;
+    progress?: ReadonlyMap<string, string>;   // a job step's thread progress, by step task id (fillFingerprint)
+    workAt?: ReadonlyMap<string, string>;     // when each task's workspace work was last written (needsFill)
+  },
 ): void {
   const { open, background, force, opened, now } = input;
   const asked = force ?? opened;
@@ -105,11 +139,11 @@ export function queueFills(
   ids.forEach((id, rank) => {
     const task = open.get(id);
     if (!task) return;
-    const fingerprint = taskFingerprint(task);
+    const fingerprint = fillFingerprint(task, input.progress?.get(id));
     const record = records[id];
     const forced = force === id;
     const first = forced || opened === id;
-    if (!forced && !needsFill(record, fingerprint, now)) {
+    if (!forced && !needsFill(record, fingerprint, now, input.workAt?.get(id))) {
       // A fill he asked for outside the background list keeps its place: only the list reorders its own.
       if (record && rank < background.length) record.rank = rank;
       return;
@@ -127,6 +161,8 @@ export function queueFills(
       layer: record?.layer ?? null,
       doneActions: record?.doneActions ?? [],
       promptVersion: record?.promptVersion,
+      // The kept layer still says what it was made from while the new fill waits and runs.
+      ...(layerOrigin(record) ? { layerOf: layerOrigin(record)! } : {}),
       rank: first ? -1 : rank,
     };
   });
@@ -297,7 +333,10 @@ export function mergeAgentLayer(
     return { taskId, short: shortenTask(task.text).short, rel, day: due ? dayLabel(due, ctx.now, !parseDue(task)) : 'No date', state, src, oc: true as const };
   };
 
-  const flags = layer.flags.map((f) => {
+  // A task that only waits has nothing of his to plan time for: OpenClaw's "Nothing is planned for it" and its
+  // offers to block time go with the date that no longer asks anything of him.
+  const planning = (f: AgentLayer['flags'][number]) => f.action?.kind === 'plan' || /^nothing is planned\b/i.test(f.text.trim());
+  const flags = layer.flags.filter((f) => !(brief.when.waiting && planning(f))).map((f) => {
     if (!f.action) return { level: f.level, text: f.text, src: f.src, oc: true as const };
     const a = f.action;
     const action: BriefAction = {
@@ -347,6 +386,7 @@ export function buildBriefAgentPrompt(input: {
   now: Date;
   previousHook?: TaskHook | null;   // the hook from the last fill, so a refill keeps its name and shape unless something changed
   userWork?: string | null;         // the work's blocks as Adamya has left them, as JSON
+  jobProgress?: string | null;      // a job step's thread progress ("## Progress"): where the step stands is the job's
 }): string {
   const { brief, task } = input;
   const ruleBrief = {
@@ -366,7 +406,10 @@ Task: ${task.text}
 Due: ${task.dueDate ? `${task.dueDate}${task.dueTimeStart ? ` ${task.dueTimeStart}` : ' (no time; treated as 23:59)'}` : 'no date'}
 Notes:
 ${task.notesMarkdown?.trim() || '(none)'}
-
+${input.jobProgress?.trim() ? `
+This task is one step of a job's interview process. What was done for it and where it stands is kept as the job's progress, not in the notes above; it is the latest word on this step (its Next is what comes next, its Waiting on who it now waits on):
+${input.jobProgress.trim().slice(0, 4000)}
+` : ''}
 What the Journal's rules already put in the brief (don't repeat these):
 ${JSON.stringify(ruleBrief)}
 

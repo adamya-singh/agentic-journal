@@ -47,6 +47,7 @@ import type { DoneReceipt } from '@/app/api/tasks/done-at/apply';
 import { stageChip, stepLabel, stepSheetId, type ThreadWait } from '@/lib/sunrise/job-thread-view';
 import { JOB_THREAD_CSS, StepHead, ThreadOverview, ThreadRail, useJobThread } from './JobThread';
 import { PROJECT_RAIL_CSS, ProjectRail } from './ProjectRail';
+import { sameStep, workChecklist } from '@/lib/task-standing';
 
 const BRIEF_AND_WORK_CSS = `
 /* Daylight, tinted by what the task is: a low sun in its colour, sky above it, and the work on top. */
@@ -661,7 +662,10 @@ function inlineMarks(text: string): React.ReactNode[] | null {
 }
 const isRule = (line: Line) => line.mark === '' && /^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line.text);
 /** The line to pick up from: the first box not ticked, else the first line left open, else the last one written. */
-function jumpIndex(lines: Line[]): number {
+function jumpIndex(lines: Line[], land?: string): number {
+  // Opened from one of the steps behind its form on the sky: that step's box, when it is one of these.
+  const step = land ? lines.findIndex((l) => lineKind(l.mark) === 'check' && sameStep(l.text, land)) : -1;
+  if (step >= 0) return step;
   const open = lines.findIndex((l) => lineKind(l.mark) === 'check');
   if (open >= 0) return open;
   const blank = lines.findIndex((l) => (l.mark !== '' && l.text.trim() === '') || /[:：]\s*$/.test(l.text));
@@ -671,11 +675,11 @@ function jumpIndex(lines: Line[]): number {
 }
 
 /** The work as a document: each line is its own field, drawn as what it is, and Enter and Backspace behave. */
-function Doc({ value, onChange, focusJump, lit }: { value: string; onChange: (text: string) => void; focusJump: boolean; lit: boolean }) {
+function Doc({ value, onChange, focusJump, lit, land }: { value: string; onChange: (text: string) => void; focusJump: boolean; lit: boolean; land?: string }) {
   const lines = React.useMemo(() => value.split('\n').map(parseLine), [value]);
   const fields = React.useRef<(HTMLTextAreaElement | null)[]>([]);
   const caret = React.useRef<{ index: number; at: number } | null>(null);
-  const [here, setHere] = React.useState<number | null>(() => (lit ? jumpIndex(value.split('\n').map(parseLine)) : null));
+  const [here, setHere] = React.useState<number | null>(() => (lit ? jumpIndex(value.split('\n').map(parseLine), land) : null));
 
   // Every field is as tall as its words, and stays so when the page it is on changes width (the pane grows in).
   const root = React.useRef<HTMLDivElement>(null);
@@ -884,8 +888,10 @@ function Win({ app, icon, title, right, className, children }: {
  * One block of the work, drawn as the object it is. `lead` is the block to jump into: it is lit, takes the caret,
  * and its bar carries `status` (whether what he typed is saved).
  */
-function BlockView({ block, title, href, lead, status, focusJump, onChange }: {
+function BlockView({ block, title, href, lead, status, focusJump, onChange, land }: {
   block: WorkBlock; title: string; href: string | null; lead: boolean; status: React.ReactNode; focusJump: boolean; onChange: (block: WorkBlock) => void;
+  /** The step to land on (a checklist's box), when the task was opened from it. */
+  land?: string;
 }) {
   const [copied, setCopied] = React.useState(false);
   const state = lead ? status : undefined;
@@ -905,7 +911,7 @@ function BlockView({ block, title, href, lead, status, focusJump, onChange }: {
         <Win app="list" icon="list" title={block.label ?? 'To tick'}
           right={boxes.length > 0 ? <>{boxes.length <= 12 && <span className="srp-pips" aria-hidden="true">{boxes.map((on, i) => <i key={i} className={on ? 'on' : undefined} />)}</span>}{ticked} of {boxes.length}</> : state}>
           <div className="srp-body">
-            <Doc value={block.body} onChange={(body) => onChange({ ...block, body })} focusJump={lead && focusJump} lit={lead} />
+            <Doc value={block.body} onChange={(body) => onChange({ ...block, body })} focusJump={lead && focusJump} lit={lead} land={lead ? land : undefined} />
           </div>
         </Win>
       );
@@ -1116,8 +1122,10 @@ function useWorkSaver(taskId: string, work: ResolvedWork, sync: React.RefObject<
 }
 
 /** The started work: the step to take now, then its blocks, which save themselves as he works in them. */
-function WorkCard({ taskId, work, next, focusJump, narrow, quiet, again, sync, onWork }: {
+function WorkCard({ taskId, work, next, focusJump, narrow, quiet, again, sync, onWork, land }: {
   taskId: string; work: ResolvedWork; next: string; focusJump: boolean; narrow: boolean; quiet: boolean; again: boolean; sync: React.RefObject<WorkSync>; onWork: (work: ResolvedWork | null) => void;
+  /** The step it was opened on (a step behind its form on the sky): the checklist that has it is the one lit. */
+  land?: string;
 }) {
   const { blocks: all, state, change, takeTheirs } = useWorkSaver(taskId, work, sync, onWork);
   // A file of the task has a tab of its own (FileTab): here are the blocks he works in.
@@ -1129,8 +1137,10 @@ function WorkCard({ taskId, work, next, focusJump, narrow, quiet, again, sync, o
       <span role="status">{state === 'saving' ? 'Saving…' : state === 'failed' ? 'Not saved. Keep typing to retry' : state === 'idle' && all === work.blocks && work.by === 'openclaw' ? 'Written by OpenClaw in chat' : state === 'saved' || edited ? 'Saved' : 'Started by OpenClaw'}</span>
     </>
   );
-  // The block to jump into is the first one he acts in; what comes before it is context.
-  const lead = blocks.findIndex(isActive);
+  // The block to jump into is the one holding the step he opened it on, else the first one he acts in; what comes
+  // before it is context.
+  const landing = land ? blocks.findIndex((b) => b.kind === 'checklist' && workChecklist([b]).some((item) => !item.done && sameStep(item.text, land))) : -1;
+  const lead = landing >= 0 ? landing : blocks.findIndex(isActive);
   // Two things on the desk: a short list sits beside the page, letter or form it goes with, on the side it came.
   const listAt = blocks.length === 2 ? blocks.findIndex((b) => b.kind === 'checklist' && tallyOf(b.body).all <= 7) : -1;
   const other = listAt >= 0 ? blocks[1 - listAt] : undefined;
@@ -1153,7 +1163,7 @@ function WorkCard({ taskId, work, next, focusJump, narrow, quiet, again, sync, o
         </div>
       )}
       {blocks.map((block, index) => (
-        <BlockView key={block.id} block={block} title={work.title} href={work.href} lead={index === Math.max(0, lead)} status={status} focusJump={focusJump} onChange={change} />
+        <BlockView key={block.id} block={block} title={work.title} href={work.href} lead={index === Math.max(0, lead)} status={status} focusJump={focusJump} onChange={change} land={landing === index ? land : undefined} />
       ))}
       {(work.newer || work.edited) && (
         <div className="srp-foot">
@@ -1187,8 +1197,8 @@ function FileTab({ taskId, work, blockId, sync, onWork, page, onPage, onAsk, hea
  * and Let go), then its work. An open step's work is his to change and saves to the step itself; a finished step's
  * is kept as it was, to read.
  */
-function StepSheet({ step, narrow, focusJump, busy, onDone, onLetGo }: {
-  step: ThreadStep; narrow: boolean; focusJump: boolean; busy: boolean; onDone: () => void; onLetGo: () => void;
+function StepSheet({ step, narrow, focusJump, busy, onDone, onLetGo, land }: {
+  step: ThreadStep; narrow: boolean; focusJump: boolean; busy: boolean; onDone: () => void; onLetGo: () => void; land?: string;
 }) {
   const id = step.taskId, open = step.open;
   const [work, setWork] = React.useState<ResolvedWork | null | undefined>(undefined);
@@ -1232,7 +1242,7 @@ function StepSheet({ step, narrow, focusJump, busy, onDone, onLetGo }: {
     <div className="srp-col">
       <StepHead step={step} busy={busy} onDone={onDone} onLetGo={onLetGo} />
       {work && blocks > 0 ? (open
-        ? <WorkCard key={workKey(work)} taskId={id} work={work} next="" focusJump={focusJump && !again} narrow={narrow} quiet={false} again={again} sync={sync} onWork={setWork} />
+        ? <WorkCard key={workKey(work)} taskId={id} work={work} next="" focusJump={focusJump && !again} narrow={narrow} quiet={false} again={again} sync={sync} onWork={setWork} land={land} />
         : (
           <fieldset className="srw-frozen" disabled aria-label="This step’s work, as it was when it was done">
             <WorkCard key={workKey(work)} taskId={id} work={work} next="" focusJump={false} narrow={narrow} quiet again={false} sync={sync} onWork={() => {}} />
@@ -1480,7 +1490,7 @@ interface PaneSheet { id: string; label: string; tag?: string; node: React.React
 // A phone shows one part of the workspace at a time; these are the tabs at its foot.
 const PHONE_TABS = [['brief', 'Brief'], ['work', 'Work'], ['chat', 'Chat']] as const;
 
-export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, onUndo, startTab, startThread, onTab, briefHead, record = false, sheets, asker, pager, daily, step, back, named }: {
+export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, onUndo, startTab, startThread, startStep, onTab, briefHead, record = false, sheets, asker, pager, daily, step, back, named }: {
   /** A task's id, or a job's thread ("job-<listingId>", lib/interviews/thread.ts): its steps are tabs of it. */
   taskId: string;
   data: SunriseData;
@@ -1494,6 +1504,8 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
   startTab?: 'brief' | 'work' | 'chat';
   /** The chat to open on (the bubble under the task on the sky was pressed). */
   startThread?: string;
+  /** The step to land on in the work (one of the steps behind its form on the sky was pressed). */
+  startStep?: string;
   /** The phone's tab as it changes, for the address; a wide screen, with no tabs, says 'work'. */
   onTab?: (tab: 'brief' | 'work' | 'chat') => void;
   /** Drawn at the head of the brief: what the page itself knows about the thing (an experiment's picture, notes and flag). */
@@ -1837,7 +1849,7 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
       return {
         id: stepSheetId(one.taskId), label, tag: 'task', ok: !one.open, late: true, title: one.text,
         about: { kind: 'work', label, step: one.taskId },
-        node: <StepSheet key={`${one.taskId}|${one.open}`} step={one} narrow={surfaceWidth < 820} focusJump={cols > 1} busy={stepBusy === one.taskId}
+        node: <StepSheet key={`${one.taskId}|${one.open}`} step={one} narrow={surfaceWidth < 820} focusJump={cols > 1} busy={stepBusy === one.taskId} land={one.taskId === step ? startStep : undefined}
           onDone={() => void stepDone(one, label)} onLetGo={() => onLetGo({ id: one.taskId, listType: one.listType ?? 'have-to-do', short: label, title: one.text, stay: true })} />,
       };
     }),
@@ -2474,7 +2486,7 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
             <div className="srw-work">
               <div className="srp-col" style={zoom !== 1 ? { zoom } : undefined}>
                 {work ? (
-                  <WorkCard key={workKey(work)} taskId={taskId} work={work} next={next} focusJump={focusJump && !verdict && !workAgain} narrow={surfaceWidth < 820} quiet={verdict} again={workAgain} sync={workSync} onWork={setWork} />
+                  <WorkCard key={workKey(work)} taskId={taskId} work={work} next={next} focusJump={focusJump && !verdict && !workAgain} narrow={surfaceWidth < 820} quiet={verdict} again={workAgain} sync={workSync} onWork={setWork} land={startStep} />
                 ) : (
                   <section className="srp-work srp-empty" aria-label="The work">
                     {work === undefined ? <p>Opening…</p> : filling ? (

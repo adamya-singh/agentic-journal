@@ -128,6 +128,14 @@ export function writeWriteup(asked: string, input: unknown, now = new Date(), pr
     writeJsonFileAtomic(file(project), kept);
     return null;
   }
+  const writeup: Writeup = { ...checked(input), updated: now.toISOString() };
+  kept.writeups[id] = writeup;
+  writeJsonFileAtomic(file(project), kept);
+  return writeup;
+}
+
+/** A write-up as given, checked against its limits and its tables; throws what is wrong. */
+function checked(input: unknown): z.infer<typeof schema> {
   const parsed = schema.safeParse(input);
   if (!parsed.success) throw new ExperimentError(parsed.error.issues.map((issue) => `${issue.path.join('.') || 'writeup'}: ${issue.message}`).join(' '));
   for (const part of parsed.data.parts) {
@@ -136,10 +144,14 @@ export function writeWriteup(asked: string, input: unknown, now = new Date(), pr
   }
   const wrong = parsed.data.post ? postProblem(parsed.data.post) : '';
   if (wrong) throw new ExperimentError(wrong);
-  const writeup: Writeup = { ...parsed.data, updated: now.toISOString() };
-  kept.writeups[id] = writeup;
-  writeJsonFileAtomic(file(project), kept);
-  return writeup;
+  return parsed.data;
+}
+
+/** What is wrong with a kept write-up as writeWriteup would take it now, or '' when it fits. For the numbers cleanup, which rewrites text in kept write-ups. */
+export function writeupProblem(kept: unknown): string {
+  const given: Record<string, unknown> = { ...(kept ?? {}) as Record<string, unknown> };
+  delete given.updated;
+  try { checked(given); return ''; } catch (e) { return e instanceof Error ? e.message : String(e); }
 }
 
 /**

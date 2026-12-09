@@ -60,9 +60,15 @@ export function loadThread(id: string, options: { now?: number; waiting?: Thread
   return thread;
 }
 
-/** The workspace id of the adopted thread a task is a step of; null for every other task. */
+/**
+ * The workspace id of the adopted thread an id leads to: the thread a step task belongs to, or the thread itself
+ * when given its own id ("job-<listingId>", as its workspace chat posts). Null for every other task.
+ */
 export function adoptedThreadOf(taskId: string): string | null {
-  const listingId = adoptedListingOf(taskId);
+  const threads = readThreads();
+  const own = listingIdOf(taskId);
+  if (own) return threads[own]?.adoptedAt ? jobThreadId(own) : null;
+  const listingId = adoptedListingOf(taskId, threads);
   return listingId ? jobThreadId(listingId) : null;
 }
 

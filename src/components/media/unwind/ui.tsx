@@ -7,9 +7,7 @@ import { Film, Tv } from 'lucide-react';
 // a few stars, over a plum-to-coral sky.
 
 export const DUSK = 'bg-gradient-to-br from-[#120a26] via-[#3b1d62] to-[#d9706a]';
-export const pill =
-  'inline-flex items-center justify-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 disabled:cursor-not-allowed disabled:opacity-50';
-export const button =
+const button =
   'inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 disabled:cursor-not-allowed disabled:opacity-50';
 export const outline = `${button} border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-white/10 dark:bg-gray-900 dark:text-gray-200 dark:hover:bg-gray-800`;
 export const primary = `${button} bg-[#3b1f5e] text-white hover:bg-[#4a2a73] dark:bg-violet-500 dark:hover:bg-violet-400`;

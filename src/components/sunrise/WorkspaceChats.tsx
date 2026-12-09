@@ -18,6 +18,7 @@ import { SessionPane } from './code-sessions/SessionPane';
 import type { CodeSessions } from './code-sessions/useCodeSessions';
 import { chatWorkCss, DoneWork, LiveWork, workKey } from '../chat-work/ChatWork';
 import { liveDoing } from '@/lib/chat-steps';
+import { AttachImages, chatImagesCss, DraftImages, postChat, SentImages, useChatImages, type ChatImagesDraft } from '../chat-images/ChatImages';
 
 export const CHATS_CSS = `
 .srk{display:flex;flex-direction:column;min-height:0;height:100%;font:13.5px/1.45 var(--sans);color:#22130a}
@@ -145,6 +146,13 @@ button.srk-about:hover{border-color:var(--a)}
 .cols-1 .srk-head{padding:12px 12px 8px 16px}
 /* What OpenClaw is doing in the turn that is out, and what it did for each answer (chat-work/ChatWork.tsx). */
 ${chatWorkCss('.srk', { ink: '#22130a', mid: '#6a4a32', dim: '#8a6a52', line: 'rgba(60,30,10,.16)', accent: 'var(--a)', fail: '#a3361a', term: '#22130a', termInk: '#ffe9d2', mono: 'var(--mono)' })}
+/* Images he sends: waiting above the words, and in the thread (chat-images/ChatImages.tsx). */
+${chatImagesCss(':is(.srk,.srk-mini)', { ink: '#22130a', dim: '#8a6a52', line: 'rgba(60,30,10,.16)', accent: 'var(--a)', ground: '#fff', chip: '#22130a', chipInk: '#fff6ec' })}
+.srk-foot.cim-drop,.srk-mini.cim-drop{outline-offset:-3px}
+.wide .srk-foot .cim-thumbs{padding-top:2px}
+.srk-mini .cim-thumbs{padding:2px 0 2px 42px}
+.srk-box .cim-attach{align-self:center}
+.cols-1 .srk-box .cim-attach{width:44px;height:44px}
 .srk-row .l.doing,.srk-mini .st .doing{display:flex;align-items:center;gap:7px;min-width:0}
 .srk-row .l.doing span,.srk-mini .st .doing span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .srk-row .l.doing em{flex:none;font:10.5px var(--mono);font-style:normal;color:#8a6a52}
@@ -163,15 +171,13 @@ const POLL_OPEN_MS = 5000;
 export const CHAT_SUGGESTIONS = ['What should I do first?', 'How long will this take?', 'What am I missing?'];
 const STATE_WORDS: Record<ChatState, string> = { working: 'Working', waiting: 'Waiting on you', idle: 'Idle' };
 
-async function call<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
+async function answerOf<T>(res: Response): Promise<T> {
   const json = await res.json().catch(() => ({}));
   if (!res.ok || !json.success) throw new Error(json.error || 'That didn’t send.');
   return json.data as T;
 }
-const post = <T,>(body: object) => call<T>('/api/tasks/brief-chat', {
-  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-});
+const call = async <T,>(url: string, init?: RequestInit): Promise<T> => answerOf<T>(await fetch(url, init));
+const post = async <T,>(body: object, images?: File[]) => answerOf<T>(await postChat('/api/tasks/brief-chat', body, images));
 
 /** "just now", "12m ago", "Tue Oct 20 · 9:20 PM". */
 export function chatWhen(iso: string, now = Date.now()): string {
@@ -204,10 +210,13 @@ export interface TaskChats {
   thinking: string | null;
   setThinking: (level: string | null) => void;
   setDraft: (text: string) => void;
+  /** The images waiting to go with the next message from the composer. */
+  images: ChatImagesDraft;
   open: (id: string) => void;
   startNew: () => void;
   back: () => void;
-  send: (text: string, about: ChatSurfaceRef | null) => Promise<void>;
+  /** Sends a message; `withImages` takes the waiting images with it (the composer's Send does, a suggestion does not). */
+  send: (text: string, about: ChatSurfaceRef | null, withImages?: boolean) => Promise<void>;
   /** Stops the turn that is out in the open chat. */
   stop: () => void;
   stopping: boolean;
@@ -225,6 +234,7 @@ export function useTaskChats(taskId: string, watching: boolean): TaskChats {
   const [draft, setDraft] = React.useState('');
   const [sending, setSending] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const images = useChatImages();
   const currentRef = React.useRef(current);
   currentRef.current = current;
   // The model picked for the task's chats, and how hard it thinks. While a pick of his is on its way, a read that
@@ -267,14 +277,17 @@ export function useTaskChats(taskId: string, watching: boolean): TaskChats {
       .catch(() => {});
   }, [unseen, taskId, load]);
 
-  const send = React.useCallback(async (typed: string, about: ChatSurfaceRef | null) => {
+  const send = React.useCallback(async (typed: string, about: ChatSurfaceRef | null, withImages = false) => {
     const text = typed.trim();
+    const files = withImages ? images.files() : [];
     const id = currentRef.current;
-    if (!text || sending || (id && id !== 'new' && thread?.id === id && thread.pending)) return;
+    if ((!text && !files.length) || sending || (id && id !== 'new' && thread?.id === id && thread.pending)) return;
     setSending(true);
     setError(null);
     try {
-      const sent = await post<ChatThreadView>({ action: 'send', taskId, text, ...(id && id !== 'new' ? { threadId: id } : { fresh: true }), ...(about ? { about } : {}) });
+      const sent = await post<ChatThreadView>({ action: 'send', taskId, text, ...(id && id !== 'new' ? { threadId: id } : { fresh: true }), ...(about ? { about } : {}) }, files);
+      // The images went with it; if it did not go, they wait in the composer to be sent again.
+      if (files.length) images.clear();
       reads.current += 1;   // reads still out show the chat from before this message
       // Still where he sent it from: show it. If he has gone back or opened another chat since,
       // he stays there; the message is in its chat.
@@ -290,7 +303,7 @@ export function useTaskChats(taskId: string, watching: boolean): TaskChats {
     } finally {
       setSending(false);
     }
-  }, [taskId, sending, thread, load]);
+  }, [taskId, sending, thread, load, images]);
 
   const [stopping, setStopping] = React.useState(false);
   const stop = React.useCallback(() => {
@@ -325,6 +338,7 @@ export function useTaskChats(taskId: string, watching: boolean): TaskChats {
     waiting: threads.filter((t) => t.state === 'waiting').length,
     working: threads.filter((t) => t.state === 'working').length,
     setDraft,
+    images,
     // Opening the chat that is already the current one (from the strip under a surface) keeps what is loaded.
     open: (id) => { setError(null); if (currentRef.current === id) { void load(); return; } setThread(null); setCurrent(id); },
     startNew: () => { setError(null); setThread(null); setCurrent('new'); },
@@ -392,7 +406,8 @@ export function ChatComposer({ chats, about, oneLine, autoFocus, touch, onShowSu
     el.style.height = 'auto';
     el.style.height = `${el.scrollHeight + 2}px`;
   }, [chats.draft, oneLine]);
-  const submit = () => void chats.send(chats.draft, about);
+  const submit = () => void chats.send(chats.draft, about, true);
+  const { images } = chats;
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     // What is typed here is his message and nothing else: no shortcut of the page sees it.
     e.stopPropagation();
@@ -412,17 +427,21 @@ export function ChatComposer({ chats, about, oneLine, autoFocus, touch, onShowSu
         onChange={(e) => chats.setDraft(e.target.value)}
         onKeyDown={onKeyDown}
         onKeyUp={(e) => e.stopPropagation()}
+        onPaste={images.onPaste}
         enterKeyHint={newlines ? 'enter' : 'send'}
       />
+      <AttachImages draft={images} disabled={chats.sending} />
       {working
         ? <button type="button" className="srk-send stop" disabled={chats.stopping} onClick={chats.stop} title="Stop what OpenClaw is doing in this chat">{chats.stopping ? 'Stopping' : 'Stop'}</button>
-        : <button type="button" className="srk-send" disabled={!chats.draft.trim() || chats.sending || pending} onClick={submit}>Send</button>}
+        : <button type="button" className="srk-send" disabled={(!chats.draft.trim() && !images.list.length) || chats.sending || pending} onClick={submit}>Send</button>}
     </div>
   );
   if (oneLine) return box;
+  const problem = chats.error ?? images.error;
   return (
-    <div className="srk-foot">
-      {chats.error && <p className="srk-err" role="alert">{chats.error}</p>}
+    <div className={`srk-foot${images.dragging ? ' cim-drop' : ''}`} {...images.dropProps}>
+      {problem && <p className="srk-err" role="alert">{problem}</p>}
+      <DraftImages draft={images} />
       {(about || models) && (
         <div className="srk-on">
           {about && <>about <AboutChip about={about} onShow={onShowSurface} /></>}
@@ -464,9 +483,12 @@ const ChatMessage = React.memo(function ChatMessage({ message: m, onShowSurface 
     <>
       <span className={`srk-who ${m.role}`}>{m.role === 'you' ? 'You' : 'OpenClaw'}{m.from === 'app' && <em title="Said in this OpenClaw session outside the Journal"> · in the OpenClaw app</em>}</span>
       {m.work && !m.work.unanswered && <DoneWork work={m.work} />}
-      <div className={`srk-m ${m.role}`}>
-        {m.role === 'openclaw' ? <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdLink}>{m.text}</ReactMarkdown> : m.text}
-      </div>
+      {m.role === 'you' && <SentImages names={m.images} />}
+      {(m.role === 'openclaw' || m.text || !m.images?.length) && (
+        <div className={`srk-m ${m.role}`}>
+          {m.role === 'openclaw' ? <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdLink}>{m.text}</ReactMarkdown> : m.text}
+        </div>
+      )}
       {m.about && <AboutChip about={m.about} onShow={onShowSurface} said />}
       {m.work?.unanswered && <><span className="srk-who openclaw">OpenClaw</span><DoneWork work={m.work} /></>}
     </>
@@ -475,7 +497,8 @@ const ChatMessage = React.memo(function ChatMessage({ message: m, onShowSurface 
   && was.message.at === now.message.at && was.message.about?.kind === now.message.about?.kind && was.message.about?.label === now.message.about?.label
   && was.message.about?.url === now.message.about?.url && was.message.about?.block === now.message.about?.block && was.message.about?.page === now.message.about?.page
   && was.message.about?.step === now.message.about?.step
-  && was.message.from === now.message.from && workKey(was.message.work) === workKey(now.message.work));
+  && was.message.from === now.message.from && workKey(was.message.work) === workKey(now.message.work)
+  && (was.message.images ?? []).join() === (now.message.images ?? []).join());
 
 /**
  * The chats panel: the list, or the one chat that is open. `phone` is the whole Chat tab of a phone's workspace:
@@ -632,7 +655,8 @@ export function MiniChat({ chats, code, about, onOpen }: { chats: TaskChats; cod
   const busy = sessions.find((s) => s.state === 'working');
   // While OpenClaw works, the strip names the step it is on: in the open chat, or else in whichever chat is working.
   const doing = thread?.live ? liveDoing(thread.live).doing : (!thread ? chats.threads.find((t) => t.state === 'working' && t.doing)?.doing : undefined);
-  const status = chats.error ? chats.error
+  const problem = chats.error ?? chats.images.error;
+  const status = problem ? problem
     : doing ? null
     : thread?.pending ? 'OpenClaw is answering…'
       : thread?.error ? thread.error
@@ -643,9 +667,10 @@ export function MiniChat({ chats, code, about, onOpen }: { chats: TaskChats; cod
   const working = chats.working > 0 || !!thread?.pending || !!busy;
   const waiting = chats.waiting > 0 || !!code?.waiting;
   return (
-    <div className="srk-mini">
-      {!chats.error && doing && <div className="st" role="status"><span className="doing"><i className="ocw-spin" aria-hidden="true" /><span>{doing}</span></span><button type="button" onClick={onOpen}>Open</button></div>}
+    <div className={`srk-mini${chats.images.dragging ? ' cim-drop' : ''}`} {...chats.images.dropProps}>
+      {!problem && doing && <div className="st" role="status"><span className="doing"><i className="ocw-spin" aria-hidden="true" /><span>{doing}</span></span><button type="button" onClick={onOpen}>Open</button></div>}
       {status && <div className="st" role="status"><span>{status}</span><button type="button" onClick={onOpen}>Open</button></div>}
+      <DraftImages draft={chats.images} />
       <div className="srk-box">
         <button type="button" className={`srk-orb${working ? ' working' : waiting ? ' waiting' : ''}`} onClick={onOpen} aria-label={`Open the chats${count ? ` (${count})` : ''}`} title="Chats about this task">
           {count > 0 && <em>{count}</em>}

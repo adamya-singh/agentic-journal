@@ -10,6 +10,7 @@
 // Pure: no filesystem, so the route and the tests share it.
 import { z } from 'zod';
 import type { SessionRow } from '@/lib/session-index/types';
+import { readImageNames } from '@/lib/chat-images';
 
 export const FINDER_TEXT_MAX = 1000;
 export const FINDER_TURN_TIMEOUT_MS = 5 * 60_000;
@@ -29,13 +30,14 @@ export interface FinderMessage {
   role: 'you' | 'openclaw';
   text: string;
   at: string;
+  images?: string[];             // his: the images he sent with it (lib/chat-images-store.ts names); `text` may then be ''
   picks?: FinderPick[];          // OpenClaw's: the sessions it named that the index holds, best first
   invented?: number;             // how many uids it gave that the index does not hold (left out)
   loose?: true;                  // OpenClaw's answer was not the JSON asked for: its words are shown, nothing in it can be linked
 }
 
 /** One message as the panel gets it: OpenClaw's picks as session rows, each one the index still holds. */
-export interface FinderMessageView { role: FinderMessage['role']; text: string; at: string; sessions?: SessionRow[]; invented?: number; loose?: true }
+export interface FinderMessageView { role: FinderMessage['role']; text: string; at: string; images?: string[]; sessions?: SessionRow[]; invented?: number; loose?: true }
 
 export interface FinderView {
   messages: FinderMessageView[];
@@ -208,25 +210,27 @@ export function settleFinder(chat: FinderChat, now: Date, serverStartedAt?: numb
 }
 
 /**
- * His message goes in and a turn is out; with no text, his last message is sent again (Retry after a failed turn).
- * Until OpenClaw has answered once, a turn is the first one: it carries the whole brief. Null when there is nothing
- * to send again. Old messages beyond what the panel shows are let go.
+ * His message goes in and a turn is out; with no text, his last message is sent again, with its images (Retry after
+ * a failed turn). A message may be images alone. Until OpenClaw has answered once, a turn is the first one: it
+ * carries the whole brief. Null when there is nothing to send again. Old messages beyond what the panel shows are let go.
  */
-export function startFinderTurn(chat: FinderChat, text: string | null, now: Date): { first: boolean; text: string } | null {
+export function startFinderTurn(chat: FinderChat, text: string | null, now: Date, images: string[] = []): { first: boolean; text: string; images?: string[] } | null {
   const first = !chat.messages.some((m) => m.role === 'openclaw');
   let said = text?.trim() ?? '';
+  let shown = images;
   if (text === null) {
     const last = chat.messages[chat.messages.length - 1];
     if (!last || last.role !== 'you') return null;
     said = last.text;
+    shown = last.images ?? [];
   } else {
-    if (!said) return null;
-    chat.messages.push({ role: 'you', text: said, at: now.toISOString() });
+    if (!said && !shown.length) return null;
+    chat.messages.push({ role: 'you', text: said, at: now.toISOString(), ...(shown.length ? { images: shown } : {}) });
     if (chat.messages.length > MESSAGES_KEPT) chat.messages = chat.messages.slice(-MESSAGES_KEPT);
   }
   chat.pendingSince = now.toISOString();
   chat.error = null;
-  return { first, text: said };
+  return { first, text: said, ...(shown.length ? { images: shown } : {}) };
 }
 
 /** The finder file as it is on disk, read carefully: anything that is not a chat is dropped. */
@@ -243,8 +247,9 @@ export function readFinderFile(raw: unknown): Record<string, FinderChat> {
       const r = m as Partial<FinderMessage> | null;
       if (!r || (r.role !== 'you' && r.role !== 'openclaw') || typeof r.text !== 'string') continue;
       const picks = Array.isArray(r.picks) ? r.picks.filter((p): p is FinderPick => !!p && typeof p.uid === 'string' && typeof p.why === 'string') : [];
+      const images = r.role === 'you' ? readImageNames(r.images) : [];
       messages.push({
-        role: r.role, text: r.text, at: iso(r.at) ?? new Date(0).toISOString(),
+        role: r.role, text: r.text, at: iso(r.at) ?? new Date(0).toISOString(), ...(images.length ? { images } : {}),
         ...(picks.length ? { picks } : {}), ...(typeof r.invented === 'number' && r.invented > 0 ? { invented: r.invented } : {}), ...(r.loose ? { loose: true as const } : {}),
       });
     }

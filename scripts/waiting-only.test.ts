@@ -8,7 +8,7 @@ import { buildTaskBrief, type BriefTaskRef } from '../src/lib/task-brief';
 import type { Task } from '../src/lib/types';
 
 // A task whose own part is done and that only waits on someone outside (task-work `waiting.partDone`) is not
-// overdue once its date passes: the Horizon lists it apart, the brief calls it waiting, the late check skips it.
+// something to do, whatever its date: the Horizon lists it apart, the brief calls it waiting, the late check skips it.
 const root = mkdtempSync(path.join(tmpdir(), 'agentic-journal-waiting-only-'));
 const backend = path.join(root, 'backend');
 const tasksDir = path.join(backend, 'tasks');
@@ -29,7 +29,7 @@ describe('the Horizon', () => {
   const data = buildHorizon({ haveToDo: tasks, wantToDo: [], currentHaveToDoIds: [], completed: [], waitingOnly: new Set(['sent', 'ahead']), now });
 
   test('a past-due task that only waits is listed under waiting, not as overdue', () => {
-    assert.deepEqual(data.waiting.map((i) => [i.id, i.left]), [['sent', 'waiting']]);
+    assert.deepEqual(data.waiting.filter((i) => i.id === 'sent').map((i) => [i.id, i.left]), [['sent', 'waiting']]);
     assert.notEqual(data.waiting[0].zone, 'hold');
     assert.ok(!data.holds.some((i) => i.id === 'sent'));
     assert.ok(!data.stale.some((i) => i.id === 'sent'));
@@ -40,11 +40,16 @@ describe('the Horizon', () => {
     assert.deepEqual(data.holds.map((i) => [i.id, i.zone, i.left]), [['late', 'hold', '2d over']]);
   });
 
-  test('a flagged task still to come is dated as any other', () => {
-    const ahead = data.items.find((i) => i.id === 'ahead');
-    assert.ok(ahead);
-    assert.equal(ahead.zone, 'climb');
-    assert.notEqual(ahead.left, 'waiting');
+  test('a flagged task still to come waits too: it is not something to do before its date either', () => {
+    assert.ok(data.waiting.some((i) => i.id === 'ahead'));
+    assert.ok(!data.items.some((i) => i.id === 'ahead'));
+  });
+
+  test('with who and since when, the waiting item says so', () => {
+    const waits = buildHorizon({ haveToDo: tasks, wantToDo: [], currentHaveToDoIds: [], completed: [], waitingOnly: new Map([['sent', { on: 'Edsel Tan (SpaceX recruiting)', since: '2026-11-28T15:00:00.000Z' }]]), now });
+    const sent = waits.waiting.find((i) => i.id === 'sent');
+    assert.equal(sent?.waitingOn, 'Edsel Tan (SpaceX recruiting)');
+    assert.equal(sent?.waitingSince, '2026-11-28T15:00:00.000Z');
   });
 
   test('without the set nothing changes, and the list is always there', () => {
@@ -71,10 +76,14 @@ describe('the brief', () => {
     assert.equal(late.waiting, undefined);
     assert.equal(late.left, '2d over');
     assert.equal(late.zone, 'hold');
-    const ahead = brief('ahead', new Set(['ahead'])).when;
+    const ahead = brief('ahead').when;
     assert.equal(ahead.waiting, undefined);
     assert.equal(ahead.zone, 'climb');
     assert.equal(brief('sent').when.zone, 'hold');
+  });
+
+  test('a flagged task still to come says waiting as well', () => {
+    assert.equal(brief('ahead', new Set(['ahead'])).when.waiting, true);
   });
 });
 

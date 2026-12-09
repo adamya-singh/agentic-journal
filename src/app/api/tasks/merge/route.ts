@@ -20,7 +20,8 @@ const BodySchema = z.union([
  *     note, to make one task of the two, and answers in a new chat of the merged task.
  *     → { mergeId, intoId, combining }   (combining: OpenClaw was asked)
  * { action: 'undo', mergeId }
- *     Takes that merge back, within half an hour of it. → { fromId, intoId }
+ *     Takes that merge back, within half an hour of it (three days for a fold the Journal made by itself, which the
+ *     merged task's brief offers to take back). → { fromId, intoId }
  */
 export async function POST(request: NextRequest) {
   const parsed = BodySchema.safeParse(await request.json().catch(() => null));

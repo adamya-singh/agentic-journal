@@ -8,7 +8,7 @@ import { runOpenClawAgentTurn } from '@/lib/openclaw-agent';
 import { isOpenClawCliAvailable } from '@/lib/openclaw-cron';
 import type { WorkBlock } from '@/lib/shapes/work';
 import { CHAT_TURN_TIMEOUT_MS, newChatThread, recordChatReply, type TaskChatThread } from '@/lib/task-chat';
-import { buildMergePrompt, mergedBlocks, mergedNotes, readMergeReply, type MergeRecord, type MergeTask } from '@/lib/task-merge';
+import { buildMergePrompt, leadingCanvasLines, mergedBlocks, mergedNotes, readMergeReply, RULE_FOLD_UNDO_MS, type MergeRecord, type MergeTask } from '@/lib/task-merge';
 import { canTransition, leaseLive, setTaskWorkStatus, type TaskWork } from '@/lib/task-work';
 import type { ListType, Task } from '@/lib/types';
 import { scheduleBriefFills } from '../brief-agent/worker';
@@ -62,9 +62,10 @@ function blocksOf(taskId: string, text: string): WorkBlock[] {
 /**
  * Folds the task `fromId` into the task `intoId`, by rule, and starts OpenClaw on making one task of the two.
  * Throws a MergeError when the two cannot be merged now (one is not open, or OpenClaw is in the middle of the
- * task being folded in).
+ * task being folded in). `fold`: the Journal is folding the two by itself because both have this step to do
+ * (lib/task-same-work.ts); the merge is marked as its own, and waits while OpenClaw is in the middle of either task.
  */
-export async function mergeTasks(fromId: string, intoId: string, note: string, now = new Date()): Promise<{ record: MergeRecord; combining: boolean }> {
+export async function mergeTasks(fromId: string, intoId: string, note: string, now = new Date(), fold?: { step: string; href: string }): Promise<{ record: MergeRecord; combining: boolean }> {
   if (fromId === intoId) throw new MergeError('A task cannot be merged into itself.');
   const refs = openTaskRefs();
   const from = refs.find((ref) => ref.task.id === fromId), into = refs.find((ref) => ref.task.id === intoId);
@@ -79,6 +80,13 @@ export async function mergeTasks(fromId: string, intoId: string, note: string, n
   const workFrom = work.records[fromId], workInto = work.records[intoId];
   if (workFrom && (workFrom.status === 'working' || leaseLive(workFrom, now))) {
     throw new MergeError(`OpenClaw is working on ${short(from.task.text)} right now. Merge them when its run is over.`, 409);
+  }
+  // Nobody is waiting on a fold the Journal makes by itself: it also waits for the task that stays to be quiet.
+  if (fold) {
+    settleStaleChatTurns(now, intoId);
+    if (readChatThreads(intoId).some((thread) => thread.pendingSince) || (workInto && (workInto.status === 'working' || leaseLive(workInto, now)))) {
+      throw new MergeError(`OpenClaw is in the middle of ${short(into.task.text)}. The Journal folds them when it is done.`, 409);
+    }
   }
 
   // Everything is read before anything is changed.
@@ -107,6 +115,7 @@ export async function mergeTasks(fromId: string, intoId: string, note: string, n
   const record: MergeRecord = {
     id: `${now.getTime().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
     at: now.toISOString(), fromId, intoId, note,
+    ...(fold ? { by: 'rule' as const, shared: { text: fold.step, href: fold.href } } : {}),
     from: { ...fromTask, listType: from.listType, ...(from.task.projects ? { projects: from.task.projects } : {}), ...(from.task.parentTaskId ? { parentTaskId: from.task.parentTaskId } : {}) },
     into: {
       ...intoTask, listType: into.listType, ...(into.task.projects ? { projects: into.task.projects } : {}),
@@ -119,7 +128,7 @@ export async function mergeTasks(fromId: string, intoId: string, note: string, n
   mutateMerges((file) => { file.records.push(record); });
 
   // 3. The folded-in task leaves the lists the way a task that is let go does, so it can be brought back.
-  await call(letGoRoute, { taskId: fromId, listType: from.listType, reason: `Merged into ${short(into.task.text)}` }, 'The task being folded in');
+  await call(letGoRoute, { taskId: fromId, listType: from.listType, reason: `Merged into ${short(into.task.text)}${fold ? ' by the Journal: one piece of work' : ''}` }, 'The task being folded in');
 
   // 4. Its work: the blocks of both, in the workspace of the task that stays.
   if (blocksFrom.length > 0) {
@@ -186,14 +195,15 @@ export async function mergeTasks(fromId: string, intoId: string, note: string, n
   let combining = false;
   if (isOpenClawCliAvailable()) {
     const thread = newChatThread(intoId, now);
-    thread.title = `Merge ${short(from.task.text)} into this task`.slice(0, 120);
-    thread.messages.push({ role: 'you', text: `Merge ${short(from.task.text)} into this task.${note ? `\n\n${note}` : ''}`, at: now.toISOString() });
+    thread.title = (fold ? `The Journal folded ${short(from.task.text)} into this task` : `Merge ${short(from.task.text)} into this task`).slice(0, 120);
+    // A fold by the Journal: the message that starts the chat is the Journal's note, which says so.
+    thread.messages.push({ role: 'you', text: fold ? note : `Merge ${short(from.task.text)} into this task.${note ? `\n\n${note}` : ''}`, at: now.toISOString() });
     thread.pendingSince = now.toISOString();
     mutateChatThreads((all) => { (all[intoId] ??= []).push(thread); });
     record.threadId = thread.id;
     combining = true;
     const blocks = readBlocks(readHookWorkRecord(intoId)?.body) ?? blocksInto;
-    void combine(record, thread, buildMergePrompt({ into: intoTask, from: fromTask, notes, blocks, left: record.leftBlocks, note, now }), blocks);
+    void combine(record, thread, buildMergePrompt({ into: intoTask, from: fromTask, notes, blocks, left: record.leftBlocks, note, now, ...(fold ? { fold } : {}) }), blocks);
   }
   mutateMerges((file) => {
     const at = file.records.findIndex((kept) => kept.id === record.id);
@@ -223,7 +233,7 @@ async function combine(record: MergeRecord, thread: TaskChatThread, message: str
   try {
     const picks = readTaskPicks(record.intoId);
     const answer = await runOpenClawAgentTurn({ message, sessionKey: thread.sessionKey, timeoutMs: MERGE_TURN_TIMEOUT_MS, ...(picks.model ? { model: picks.model } : {}), ...(picks.thinking ? { thinking: picks.thinking } : {}) });
-    const read = readMergeReply(extractJsonObject(answer), had);
+    const read = readMergeReply(extractJsonObject(answer), had, leadingCanvasLines(record.into.notesMarkdown, record.from.notesMarkdown));
     if (!read) throw new Error('the answer was not the JSON asked for');
     problems.push(...read.problems);
     const now = openTask(record.intoId);
@@ -265,15 +275,16 @@ async function combine(record: MergeRecord, thread: TaskChatThread, message: str
 }
 
 /**
- * Takes a merge back, soon after it was made: the folded-in task returns to its list with its chats, work and
- * what OpenClaw waited on, and the task that stayed is as it was. What was done in the merged task since
- * (anything he typed, OpenClaw's rewrite) is undone with it.
+ * Takes a merge back, soon after it was made (within half an hour; three days for a fold the Journal made by
+ * itself, which he finds in the merged task rather than as it happens): the folded-in task returns to its list
+ * with its chats, work and what OpenClaw waited on, and the task that stayed is as it was. What was done in the
+ * merged task since (anything he typed, OpenClaw's rewrite) is undone with it.
  */
 export async function undoMerge(mergeId: string, now = new Date()): Promise<MergeRecord> {
   const record = readMerge(mergeId);
   if (!record) throw new MergeError('That merge is not on file.', 404);
   if (record.undoneAt) throw new MergeError('That merge was already taken back.', 409);
-  if (now.getTime() - Date.parse(record.at) > UNDO_WITHIN_MS) throw new MergeError('That merge is too old to take back here. The folded-in task can still be restored from what was let go.', 409);
+  if (now.getTime() - Date.parse(record.at) > (record.by === 'rule' ? RULE_FOLD_UNDO_MS : UNDO_WITHIN_MS)) throw new MergeError('That merge is too old to take back here. The folded-in task can still be restored from what was let go.', 409);
   mutateMerges((file) => {
     const kept = file.records.find((candidate) => candidate.id === record.id);
     if (kept) kept.undoneAt = now.toISOString();

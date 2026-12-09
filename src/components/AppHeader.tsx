@@ -25,11 +25,8 @@ const NAV_LINKS = [
 // Pages under a main link, and pages no main link covers. The phone menu lists them too, because the app
 // added to the Home Screen has no URL bar or back button.
 const SUB_LINKS: Partial<Record<string, readonly { href: string; label: string }[]>> = {
-  '/media': [
-    { href: '/media/feed', label: 'Feed' },
-    { href: '/media/unwind', label: 'Unwind' },
-    { href: '/media/tbpn', label: 'Diet TBPN' },
-  ],
+  // Pretrain, Unwind and Library are tabs of /media; the player pages are reached from there.
+  '/media': [{ href: '/media/tbpn', label: 'Diet TBPN' }],
   '/jobs': [
     { href: '/jobs/overview', label: 'Overview' },
     { href: '/jobs/interviews', label: 'Interviews' },

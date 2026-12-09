@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { Check, ChevronDown, Link2, Loader2, Search, SkipForward, X } from 'lucide-react';
 import { AppHeader } from '@/components/AppHeader';
 import { clock, feedApi } from '@/components/media/feed/api';
-import { KeepOnDisk } from '@/components/media/MediaDownloads';
+import { KeepOnDisk } from '@/components/media/unwind/KeepOnDisk';
 import { UnwindPlayer } from '@/components/media/unwind/UnwindPlayer';
 import { DUSK, DuskSky, PosterImg, Progress, minutesLabel, outline, primary } from '@/components/media/unwind/ui';
 import type { WatchView } from '@/lib/media/unwind-view';
@@ -161,7 +161,7 @@ export default function WatchPage() {
         <nav aria-label="Breadcrumb" className="mb-4 flex flex-wrap gap-1.5 text-sm text-gray-500">
           <Link href="/media" className="text-violet-700 hover:underline dark:text-violet-300">Media</Link>
           <span aria-hidden>/</span>
-          <Link href="/media/unwind" className="text-violet-700 hover:underline dark:text-violet-300">Unwind</Link>
+          <Link href="/media?tab=unwind" className="text-violet-700 hover:underline dark:text-violet-300">Unwind</Link>
           {v && (
             <>
               <span aria-hidden>/</span> <span className="font-medium text-gray-900 dark:text-gray-100">{v.show.title}</span>
@@ -208,7 +208,7 @@ export default function WatchPage() {
                   <button type="button" onClick={() => void go(next.key, true)} className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-sm font-semibold text-[#3b1f5e]">
                     <SkipForward size={15} /> Play next
                   </button>
-                  <Link href="/media/unwind" className="rounded-full border border-white/30 px-4 py-2 text-sm font-semibold hover:bg-white/10">Done for tonight</Link>
+                  <Link href="/media?tab=unwind" className="rounded-full border border-white/30 px-4 py-2 text-sm font-semibold hover:bg-white/10">Back to Unwind</Link>
                 </div>
               )}
               <div className="mt-4 flex flex-wrap justify-between gap-4">

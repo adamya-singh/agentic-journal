@@ -58,8 +58,9 @@ export interface TaskWork {
   grant: TaskWorkGrant;
   lease?: TaskWorkLease;
   attempted?: { what: string; at: string; itemId?: string };   // set before an outward act, cleared after
-  // partDone: his part of the task is finished and only this wait is left, so its date no longer counts as overdue.
-  waiting?: { on: string; since: string; checkAfter: string; checks: number; partDone?: boolean };
+  // partDone: his part of the task is finished and only this wait is left, so the task shows as waiting whatever
+  // its date (part-done.ts). step: on a job's thread, the step whose tab said so (else every step of the job).
+  waiting?: { on: string; since: string; checkAfter: string; checks: number; partDone?: boolean; step?: string };
   items: NeedsYouItem[];
   failures: number;                 // runs in a row that ended without an outcome
   lastError?: string;
@@ -390,7 +391,10 @@ export function nextWaiting(record: TaskWork, said: string, now: Date, checkAfte
   const since = same ? record.waiting!.since : now.toISOString();
   const checks = same ? record.waiting!.checks : 0;
   const at = Math.max(Date.parse(checkAfter ?? replyCheckAfter(since, checks)), now.getTime() + 3600_000);
-  return { on, since, checks, checkAfter: new Date(at).toISOString(), ...(same && record.waiting!.partDone ? { partDone: true } : {}) };
+  return {
+    on, since, checks, checkAfter: new Date(at).toISOString(),
+    ...(same && record.waiting!.partDone ? { partDone: true } : {}), ...(same && record.waiting!.step ? { step: record.waiting!.step } : {}),
+  };
 }
 
 // ───────────── which task is next ─────────────

@@ -2,8 +2,11 @@
 // browser is shared), holds first, then tasks due in the next two weeks, then undated ones, then the head of
 // the far side. A task is filled again when it changes, after a few days, or when Adamya presses Refresh. Any
 // other open task is filled when he opens it, ahead of the queue.
+// Each pass, and after each fill, two open tasks that the stored fills show to be one piece of work are folded
+// into one (lib/task-same-work.ts), at most one fold a pass.
 import {
   buildBriefAgentPrompt,
+  fillFingerprint,
   queueFills,
   validateAgentReply,
   BRIEF_PROMPT_VERSION,
@@ -22,10 +25,16 @@ import { HEAD_SIZE } from '@/lib/far-side/rank';
 import { loadRuleBrief, openTaskRefs } from '../brief/build';
 import { nextWorkRecord, workHash } from '@/lib/hook-work';
 import type { WorkBlock } from '@/lib/shapes/work';
-import { mutateHookWorkRecords } from '../hook-work/store';
-import { adoptedListingOf } from '../../jobs/thread/store';
-import { mutateAgentRecords, readAgentRecord, type StoredAgentRecord } from './store';
+import { mutateHookWorkRecords, readHookWorkRecords } from '../hook-work/store';
+import { adoptedListingOf, readThreads } from '../../jobs/thread/store';
+import { mutateAgentRecords, readAgentRecord, readAgentRecords, type StoredAgentRecord } from './store';
 import { readHookWorkRecord } from '../hook-work/store';
+import { readBlocks } from '@/lib/hook-work';
+import { findSameWork, pickStaying, sameWork, sameWorkNote, type SameWorkCandidate } from '@/lib/task-same-work';
+import { splitProgress, type MergeRecord } from '@/lib/task-merge';
+import { readChatThreads } from '../brief-chat/store';
+import { readPastedTabs } from '../workspace-tabs/store';
+import { keptApart, readMergeFile } from '../merge/store';
 
 const HORIZON_DAYS = 14;
 const SCHEDULE_THROTTLE_MS = 5 * 60_000;
@@ -35,7 +44,7 @@ const BROWSER_BUSY_RETRY_MS = 3 * 60_000;
 const browserBusy = () => jobBrowserBusy() || taskWorkLeaseLive();
 
 const STATE = Symbol.for('agentic-journal.brief-agent-worker');
-type WorkerState = { running: boolean; lastScheduleAt: number; wake: ReturnType<typeof setTimeout> | null };
+type WorkerState = { running: boolean; lastScheduleAt: number; wake: ReturnType<typeof setTimeout> | null; folding?: boolean };
 function state(): WorkerState {
   const g = globalThis as { [STATE]?: WorkerState };
   g[STATE] ??= { running: false, lastScheduleAt: 0, wake: null };
@@ -79,19 +88,33 @@ export function scheduleBriefFills(opts: { force?: string; opened?: string } = {
   try {
     const open = new Map(openTaskRefs().map((r) => [r.task.id, r.task]));
     const ids = candidateTaskIds(now);
+    // A change to where a task stands (a job step's thread progress) or to the work in its workspace has it filled
+    // again, as an edit to the task does.
+    const progress = stepProgress();
+    const workAt = new Map(Object.values(readHookWorkRecords()).filter((work) => work.body !== null).map((work) => [work.taskId, work.updatedAt]));
     mutateAgentRecords((records) => {
       for (const id of Object.keys(records)) {
         if (open.has(id)) continue;
         keepStepWork(id, records[id]);
         delete records[id];
       }
-      queueFills(records, { open, background: ids, force: opts.force, opened: opts.opened, now });
+      queueFills(records, { open, background: ids, force: opts.force, opened: opts.opened, now, progress, workAt });
     });
   } catch (error) {
     console.error('Brief fill scheduling failed:', error);
     return;
   }
   void runWorker();
+}
+
+/** The progress of each adopted job thread, by the task id of each of its steps. */
+export function stepProgress(threads = readThreads()): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const record of Object.values(threads)) {
+    if (!record.adoptedAt || !record.progress?.trim()) continue;
+    for (const step of record.steps ?? []) out.set(step, record.progress);
+  }
+  return out;
 }
 
 function nextQueued(records: Record<string, StoredAgentRecord>, now: Date): StoredAgentRecord | null {
@@ -105,19 +128,21 @@ function nextQueued(records: Record<string, StoredAgentRecord>, now: Date): Stor
 async function runWorker(): Promise<void> {
   const s = state();
   if (s.running) return;
-  if (!isOpenClawCliAvailable()) {
-    // Nothing here can run a fill. Left queued, a brief said "OpenClaw is looking" for good and
-    // its card polled every 8 s; failed, it says why and is queued again once an hour.
-    const finishedAt = new Date().toISOString();
-    mutateAgentRecords((records) => {
-      for (const r of Object.values(records)) {
-        if (r.status === 'queued') Object.assign(r, { status: 'failed', finishedAt, error: 'OpenClaw isn’t available on this machine.' });
-      }
-    });
-    return;
-  }
   s.running = true;
   try {
+    // Tasks already one piece of work by their stored fills are folded first; at most one fold a pass.
+    let folded = (await foldSameWork()) !== null;
+    if (!isOpenClawCliAvailable()) {
+      // Nothing here can run a fill. Left queued, a brief said "OpenClaw is looking" for good and
+      // its card polled every 8 s; failed, it says why and is queued again once an hour.
+      const finishedAt = new Date().toISOString();
+      mutateAgentRecords((records) => {
+        for (const r of Object.values(records)) {
+          if (r.status === 'queued') Object.assign(r, { status: 'failed', finishedAt, error: 'OpenClaw isn’t available on this machine.' });
+        }
+      });
+      return;
+    }
     for (;;) {
       const now = new Date();
       const record = mutateAgentRecords((records) => nextQueued(records, now));
@@ -129,9 +154,68 @@ async function runWorker(): Promise<void> {
         return;
       }
       await fillOne(record.taskId);
+      if (!folded) folded = (await foldSameWork({ only: record.taskId })) !== null;
     }
   } finally {
     s.running = false;
+  }
+}
+
+/** How much of his own work a task holds: his version of its work, what he wrote in its chats, the pages he
+ *  added to it, the lines of its Progress log. Which of two folded tasks stays is decided by it. */
+function hisWork(task: { id: string; notesMarkdown?: string }): number {
+  const own = readHookWorkRecord(task.id);
+  const blocks = own?.by === 'you' ? (readBlocks(own.body)?.length ?? 0) : 0;
+  const said = readChatThreads(task.id).reduce((n, thread) => n + thread.messages.filter((m) => m.role === 'you' && !m.from).length, 0);
+  return blocks + said + readPastedTabs(task.id).length + splitProgress(task.notesMarkdown).progress.length;
+}
+
+/**
+ * Folds two open tasks that are one piece of work into one, with the merge he uses himself (app/api/tasks/merge):
+ * the rule part at once, OpenClaw's combining after, a merge he can take back from the merged task. Only tasks
+ * with a stored fill are read; `only` limits it to pairs with that task (its fill was just stored). Never a pair
+ * he took apart, never while OpenClaw is in the middle of either (the merge waits then), never when the worker is
+ * switched off, and at most one fold a call. The merge made, or null.
+ */
+export async function foldSameWork(opts: { only?: string; now?: Date } = {}): Promise<MergeRecord | null> {
+  if (briefAgentDisabled()) return null;
+  const s = state();
+  if (s.folding) return null;
+  s.folding = true;
+  try {
+    const now = opts.now ?? new Date();
+    const refs = openTaskRefs();
+    const records = readAgentRecords();
+    if (opts.only && !records[opts.only]?.layer) return null;
+    const threads = readThreads();
+    const candidates: SameWorkCandidate[] = refs
+      .filter((ref) => records[ref.task.id]?.layer)
+      .map((ref) => ({ task: { ...ref.task, listType: ref.listType }, layer: records[ref.task.id]!.layer, excluded: adoptedListingOf(ref.task.id, threads) !== null }));
+    const merges = readMergeFile();
+    const found = findSameWork(candidates, { only: opts.only, apart: (a, b) => keptApart(a, b, merges) });
+    if (!found) return null;
+    const position = new Map(refs.map((ref, index) => [ref.task.id, index]));
+    const side = (c: SameWorkCandidate) => ({ c, work: hisWork(c.task), position: position.get(c.task.id) ?? 0 });
+    const { into, from } = pickStaying(side(found.a), side(found.b));
+    // The step as the task that stays says it.
+    const shared = sameWork(into.c, from.c) ?? found.shared;
+    const note = sameWorkNote(into.c.task, from.c.task, shared);
+    // Imported here: the merge itself schedules fills through this module.
+    const { MergeError, mergeTasks } = await import('../merge/merge');
+    try {
+      const { record } = await mergeTasks(from.c.task.id, into.c.task.id, note, now, { step: shared.text, href: shared.href });
+      console.log(`brief worker: folded “${from.c.task.text}” into “${into.c.task.text}” (both: ${shared.href})`);
+      return record;
+    } catch (error) {
+      if (error instanceof MergeError) console.warn(`brief worker: “${from.c.task.text}” and “${into.c.task.text}” are one piece of work, not folded yet: ${error.message}`);
+      else console.error('brief worker: a fold failed:', error);
+      return null;
+    }
+  } catch (error) {
+    console.error('brief worker: looking for tasks that are one piece of work failed:', error);
+    return null;
+  } finally {
+    s.folding = false;
   }
 }
 
@@ -167,6 +251,9 @@ async function fillOne(taskId: string): Promise<void> {
     const r = records[taskId];
     if (r) Object.assign(r, { status: 'running', startedAt: now.toISOString(), error: null, runId });
   });
+  // What this fill reads, so its layer says what it was made from.
+  const jobProgress = stepProgress().get(taskId) ?? null;
+  const madeOf = { fingerprint: fillFingerprint(ref.task, jobProgress), at: now.toISOString() };
 
   const others = refs
     .filter((r) => r.task.id !== taskId)
@@ -175,6 +262,7 @@ async function fillOne(taskId: string): Promise<void> {
     brief, task: ref.task, otherTasks: others, now,
     previousHook: readAgentRecord(taskId)?.layer?.hook ?? null,
     userWork: readHookWorkRecord(taskId)?.body ?? null,
+    jobProgress,
   });
 
   let outcome: { layer: NonNullable<StoredAgentRecord['layer']> } | { error: string };
@@ -211,7 +299,7 @@ async function fillOne(taskId: string): Promise<void> {
     delete r.runId;
     if ('layer' in outcome) {
       // Actions are numbered per fill; a new fill starts with none done.
-      Object.assign(r, { status: 'done', finishedAt, error: null, failures: 0, layer: outcome.layer, doneActions: [], promptVersion: BRIEF_PROMPT_VERSION });
+      Object.assign(r, { status: 'done', finishedAt, error: null, failures: 0, layer: outcome.layer, doneActions: [], promptVersion: BRIEF_PROMPT_VERSION, layerOf: madeOf });
     } else {
       Object.assign(r, { status: 'failed', finishedAt, error: outcome.error, failures: r.failures + 1 });
     }

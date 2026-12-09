@@ -57,6 +57,14 @@ const specSchema = z.object({
   baseline: z.object({ label: z.string().trim().min(1).max(60), runs: z.array(z.string().trim().min(1).max(200)).min(1).max(8) }).strict().optional(),
 }).strict();
 
+/** What is wrong with a kept charts entry as the store would take it now (its limits), or '' when it fits. For the numbers cleanup, which rewrites text in kept entries. */
+export function chartsSpecProblem(entry: unknown): string {
+  const spec: Record<string, unknown> = { ...(entry ?? {}) as Record<string, unknown> };
+  delete spec.at;
+  const parsed = specSchema.safeParse(spec);
+  return parsed.success ? '' : parsed.error.issues.map((issue) => `${issue.path.join('.') || 'charts'}: ${issue.message}`).join(' ');
+}
+
 /** The charts chosen for an experiment itself, or null when none were. */
 export function readChartsSpec(id: string, project: string = FIRST_PROJECT): ChartsSpec | null {
   const entry = readKept(project).charts[id];
