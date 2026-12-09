@@ -29,10 +29,13 @@ const RELOCATION: [RegExp, string][] = [
 ];
 const PRODUCTION = /\/home\/openclaw\/(projects|agent-skills|\.openclaw)\/|(127\.0\.0\.1|localhost):3000\b/;
 
-/** The files git knows in `repo` under `parts` (tracked, or new and not ignored). */
+/** Compiled Python: made by a run, never a source, and it carries the paths of the folder it was compiled in. */
+const COMPILED = /(^|\/)__pycache__\/|\.py[co]$/;
+
+/** The files git knows in `repo` under `parts` (tracked, or new and not ignored), compiled Python left out. */
 const gitFiles = (repo: string, parts: string[]) =>
   execFileSync('git', ['-C', repo, 'ls-files', '-co', '--exclude-standard', ...parts], { encoding: 'utf-8' })
-    .split('\n').filter((rel) => rel && fs.statSync(path.join(repo, rel), { throwIfNoEntry: false })?.isFile());
+    .split('\n').filter((rel) => rel && !COMPILED.test(rel) && fs.statSync(path.join(repo, rel), { throwIfNoEntry: false })?.isFile());
 
 function copy(from: string, to: string): void {
   fs.mkdirSync(path.dirname(to), { recursive: true });

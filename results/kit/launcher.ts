@@ -79,15 +79,41 @@ const portTaken = () => new Promise<boolean>((resolve) => {
 
 const stopScope = () => spawnSync('systemctl', ['--user', 'stop', `${UNIT}.scope`], { stdio: 'ignore' });
 
-/** Takes the one test Journal's lock; a lock whose process is gone is taken over, with the scope it left. */
-function lock(): void {
+/**
+ * Tries to take the one test Journal's lock; a lock whose process is gone is taken over, with the scope it left.
+ * The pid of a live holder when it cannot.
+ */
+function tryLock(): string | null {
   try {
     fs.writeFileSync(LOCK, String(process.pid), { flag: 'wx' });
+    return null;
   } catch {
     const holder = fs.readFileSync(LOCK, 'utf-8');
-    if (fs.existsSync(`/proc/${holder}`)) throw new Error(`another test Journal holds ${LOCK} (pid ${holder})`);
+    if (holder && fs.existsSync(`/proc/${holder}`)) return holder;
     fs.writeFileSync(LOCK, String(process.pid));
     stopScope();
+    return null;
+  }
+}
+
+const WAIT_MS = 5 * 60_000;
+
+/**
+ * Takes the lock once no deploy runs and no other test Journal holds it, waiting up to five minutes for both (said
+ * once), then fails.
+ */
+async function lock(): Promise<void> {
+  const until = Date.now() + WAIT_MS;
+  let said = false;
+  for (;;) {
+    const deploy = deployRunning();
+    const holder = deploy ? null : tryLock();
+    if (!deploy && !holder) return;
+    const why = deploy ? 'a deploy is running' : `another test Journal holds ${LOCK} (pid ${holder})`;
+    if (Date.now() >= until) throw new Error(why);
+    if (!said) console.log(`results: ${why}; waiting up to five minutes`);
+    said = true;
+    await new Promise((resolve) => setTimeout(resolve, 2000));
   }
 }
 
@@ -135,9 +161,8 @@ function journalEnv(scratch: string, mode: JournalMode): string[] {
  * agent scenario: agent turns reach the runner. The switches named in `mode.on` (e.g. LATE_CHECK) stay on.
  */
 export async function startJournal(scratch: string, mode: JournalMode = {}): Promise<Journal> {
-  if (deployRunning()) throw new Error('a deploy is running');
   fs.mkdirSync(RUNS, { recursive: true });
-  lock();
+  await lock();
   try {
     if (await portTaken()) throw new Error(`something already listens on ${PORT}`);
     buildHome();
