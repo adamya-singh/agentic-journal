@@ -799,6 +799,12 @@ describe('job application state', () => {
         createdAt: now,
         updatedAt: now,
       };
+      // The same, but its last error is an older run's, from before Submit was clicked: it is not repeated to him.
+      data.applications['stranded-old'] = {
+        ...data.applications.stranded,
+        listingId: 'stranded-old',
+        lastError: { code: 'page-load', message: 'An older timeout.', occurredAt: '2020-01-01T00:00:00.000Z', retryable: true },
+      };
       // Live run -> untouched.
       data.applications['saved-old'] = {
         listingId: 'saved-old',
@@ -820,6 +826,7 @@ describe('job application state', () => {
       'saved-new',
       'starred',
       'stranded',
+      'stranded-old',
     ]);
 
     const data = store.readJobApplicationsStore();
@@ -866,8 +873,10 @@ describe('job application state', () => {
 
     const stranded = data.applications.stranded;
     assert.equal(stranded.status, 'awaiting-user-input');
-    assert.ok(stranded.questions.some((question) =>
-      question.prompt === 'Confirm whether this application was submitted' && question.helpText?.startsWith('Greenhouse returned 422.')));
+    const asked = (id: string) => data.applications[id].questions.find((question) => question.prompt === 'Confirm whether this application was submitted');
+    assert.match(asked('stranded')?.helpText ?? '', /^Submit was clicked .+ and no confirmation was seen\. That run then reported: Greenhouse returned 422\. /);
+    assert.equal(data.applications['stranded-old'].status, 'awaiting-user-input');
+    assert.match(asked('stranded-old')?.helpText ?? '', /^Submit was clicked .+ and no confirmation was seen\. The worker did not try again/);
 
     const live = data.applications['saved-old'];
     assert.equal(live.status, 'in-progress');
@@ -882,6 +891,7 @@ describe('job application state', () => {
     assert.equal(readFileSync(path.join(jobsDir, 'applications.json'), 'utf8'), before);
     await store.mutateJobApplicationsStore((data) => {
       delete data.applications.stranded;
+      delete data.applications['stranded-old'];
     });
   });
 

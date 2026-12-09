@@ -316,12 +316,12 @@ export async function processJob(fetcher: typeof fetch = fetch) {
     }
   }
 }
-/** Holds `amount` against the local monthly allowance before a paid request. */
-function reserveBudget(amount: number, exhausted: string) {
+/** Holds `amount` against the local monthly allowance (or a smaller `limit`) before a paid request. */
+function reserveBudget(amount: number, exhausted: string, limit = MONTHLY_LIMIT) {
   return withLock(() => {
     const s = readState(),
       month = billingMonth();
-    if ((s.usage[month] || 0) + amount > MONTHLY_LIMIT) throw new Error(exhausted);
+    if ((s.usage[month] || 0) + amount > limit) throw new Error(exhausted);
     s.usage[month] = (s.usage[month] || 0) + amount;
     writeJson('state.json', s);
     return month;
@@ -336,12 +336,13 @@ function settleBudget(month: string, reserved: number, actual: number) {
   });
 }
 // Post lookup (GET /2/tweets) is billed per returned post at X's listed post-read rate.
-const LOOKUP_COST = 0.005;
+export const LOOKUP_COST = 0.005;
 /**
  * Fetches MP4 links for saved posts imported before video variants were requested.
  * Only video/GIF media gain a `video` URL; everything else in the source is kept.
+ * `limit`: the month's usage these lookups may not take it past (the daily pass keeps to half the allowance).
  */
-export async function refreshVideoLinks(postIds: string[], fetcher: typeof fetch = fetch) {
+export async function refreshVideoLinks(postIds: string[], fetcher: typeof fetch = fetch, limit = MONTHLY_LIMIT) {
   const accountId = await withLock(() => {
     const s = readState();
     if (!s.accountId || !credentials().accessToken) throw new Error('Connect X first.');
@@ -357,6 +358,7 @@ export async function refreshVideoLinks(postIds: string[], fetcher: typeof fetch
     const month = await reserveBudget(
       batch.length * LOOKUP_COST,
       'The local monthly allowance is exhausted. Video links were not fetched.',
+      limit,
     );
     const found = await fetchPostMedia(batch, fetcher);
     await settleBudget(month, batch.length * LOOKUP_COST, found.size * LOOKUP_COST);

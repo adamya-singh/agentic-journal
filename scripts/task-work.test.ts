@@ -452,6 +452,56 @@ describe('waiting on a reply', () => {
     assert.match(r.items[0].text, /^No reply from SoCam since \w{3} \d+\. Follow up, or stop waiting\?$/);
   });
 
+  test('sinceWritten reads the day a written wait gives, and none when it gives none', () => {
+    const now = new Date(2026, 11, 9, 15);
+    const noon = (y: number, m: number, d: number) => new Date(y, m, d, 12).toISOString();
+    assert.equal(lib.sinceWritten('SoCam (since Nov 13)', now), noon(2026, 10, 13));
+    assert.equal(lib.sinceWritten('SoCam, since Dec 20', now), noon(2025, 11, 20));
+    assert.equal(lib.sinceWritten('SoCam (since September 2, 2025)', now), noon(2025, 8, 2));
+    assert.equal(lib.sinceWritten('SoCam since 2026-12-01', now), noon(2026, 11, 1));
+    assert.equal(lib.sinceWritten('SoCam', now), undefined);
+    assert.equal(lib.sinceWritten('SoCam (since forever)', now), undefined);
+  });
+
+  test('a wait he wrote in the notes is watched, not handed: the reply is looked for and nothing else', async () => {
+    const notes = 'Asked SoCam for the refund.\n\n## Progress\n- **Waiting on:** SoCam (since Nov 30)';
+    const written = '2026-11-30';
+    writeFileSync(path.join(tasksDir, 'have-to-do.json'), JSON.stringify({ _comment: '', tasks: [
+      { id: 'boom', text: 'Get the rent credit from Boom', notesMarkdown: notes },
+      { id: 'mine', text: 'Pick the lenses', notesMarkdown: '## Progress\n- **Waiting on:** my decision' },
+    ] }));
+    const now = new Date(2026, 11, 9, 15);
+    actions.reconcileTaskWork(now);
+    assert.equal(rec('mine'), undefined);
+    const r = rec('boom')!;
+    assert.deepEqual([r.status, r.reason, r.grant, r.handedAt], ['waiting', 'reply-check', 'watch', undefined]);
+    assert.equal(lib.localDay(new Date(r.waiting!.since)), written);
+    assert.equal(r.waiting!.on, 'SoCam');
+    assert.equal(r.waiting!.checkAfter, new Date(now.getTime() + H).toISOString());
+    const view = (await json(await viewRoute.GET(new NextRequest('http://localhost/api/tasks/work?taskId=boom')))).body.data;
+    assert.equal(view.handed, false);
+
+    const c = actions.claimTaskWork(later(now, 2 * H))!;
+    assert.deepEqual([c.taskId, c.reason, c.grant], ['boom', 'reply-check', 'watch']);
+    assert.match(c.rules.at(-1)!, /^Watch only: .*SoCam/);
+    for (const update of [
+      { action: 'progress', did: 'No reply yet' },
+      { action: 'propose', approvals: [{ text: 'Nudge SoCam', detail: { to: 'help@socam.example', body: 'Any news?' } }] },
+      { action: 'attempted', what: 'Nudged SoCam' },
+      { action: 'continue' },
+    ]) {
+      const res = await json(await post(updateRoute, { taskId: 'boom', token: c.lease.token, ...update }));
+      assert.equal(res.status, 403, update.action);
+    }
+    const res = await json(await post(updateRoute, { taskId: 'boom', token: c.lease.token, action: 'waiting', on: 'SoCam' }));
+    assert.equal(res.status, 200);
+    assert.equal(JSON.parse(readFileSync(path.join(tasksDir, 'have-to-do.json'), 'utf-8')).tasks[0].notesMarkdown, notes);
+
+    // Handed over later, it gets the full grant.
+    actions.handTaskWork('boom', true);
+    assert.equal(rec('boom')!.grant, 'act-with-approval');
+  });
+
   test('progress with waitingOn from a chat starts the watch; empty stops it; off and working are left alone', async () => {
     const res = await json(await post(progressRoute, { taskId: 'boom', did: 'Emailed Boom twice', waitingOn: 'Boom support' }));
     assert.equal(res.status, 200);

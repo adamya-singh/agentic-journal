@@ -41,6 +41,7 @@ import {
   type TaskWorkRef,
   type TaskWorkStatus,
   grantStanding, standingFollowUp, standingLeft, standingRule,
+  handedToOpenClaw, replyCheckAfter, sinceWritten, watchRule, withoutSince, WATCH_REFUSED,
 } from '@/lib/task-work';
 import { sortCounts, sortDomain } from '@/lib/task-sort';
 import { loadTaskBrief, openTaskRefs } from '../brief/build';
@@ -237,7 +238,7 @@ export function claimTaskWork(now = new Date()) {
     waiting: r.waiting ?? null,
     failures: r.failures,
     lastError: r.lastError ?? null,
-    rules: [...TASK_WORK_RULES, ...(standingRule(r) ? [standingRule(r)!] : [])],
+    rules: [...TASK_WORK_RULES, ...[standingRule(r), watchRule(r)].filter((rule): rule is string => !!rule)],
     handedFor: r.handedFor?.text ?? null,
     standing: r.standing ? { to: r.standing.to, subject: r.standing.subject ?? null, left: standingLeft(r) } : null,
     compassForAgents: compassForAgents(),
@@ -289,6 +290,9 @@ export function updateTaskWork(body: TaskWorkUpdate, now = new Date()) {
   const task = workTask(body.taskId);
   return mutateTaskWork((data) => {
     const record = requireTaskWorkLease(data.records[body.taskId], body.token, now);
+    if (record.grant === 'watch' && WATCH_REFUSED.includes(body.action)) {
+      throw new TaskWorkError(`Adamya did not hand this task over: a run only looks for the reply and tells him (waiting, ask, looks-done, rest), never \`${body.action}\``, 403);
+    }
     const closing = body.action !== 'attempted' && body.action !== 'progress';
     if (closing && record.attempted && body.action !== 'retry' && body.action !== 'release') {
       throw new TaskWorkError('An outward act was attempted and not reported: post progress first (or retry / release)');
@@ -514,7 +518,7 @@ export function answerTaskWork(body: TaskWorkAnswer, now = new Date()) {
 export function taskWorkView(asked: string, now = new Date()) {
   const taskId = workId(asked);
   const record = readTaskWorkFile().records[taskId] ?? null;
-  return { taskId, record, summary: taskWorkSummary(record ?? undefined, now) };
+  return { taskId, record, summary: taskWorkSummary(record ?? undefined, now), handed: handedToOpenClaw(record) };
 }
 
 export interface SweepView {
@@ -597,9 +601,7 @@ export function setSweepEnabled(enabled: boolean, now = new Date()): SweepView {
  * empty waitingOn stops the wait. Left alone while a run is working on it (the run reports through its update)
  * and when Adamya said hands off.
  */
-export function noteChatProgress(
-  asked: string, waitingOn: string | undefined, now = new Date(), partDone = false, step?: string, said = 'a chat said',
-): void {
+export function noteChatProgress(asked: string, waitingOn: string | undefined, now = new Date(), partDone = false, step?: string): void {
   if (waitingOn === undefined) return;
   const taskId = workId(asked);
   const task = workTask(taskId);
@@ -614,7 +616,7 @@ export function noteChatProgress(
     if (on && waitsOnAdamya(on)) {
       // Waiting on Adamya himself: nobody outside to look for a reply from, so he is asked instead.
       if (!record) {
-        record = data.records[taskId] = createTaskWork('needs-you', { reason: 'handed', grant: 'act-with-approval', why: `${said} it waits on Adamya`, now });
+        record = data.records[taskId] = createTaskWork('needs-you', { reason: 'handed', grant: 'act-with-approval', why: `a chat said it waits on Adamya`, now });
         record.handedAt = at;
       }
       waitOnAdamya(record, on, now);
@@ -630,13 +632,13 @@ export function noteChatProgress(
       return;
     }
     if (!record) {
-      record = data.records[taskId] = createTaskWork('waiting', { reason: 'handed', grant: 'act-with-approval', why: `${said} it waits on ${on}`, now });
+      record = data.records[taskId] = createTaskWork('waiting', { reason: 'handed', grant: 'act-with-approval', why: `a chat said it waits on ${on}`, now });
       record.handedAt = at;
     } else if (record.status === 'needs-you' && pendingItems(record).length > 0) {
       // A question for him is open (a step took place?): it stays. The wait is kept beside it, so once he has
       // answered the reply checks carry on (answerTaskWork).
     } else if (record.status !== 'waiting') {
-      setTaskWorkStatus(record, 'waiting', `${said} it waits on ${on}`, now);
+      setTaskWorkStatus(record, 'waiting', `a chat said it waits on ${on}`, now);
     }
     // A new party starts the clock now (a chat records this right after sending). The same party said again keeps
     // its clock, its checks and what was said of it before (nextWaiting).
@@ -699,18 +701,37 @@ export function clearThreadWait(threadId: string, why: string, now = new Date())
 function unwatchedWaits(records: Record<string, TaskWork>): { taskId: string; on: string }[] {
   return openTaskRefs().flatMap(({ task }) => {
     const on = parseProgress(task.notesMarkdown).waitingOn?.trim();
-    return on && !records[workId(task.id)] ? [{ taskId: task.id, on }] : [];
+    // A wait on Adamya himself is his own note: there is no reply to look for.
+    return on && !records[workId(task.id)] && !waitsOnAdamya(on) ? [{ taskId: task.id, on }] : [];
+  });
+}
+
+/**
+ * A wait written in his notes that no record watches: its reply is looked for, and nothing else. He did not hand the
+ * task over, so the record is watch-only (no draft, no email proposed, no line written into his notes), and the wait
+ * keeps the day his notes give ("(since Nov 13)"), else it starts now.
+ */
+function watchWrittenWait(taskId: string, said: string, now: Date): void {
+  const task = workTask(taskId);
+  const on = withoutSince(said) || said;
+  if (!task) return;
+  mutateTaskWork((data) => {
+    if (data.records[taskId]) return;
+    const record = data.records[taskId] = createTaskWork('waiting', { reason: 'reply-check', grant: 'watch', why: `its notes say it waits on ${on}`, now });
+    const since = sinceWritten(said, now) ?? now.toISOString();
+    const checkAfter = new Date(Math.max(Date.parse(replyCheckAfter(since, 0)), now.getTime() + 3600_000)).toISOString();
+    record.waiting = { on, since, checks: 0, checkAfter };
+    record.fingerprint = taskFingerprint(task);
   });
 }
 
 /**
  * Recovers runs whose lease ran out, asks after long silences, turns waits on Adamya into questions, and forgets
  * tasks that are no longer open (their records and sort verdicts). An open task whose notes say it waits on someone
- * and that has no record gets its reply checks scheduled.
+ * and that has no record gets its reply looked for (watchWrittenWait).
  */
 export function reconcileTaskWork(now = new Date()): { changed: boolean; pruned: string[] } {
-  // Their reply checks are scheduled as a chat's Progress line schedules them; his notes are left as they are.
-  for (const { taskId, on } of unwatchedWaits(readTaskWorkFile().records)) noteChatProgress(taskId, on, now, false, undefined, 'its notes said');
+  for (const { taskId, on } of unwatchedWaits(readTaskWorkFile().records)) watchWrittenWait(taskId, on, now);
   const open = new Set([...openTaskRefs(), ...liveJobRefs()].map((r) => r.task.id));
   // A record with a live lease stays until its run reports, so the browser stays marked as taken.
   const gone = (records: Record<string, TaskWork>) => Object.keys(records).filter((id) => !open.has(id) && !leaseLive(records[id], now));

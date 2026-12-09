@@ -240,7 +240,17 @@ async function syncUnwind(client: ArrClient, r: Acquisition, remote: ArrTitle) {
     };
   });
 }
-const RESEARCH_MS = 6 * 60 * 60_000;
+/** The waits before each search again for what is still missing: 6 hours, a day, three days, then weekly. */
+export const RESEARCH_GAPS_MS = [6, 24, 72, 168].map((h) => h * 60 * 60_000);
+/**
+ * Whether what is still missing may be searched for again now: the wait grows with each search again (`researches`,
+ * none on a record stored before it was kept). Pure.
+ */
+export function researchDue(r: Pick<Acquisition, 'searchedAt' | 'researchedAt' | 'researches'>, now = Date.now()): boolean {
+  const last = r.researchedAt ?? r.searchedAt;
+  const gap = RESEARCH_GAPS_MS[Math.min(r.researches ?? 0, RESEARCH_GAPS_MS.length - 1)];
+  return !last || now - Date.parse(last) > gap;
+}
 type ArrEpisode = { id: number; seasonNumber: number; monitored: boolean; hasFile?: boolean; airDateUtc?: string };
 /**
  * A queue entry the manager keeps only because its files are already in the library: blocked as "already imported"
@@ -336,13 +346,12 @@ export async function reconcileAcquisitions(c = stackConfig()) {
         return q.seriesId === remote.id && (season === undefined || latest.seasons.includes(season));
       });
       // A search that left something he wants missing (a film with no file, an aired episode of a wanted season with
-      // none) is repeated after a while instead of leaving it missing forever; at most once per RESEARCH_MS.
-      const lastSearch = latest.researchedAt ?? latest.searchedAt;
+      // none) is repeated after a while instead of leaving it missing forever, less and less often (researchDue).
       const stale =
         latest.searchedRevision === latest.revision &&
         (latest.kind === 'film' ? !latest.items.length : missing.length > 0) &&
         !queue.length &&
-        (!lastSearch || Date.now() - Date.parse(lastSearch) > RESEARCH_MS);
+        researchDue(latest);
       const waiting = latest.kind === 'series' && !searchSeasons.length;
       if (
         ready &&
@@ -356,10 +365,13 @@ export async function reconcileAcquisitions(c = stackConfig()) {
           const r = s.requests[latest.id];
           if (r.revision !== latest.revision) return;
           r.searchedRevision = r.revision;
-          if (again) r.researchedAt = new Date().toISOString();
-          else {
+          if (again) {
+            r.researchedAt = new Date().toISOString();
+            r.researches = (r.researches ?? 0) + 1;
+          } else {
             r.searchedAt = new Date().toISOString();
             r.researchedAt = undefined;
+            r.researches = undefined;
           }
         });
         if (latest.kind === 'film')

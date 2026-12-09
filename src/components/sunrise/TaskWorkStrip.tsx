@@ -5,7 +5,7 @@
 // oldest first: an email to approve (its exact recipient and words, which he can edit), a question, "Looks done",
 // "Did this go out?". His yes to "Looks done" closes the task through the brief's own Done.
 import React from 'react';
-import { STANDING_FOLLOW_UP_LIMIT, type NeedsYouDetail, type NeedsYouItem, type TaskWork, type TaskWorkStatus } from '@/lib/task-work';
+import { handedToOpenClaw, STANDING_FOLLOW_UP_LIMIT, type NeedsYouDetail, type NeedsYouItem, type TaskWork, type TaskWorkStatus } from '@/lib/task-work';
 import type { DoneReceipt } from '@/app/api/tasks/done-at/apply';
 
 export const TASK_WORK_CSS = `
@@ -71,7 +71,7 @@ export const TASK_WORK_CSS = `
 .cols-1 .srx-hint{font-size:13.5px}
 `;
 
-export interface TaskWorkView { taskId: string; record: TaskWork | null; summary: string }
+export interface TaskWorkView { taskId: string; record: TaskWork | null; summary: string; handed?: boolean }
 export interface TaskWorkState {
   /** undefined while the first read is out; null when it failed. */
   view: TaskWorkView | null | undefined;
@@ -356,7 +356,9 @@ export function TaskWorkStrip({ taskId, work, onMarkDone, onStepDone, folded, ex
   if (view === null) return <p className="srx-err">Could not read what OpenClaw is doing on this task.</p>;
   const record = view.record;
   const status = record?.status;
-  const active = !!status && ACTIVE.includes(status);
+  // A watch-only record (a wait he wrote in the notes) is not his hand-over: he can still hand it over, or stop it.
+  const active = handedToOpenClaw(record);
+  const watching = record?.grant === 'watch' && !!status && ACTIVE.includes(status);
 
   const hand = async (on: boolean) => {
     setSwitching(true);
@@ -413,6 +415,9 @@ export function TaskWorkStrip({ taskId, work, onMarkDone, onStepDone, folded, ex
           title={active ? 'OpenClaw stops working on this task until you hand it back' : 'OpenClaw takes the next step it can, and asks before it sends anything'}>
           {switching ? 'Saving…' : active ? 'Hands off' : 'Hand to OpenClaw'}
         </button>
+        {watching && (
+          <button type="button" className="srp-chip" disabled={switching} onClick={() => void hand(false)} title="OpenClaw stops looking for the reply your notes say this waits on">Stop looking</button>
+        )}
         {status === 'queued' && (
           <button type="button" className="srp-chip" disabled={switching} onClick={() => void startNow()} title="Starts OpenClaw’s run now instead of at its next check">Start now</button>
         )}

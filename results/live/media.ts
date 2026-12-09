@@ -1,4 +1,5 @@
 import type { BookmarkMediaIndex, BookmarkSource, BookmarkState, BookmarkTranscripts } from '@/lib/bookmarks/types';
+import type { DailyVideosFile } from '@/lib/bookmarks/daily-videos';
 import { jobOff } from '../kit/jobs';
 import { LABELS_PATH, parseLabels } from '../kit/labels';
 import { rateReading } from '../kit/rate';
@@ -233,12 +234,22 @@ export const checks: LiveCheck[] = [
       const sources = ctx.json<Record<string, BookmarkSource>>('bookmarks/sources.json') ?? {};
       const files = ctx.json<BookmarkMediaIndex>('bookmarks/media.json') ?? {};
       const transcripts = ctx.json<BookmarkTranscripts>('bookmarks/transcripts.json') ?? {};
-      const videos = Object.values(sources).flatMap((post) => post.media.flatMap((m, i) => (m.type === 'photo' ? [] : [`${post.id}:${i}`])));
-      const lacking = videos.filter((key) => !files[key] || !(key in transcripts)).length;
+      // What the job marked as never to be had (the post is gone or has no video, the file is gone) is not lacking.
+      const failures = ctx.json<DailyVideosFile>('bookmarks/daily-videos.json')?.failures ?? {};
+      const all = Object.values(sources).flatMap((post) => post.media.flatMap((m, i) => (m.type === 'photo' ? [] : [`${post.id}:${i}`])));
+      const done = (key: string) => !!files[key] && key in transcripts;
+      const lost = all.filter((key) => !done(key) && failures[key]?.final).length;
+      const videos = all.length - lost;
+      const lacking = all.filter((key) => !done(key) && !failures[key]?.final).length;
       const lastSaved = latest(Object.values(files).map((file) => file.savedAt));
-      if (!lacking) return { state: 'arriving', detail: `All ${plural(videos.length, 'bookmarked video')} have a file and a transcript.`, lastArrivedAt: lastSaved };
+      const notHad = lost ? ` ${num(lost)} could not be had.` : '';
+      if (!lacking) return { state: 'arriving', detail: `All ${plural(videos, 'bookmarked video')} that can be had have a file and a transcript.${notHad}`, lastArrivedAt: lastSaved };
       const saved = lastSaved ? ` None saved since ${day(lastSaved)}.` : '';
-      return { state: 'not-arriving', detail: `${num(lacking)} of ${plural(videos.length, 'bookmarked video')} lack a file or a transcript.${saved}`, lastArrivedAt: lastSaved };
+      return {
+        state: 'not-arriving',
+        detail: `${num(lacking)} of ${plural(videos, 'bookmarked video')} are still to be saved (a file or a transcript).${notHad}${saved}`,
+        lastArrivedAt: lastSaved,
+      };
     },
   },
 ];

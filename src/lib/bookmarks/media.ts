@@ -28,14 +28,22 @@ export function localMediaFile(postId: string, index: number) {
   }
 }
 
+/** Free bytes on the disk that holds the saved videos. */
+export function freeBytes(): number {
+  const s = fs.statfsSync(mediaDir());
+  return s.bavail * s.bsize;
+}
+
 /**
  * Downloads the MP4 of every video/GIF in the given posts that is not saved yet.
  * Sequential and free (X's video CDN needs no API call); failures are reported, not retried.
+ * With `room.minFreeBytes`, free space is checked before each file and the downloads stop (`stoppedFree`) below it.
  */
 export async function downloadVideos(
   postIds: string[],
   fetcher: typeof fetch = fetch,
   onProgress: (line: string) => void = () => {},
+  room: { minFreeBytes?: number; free?: () => number } = {},
 ) {
   const account = readState().accountId;
   const sources = readSources();
@@ -46,12 +54,22 @@ export async function downloadVideos(
     );
   });
   fs.mkdirSync(mediaDir(), { recursive: true, mode: 0o700 });
-  const result = { saved: 0, skipped: 0, failed: [] as string[], errors: [] as { key: string; reason: string }[], bytes: 0 };
+  const result = {
+    saved: 0, skipped: 0, failed: [] as string[], errors: [] as { key: string; reason: string }[], bytes: 0,
+    stoppedFree: undefined as number | undefined,
+  };
   for (const item of wanted) {
     const key = mediaKey(item.postId, item.index);
     if (readMediaIndex()[key] && localMediaFile(item.postId, item.index)) {
       result.skipped++;
       continue;
+    }
+    if (room.minFreeBytes) {
+      const free = (room.free ?? freeBytes)();
+      if (free < room.minFreeBytes) {
+        result.stoppedFree = free;
+        break;
+      }
     }
     if (new URL(item.url).hostname !== 'video.twimg.com') {
       result.failed.push(`${key} (unexpected host)`);

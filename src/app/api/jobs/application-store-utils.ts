@@ -596,6 +596,18 @@ function askWhetherSubmitted(application: JobApplicationRecord, helpText: string
   setApplicationStatus(application, 'awaiting-user-input', now);
 }
 
+/**
+ * What is known of a Submit never confirmed: when it was clicked, and the error its run reported after that (an
+ * error from before the click is an older run's, so it is left out).
+ */
+function submitNotConfirmed(application: JobApplicationRecord): string {
+  const at = application.submissionAttemptedAt!;
+  const when = new Date(at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const error = application.lastError;
+  const sameRun = !!error?.message && Date.parse(error.occurredAt) >= Date.parse(at);
+  return `Submit was clicked ${when} and no confirmation was seen.${sameRun ? ` That run then reported: ${error!.message}` : ''}`;
+}
+
 /** A run produced a real outcome, or Adamya stepped in: failures no longer run in a row. */
 export function resetApplicationFailureStreak(application: JobApplicationRecord): void {
   delete application.failureStreak;
@@ -646,7 +658,7 @@ export async function reconcileStaleJobApplicationLeases(): Promise<StaleLeaseRe
       if (strandedAfterSubmit(application)) {
         askWhetherSubmitted(
           application,
-          `${application.lastError?.message ? `${application.lastError.message} ` : ''}The worker had clicked Submit before this, so it did not try again: answer “submitted” if it went in, or “retry” to let it apply again.`,
+          `${submitNotConfirmed(application)} The worker did not try again: answer “submitted” if it went in, or “retry” to let it apply again.`,
           nowIso,
         );
         reconciled.push({ listingId: application.listingId });

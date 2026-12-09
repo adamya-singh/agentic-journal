@@ -19,6 +19,7 @@ import { allocatedBytes, admission, storageStatus } from '../src/lib/media/acqui
 import {
   reconcileAcquisitions,
   guardDownloads,
+  researchDue,
   stackHealth,
 } from '../src/lib/media/acquisition-worker.ts';
 import {
@@ -666,7 +667,7 @@ test('new series waits for Sonarr episodes before SeasonSearch, and an empty sea
   assert.deepEqual(searches(), [1, 2, 1, 2]);
 });
 
-test('an aired episode a season pack lacked is searched for again, at most once per six hours', async () => {
+test('an aired episode a season pack lacked is searched for again after six hours, then after a day', async () => {
   await requestAcquisition('tt1000002', [1, 2]);
   const stack = {
     // Season 1 is on disk but its episode 3; episode 4 has not aired; season 2 is on disk.
@@ -693,6 +694,33 @@ test('an aired episode a season pack lacked is searched for again, at most once 
   assert.equal(stack.commands.length, 3);
   assert.equal(readAcquisitions().requests.tt1000002.searchedAt, searchedAt);
   assert.ok(readAcquisitions().requests.tt1000002.researchedAt);
+  assert.equal(readAcquisitions().requests.tt1000002.researches, 1);
+  // The next search again waits a day, not six hours.
+  await withAcquisitions((s) => {
+    s.requests.tt1000002.researchedAt = new Date(Date.now() - 7 * 60 * 60_000).toISOString();
+  });
+  await reconcileAcquisitions();
+  assert.equal(stack.commands.length, 3);
+  await withAcquisitions((s) => {
+    s.requests.tt1000002.researchedAt = new Date(Date.now() - 25 * 60 * 60_000).toISOString();
+  });
+  await reconcileAcquisitions();
+  assert.equal(stack.commands.length, 4);
+  assert.equal(readAcquisitions().requests.tt1000002.researches, 2);
+});
+
+test('what can never be found is searched for again less and less often: 6 hours, a day, three days, then weekly', () => {
+  const H = 60 * 60_000;
+  const now = Date.parse('2026-12-09T12:00:00Z');
+  const ago = (hours: number) => new Date(now - hours * H).toISOString();
+  // A record stored before the count was kept reads as never searched again.
+  assert.equal(researchDue({ searchedAt: ago(5) }, now), false);
+  assert.equal(researchDue({ searchedAt: ago(7) }, now), true);
+  const waits = [1, 2, 3, 4, 9].map((researches) =>
+    [6, 24, 72, 168, 400].find((hours) => researchDue({ searchedAt: ago(1000), researchedAt: ago(hours + 0.5), researches }, now)),
+  );
+  assert.deepEqual(waits, [24, 72, 168, 168, 168]);
+  assert.equal(researchDue({}, now), true);
 });
 
 test('queue entries for seasons he does not want, or left over after import, neither flag nor hold a title', async () => {

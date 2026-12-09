@@ -8,7 +8,8 @@ import type { ListType } from '@/lib/types';
 
 export type TaskWorkStatus = 'queued' | 'working' | 'waiting' | 'needs-you' | 'resting' | 'off';
 export type TaskWorkReason = 'handed' | 'reply-check' | 'answered' | 'sweep' | 'retry';
-export type TaskWorkGrant = 'prepare' | 'act-with-approval';
+// watch: he never handed it over; its notes say it waits on someone, so a run only looks for the reply and tells him.
+export type TaskWorkGrant = 'watch' | 'prepare' | 'act-with-approval';
 /** Who caused a change. Only Adamya turns a task off or back on. */
 export type TaskWorkActor = 'adamya' | 'worker' | 'journal';
 
@@ -331,7 +332,8 @@ export function askAfterSilence(record: TaskWork, now: Date): boolean {
   if (!replyCheckDue(record, now)) return false;
   const w = record.waiting!;
   if (now.getTime() - Date.parse(w.since) < TASK_WORK_SILENCE_LIMIT_MS) return false;
-  addItem(record, 'question', `No reply from ${w.on} since ${shortDay(w.since)}. Follow up, or stop waiting?`, now);
+  const followUp = record.grant === 'watch' ? 'Hand it to OpenClaw to follow up' : 'Follow up';
+  addItem(record, 'question', `No reply from ${w.on} since ${shortDay(w.since)}. ${followUp}, or stop waiting?`, now);
   setTaskWorkStatus(record, 'needs-you', `no reply from ${w.on} in three weeks`, now);
   return true;
 }
@@ -352,6 +354,26 @@ const WAITS_ON_HIM: readonly RegExp[] = [
 /** The party without a trailing "(since Nov 14)" or ", since Nov 13". */
 export function withoutSince(text: string): string {
   return text.replace(/\s*(?:\(\s*since\b[^)]*\)?|[,;–—-]\s*since\b.*)\s*$/i, '').trim();
+}
+
+const MONTH_NAMES = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+/**
+ * The day a "waiting on" says it started ("SoCam (since Nov 13)", ", since Nov 13, 2026", "since 2026-11-13"), as an
+ * ISO time at local noon; undefined when it says none. A day with no year is the latest one not after `now`.
+ */
+export function sinceWritten(text: string, now: Date): string | undefined {
+  const iso = /\bsince\s+(\d{4})-(\d{2})-(\d{2})\b/i.exec(text);
+  const named = /\bsince\s+([a-z]{3})[a-z]*\.?\s+(\d{1,2})(?:,?\s+(\d{4}))?\b/i.exec(text);
+  let date: Date | undefined;
+  if (iso) date = new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]), 12);
+  else if (named && MONTH_NAMES.includes(named[1].toLowerCase())) {
+    const month = MONTH_NAMES.indexOf(named[1].toLowerCase());
+    date = new Date(named[3] ? Number(named[3]) : now.getFullYear(), month, Number(named[2]), 12);
+    if (!named[3] && date.getTime() > now.getTime()) date.setFullYear(date.getFullYear() - 1);
+  }
+  if (!date || Number.isNaN(date.getTime()) || date.getTime() > now.getTime()) return undefined;
+  return date.toISOString();
 }
 
 /**
@@ -513,6 +535,20 @@ export function standingRule(record: TaskWork): string | null {
   const left = standingLeft(record);
   if (left === 0) return `Standing permission: all ${STANDING_FOLLOW_UP_LIMIT} follow-ups to ${s.to} were sent. Send nothing more there; ask Adamya what to do next.`;
   return `Standing permission: Adamya allowed follow-ups to ${s.to} in the thread of the email he approved, without asking again (${left} left). Use it only on a reply check that found no reply, at most once per run and not within three days of the last message: post \`attempted\` with followUp { to, subject, body } and no itemId, send exactly those words as a reply in that thread, then post \`progress\`. A short, polite nudge in his voice that adds nothing new. Anything else (a new recipient, a new request, an offer, a deadline) still needs \`propose\`.`;
+}
+
+/** Whether he handed the task to OpenClaw (still on): a watch-only record is not handed. */
+export function handedToOpenClaw(record: TaskWork | null | undefined): boolean {
+  return !!record && record.grant !== 'watch' && ['queued', 'working', 'waiting', 'needs-you'].includes(record.status);
+}
+
+/** The updates a watch-only run may not post: they act outward, ask to, or write into his notes. */
+export const WATCH_REFUSED: readonly string[] = ['attempted', 'progress', 'propose', 'continue'];
+
+/** The extra rule a run gets on a task he never handed over (grant `watch`). */
+export function watchRule(record: TaskWork): string | null {
+  if (record.grant !== 'watch') return null;
+  return `Watch only: Adamya did not hand this task over. Its notes say it waits on ${record.waiting?.on ?? 'someone'}, so look for that reply and nothing else: if it came, tell him with \`ask\` (one line on what it said) or \`looks-done\`; if not, close with \`waiting\`. Do not prepare anything, propose an email, act outward or post \`progress\` (his notes are his).`;
 }
 
 /** Handed to the run verbatim with every claim. */

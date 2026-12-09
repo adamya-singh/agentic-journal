@@ -28,6 +28,7 @@ export interface Acquisition {
   searchedRevision?: number;
   searchedAt?: string; // when the search for what he asked was sent; a later search for what is still missing leaves it
   researchedAt?: string; // when what was still missing was last searched for again
+  researches?: number; // searches again since searchedAt (none when absent): each waits longer (researchDue)
   updatedAt: string;
 }
 export interface StorageStatus {

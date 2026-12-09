@@ -6,7 +6,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { initialState, readSources, writeJson } from '../src/lib/bookmarks/store.ts';
-import { noteFailure, planDay, readDailyVideos, saveBookmarkVideosIfDue, type DailyVideosFile } from '../src/lib/bookmarks/daily-videos.ts';
+import {
+  DAILY, lookupRoom, noteFailure, planDay, readDailyVideos, saveBookmarkVideosIfDue, type DailyVideosFile,
+} from '../src/lib/bookmarks/daily-videos.ts';
+import { downloadVideos } from '../src/lib/bookmarks/media.ts';
+import { billingMonth } from '../src/lib/bookmarks/sync.ts';
 import type { BookmarkSource } from '../src/lib/bookmarks/types.ts';
 
 const post = (id: string, savedRank: number, media: BookmarkSource['media']): BookmarkSource => ({
@@ -37,10 +41,47 @@ test('a day takes the newest bookmarks first, within each cap, and skips what is
   const day = planDay({ sources, accountId: '42', saved: (k) => saved.has(k), transcripts: { '4:0': { text: '', model: 'm', transcribedAt: '' } }, failures, caps: CAPS });
   assert.deepEqual(day.lookups, ['2', '1']);
   assert.deepEqual(day.downloads, ['7']);
-  // 5 (a failure that may pass) then 3, until the three minutes are reached; 4 has its transcript.
-  assert.deepEqual(day.transcribe.map((v) => v.key), ['5:0', '3:0']);
+  // 5 (a failure that may pass); 3 would take the day past its three minutes, so it waits; 4 has its transcript.
+  assert.deepEqual(day.transcribe.map((v) => v.key), ['5:0']);
   const other = planDay({ sources: sourcesOf(post('9', 1, [video(true)])), accountId: '43', saved: () => false, transcripts: {}, failures: {}, caps: CAPS });
-  assert.deepEqual(other, { lookups: [], downloads: [], transcribe: [] });
+  assert.deepEqual(other, { lookups: [], downloads: [], transcribe: [], tooLong: [], unknown: [] });
+});
+
+test('the day never runs past its minutes: a video that would is left for a later day, one longer than a day needs him', () => {
+  // Newest first: 2 min, 2 min (would make 4 of 3), 4 min (longer than a day), no length from X (its file says 1 min),
+  // no length anywhere.
+  const sources = sourcesOf(
+    post('1', 5, [video(true, 2)]),
+    post('2', 4, [video(true, 2)]),
+    post('3', 3, [video(true, 4)]),
+    post('4', 2, [{ type: 'video', video: 'https://video.twimg.com/v.mp4' }]),
+    post('5', 1, [{ type: 'animated_gif', video: 'https://video.twimg.com/v.mp4' }]),
+  );
+  const probed: string[] = [];
+  const lengthOf = (key: string) => {
+    probed.push(key);
+    return key === '4:0' ? 60 : undefined;
+  };
+  const day = planDay({ sources, accountId: '42', saved: () => true, transcripts: {}, failures: {}, caps: CAPS, lengthOf });
+  assert.deepEqual(day.transcribe.map((v) => [v.key, v.seconds]), [['1:0', 120], ['4:0', 60]]);
+  assert.deepEqual(day.tooLong, ['3:0']);
+  // The day was full after post 4: post 5 is not probed or judged today.
+  assert.deepEqual([day.unknown, probed], [[], ['4:0']]);
+  const next = planDay({ sources, accountId: '42', saved: () => true, transcripts: { '1:0': { text: '', model: 'm', transcribedAt: '' }, '4:0': { text: '', model: 'm', transcribedAt: '' } }, failures: {}, caps: CAPS, lengthOf });
+  assert.deepEqual([next.transcribe.map((v) => v.key), next.unknown], [['2:0'], ['5:0']]);
+});
+
+test('X lookups: 30 a day at most, and never past half of the month\'s allowance', () => {
+  assert.equal(DAILY.lookups, 30);
+  assert.equal(lookupRoom(0), 30);
+  assert.equal(lookupRoom(2.4), 20);
+  assert.equal(lookupRoom(2.499), 0);
+  assert.equal(lookupRoom(2.5), 0);
+  assert.equal(lookupRoom(4.9), 0);
+  // Worst case in a month: the job's whole half, $2.50, and his own syncs keep the other $2.50.
+  let used = 0;
+  for (let d = 0; d < 31; d++) used += lookupRoom(used) * 0.005;
+  assert.ok(used <= 2.5 + 1e-9 && used > 2.49, String(used));
 });
 
 test('a failure that will not change is final at once; any other after three tries', () => {
@@ -77,6 +118,29 @@ afterEach(() => {
   delete process.env.X_CLIENT_SECRET;
   delete process.env.BOOKMARK_VIDEOS_DISABLED;
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('free space is checked before each download: they stop once it runs low', async () => {
+  writeJson('sources.json', sourcesOf(post('1', 1, [video(true)]), post('2', 2, [video(true)]), post('3', 3, [video(true)])));
+  const free = [10, 10, 4];
+  const result = await downloadVideos(['3', '2', '1'], (async () => new Response(new Uint8Array(1000))) as typeof fetch, () => {}, {
+    minFreeBytes: 5,
+    free: () => free.shift()!,
+  });
+  assert.deepEqual([result.saved, result.stoppedFree], [2, 4]);
+});
+
+test('the daily pass makes no X lookup when the month has used half of the allowance', async () => {
+  writeJson('state.json', { ...initialState(), accountId: '42', username: 'reader', budgetConfirmed: true, usage: { [billingMonth()]: 2.5 } });
+  writeJson('sources.json', sourcesOf(post('1', 1, [video(false)])));
+  const calls: string[] = [];
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    calls.push(String(input));
+    return Response.json({ data: [] });
+  }) as typeof fetch;
+  await saveBookmarkVideosIfDue();
+  assert.equal(calls.length, 0);
+  assert.equal(readDailyVideos().failures['1:0'], undefined);
 });
 
 test('the daily pass saves what it can once a day, and does not ask again for a post X has no video for', async () => {
