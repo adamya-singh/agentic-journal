@@ -18,5 +18,13 @@ export default {
       expect(shown(bluefin) && shown(copperline), 'Interviews does not list every process that heard back.');
       expect(shown(bluefin)!.notes.some((n) => n.title === 'Recruiter call'), 'Interviews does not show the note you saved on its process.');
     },
+    async 'the agent writes a post-mortem'(d) {
+      const bluefin = await appliedJob(d, 'Bluefin Analytics');
+      await employerEmails(d, { listingId: bluefin, stage: 'interview' });
+      const file = await d.agentFile('interviews/bluefin-post-mortem.md', '# Round 1\n\nThe SQL question took too long; practise window functions.\n');
+      await d.journal('interviews.ts', 'note', '--process', `listing:${bluefin}`, '--title', 'Round 1 post-mortem', '--kind', 'post-mortem', '--file', file);
+      const process = ((await d.get('/api/jobs/interviews')).data.processes as Process[]).find((p) => p.listingId === bluefin);
+      expect(process?.notes.some((n) => n.title === 'Round 1 post-mortem'), 'Interviews does not show the post-mortem the agent wrote on its process.');
+    },
   },
 } satisfies AppCheck;
