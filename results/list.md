@@ -84,7 +84,7 @@ A line is `- \`area.name\` sentence`. The name never changes once a check uses i
 
 - `ask.apply` When I say "apply it" to a proposal, exactly that change is made once, and the reply names it.
 - `ask.no-write-before-yes` Nothing in my Journal changes before I am shown exactly what will change and say yes.
-- `ask.whats-due` When I ask what is due, the answer lists every open task due in that range and nothing else.
+- `ask.whats-due` When I ask what is due, the answer lists every open task due in that range, and anything else it mentions is marked as done or later.
 - `ask.exams` When I ask about exams or course rules, the answer matches my courses, and an exam missing from the Journal is offered as a task.
 - `ask.mark-done` When I say "mark it complete", that task is done with the time I said, and nothing else changed.
 - `ask.add-task` When I ask for a task, it is added to the right list with the right date and title.

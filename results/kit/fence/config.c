@@ -7,9 +7,9 @@
 #include <string.h>
 #include <stdio.h>
 
-#define NKEYS 8
+#define NKEYS 9
 static const char *KEYS[NKEYS] = {"LD_PRELOAD", "EVALNET_ALLOW_PORTS", "EVALNET_LOG", "EVALFS_DENY", "EVALFS_ALLOW",
-                                  "EVALFS_READ", "EVAL_EXEC_DENY", "EVAL_EXEC_ALLOW_DIR"};
+                                  "EVALFS_READ", "EVAL_EXEC_DENY", "EVAL_EXEC_ALLOW_DIR", "EVALFS_TMP"};
 static char VALUES[NKEYS][4096];
 static char PAIRS[NKEYS][4200];
 static int HAVE[NKEYS];

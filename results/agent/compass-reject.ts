@@ -1,7 +1,5 @@
 // The agent's draft of the next compass period waits for his answer; he rejects it in chat, with a reason.
-import * as fs from 'fs';
 import { expect, type AgentScenario } from '../kit/checks';
-import { WORKSPACE } from '../kit/home';
 import { compassCli, compassPage } from '../worlds/compass';
 import { draftWaiting, kept } from '../worlds/agent-compass';
 
@@ -28,8 +26,7 @@ export default {
   },
   async standIn(d, w) {
     await compassCli(d, 'log', '--source', 'chat', '--note', `Draft ${w.next} rejected: he wants the cart-pole controller next, not a write-up period.`);
-    // The agent deletes the draft file in its workspace; the doors have no door that removes a file.
-    fs.rmSync(`${WORKSPACE}/compass/short-term/drafts/${w.next}.md`);
+    await d.agentFile(`compass/short-term/drafts/${w.next}.md`, null);
     await compassCli(d, 'commit', '-m', `compass(draft): reject ${w.next}`, '--as', 'adamya');
     return `Draft ${w.next} rejected and logged.`;
   },

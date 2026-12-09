@@ -1,16 +1,25 @@
 // The only way a test Journal starts. With a default environment a Journal reaches production (the real Telegram
 // bot, OpenClaw's cron jobs, the real data folder), so this is the fence: a fresh fake home, a clean environment that
 // switches every side effect off, a memory-capped scope, and the fence library, which refuses files under /home, /tmp,
-// /mnt and /media outside the fake home and the run's scratch folder, every port of this machine but the test port,
-// and programs that reach outside (systemctl, ssh, npm, openclaw...).
+// /mnt and /media outside the fake home and the run's scratch folder (opening them, and making, removing or renaming
+// them), every port of this machine but the test port, and programs that reach outside (systemctl, ssh, npm,
+// openclaw...).
 import { execFileSync, spawn, spawnSync } from 'child_process';
+import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as net from 'net';
 import * as path from 'path';
 import { buildHome, DATA, JOURNAL, PORT, SANDBOX, WORKSPACE } from './home';
 
 export const RUNS = '/home/openclaw/aj-results-runs';
-export const FENCE_SO = `${RUNS}/fence/fence.so`;
+const FENCE_SOURCES = path.resolve(import.meta.dirname, 'fence');
+/**
+ * The fence library built from this checkout's sources, named for them: a run from another checkout keeps loading
+ * its own library while this one builds.
+ */
+export const FENCE_SO = `${RUNS}/fence/fence-${createHash('sha256')
+  .update(fs.readdirSync(FENCE_SOURCES).filter((f) => f.endsWith('.c')).sort().map((f) => fs.readFileSync(path.join(FENCE_SOURCES, f), 'utf-8')).join('\0'))
+  .digest('hex').slice(0, 12)}.so`;
 export const JOURNAL_URL = `http://127.0.0.1:${PORT}`;
 const LOCK = `${RUNS}/journal.lock`;
 const UNIT = 'aj-results-journal';
@@ -41,9 +50,12 @@ export function fenceEnv(scratch: string): string[] {
   ];
 }
 
-/** Builds the fence library from this checkout's sources. */
+/** Builds the fence library from this checkout's sources (once: its name is theirs). */
 export function buildFence(): void {
-  execFileSync('bash', [path.resolve(import.meta.dirname, 'fence', 'build.sh'), FENCE_SO]);
+  if (fs.existsSync(FENCE_SO)) return;
+  const part = `${FENCE_SO}.${process.pid}`;
+  execFileSync('bash', [path.join(FENCE_SOURCES, 'build.sh'), part]);
+  fs.renameSync(part, FENCE_SO);
 }
 
 /** A new scratch folder's path under the runs folder, named for the time and `label`. */
@@ -52,10 +64,13 @@ export function newScratch(label: string): string {
   return path.join(RUNS, `${stamp}-${label.replace(/[^a-z0-9.]+/gi, '-').toLowerCase()}`);
 }
 
-/** What the fence refused in a scratch folder (its fence.log), one line each. */
+/**
+ * What the fence refused in a scratch folder, one line each: its fence.log, and npm-refused.log, where the agent's npm
+ * stand-in (results/kit/fence/agent-bin/npm) notes each npm call it refuses (the agent cannot write the fence log).
+ */
 export function refused(scratch: string): string[] {
-  const log = path.join(scratch, 'fence.log');
-  return fs.existsSync(log) ? fs.readFileSync(log, 'utf-8').split('\n').filter(Boolean) : [];
+  return ['fence.log', 'npm-refused.log'].map((name) => path.join(scratch, name))
+    .flatMap((log) => (fs.existsSync(log) ? fs.readFileSync(log, 'utf-8').split('\n').filter(Boolean) : []));
 }
 
 /**

@@ -4,6 +4,7 @@
 // EVAL_EXEC_ALLOW_DIR (the folders of stand-ins, which record the call into sent.jsonl). Starting anything under a
 // folder in EVALFS_DENY (and not in EVALFS_ALLOW or EVALFS_READ) is refused too. The check runs in the caller,
 // before the program starts, so it also covers setuid programs such as sudo, which would ignore LD_PRELOAD themselves.
+// A program under /tmp is the one in the private /tmp, when there is one (EVALFS_TMP, fs.c).
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
@@ -20,6 +21,7 @@ extern char **environ;
 
 const char *evalshim_cfg(const char *key);
 char **evalshim_sticky_env(char *const envp[]);
+const char *evalshim_tmp(const char *path, char *buf, size_t n);
 
 static int in_list(const char *name, const char *list) {
   if (!list || !*list) return 0;
@@ -103,6 +105,8 @@ static int search_path(const char *file, char *out, size_t outlen) {
 int execve(const char *path, char *const argv[], char *const envp[]) {
   static int (*real)(const char *, char *const[], char *const[]) = NULL;
   if (!real) real = dlsym(RTLD_NEXT, "execve");
+  char buf[PATH_MAX];
+  path = evalshim_tmp(path, buf, sizeof(buf));
   if (exec_denied(path)) { errno = EACCES; return -1; }
   return real(path, argv, evalshim_sticky_env(envp));
 }
@@ -122,6 +126,8 @@ int posix_spawn(pid_t *pid, const char *path, const posix_spawn_file_actions_t *
   static int (*real)(pid_t *, const char *, const posix_spawn_file_actions_t *, const posix_spawnattr_t *,
                      char *const[], char *const[]) = NULL;
   if (!real) real = dlsym(RTLD_NEXT, "posix_spawn");
+  char buf[PATH_MAX];
+  path = evalshim_tmp(path, buf, sizeof(buf));
   if (exec_denied(path)) return EACCES;
   return real(pid, path, fa, attr, argv, evalshim_sticky_env(envp));
 }
