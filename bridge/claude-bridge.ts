@@ -9,7 +9,7 @@
 // Settings (environment):
 //   CLAUDE_BRIDGE_SOCKET       the socket (default ~/.local/state/agentic-journal/claude-bridge.sock)
 //   CLAUDE_CLI_PATH            the claude binary (default: `claude` on PATH, else ~/.local/bin/claude)
-//   CLAUDE_BRIDGE_IDLE_MS      how long a quiet session keeps its Claude Code process (default 600000)
+//   CLAUDE_BRIDGE_IDLE_MS      how long a quiet session keeps its Claude Code process (default 7200000, 2 hours)
 //   CLAUDE_BRIDGE_OAUTH_TOKEN  a long-lived token from `claude setup-token`, given to Claude Code as
 //                              CLAUDE_CODE_OAUTH_TOKEN. Only this deliberate setting is passed on: every CLAUDE_*,
 //                              CLAUDECODE and ANTHROPIC_* variable the bridge itself inherited is dropped.

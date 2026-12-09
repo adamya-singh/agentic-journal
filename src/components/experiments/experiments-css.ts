@@ -30,6 +30,7 @@ const DAYLIGHT_CSS = `
 .xb-row{display:flex;align-items:baseline;gap:8px;box-sizing:border-box;width:100%;min-width:0;padding:4px 8px;border:0;border-radius:7px;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .xb-row b{flex:none;font:600 11.5px var(--mono);color:#b9aee0}
 .xb-q{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.xb-pn{flex:none;font:500 10.5px var(--mono);letter-spacing:.04em;color:#a9b4c4}
 .xb-row em{flex:none;font:10.5px var(--mono);font-style:normal;color:#ffd2a8}
 .xb-more{display:block;box-sizing:border-box;width:100%;margin-top:-3px;padding:2px 12px 8px;border:0;background:none;color:#a9b4c4;font:11.5px var(--sans);text-align:left;cursor:pointer}
 .xb-row:hover,.xb-head:hover,.xb-more:hover{color:#fff}
@@ -115,6 +116,7 @@ button.gq-node.other:hover,button.gq-node.other:focus-visible{opacity:1}
 .xp-cap{margin:6px 0 0;font-size:12.5px;color:#7a6656}
 .xp-top{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;font:500 11.5px var(--mono);color:#7a6656}
 .xp-top b{color:#22130a;font-weight:600}
+.xp-pn{font:600 10.5px var(--mono);letter-spacing:.06em;color:#7a6656;border:1px dashed rgba(60,30,10,.32);border-radius:5px;padding:1px 6px}
 .xp-dir{display:inline-flex;align-items:center;gap:6px;color:#22130a}
 .xp-dir i{width:8px;height:8px;border-radius:50%;background:var(--a)}
 .xp-st{font:600 10.5px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--s);border:1px solid var(--s);border-radius:5px;padding:1px 7px}
@@ -610,6 +612,12 @@ const PLANNED_CSS = `
 .xq-err{margin:0;color:#a3361a;font-size:13px}
 .xq-counts{display:flex;flex-wrap:wrap;gap:6px 14px;margin:0;padding:0;list-style:none;font:500 12.5px var(--sans)}
 .xq-counts b{margin-left:4px;font:600 11.5px var(--mono);color:#7a6656}
+.xq-pills{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.xq-find{margin-left:auto;box-sizing:border-box;width:min(230px,100%);font:13px var(--sans);color:#22130a;background:#fff;border:1px solid rgba(60,30,10,.16);border-radius:999px;padding:5px 13px}
+.xq-find::placeholder{color:#9a8676}
+.xq-find:focus{outline:none;border-color:#e07a3a}
+@media (max-width:600px){.xq-find{margin-left:0;width:100%}}
+.xq-pn{margin-left:auto;font:600 10.5px var(--mono);letter-spacing:.06em;color:#9a8676;border:1px dashed rgba(60,30,10,.28);border-radius:5px;padding:1px 6px}
 .dark .xq{color:#f3efe7}
 .dark .xq-head h2{color:#f3efe7}
 .dark .xq-head h2 em{color:#ffd2a8}
@@ -632,6 +640,10 @@ const PLANNED_CSS = `
 .dark .xq-card.xq-plan:hover,.dark .xq-card.xq-plan:focus-visible{border-color:#ffd2a8}
 .dark .xq-err{color:#ffb4a6}
 .dark .xq-counts b{color:#a9998a}
+.dark .xq-find{color:#f3efe7;background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.14)}
+.dark .xq-find::placeholder{color:#8a7c70}
+.dark .xq-find:focus{border-color:#ffd2a8}
+.dark .xq-pn{color:#a9998a;border-color:rgba(255,255,255,.22)}
 `;
 
 // The workspace parts (the brief's head, the write-up, its post) follow the site's dark theme; the sky and the

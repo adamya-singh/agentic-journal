@@ -121,7 +121,7 @@ export interface BridgeDeps {
    * message can push the folder out of it). Default: none known.
    */
   findCwd?(sessionId: string): Promise<string | null>;
-  /** How long a session's query may sit with nothing running before it is let go. Default 10 minutes. */
+  /** How long a session's query may sit with nothing running before it is let go. Default 2 hours. */
   idleMs?: number;
   /** How long an interrupted turn may take to end before its query is closed. Default 10 s. */
   interruptGraceMs?: number;
@@ -247,7 +247,7 @@ let approvalCounter = 0;
 
 export function createBridge(deps: BridgeDeps): Bridge {
   const { sdk } = deps;
-  const idleMs = deps.idleMs ?? 10 * 60_000;
+  const idleMs = deps.idleMs ?? 2 * 60 * 60_000;
   const graceMs = deps.interruptGraceMs ?? 10_000;
   const log = deps.log ?? ((line: string) => console.error(`claude-bridge: ${line}`));
   const sessions = new Map<string, Session>();

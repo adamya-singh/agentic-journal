@@ -31,7 +31,7 @@ const LOG_MAX = 2000;
 /** A session's log is also kept under this many characters of JSON (big diffs and outputs fill it sooner). */
 const LOG_CHARS_MAX = 2_000_000;
 /** A session nobody has open, with nothing running, is let go after this long quiet; it is read from history again when opened. */
-const IDLE_EVICT_MS = 30 * 60_000;
+const IDLE_EVICT_MS = 2 * 60 * 60_000;
 const SWEEP_EVERY_MS = 60_000;
 const STATUS_TTL_MS = 15_000;
 const BACKOFF_MIN_MS = 1000;

@@ -119,7 +119,7 @@ marking, auto-plan from due time and the Omi journal-link ledger, and write the 
 | Torrent metadata `preparing` | 120 s | retry in 5 min |
 | Jellyfin playback session | 120 s / 6 h | reaped by the guard loop |
 | Brief-agent `running` | 15 min | re-queued; no run token, so a late first run can overwrite |
-| Brief chat `pendingSince` | 11 min | settled on read; late reply matched by `sessionKey` only, not turn |
+| Brief chat `pendingSince` | 2 h 1 min (the 2 h turn limit and a minute) | settled on read; late reply matched by `sessionKey` only, not turn |
 | Done-at proposal `thinking` | 3 min | → `failed` on read (has a turn guard ✓) |
 | Bookmarks worker heartbeat | 90 s | file deleted on exit |
 | Manual-browser lease (`manualUntil`) | 2 min | in-process only |
@@ -212,7 +212,7 @@ Added 2026-11-12 (✓ = re-checked by hand; the rest were traced by the sweep un
 44. **Omi `running` can be stuck for good.** In `isRetryable` (`omi-transcribe-worker.mjs`) the retry cap is tested before the `running` case, so a segment left `running` on its last allowed try is never picked up.
 45. **The Python CLI's lock has no stale recovery** (`io_utils.py`), and every `utcnow().isoformat()` stamp across the CLI is naive UTC, not only `completedAt` (1.3).
 46. **A media lock with an empty owner is never reclaimed** (`ownerGone('')` is false and `media/store.ts` has no mtime fallback). Narrow window. Inferred: an unreadable `/proc` makes `ownerGone` treat a live owner as dead.
-47. **Smaller, same family:** the horizon session Picker applies stale search replies (the Sunrise copy has the guard); the 3D entry gate is hidden on the far side before the first load but not after; brief fill has two reapers of stale `running` and `fillOne` sets `running` from any status, safe only because of the single in-process worker flag; a chat reply has no turn token (inferred, safe while the 10 min kill beats the 11 min settle).
+47. **Smaller, same family:** the horizon session Picker applies stale search replies (the Sunrise copy has the guard); the 3D entry gate is hidden on the far side before the first load but not after; brief fill has two reapers of stale `running` and `fillOne` sets `running` from any status, safe only because of the single in-process worker flag; a chat reply has no turn token (inferred, safe while the 2 h kill beats the 2 h 1 min settle).
 
 Checked and **not** a defect: `markEmailProcessed` always writing `sawUnconfirmedSubmits: true`
 is intentional — it limits the second look to entries recorded before unconfirmed submits were

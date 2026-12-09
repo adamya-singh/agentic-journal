@@ -158,7 +158,7 @@ async function startDeviceBridge() {
 
 test('ssh never asks, runs in the login shell, keeps one master per device, and is told nothing of the Journal’s environment', () => {
   const args = ssh.sshArgs('macbook', 'true', { control: '/run/aj-ssh' });
-  for (const option of ['BatchMode=yes', 'ConnectTimeout=8', 'ServerAliveInterval=15', 'ServerAliveCountMax=4', 'ControlMaster=auto', 'ControlPath=/run/aj-ssh/%C', 'ControlPersist=600']) {
+  for (const option of ['BatchMode=yes', 'ConnectTimeout=8', 'ServerAliveInterval=15', 'ServerAliveCountMax=4', 'ControlMaster=auto', 'ControlPath=/run/aj-ssh/%C', 'ControlPersist=7200']) {
     assert.ok(args.includes(option), option);
   }
   assert.deepEqual(args.slice(0, 3), ['-T', '-e', 'none']);

@@ -96,10 +96,29 @@ const TALK_THREADS_MAX = 8;
 
 export const CHAT_SCHEMA_VERSION = 2;
 export const MAX_CHAT_MESSAGE = 4000;
-export const CHAT_TURN_TIMEOUT_MS = 10 * 60_000;
-const TURN_MINUTES = Math.round(CHAT_TURN_TIMEOUT_MS / 60_000);
+/**
+ * How long one chat turn may run before the Journal stops it: two hours, so real work in a workspace is not cut
+ * off (it was ten minutes until Dec 7 2026), with a limit all the same so a hung turn cannot hold a chat for good.
+ * Stop (chat.abort) is how he ends one early.
+ */
+export const CHAT_TURN_TIMEOUT_MS = 2 * 60 * 60_000;
+/** A time limit in words: "2 hours", "90 minutes", "10 minutes". */
+export function limitWords(ms: number): string {
+  const minutes = Math.round(ms / 60_000);
+  if (minutes >= 60 && minutes % 60 === 0) return `${minutes / 60} hour${minutes === 60 ? '' : 's'}`;
+  return `${minutes} minute${minutes === 1 ? '' : 's'}`;
+}
+const TURN_LIMIT = limitWords(CHAT_TURN_TIMEOUT_MS);
+const TIMED_OUT_HEAD = 'OpenClaw ran out of time on this turn';
 /** What a thread says when its last turn was stopped at the time limit. The page offers Continue beside it. */
-export const CHAT_TIMED_OUT = `OpenClaw ran out of time on this turn (${TURN_MINUTES} minutes). What it found is kept in this chat: Continue picks it up from there.`;
+export const CHAT_TIMED_OUT = `${TIMED_OUT_HEAD} (${TURN_LIMIT}). What it found is kept in this chat: Continue picks it up from there.`;
+/**
+ * What a thread says when OpenClaw itself gave the turn up because its model did not answer one step in time
+ * (models.providers.<provider>.timeoutSeconds in openclaw.json), long before the Journal's limit. Continue too.
+ */
+export const CHAT_MODEL_TIMED_OUT = 'OpenClaw stopped this turn: its model took too long to answer one step (OpenClaw’s own limit on a model call). What it found is kept in this chat: Continue picks it up from there.';
+/** Whether a thread's error is a turn stopped for time, which can be continued: either of the two above, or the words an older limit left ("… (10 minutes)"). */
+export const chatTimedOut = (error: string | null | undefined): boolean => !!error && (error.startsWith(`${TIMED_OUT_HEAD} (`) || error === CHAT_MODEL_TIMED_OUT);
 /** What Continue sends. */
 export const CHAT_CONTINUE_TEXT = 'Continue';
 const NOTES_MAX = 1500;
@@ -186,7 +205,7 @@ export function chatView(thread: TaskChatThread): ChatThreadView {
   const { id, title, sessionKey, messages, about, createdAt, updatedAt } = thread;
   return {
     id, title, sessionKey, messages, about, createdAt, updatedAt, state: chatState(thread), pending: !!thread.pendingSince, error: thread.error,
-    ...(thread.error === CHAT_TIMED_OUT && !thread.pendingSince ? { timedOut: true as const } : {}),
+    ...(chatTimedOut(thread.error) && !thread.pendingSince ? { timedOut: true as const } : {}),
   };
 }
 
@@ -413,12 +432,12 @@ function projectRule(brief: TaskBrief): string[] {
 const TYPED_MARK = '\nAdamya’s message:\n';
 
 /**
- * How long a turn has and what to do when that is not enough. A turn that reaches the limit is stopped with
- * nothing said (the long ones seen were 40 to 60 lookups, one after another), so the turn is told to answer early
- * with what it has. OpenClaw has no clock in front of it, hence the count. It goes with the first turn and with
- * every turn that carries the workspace; a later message with no workspace still goes exactly as he typed it.
+ * How long a turn has and what to do with it. A turn that reaches the limit is stopped with nothing said, so a long
+ * piece of work is told to answer when it has something he can use, not to run on to the limit. It goes with the
+ * first turn and with every turn that carries the workspace; a later message with no workspace still goes exactly
+ * as he typed it.
  */
-const TURN_BUDGET = `[This turn is stopped ${TURN_MINUTES} minutes after it starts, and a stopped turn says nothing to him. A turn of more than about 25 tool calls usually does not finish in time. Well before that, answer with what you have found and what is left to look at: he can say “${CHAT_CONTINUE_TEXT}”, and everything you found stays in this chat. When a search is not getting closer, say so and ask him, instead of trying more variations.]`;
+const TURN_BUDGET = `[This turn may run for up to ${TURN_LIMIT}; it is stopped then, and a stopped turn says nothing to him. Long work is fine, but do not run it to the limit: answer when you have something he can use or decide on, with what is left to do, and he can say “${CHAT_CONTINUE_TEXT}”: everything you found stays in this chat. When a search is not getting closer, say so and ask him, instead of trying more variations.]`;
 
 /**
  * What goes to OpenClaw for one turn. Only the first turn of a thread carries the brief. `workspace` is what the

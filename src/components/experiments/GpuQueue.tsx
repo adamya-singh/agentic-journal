@@ -6,7 +6,7 @@
 // One GPU serves every project, so the line is the same whichever project shows: a place of another project carries
 // that project's name and is drawn a little quieter, and pressing it shows that project.
 import React from 'react';
-import { shownNumber, type Direction, type Experiment, type ExperimentsView, type ProjectSummary } from '@/lib/experiments/types';
+import { planNumber, shownNumber, type Direction, type Experiment, type ExperimentsView, type ProjectSummary } from '@/lib/experiments/types';
 import type { GpuQueueView, QueueNode, QueueStage } from '@/lib/experiments/queue';
 import { HUES } from './experiments-css';
 import { SceneCanvas } from './SceneCanvas';
@@ -70,7 +70,7 @@ export function QueuePlace({ node, place, next, view, others, now, onOpen }: { n
       <span className="gq-top">
         <span className="gq-pic xh-pic"><SceneCanvas scene={experiment?.picture || 'stack'} sharp={2} label="" /></span>
         <span className="gq-who">
-          <span className="gq-brow">{experiment && shownNumber(experiment) !== '' && <b>{shownNumber(experiment)}</b>}<span className="gq-state">{state}</span></span>
+          <span className="gq-brow">{experiment && shownNumber(experiment) !== '' && <b>{shownNumber(experiment)}</b>}{experiment && planNumber(experiment) !== '' && <span>{planNumber(experiment)}</span>}<span className="gq-state">{state}</span></span>
           <span className="gq-brow">{tag !== null && <span className="gq-proj">{tag}</span>}<span>{experiment ? direction?.name ?? 'No direction' : 'Not in the record'}</span></span>
         </span>
       </span>
@@ -95,7 +95,7 @@ export function QueuePlace({ node, place, next, view, others, now, onOpen }: { n
     </>
   );
   const style = { '--c': HUES[(direction?.hue ?? 9) % 10] } as React.CSSProperties;
-  const words = `Place ${place} in line, ${node.running ? 'running now' : 'waiting'}: ${experiment ? `${tag !== null ? `${tag}, ` : ''}${shownNumber(experiment) === '' ? 'a planned experiment' : `experiment ${shownNumber(experiment)}`}, ${experiment.question}` : node.name}`;
+  const words = `Place ${place} in line, ${node.running ? 'running now' : 'waiting'}: ${experiment ? `${tag !== null ? `${tag}, ` : ''}${shownNumber(experiment) === '' ? `a planned experiment${planNumber(experiment) === '' ? '' : ` (${planNumber(experiment)})`}` : `experiment ${shownNumber(experiment)}`}, ${experiment.question}` : node.name}`;
   return experiment
     ? <button type="button" className={`gq-node${node.running ? ' on' : ''}${tag === null ? '' : ' other'}`} style={style} aria-label={`${words}. ${tag === null ? 'Opens its workspace.' : `Shows ${tag} and opens its workspace.`}`} onClick={() => onOpen(experiment.id, project)}>{inside}</button>
     : <div className={`gq-node loose${node.running ? ' on' : ''}`} style={style} aria-label={words} title="The Journal could not tell which experiment these jobs belong to.">{inside}</div>;

@@ -165,6 +165,18 @@ export function NewChat({ code, taskId, phone, closer, onOpenClaw }: { code: Cod
             {!device.here && look && !look.reachable && look.reason && <p className="srk-err" role="alert">{reasonText(look.reason)}</p>}
           </>
         )}
+        <label className="srk-lbl" htmlFor="srk-place">Where it runs</label>
+        {chosenPlace ? (
+          <>
+            <select id="srk-place" className="srk-model srk-place" value={placeKey(chosenPlace)} onKeyDown={stop} onKeyUp={stop}
+              onChange={(e) => { const p = code.places.find((x) => placeKey(x) === e.target.value); if (p?.available) void code.setPlace({ host: p.host, cwd: p.cwd }); }}>
+              {groups.map((g) => g.places.map((p) => (
+                <option key={placeKey(p)} value={placeKey(p)} disabled={!p.available} title={p.reason}>{p.label}{p.kind === 'workspace' ? ' (where the task’s files are)' : ''}{p.available ? '' : ` · ${p.reason ?? 'not available'}`}</option>
+              )))}
+            </select>
+            <p className="srk-hint">{device.label} · <code>{chosenPlace.cwd}</code>. Claude Code and Codex sessions for this task run here until you pick another folder.</p>
+          </>
+        ) : <p className="srk-hint">There is no folder on {device.here ? 'this machine' : theDevice(device.label)} a session can run in{device.here ? '' : ': its proj file lists no projects'}.</p>}
         <h4 id="srk-new-h">New chat with</h4>
         <div className="srk-agents" role="radiogroup" aria-labelledby="srk-new-h">
           {CHOICES.map((c) => {
@@ -191,24 +203,9 @@ export function NewChat({ code, taskId, phone, closer, onOpenClaw }: { code: Cod
         </div>
         {(['claude-code', 'codex'] as AgentKind[]).map((a) => <AgentSignIn key={`${device.host}:${a}`} code={code} agent={a} status={agentsThere[a]} host={device.host} label={device.label} />)}
 
-        {choice && ready && (
+        {choice && ready && chosenPlace && (
           <div className="srk-form">
-            <label className="srk-lbl" htmlFor="srk-place">Where it runs</label>
-            {chosenPlace ? (
-              <>
-                <select id="srk-place" className="srk-model srk-place" value={placeKey(chosenPlace)} onKeyDown={stop} onKeyUp={stop}
-                  onChange={(e) => { const p = code.places.find((x) => placeKey(x) === e.target.value); if (p?.available) void code.setPlace({ host: p.host, cwd: p.cwd }); }}>
-                  {groups.map((g) => g.places.map((p) => (
-                    <option key={placeKey(p)} value={placeKey(p)} disabled={!p.available} title={p.reason}>{p.label}{p.kind === 'workspace' ? ' (where the task’s files are)' : ''}{p.available ? '' : ` · ${p.reason ?? 'not available'}`}</option>
-                  )))}
-                </select>
-                <p className="srk-hint">{device.label} · <code>{chosenPlace.cwd}</code>. This task’s new sessions run here until you pick another place.</p>
-              </>
-            ) : <p className="srk-hint">There is no folder on {device.here ? 'this machine' : theDevice(device.label)} a session can run in{device.here ? '' : ': its proj file lists no projects'}.</p>}
-
-            {chosenPlace && (
-              <>
-                <label className="srk-lbl" htmlFor="srk-first">What should {AGENT_LABEL[choice]} do?</label>
+            <label className="srk-lbl" htmlFor="srk-first">What should {AGENT_LABEL[choice]} do?</label>
                 <div className="srk-on"><PicksSelects agent={choice} picks={picks} models={models} own={own} onChange={setPicks} /></div>
                 {picks.mode === 'own' && (() => {
                   // The select is cut short; what its own settings come to is said in full here.
@@ -235,8 +232,6 @@ export function NewChat({ code, taskId, phone, closer, onOpenClaw }: { code: Cod
                   {natives ? 'Hide the existing sessions' : `Continue an existing ${AGENT_LABEL[choice]} session…`}
                 </button>
                 {natives && <Natives code={code} agent={choice} place={chosenPlace} taskId={taskId} where={there} />}
-              </>
-            )}
           </div>
         )}
       </div>

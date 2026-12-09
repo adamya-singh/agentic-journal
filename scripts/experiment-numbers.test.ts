@@ -73,23 +73,23 @@ function production(): string {
 const plannedNow = async (question: string, extra: Record<string, unknown> = {}) =>
   (await change({ op: 'create', experiment: { question, status: 'planned', direction: 'main', when: '2026-12-07', ...extra } })).body.experiment as ExperimentAnswer;
 
-test('a planned experiment shows no number on its sky card, in the Planned box or in its brief', async () => {
+test('a planned experiment shows no number on its sky card, in the Planned box or in its brief: only its planned number, P1', async () => {
   const planned = await plannedNow('Does a slower release fix the limiter frames?');
   assert.deepEqual([planned.id, planned.number], ['9001', null]);
   const shown = view(await page());
   assert.deepEqual(shown.planned.at(-1), { id: '9001', hint: '' });
   const form = shown.sunrise.forms['exp-9001']!;
-  assert.equal(form.name, 'Does a slower release fix the limiter frames?');
+  assert.equal(form.name, 'P1 · Does a slower release fix the limiter frames?');
   assert.doesNotMatch(`${form.name} ${form.kind} ${form.next} ${form.say.join(' ')}`, /9001|\b54\b/);
   // A started one still leads with its number.
   assert.match(shown.sunrise.forms['exp-51']!.name, /^51 · /);
   // Ready to queue, it is on the sky, and still has no number.
   await change({ op: 'update', id: '9001', patch: { status: 'ready' } });
-  assert.equal(view(await page()).sunrise.forms['exp-9001']!.name, 'Does a slower release fix the limiter frames?');
-  // A chat on it is told it has no number yet, and the key its files and the training machine's tools go by.
+  assert.equal(view(await page()).sunrise.forms['exp-9001']!.name, 'P1 · Does a slower release fix the limiter frames?');
+  // A chat on it is told it has no number yet, that he calls it P1, and the key its files and the training machine's tools go by.
   const facts = ((await brief('exp-9001')).body.data as TaskBrief).facts;
-  assert.equal(facts.find((f) => f.k === 'Experiment')?.v, 'Planned, no number yet (it is given one when it starts), Dec 7');
-  assert.match(facts.find((f) => f.k === 'Key')?.v ?? '', /^9001, not a number: what its write-up, launch plan, charts and chats are filed under, and what the training machine's tools are given$/);
+  assert.equal(facts.find((f) => f.k === 'Experiment')?.v, 'P1, planned, no number yet (it is given one when it starts), Dec 7');
+  assert.match(facts.find((f) => f.k === 'Key')?.v ?? '', /^9001, not a number: what its write-up, launch plan, charts and chats are filed under, and what the training machine's tools are given\. He calls it P1, its planned number .*; in API calls send its key, 9001 \(the routes take "P1" too\)\.$/);
 });
 
 test('an experiment planned today gets the next number when it starts, and keeps it when put back to planned and started again', async () => {
@@ -103,7 +103,7 @@ test('an experiment planned today gets the next number when it starts, and keeps
   // Back to planned: no number shown, but it keeps the one it was given.
   const back = await change({ op: 'update', id: '9002', patch: { status: 'planned' } });
   assert.equal(back.body.experiment?.number, null);
-  assert.equal(view(back).sunrise.forms['exp-9002']!.name, 'Second planned?');
+  assert.equal(view(back).sunrise.forms['exp-9002']!.name, 'P2 · Second planned?');
   // Meanwhile another starts: it gets 55, not 54.
   const other = await change({ op: 'create', experiment: { question: 'Run now?', direction: 'main' } });
   assert.deepEqual([other.body.experiment?.id, other.body.experiment?.number], ['55', '55']);
@@ -147,11 +147,11 @@ test('a tool that names an experiment by its number reaches it, and its files st
   // A write-up saved by number is read back by key and by number, and kept under the key.
   const put = await json(await writeups.PUT(send('PUT', `${BASE}/writeup`, { id: '54', writeup: { question: 'Did it?', outcome: 'It did.' } })));
   assert.equal(put.status, 200);
-  assert.deepEqual(put.body.experiment, { id: '9001', number: '54' });
+  assert.deepEqual(put.body.experiment, { id: '9001', number: '54', plan: null });
   for (const asked of ['9001', '54']) {
     const read = await json(await writeups.GET(new Request(`${BASE}/writeup?id=${asked}`)));
     assert.equal((read.body.data as Writeup).outcome, 'It did.');
-    assert.deepEqual(read.body.experiment, { id: '9001', number: '54' });
+    assert.deepEqual(read.body.experiment, { id: '9001', number: '54', plan: null });
   }
   assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(data, 'experiments', 'writeups.json'), 'utf8')).writeups), ['9001']);
   // A new experiment that builds on it by number is kept building on its key.
@@ -165,7 +165,7 @@ test('a launch plan saved for a planned experiment is still there after it is se
   await plannedNow('Does the launch keep?');
   const saved = await json(await launches.PUT(send('PUT', `${BASE}/launch`, { id: '9001', plan })));
   assert.equal(saved.status, 200);
-  assert.deepEqual(saved.body.experiment, { id: '9001', number: null });
+  assert.deepEqual(saved.body.experiment, { id: '9001', number: null, plan: 'P1' });
   // The training machine is told the key: its files are named by it.
   const { launchId } = launchStore.beginSend('9001', 'send', launchStore.readLaunch('9001')!.planSha);
   assert.match(launchPc.launchCommand('send', '9001', launchId), /tools\/journal_launch\.sh send 9001 [0-9a-f-]{36} end$/);
@@ -176,7 +176,7 @@ test('a launch plan saved for a planned experiment is still there after it is se
     const monitor = read.body.data as MonitorView;
     assert.equal(monitor.launch.state, 'queued');
     assert.equal(monitor.launch.plan.script, plan.script);
-    assert.deepEqual(read.body.experiment, { id: '9001', number: '54' });
+    assert.deepEqual(read.body.experiment, { id: '9001', number: '54', plan: null });
   }
 });
 
@@ -203,7 +203,7 @@ test('the Planned workspace\'s brief lists the project\'s planned experiments wi
   const soArm = answered.body.data as TaskBrief;
   assert.equal(soArm.id, 'exp-planned');
   assert.equal(soArm.title, 'SO-ARM-101: planned experiments');
-  assert.equal(soArm.facts.find((f) => f.k === 'Planned')?.v, '16 in the box, the oldest first, none with a number yet');
+  assert.equal(soArm.facts.find((f) => f.k === 'Planned')?.v, '16 in the box, the oldest first, each by its planned number and key, none with a number yet');
   const store = JSON.parse(fs.readFileSync(PRODUCTION, 'utf8')) as ExperimentStore;
   const box = soArm.facts.slice(soArm.facts.findIndex((f) => f.k === 'In the box'), soArm.facts.findIndex((f) => f.k === 'Ready to queue (on the sky)'));
   // In the box's order (the order they were planned), each by its question, direction and key, never a number.
@@ -227,7 +227,7 @@ test('the Planned workspace\'s brief lists the project\'s planned experiments wi
 
   const qwen = (await brief('exp-qwen-planned')).body.data as TaskBrief;
   assert.equal(qwen.title, 'Qwen Feature Playground: planned experiments');
-  assert.equal(qwen.facts.find((f) => f.k === 'Planned')?.v, '3 in the box, the oldest first, none with a number yet');
+  assert.equal(qwen.facts.find((f) => f.k === 'Planned')?.v, '3 in the box, the oldest first, each by its planned number and key, none with a number yet');
   assert.deepEqual(qwen.facts.filter((f) => f.k === 'In the box' || (f.k === '' && /; key /.test(f.v))).map((f) => /; key (\d+)/.exec(f.v)?.[1]), ['9001', '9002', '9003']);
   assert.match(qwen.facts.find((f) => f.k === 'Checkout')?.v ?? '', /^\/home\/win10ubuntu\/projects\/qwen-feature-playground /);
   assert.match(qwen.notesMarkdown ?? '', /"project": "qwen"/);

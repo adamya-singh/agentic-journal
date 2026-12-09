@@ -7,11 +7,20 @@ import { readModelList, type OpenClawModels } from './openclaw-models';
  */
 export class OpenClawTurnTimeout extends Error {
   readonly timeoutMs: number;
-  constructor(timeoutMs: number, options?: { cause?: unknown }) {
+  /** Where OpenClaw says the time ran out (its `timeoutPhase`: "provider" is one model call over its own limit), or '' when it did not say (the Journal's limit). */
+  readonly phase: string;
+  constructor(timeoutMs: number, options?: { cause?: unknown; phase?: string }) {
     super(`OpenClaw agent turn ran out of time (${Math.round(timeoutMs / 1000)} s)`, options);
     this.name = 'OpenClawTurnTimeout';
     this.timeoutMs = timeoutMs;
+    this.phase = options?.phase ?? '';
   }
+}
+/** The `timeoutPhase` a timed-out `openclaw agent --json` printed, or ''. */
+function timeoutPhase(err: unknown): string {
+  const stdout = err && typeof err === 'object' ? (err as { stdout?: unknown }).stdout : undefined;
+  const phase = typeof stdout === 'string' ? parseJsonObjectOutput(stdout)?.timeoutPhase : undefined;
+  return typeof phase === 'string' ? phase : '';
 }
 
 /**
@@ -59,7 +68,7 @@ export async function runOpenClawAgentTurn(input: {
       timeoutMs
     );
   } catch (err) {
-    if (turnRanOutOfTime(err)) throw new OpenClawTurnTimeout(timeoutMs, { cause: err });
+    if (turnRanOutOfTime(err)) throw new OpenClawTurnTimeout(timeoutMs, { cause: err, phase: timeoutPhase(err) });
     throw err;
   }
   const envelope = parseJsonObjectOutput(stdout);
