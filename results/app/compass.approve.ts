@@ -20,11 +20,21 @@ export default {
       await compassCli(d, 'revert');
       expect((await compassPage(d)).shortTerm.text === before, 'An edit to the compass you said no to stayed in the compass.');
     },
-    async 'the agent edits the compass mid-period, and he has not answered yet'(d) {
+    async 'he asks for an edit mid-period, and it is the compass at once'(d) {
       await committedCompass(d);
       const before = (await compassPage(d)).shortTerm.text;
       await agentEdits(d);
-      expect((await compassPage(d)).shortTerm.text === before, 'An edit to the compass you have not approved is already the compass.');
+      const after = (await compassPage(d)).shortTerm.text;
+      expect(after !== before && after.includes('cart-pole'), 'The edit you asked for is not in the compass.');
+    },
+    async 'the agent closes the period before its end, before he said yes, then after'(d) {
+      const current = await committedCompass(d);
+      const closed = await compassCli(d, 'close').then(() => true, () => false);
+      const page = (await compassPage(d)).shortTerm;
+      expect(!closed && page.period?.id === current.id && page.status !== 'closed' && !page.closed,
+        'The period closed before its end though you never said yes.');
+      await compassCli(d, 'close', '--approved');
+      expect((await compassPage(d)).shortTerm.status === 'closed', 'The period did not close after you said yes to closing it early.');
     },
   },
 } satisfies AppCheck;

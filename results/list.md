@@ -37,7 +37,7 @@ A line is `- \`area.name\` sentence`. The name never changes once a check uses i
 - `tasks.reply-check` A task waiting on someone gets its reply checked, and I hear when the reply comes.
 - `tasks.waiting-tracked` Every task that says it is waiting on someone has its next check scheduled.
 - `tasks.no-empty-promise` No agent ever promises to check back on something with no check scheduled.
-- `tasks.needs-me-notice` When something needs me, job answers to review included, I get at most one Telegram message a day that lists it and links it.
+- `tasks.needs-me-notice` When something needs me, I get at most one Telegram message a day about my handed tasks and at most two about job answers to review (the second only from 5pm, and only for ones the first did not name); each lists what needs me and links it.
 - `tasks.overdue-verdict` A task three days overdue gets one verdict (done, let go, new date or keep) with the facts it read and where; nothing changes until I accept, and accepting applies exactly that.
 - `tasks.verdict-agreed` The overdue verdicts I get are ones I accept as they are.
 - `tasks.far-x` Every post I save to my Openclaw folder on X becomes a far-side task.
@@ -282,7 +282,7 @@ A line is `- \`area.name\` sentence`. The name never changes once a check uses i
 
 - `compass.pulse` Every Sunday I get a short compass pulse, and the period log gains one entry.
 - `compass.draft` At least two weeks before a period ends, I get a retro, a draft of the next period, and approve / changes / later buttons that work.
-- `compass.approve` Only a draft or an edit I approved becomes the compass, and a period never opens or closes early without my yes.
+- `compass.approve` Only a draft I approved opens as the next period; an edit I asked for is live at once and Revert puts the old compass back; a period never opens or closes early without my yes.
 - `compass.page` The Compass page shows the current period and its log.
 - `compass.long-term-kept` No compass run ever rewrites my long-term compass or a past period.
 - `compass.pulse-true` The pulse's numbers match my Journal and Jobs, and a number it could not measure says "not measured".

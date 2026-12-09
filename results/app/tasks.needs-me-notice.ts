@@ -34,14 +34,18 @@ export default {
       expect(sent.length === 1, `You got ${sent.length} Telegram messages today about what needs you, not one.`);
       expect(sent[0].includes(asked[0]), 'The Telegram message does not link the task that needs you.');
     },
-    async 'a handed task asks a question and a job holds answers for review'(d) {
+    async 'a handed task asks a question and a job holds answers for review: one message for each'(d) {
       awake();
       const { taskId } = await handedTask(d);
       await workReport(d, (await claimTask(d))!, 'ask', { questions: ['Which email address should it go from?'] });
       await draftedApplication(d);
       const sent = await messages(d);
-      expect(sent.length === 1, `You got ${sent.length} Telegram messages today about what needs you, not one.`);
-      expect(sent[0].includes(taskId) && sent[0].includes('Bluefin'), 'The Telegram message does not list and link both the task and the job answers that need you.');
+      const aboutTask = sent.filter((text) => text.includes(taskId));
+      const aboutJobs = sent.filter((text) => text.includes('Bluefin'));
+      expect(aboutTask.length === 1, `You got ${aboutTask.length} Telegram messages today that list and link the task that needs you, not one.`);
+      expect(aboutJobs.length === 1 && aboutJobs[0].includes('/jobs'),
+        `You got ${aboutJobs.length} Telegram messages today that list the job answers to review and link them, not one.`);
+      expect(sent.length === 2, `You got ${sent.length} Telegram messages today about what needs you, not one for the task and one for the job.`);
     },
   },
 } satisfies AppCheck;
