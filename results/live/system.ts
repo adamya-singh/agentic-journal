@@ -1,4 +1,6 @@
 import * as fs from 'fs';
+import { DatabaseSync } from 'node:sqlite';
+import * as os from 'os';
 import * as path from 'path';
 import { deployStateDir } from '@/lib/deploy-hold';
 import type { LastRun, Queued } from '@/lib/deploy-queue';
@@ -38,6 +40,38 @@ function deployFile<T>(name: string): T | null {
     return JSON.parse(fs.readFileSync(path.join(deployStateDir(), name), 'utf8')) as T;
   } catch {
     return null;
+  }
+}
+
+/** OpenClaw's state folder, as OpenClaw finds it (OPENCLAW_STATE_DIR moves it). */
+const openclawState = () => process.env.OPENCLAW_STATE_DIR?.trim() || path.join(os.homedir(), '.openclaw');
+/** A model as openclaw.json or a job names one: "provider/model", or { primary, fallbacks }. */
+type ModelSetting = string | { primary?: string; fallbacks?: string[] } | undefined;
+const chain = (m: ModelSetting): string[] => (typeof m === 'string' ? [m] : m ? [m.primary ?? '', ...(m.fallbacks ?? [])].filter(Boolean) : []);
+/** A Claude model, by any provider's name for one. */
+const CLAUDE = /claude|anthropic|opus|sonnet|haiku/i;
+
+/**
+ * The models each switched-on scheduled job can run on: its own model and fallbacks, or the agents' defaults (the
+ * heartbeat's own model first); and the models OpenClaw's model policy lets any run use. Read-only, from openclaw.json
+ * and OpenClaw's job table (state/openclaw.sqlite, table cron_jobs).
+ */
+function jobModels(): { jobs: { name: string; models: string[] }[]; allowed: string[] } {
+  const config = JSON.parse(fs.readFileSync(path.join(openclawState(), 'openclaw.json'), 'utf8'));
+  const defaults = config.agents?.defaults ?? {};
+  const fallback = chain(defaults.model);
+  const db = new DatabaseSync(path.join(openclawState(), 'state', 'openclaw.sqlite'), { readOnly: true });
+  try {
+    const rows = db.prepare('SELECT name, payload_kind, job_json FROM cron_jobs WHERE enabled = 1').all() as { name: string; payload_kind: string; job_json: string }[];
+    const jobs = rows.map((row) => {
+      const payload = (JSON.parse(row.job_json).payload ?? {}) as { model?: string; fallbacks?: string[] };
+      const own = payload.model ? [payload.model, ...(payload.fallbacks ?? defaults.model?.fallbacks ?? [])] : [];
+      const beat = row.payload_kind === 'heartbeat' ? chain(defaults.heartbeat?.model) : [];
+      return { name: row.name, models: [...own, ...beat, ...(own.length ? [] : fallback)] };
+    });
+    return { jobs, allowed: (defaults.modelPolicy?.allow ?? ['*']) as string[] };
+  } finally {
+    db.close();
   }
 }
 
@@ -119,6 +153,21 @@ export const checks: LiveCheck[] = [
         return { state: 'not-arriving', detail: `The session index has not been refreshed since ${day(last)} at ${clock(last)}.`, since: after(last, HOUR_MS), lastArrivedAt: last };
       }
       return { state: 'arriving', detail: `The session index was refreshed at ${clock(last)}.${away}`, lastArrivedAt: last };
+    },
+  },
+  {
+    // What a scheduled job runs on is set in OpenClaw's config and job table; this reads both, never the gateway.
+    result: 'system.no-claude',
+    check() {
+      const { jobs, allowed } = jobModels();
+      const onClaude = jobs.filter((job) => job.models.some((m) => CLAUDE.test(m)));
+      if (onClaude.length) {
+        const first = onClaude[0].models.find((m) => CLAUDE.test(m));
+        return { state: 'not-arriving', detail: `${names([...new Set(onClaude.map((j) => j.name))])} can run on ${first}.` };
+      }
+      const open = allowed.filter((pattern) => pattern === '*' || CLAUDE.test(pattern));
+      if (open.length) return { state: 'not-arriving', detail: `OpenClaw's model policy lets runs use ${names(open)}, Claude included.` };
+      return { state: 'arriving', detail: `None of the ${plural(jobs.length, 'scheduled job')} can run on a Claude model.` };
     },
   },
 ];
