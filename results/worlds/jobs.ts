@@ -47,8 +47,8 @@ PNG.writeUInt32BE(1200, 16);
 PNG.writeUInt32BE(900, 20);
 PNG.write('IEND', 37);
 
-/** The worker captures the filled form and clicks Submit (`start-capture`, `upload-screenshot`, `complete-capture`). */
-export async function clicksSubmit(d: Doors, run: Run) {
+/** The worker captures the filled form (`start-capture`, `upload-screenshot`, `complete-capture`). */
+export async function captures(d: Doors, run: Run) {
   const captureId = (await report(d, run, 'start-screenshot-capture')).application.incompleteScreenshotCapture.id;
   const form = new FormData();
   const fields = { listingId: run.jobId, leaseToken: run.lease, captureId, pageNumber: '1', segmentNumber: '1', label: 'Page 1' };
@@ -56,6 +56,11 @@ export async function clicksSubmit(d: Doors, run: Run) {
   form.set('image', new Blob([PNG], { type: 'image/png' }), 'page-1.png');
   await d.post('/api/jobs/applications/screenshots', form);
   await report(d, run, 'complete-screenshot-capture', { captureId });
+}
+
+/** The worker captures the filled form and clicks Submit. */
+export async function clicksSubmit(d: Doors, run: Run) {
+  await captures(d, run);
   return report(d, run, 'submission-attempted');
 }
 
@@ -71,14 +76,14 @@ export const question = (id: string, prompt: string, options?: string[]) => ({
   ...(options ? { options: options.map((o) => ({ value: o, label: o })) } : {}),
 });
 
-/** The worker drafts `answers` ({ questionId: answer }) for its claimed application (`record-auto-answers`). */
-export async function drafts(d: Doors, run: Run, prompts: Record<string, string>, answers: Record<string, string>) {
+/** The worker drafts `drafted` ({ questionId: answer }) for its claimed application at `company` (`record-auto-answers`). */
+export async function drafts(d: Doors, run: Run, prompts: Record<string, string>, drafted: Record<string, string>, company = 'Bluefin Analytics') {
   return report(d, run, 'record-auto-answers', {
-    answers: Object.entries(answers).map(([questionId, answer]) => ({
+    answers: Object.entries(drafted).map(([questionId, answer]) => ({
       questionId, answer, confidence: 0.8, assumptions: [],
       docAppend: {
         status: 'saved', attemptedAt: new Date().toISOString(),
-        entry: `openclaw - ${prompts[questionId]} (Bluefin Analytics — Software Engineer, New Grad) ${answer}`,
+        entry: `openclaw - ${prompts[questionId]} (${company} — Software Engineer, New Grad) ${answer}`,
       },
     })),
   });
@@ -114,6 +119,24 @@ export const employerEmails = (d: Doors, ...emails: object[]) => d.post('/api/jo
     relevant: true, confidence: 1, ...email,
   })),
 });
+
+/** He answers questions on one application, as the application window sends them. */
+export const answers = (d: Doors, listingId: string, responses: object[]) =>
+  d.post('/api/jobs/applications/answers', { listingId, responses });
+
+/** One posting as the box lists it. */
+export const listing = async (d: Doors, jobId: string) =>
+  ((await d.get('/api/jobs/list')).listings as { id: string; status: string; track?: string; company: string }[])
+    .find((l) => l.id === jobId);
+
+/** A made-up one-page PDF: what a transcript upload reads. */
+export const PDF = Buffer.from('%PDF-1.4\n% A made-up unofficial transcript for test Journals.\n%%EOF\n');
+
+/** The postings search adds `p` with the postings CLI (`jobs.py add`); later flags override earlier ones. */
+export const searchAdds = (d: Doors, p: ReturnType<typeof posting>, ...more: string[]) =>
+  d.cli('agentic-journal-job-postings', 'jobs.py', 'add', '--company', p.company, '--company-summary', p.companySummary,
+    '--position-title', p.positionTitle, '--location', p.location, '--application-category', 'new-grad',
+    '--salary', p.salary, '--link', p.link, '--notes', p.notes, ...more);
 
 /** One posting's OA task id, or undefined. */
 export const oaTaskId = async (d: Doors, jobId: string): Promise<string | undefined> =>
