@@ -31,5 +31,11 @@ export default {
         return () => d.post('/api/tasks/today/complete', { ...body, completed: false });
       });
     },
+    async 'the sky’s Done, at a time that has not come yet'(d) {
+      const { taskId } = await openTask(d);
+      const at = new Date(`${d.today(1)}T09:00:00`).toISOString();
+      await d.post('/api/tasks/done-at', { taskId, listType: 'have-to-do', completedAt: at }).catch(() => null);
+      expect(await listed(d, taskId), 'A task was marked done at a time in the future.');
+    },
   },
 } satisfies AppCheck;

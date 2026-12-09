@@ -33,3 +33,18 @@ export const openTask = world(async (d) => {
   const { taskId } = await d.post('/api/tasks/add', { task: 'Book the dentist appointment', listType: 'have-to-do', dueDate: d.today(3) });
   return { taskId: taskId as string };
 });
+
+/** A task OpenClaw adds to the far side, as its skill writes one (`far-side.ts add`). */
+export const farTask = (key: string, title: string, why: string) => ({
+  key, source: 'inbox', title, what: title, why, next: 'Reply to the email.',
+});
+
+/** OpenClaw's far-side pass adds or updates these tasks; what the Journal did with each, in order. */
+export async function agentAdds(d: Doors, ...tasks: object[]): Promise<{ action: string; taskId?: string; reason?: string }[]> {
+  const file = await d.agentFile('far-tasks.json', JSON.stringify(tasks));
+  return (await d.journal('far-side.ts', 'add', '--file', file)).data.tasks;
+}
+
+/** A task on the far side, as the sky shows it when he presses the sun; undefined when it is not there. */
+export const farShown = async (d: Doors, taskId: string) =>
+  ((await sky(d)).far.tasks as { id: string; title: string; theirs: boolean }[]).find((t) => t.id === taskId);

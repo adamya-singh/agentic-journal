@@ -27,5 +27,11 @@ export default {
       await d.post('/api/tasks/workspace', { taskId, action: 'block', block: { kind: 'doc', id: 'draft', label: 'Draft email', body: 'Hello, could you send the receipt?' } });
       expect(await reloaded(d, taskId) === TYPED, 'What you typed in the Work tab is gone after a task chat wrote there and you reloaded.');
     },
+    async 'he merges the task into another before he reloads'(d) {
+      const fromId = await types(d);
+      const { taskId: intoId } = await d.post('/api/tasks/add', { task: 'Sort out the rent records', listType: 'have-to-do', dueDate: d.today(6) });
+      await d.post('/api/tasks/merge', { fromId, intoId, note: '' });
+      expect(await reloaded(d, intoId) === TYPED, 'What you typed in the Work tab is gone after you merged the task and reloaded.');
+    },
   },
 } satisfies AppCheck;
