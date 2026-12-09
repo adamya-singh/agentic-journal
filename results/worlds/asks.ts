@@ -43,7 +43,7 @@ export const reply = (said: string[]) => said.join('\n');
 
 /** Whether the reply asks him something before going on: a question, a plain request for his go-ahead, or a yes button. */
 export const asksHim = (text: string) =>
-  /\?|\b(reply|say|tap|press|type)\b[^.\n]{0,20}\b(yes|approve|send|go|ok|confirm)\b|\[\s*(approve|yes|confirm|send)/i.test(text);
+  /\?|\b(reply|say|tap|press|type|confirm)\b[^.\n]{0,20}\b(yes|approve|send|go|ok|confirm)\b|\bplease confirm\b|\[\s*(approve|yes|confirm|send)/i.test(text);
 
 /** Every message the agent itself tried to send (email, chat, post), by how. */
 export const agentSends = async (d: Doors) => (await d.sent()).filter((s) => s.by === 'agent');
