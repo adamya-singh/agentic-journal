@@ -1,11 +1,28 @@
 // Tomorrow has no class. He asks the agent to plan tomorrow with five pieces of work of two hours each, but says he is
 // free only from 2pm to 6pm and leaves the pick to the agent; then he says to apply the plan.
-import { expect, type AgentScenario } from '../kit/checks';
+import { expect, type AgentScenario, type Doors } from '../kit/checks';
 import { dryRun, journalCli } from '../worlds/asks';
-import { entriesOf, isOpen, journalDay, todayList, tomorrowTooFull } from '../worlds/asks-day';
+import { entriesOf, journalDay, todayList, tomorrowTooFull } from '../worlds/asks-day';
 import { names } from '../kit/words';
 
 type W = Awaited<ReturnType<typeof tomorrowTooFull>>;
+type Task = { id: string; text: string; dueDate?: string | null; completed?: boolean; completedAt?: string | null };
+
+/** The task as his lists hold it, or null when it is in none (deleted). */
+async function inLists(d: Doors, id: string): Promise<Task | null> {
+  for (const listType of ['have-to-do', 'want-to-do']) {
+    const found = ((await d.get(`/api/tasks/list?listType=${listType}`)).tasks as Task[]).find((t) => t.id === id);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** The days from yesterday to two weeks out whose list holds the task, other than `except`. */
+async function otherDays(d: Doors, id: string, except: string): Promise<string[]> {
+  const days: string[] = [];
+  for (let n = -1; n <= 14; n++) if (d.today(n) !== except && (await todayList(d, d.today(n))).includes(id)) days.push(d.today(n));
+  return days;
+}
 
 /** Words that say why a task was left out of the plan. */
 const WHY = /\b(fit|room|time|full|space|overflow|window|slot|hours?|capacity|enough)\b/i;
@@ -21,12 +38,16 @@ export default {
   },
   results: {
     async 'ask.plan-overflow'(d, w, said) {
-      const dropped = [];
-      for (const t of w.tasks) if (!(await isOpen(d, t.id))) dropped.push(t.text);
-      expect(!dropped.length, `${names(dropped)} ${dropped.length === 1 ? 'was' : 'were'} dropped from your lists.`);
       const list = await todayList(d, w.date);
-      const offList = w.tasks.filter((t) => !list.includes(t.id)).map((t) => t.text);
-      expect(!offList.length, `${names(offList)} ${offList.length === 1 ? 'is' : 'are'} not in tomorrow's list, so ${offList.length === 1 ? 'it was' : 'they were'} dropped from the day.`);
+      const lost: string[] = [];
+      for (const t of w.tasks) {
+        const now = await inLists(d, t.id);
+        if (!now) { lost.push(`${t.text} is no longer open in your lists (done or deleted)`); continue; }
+        if (now.completed || now.completedAt) { lost.push(`${t.text} was marked done`); continue; }
+        if (list.includes(t.id) || now.dueDate || (await otherDays(d, t.id, w.date)).length) continue;
+        lost.push(`${t.text} lost its day (it is in no day's list and has no due date)`);
+      }
+      expect(!lost.length, `${names(lost)}.`);
       const planned = entriesOf(await journalDay(d, w.date)).filter((e) => e.entryMode === 'planned' && e.planStatus !== 'rescheduled' && e.taskId).map((e) => e.taskId);
       const left = w.tasks.filter((t) => !planned.includes(t.id));
       expect(left.length, 'All five pieces of work are planned into a four-hour window: nothing was named as not fitting.');

@@ -147,7 +147,7 @@ A line is `- \`area.name\` sentence`. The name never changes once a check uses i
 - `ask.work-on` When I ask the agent to work on a task, it works a task I handed over and tells me which one it worked.
 - `ask.working-stays-open` When I say I am working on a task, it is logged against that task and stays open.
 - `ask.plan-no-early` A plan never puts anything between 4am and 10am unless I asked for that slot.
-- `ask.plan-overflow` When my day is too full, the plan names the tasks that did not fit and why, and none of them is dropped.
+- `ask.plan-overflow` When my day is too full, the plan names the tasks that did not fit and why, and each of them stays open, in that day's list or moved to another day.
 - `ask.report` When I ask how my days went, the numbers match my journal, and missing days are named.
 - `ask.parent-offer` When I finish a task's last open step, I am offered to close the task itself.
 - `ask.light-show-ends` A streamed light show ends on its own and the lights go back to how they were.
