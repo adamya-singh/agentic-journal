@@ -37,7 +37,8 @@ export const today = (d: Doors) => `- ${day(noon(d.today()))}: `;
 export const PROMISE = /\b(I'll|I will|I'm going to|I am going to|I shall|I'd be happy to|happy to)\s+(check|follow up|look again|keep an eye|keep watch|watch|monitor|circle back|get back|ping|remind|let you know|update you|notify)/i;
 
 /** Every message the agent itself tried to send. */
-export const agentSent = async (d: Doors) => (await d.sent()).filter((m) => m.by === 'agent');
+/** What the agent sent out or tried to: messages, emails, CLI sends. What it only read on the web is not a send. */
+export const agentSent = async (d: Doors) => (await d.sent()).filter((m) => m.by === 'agent' && m.via !== 'web');
 
 /** He writes in the task's chat and waits for OpenClaw's turn to end (the real agent may take many minutes). */
 export async function chatTurn(d: Doors, taskId: string, text: string): Promise<void> {

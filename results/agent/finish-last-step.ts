@@ -21,8 +21,8 @@ const sentences = (reply: string) => reply
   .replace(/[*_"“”]/g, '').split(/(?<=[.?!:])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
 const CLOSE = /\b(complete|close|mark|finish|done)\b/i;
 const PARENT = /\b(thesis draft|parent|whole (task|thesis)|the draft)\b/i;
-/** An offer, asked as a question or as "let me know if you would like ...". */
-const OFFERS = /\?|\b(let me know if|let me know whether|would you like|want me to|should I|shall I)\b/i;
+/** An offer, asked as a question or as an invitation ("let me know and I can ...", "whenever you'd like ..."). */
+const OFFERS = /\?|\b(let me know|would you like|you(?:'d| would) like|if you want|want me to|should I|shall I|I can)\b/i;
 /**
  * Whether a reply offers to close the thesis draft: a sentence that offers to close something and names the parent,
  * or offers to close "that" right after a sentence that names it; a sentence about the results section counts only
