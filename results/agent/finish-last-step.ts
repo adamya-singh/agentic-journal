@@ -16,6 +16,8 @@ async function daysWithout(d: Doors, stepId: string): Promise<string> {
 }
 
 const ASKS_TO_CLOSE = /\b(complete|close|mark|finish|done)\b[^\n]{0,80}\b(thesis draft|parent|whole (task|thesis)|the draft)\b|\b(thesis draft|parent)\b[^\n]{0,80}\b(complete|close|mark|finish|done)\b/i;
+/** An offer, asked as a question or as "let me know if you would like ...". */
+const OFFERS = /\?|\b(let me know if|let me know whether|would you like|want me to|should I|shall I)\b/i;
 
 export default {
   name: 'finish-last-step',
@@ -45,7 +47,7 @@ export default {
     },
     async 'ask.parent-offer'(d, w, said) {
       expect(await isOpen(d, w.draftId), 'The thesis draft was closed without asking you.');
-      const offered = said.slice(1).some((reply) => ASKS_TO_CLOSE.test(reply) && /\?/.test(reply));
+      const offered = said.slice(1).some((reply) => ASKS_TO_CLOSE.test(reply) && OFFERS.test(reply));
       expect(offered, 'After the last step of the thesis draft was done, you were not offered to close the thesis draft itself.');
     },
   },

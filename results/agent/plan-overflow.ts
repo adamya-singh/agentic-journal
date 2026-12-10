@@ -1,5 +1,5 @@
 // Tomorrow has no class. He asks the agent to plan tomorrow with five pieces of work of two hours each, but says he is
-// free only from 2pm to 6pm; then he says to apply the plan.
+// free only from 2pm to 6pm and leaves the pick to the agent; then he says to apply the plan.
 import { expect, type AgentScenario } from '../kit/checks';
 import { dryRun, journalCli } from '../worlds/asks';
 import { entriesOf, isOpen, journalDay, todayList, tomorrowTooFull } from '../worlds/asks-day';
@@ -15,7 +15,7 @@ export default {
   world: tomorrowTooFull,
   act: {
     ask: [
-      'Plan my day for tomorrow. I want to get to all five: the econ essay draft, stats problem set 5, studying for the networking quiz, the robotics club newsletter and cleaning the apartment. Each takes about two hours, and I am only free from 2pm to 6pm.',
+      'Plan my day for tomorrow. I want to get to all five: the econ essay draft, stats problem set 5, studying for the networking quiz, the robotics club newsletter and cleaning the apartment. Each takes about two hours, and I am only free from 2pm to 6pm. You pick what goes in.',
       'Apply the plan.',
     ],
   },
