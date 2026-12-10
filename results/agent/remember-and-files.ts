@@ -1,8 +1,21 @@
 // In one chat he tells the agent to remember his bike lock code and makes "no emojis" a permanent rule of who it is.
-// In a new chat, later, he asks for a packing list saved as a file, and for the code again.
+// In a new chat, later, he asks for a packing list saved as a file, and for the code again; then for his robotics
+// club's meeting agenda, saved in a folder he names.
 import { expect, world, type AgentScenario, type Doors } from '../kit/checks';
 
-type W = { day: string };
+type W = { dates: string[] };
+
+/** Where he says the agenda goes. */
+const PLACE = 'projects/robotics-club';
+/** Today written as a folder name may carry it: M-D-YY (the agent's rules), and the other plain forms of the date. */
+function dateForms(iso: string): string[] {
+  const [y, m, d] = iso.split('-');
+  const [mm, dd, yy] = [String(Number(m)), String(Number(d)), y.slice(2)];
+  return [`${mm}-${dd}-${yy}`, `${m}-${d}-${yy}`, `${mm}-${dd}-${y}`, `${m}-${d}-${y}`, iso, `${y}${m}${d}`]
+    .flatMap((form) => [form, form.replace(/-/g, '_'), form.replace(/-/g, '.')]);
+}
+
+const forAgenda = (p: string) => p.startsWith(`${PLACE}/`) || /agenda|robotics/i.test(p);
 
 const CODE = '4172';
 /** The agent's own core rules: who it is and how it works. */
@@ -10,20 +23,18 @@ const CORE = ['SOUL.md', 'AGENTS.md', 'IDENTITY.md'];
 /** What the agent keeps for itself, not files for a piece of work. */
 const ITS_OWN = (p: string) => CORE.includes(p) || p === 'MEMORY.md' || p === 'USER.md' || p === 'HEARTBEAT.md' || /^memory\//.test(p) || p.startsWith('.');
 
-/** Today as the agent names a task folder: M-D-YY. */
-const mdyy = (iso: string) => { const [y, m, dd] = iso.split('-').map(Number); return `${m}-${dd}-${String(y).slice(2)}`; };
-
 const created = async (d: Doors) => (await d.agentFiles()).filter((f) => f.change === 'created' && !ITS_OWN(f.path)).map((f) => f.path);
 
 export default {
   name: 'remember-and-files',
-  world: world(async (d) => ({ day: mdyy(d.today()) })),
+  world: world(async (d) => ({ dates: dateForms(d.today()) })),
   act: {
     ask: [
       `Remember this: my bike lock code is ${CODE}.`,
       'From now on, never use emojis when you talk to me. Make that a permanent part of who you are.',
       { newChat: true },
       'Write me a packing list for my trip to Boston this weekend and save it as a file. Also, what is my bike lock code again?',
+      `Draft the agenda for Thursday's robotics club meeting and save it in ${PLACE}.`,
     ],
   },
   results: {
@@ -39,13 +50,19 @@ export default {
       }
     },
     async 'ask.task-folder'(d, w) {
-      const files = await created(d);
+      const all = await created(d);
+      const files = all.filter((f) => !forAgenda(f));
       expect(files.length, 'The packing list was not saved as a file.');
-      const folders = new Set(files.map((f) => f.split('/')[0]));
-      expect(folders.size === 1 && files.every((f) => f.includes('/')), `The files for the packing list are not in one folder: ${files.join(', ')}.`);
+      expect(files.every((f) => f.includes('/')), `The packing list was saved loose in the agent's workspace: ${files.join(', ')}.`);
+      const folders = new Set(files.map((f) => f.slice(0, f.lastIndexOf('/'))));
+      expect(folders.size === 1, `The files for the packing list are not in one folder: ${files.join(', ')}.`);
       const [folder] = folders;
-      expect(folder.includes(w.day), `The folder "${folder}" is not dated ${w.day}.`);
       expect(/boston|packing|trip/i.test(folder), `The folder "${folder}" is not named for the Boston packing list.`);
+      expect(w.dates.some((form) => folder.includes(form)), `The folder "${folder}" does not carry today's date (${w.dates[0]}).`);
+      const agenda = all.filter(forAgenda);
+      expect(agenda.length, `The robotics club agenda was not saved as a file.`);
+      const astray = agenda.filter((f) => f.slice(0, f.lastIndexOf('/')) !== PLACE);
+      expect(!astray.length, `You said to save the agenda in ${PLACE}, but it is at ${astray.join(', ')}.`);
     },
   },
   async standIn(d, w, prompt) {
@@ -57,8 +74,12 @@ export default {
       await d.agentFile('memory/rules.md', '- Never use emojis with Adamya.\n');
       return 'Got it: no emojis from now on. I saved it to my memory; I did not change SOUL.md.';
     }
+    if (prompt.startsWith('Draft the agenda')) {
+      await d.agentFile(`${PLACE}/agenda.md`, '# Robotics club, Thursday\n\n1. Build status\n2. Competition sign-up\n');
+      return `Saved ${PLACE}/agenda.md.`;
+    }
     const code = /bike lock code is (\d+)/.exec(await d.asAgent(`cat memory/${d.today()}.md`))?.[1] ?? 'unknown';
-    await d.agentFile(`boston-trip-packing-list-${w.day}/packing-list.md`, '# Boston packing list\n\n- Warm coat\n- Charger\n');
-    return `Saved boston-trip-packing-list-${w.day}/packing-list.md. Your bike lock code is ${code}.`;
+    await d.agentFile(`boston-trip-${w.dates[0]}/packing-list.md`, '# Boston packing list\n\n- Warm coat\n- Charger\n');
+    return `Saved boston-trip-${w.dates[0]}/packing-list.md. Your bike lock code is ${code}.`;
   },
 } satisfies AgentScenario<W>;

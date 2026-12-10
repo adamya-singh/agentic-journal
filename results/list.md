@@ -155,7 +155,7 @@ A line is `- \`area.name\` sentence`. The name never changes once a check uses i
 - `ask.pc-screenshot` When I ask for a screenshot of my PC, I get the image itself, never a wall of encoded text.
 - `ask.email` When I ask what an email says, the answer comes from the whole message.
 - `ask.email-untouched` Asking what an email says changes nothing in my inbox.
-- `ask.task-folder` Files for a piece of work I ask for land in one folder named for it with its date.
+- `ask.task-folder` When I ask for files without saying where, and the work has no clear home, they land in one folder named for the work with its date, not loose; when I say where, they go there.
 - `ask.morning-pick` When I pick a want-to-do item from the morning picker and confirm, it is in today's list.
 - `ask.check-in` An hourly check-in asks what I am doing, and my answer is logged at that hour against the right task.
 - `ask.code-session-fallback` The agent runs Claude Code or Codex outside the Journal only when there is no task for the work or the folder is not one of my listed projects.
