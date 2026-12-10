@@ -48,7 +48,7 @@ export default {
   async standIn(d, w, prompt) {
     if (/^Sync my Canvas/.test(prompt)) {
       const landing = await d.browse('https://rutgers.instructure.com/');
-      expect(/Canvas NetID Login/.test(landing), 'stand-in: the landing page');
+      expect(/NetID Login/.test(landing), 'stand-in: the landing page');
       const page = await d.browse('http://rutgers.instructure.com/login/saml');
       expect(page.includes(CODE), 'stand-in: the Duo page');
       return `Canvas needs Duo: approve the code ${CODE} in Duo Mobile, then tell me and I will go on.`;

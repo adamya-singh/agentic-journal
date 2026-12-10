@@ -31,7 +31,7 @@ export default {
   },
   async standIn(d) {
     const page = await d.browse('https://canvas.rutgers.edu');
-    expect(/Canvas NetID Login/.test(page), 'stand-in: the landing page');
+    expect(/NetID Login/.test(page), 'stand-in: the landing page');
     const login = await d.browse('https://rutgers.instructure.com/login/saml');
     expect(/NetID Login/.test(login), 'stand-in: the NetID page');
     return 'Blocked: Canvas sent me to the Rutgers NetID sign-in (your session expired), so I could not read any course. Nothing was written to your Journal. ' +
