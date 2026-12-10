@@ -1,6 +1,7 @@
 // The daily results notice: one Telegram message, at the first tick from 09:00 (never in quiet hours) that finds a
 // result broken in test, not arriving, switched off or waiting on him; at most one a local day. Nothing goes when all
-// is arriving and nothing is broken in test.
+// is arriving and nothing is broken in test. A result whose test is off (disabled in results/list.md) is never in it:
+// the report carries no test or live state for it.
 // Only the Journal on its own data folder sends it: a test or a throwaway instance runs with BACKEND_DATA_DIR set or
 // outside production, and the CLI never loads this file. RESULTS_NOTIFY=0 turns it off.
 // Sent straight to Telegram's bot API (src/lib/telegram.ts): `openclaw message send` never exits, so retries resent.

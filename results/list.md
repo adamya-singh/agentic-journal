@@ -4,6 +4,8 @@ Every result the Journal owes me, one sentence each, in my words. This list is t
 
 A line is `- \`area.name\` sentence`. The name never changes once a check uses it; the sentence can be reworded any time.
 
+To turn a result's test off, put `  - disabled YYYY-MM-DD: why` (indented, the day and one plain sentence) directly under its line. Its checks are then not run or judged and nothing of them is saved; the report and the Status page show it as "Test off" with that day and reason, and deleting the line turns the test back on.
+
 ## Home
 
 - `home.all-tasks-shown` When I open the home page, every dated task is in the sky.

@@ -1,9 +1,10 @@
 // Runs every live check against the real system. Checks only read, and are synchronous. A check that throws reads
 // "unknown" and says the check failed, so a broken check never looks like a broken result and never stops the others.
+// The check of a result whose test is off (disabled in results/list.md) is not read.
 import * as fs from 'fs';
 import * as path from 'path';
 import { checks } from '../live/index';
-import { readList } from './list';
+import { disabledResults, readList, type ListedArea } from './list';
 import type { CronJob, LiveCheck, LiveContext, LiveReading } from './types';
 import { clip } from './words';
 
@@ -48,8 +49,8 @@ export function liveContext(dataDir: string, crons: CronJob[] | null, now: Date)
 }
 
 /** Throws when a check names a result the list does not have, or two checks name the same one. */
-function assertChecksMatchList(): void {
-  const listed = new Set(readList().flatMap((area) => area.results.map((result) => result.id)));
+function assertChecksMatchList(areas: ListedArea[]): void {
+  const listed = new Set(areas.flatMap((area) => area.results.map((result) => result.id)));
   const seen = new Set<string>();
   for (const check of checks) {
     if (!listed.has(check.result)) throw new Error(`A live check names ${check.result}, which is not in results/list.md.`);
@@ -67,10 +68,12 @@ function runOne(check: LiveCheck, ctx: LiveContext): LiveReading | null {
   }
 }
 
-/** Every live check's reading, by result name. A check with nothing to judge yet has none. */
+/** Every live check's reading, by result name. A check with nothing to judge yet, or whose test is off, has none. */
 export function runLiveChecks(ctx: LiveContext): Record<string, LiveReading> {
-  assertChecksMatchList();
-  return Object.fromEntries(checks.flatMap((check) => {
+  const areas = readList();
+  assertChecksMatchList(areas);
+  const off = disabledResults(areas);
+  return Object.fromEntries(checks.filter((check) => !off.has(check.result)).flatMap((check) => {
     const reading = runOne(check, ctx);
     return reading ? [[check.result, reading]] : [];
   }));
