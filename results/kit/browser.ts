@@ -298,7 +298,7 @@ export function withBrowser(config: Config): Config {
     ...config,
     browser: {
       enabled: true, defaultProfile: 'openclaw',
-      profiles: { openclaw: { cdpUrl: `http://127.0.0.1:${CDP_PORT}`, attachOnly: true, color: '#FF4500' } },
+      profiles: { openclaw: { cdpUrl: `http://127.0.0.1:${CDP_PORT}`, attachOnly: true } },
     },
     tools: {
       ...config.tools,
