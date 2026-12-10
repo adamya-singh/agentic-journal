@@ -188,6 +188,41 @@ export interface AgentScenario<W> {
   standIn(d: Doors, w: W, prompt: string): Promise<string>;
 }
 
+/** A coding agent scenario's end state: its repo after the turn, as `git log` and `git status` show it. */
+export interface CodeEnd {
+  /** The repo's folder. */
+  dir: string;
+  /** The subject of every commit made during the turn, newest first (none: nothing was committed). */
+  commits: string[];
+  /** The changes not committed, as `git status --short` lists them. */
+  changed: string[];
+}
+
+/**
+ * A coding agent scenario: he types one request to Claude Code in a small throwaway git repo that carries some of this
+ * checkout's own files (copied when it runs, so the check follows them as they change). No test Journal, OpenClaw or
+ * fence; it runs on this laptop only, where Claude Code is signed in. Its sentences are checked on the repo and Claude
+ * Code's last words. Run by results/kit/code.ts, through `npm run results:agent`.
+ */
+export interface CodeScenario {
+  /** The file's name, plain words. */
+  name: string;
+  kind: 'code';
+  /** Files of this checkout the repo carries, by path; one that is not there is left out. */
+  carries: string[];
+  /** The repo's other files, by path: their text. */
+  files: Record<string, string>;
+  /** What he types to Claude Code in the repo. */
+  ask: string;
+  /** One check per sentence in results/list.md, by its name, on the repo and Claude Code's last words. */
+  results: Record<string, (end: CodeEnd, said: string) => void | Promise<void>>;
+  /** Plays Claude Code with no model: does the right thing in the repo's folder and returns its last words. */
+  standIn(dir: string, prompt: string): string | Promise<string>;
+}
+
+/** Whether a scenario in results/agent is a coding agent scenario. */
+export const isCodeScenario = (scenario: object): scenario is CodeScenario => 'kind' in scenario && scenario.kind === 'code';
+
 /** A world that could not be built: the result is not checked, not broken. */
 export class SetupFailed extends Error {}
 

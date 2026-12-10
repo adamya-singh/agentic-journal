@@ -16,7 +16,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { backendDataDir } from '@/lib/backend-data';
 import { agentConfig, liveJob } from '../agent';
-import type { AgentScenario } from '../checks';
+import { isCodeScenario, type AgentScenario, type CodeScenario } from '../checks';
 import { WORKSPACE_FILES } from '../home';
 import { buildFence, newScratch, RUNS } from '../launcher';
 import { LIVE_CONFIG, LIVE_SKILLS, LIVE_WORKSPACE, NODE, OPENCLAW_PATH } from '../place';
@@ -59,11 +59,26 @@ function rsync(args: string[]): void {
   if (run.status !== 0) throw new Error(`rsync ${args.slice(-2).join(' ')}: ${run.stderr.trim().split('\n').slice(-3).join(' / ')}`);
 }
 
-async function loadScenarios(): Promise<Scenario[]> {
+/**
+ * The scenarios the PC runs, and the names of the coding agent scenarios, which are not sent (one line says so when one
+ * is named or all run).
+ */
+async function loadScenarios(asked: string[]): Promise<{ all: Scenario[]; laptopOnly: Set<string> }> {
   const dir = path.join(CHECKOUT, 'results', 'agent');
   const all: Scenario[] = [];
-  for (const file of fs.readdirSync(dir).filter((name) => name.endsWith('.ts')).sort()) all.push((await import(path.join(dir, file))).default as Scenario);
-  return all;
+  const laptopOnly = new Set<string>();
+  for (const file of fs.readdirSync(dir).filter((name) => name.endsWith('.ts')).sort()) {
+    const scenario = (await import(path.join(dir, file))).default as Scenario | CodeScenario;
+    if (!isCodeScenario(scenario)) {
+      all.push(scenario);
+      continue;
+    }
+    laptopOnly.add(scenario.name);
+    if (!asked.length || asked.includes('all') || asked.includes(scenario.name)) {
+      say(`${scenario.name}: not sent to the PC, it runs Claude Code, which is signed in on this laptop only (npm run results:agent -- ${scenario.name})`);
+    }
+  }
+  return { all, laptopOnly };
 }
 
 /** The scheduled jobs a scenario runs by name (`act: { cron }`, or `{ cron }` among the messages he types). */
@@ -319,14 +334,17 @@ export async function runOn(args: string[]): Promise<void> {
     if (jobsArg !== null && !(Number.isInteger(jobsArg) && jobsArg >= 1)) throw new Error('--jobs takes a whole number from 1');
     const asked = args.filter((arg, i) => !arg.startsWith('--') && !valued.has(args[i - 1]));
     const off = disabledResults();
-    const all = (await loadScenarios()).filter((scenario) => {
+    const { all: loaded, laptopOnly } = await loadScenarios(asked);
+    const all = loaded.filter((scenario) => {
       const sentences = Object.keys(scenario.results);
       if (!sentences.every((result) => off.has(result)) || asked.includes(scenario.name)) return true;
       if (!asked.length || asked.includes('all')) say(`${scenario.name}: skipped, the test of every sentence it checks is disabled (${sentences.join(', ')})`);
       return false;
     });
     if (!all.length) throw new Error('no Agent scenario has a sentence whose test is on');
-    const chosen = !asked.length || asked.includes('all') ? all : asked.map((name) => {
+    const sent = asked.filter((name) => !laptopOnly.has(name));
+    if (asked.length && !sent.length) return;
+    const chosen = !sent.length || sent.includes('all') ? all : sent.map((name) => {
       const scenario = all.find((one) => one.name === name);
       if (!scenario) throw new Error(`no Agent scenario named ${name}`);
       return scenario;
