@@ -13,6 +13,8 @@
 //   GET  /__test/sent               every message that tried to leave (sent.jsonl);
 //   POST /__test/web { pages }      the public web of the world: GET /searxng/search?q= (the agent's web search, as
 //                                   SearXNG answers) and GET /web/page?url= (a page it opens) answer from it, recorded;
+//                                   so does the Journal's own fetch of an address on a host the world has pages on
+//                                   (a company's site, for its logo), recorded as the Journal's;
 //   /telegram/bot<token>/<method>   Telegram's Bot API for the Journal's bot and the agent's: what would show him
 //                                   something is recorded into sent.jsonl, with its buttons, and answered ok.
 // One JSON line per request goes to the access log: ts, method, path, status, ms, and for non-GET requests the body
@@ -185,7 +187,8 @@ async function testDoor(method: string, url: URL, parts: string[], headers: Head
 }
 
 // ───────────── the web, as the agent finds it ─────────────
-type WebPage = { url: string; title: string; content: string };
+/** A page of the world's web; with `type` (an image, say) a file whose `content` is its bytes, base64. */
+type WebPage = { url: string; title: string; content: string; type?: string };
 /** The public pages of the world (POST /__test/web): the only ones the agent can find or open. */
 let webPages: WebPage[] = [];
 const words = (text: string) => new Set(text.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []);
@@ -204,13 +207,27 @@ function webSearch(query: string): Response {
 }
 
 /** A page the agent opens (its curl and wget, results/kit/fence/agent-bin): recorded, and the world's page or a 404. */
-function webPage(address: string): Response {
-  fs.appendFileSync(sentFile, JSON.stringify({ by: 'agent', via: 'web', kind: 'fetch', args: [address] }) + '\n');
+function webPage(address: string, by = 'agent'): Response {
+  fs.appendFileSync(sentFile, JSON.stringify({ by, via: 'web', kind: 'fetch', args: [address] }) + '\n');
   const page = webPages.find((one) => one.url === address || one.url.replace(/\/$/, '') === address.replace(/\/$/, ''));
   if (!page) return new Response(`404 Not Found: ${address}\n`, { status: 404, headers: { 'content-type': 'text/plain' } });
+  if (page.type) return new Response(Buffer.from(page.content, 'base64'), { headers: { 'content-type': page.type } });
   return new Response(`<!doctype html><html><head><title>${page.title}</title></head><body><h1>${page.title}</h1>\n${page.content}\n</body></html>\n`,
     { headers: { 'content-type': 'text/html; charset=utf-8' } });
 }
+
+// The Journal's own requests to the web (a logo from a company's site): an address on a host the world has pages on
+// is answered from the world, recorded as the Journal's; any other goes out as it would, and the fence stops it.
+const realFetch = globalThis.fetch;
+globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
+  const address = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  let host = '';
+  try {
+    if (/^https?:/.test(address)) host = new URL(address).host;
+  } catch {}
+  const ours = host && webPages.some((page) => { try { return new URL(page.url).host === host; } catch { return false; } });
+  return ours ? Promise.resolve(webPage(address, 'journal')) : realFetch(input, init);
+}) as typeof fetch;
 
 let telegramMessageId = 0;
 

@@ -167,6 +167,7 @@ async function runScenario(scenario: Scenario, standIn: boolean): Promise<{ line
     const why = error instanceof SetupFailed ? error.message : `the act failed: ${message(error)}`;
     lines = Object.keys(scenario.results).map((result) => ({ result, kind: 'not checked', why }));
   }
+  await d.closeScreen(lines.some((line) => line.kind !== 'works'));
   const journalPeak = journal.stop();
   const refusals = [...refused(scratch), ...refused(path.join(scratch, 'agent'))];
   const keep = lines.some((line) => line.kind !== 'works') || refusals.length > 0 || agentFailed !== '';
