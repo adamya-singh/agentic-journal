@@ -33,9 +33,9 @@ const DEFAULT_JOBS = 4;
 const MAX_JOBS = 6;
 /**
  * What one slot is counted as taking: its agent peaked at 1.2-2.1 GB and its Journal at 0.15 GB in the runs measured
- * (Dec 10 2026). Their scopes may take 3.3 GB at most; the slice caps all slots at 12 GB (results/kit/pc/remote.ts).
+ * (Dec 10 2026). With its gateway and browser a slot held about 3 GB, a third of it page cache; the slice caps all slots at 16 GB (results/kit/pc/remote.ts).
  */
-const SLOT_MB = 3500;
+const SLOT_MB = 2600;
 const NAME = /^[a-z0-9][a-z0-9.-]*$/;
 const RUN_NAME = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[a-z0-9.-]+$/;
 
@@ -112,7 +112,7 @@ function chooseJobs(asked: number | null): number {
   ).trim().split('\n');
   const [gpuUse, gpuMb] = gpuLine.split(',').map((v) => Number(v.trim()) || 0);
   let jobs = Math.min(asked ?? DEFAULT_JOBS, MAX_JOBS);
-  const busy = Number(running) > 0 || gpuMb > 2000 || gpuUse > 20;
+  const busy = Number(running) > 0 || gpuUse > 20; // memory held by an idle process is not an experiment
   if (busy && jobs > 2) {
     say(`pc: an experiment is running (GPU ${gpuUse}% / ${gpuMb} MB, ${running} running in tsp): ${jobs} → 2 slots`);
     jobs = 2;

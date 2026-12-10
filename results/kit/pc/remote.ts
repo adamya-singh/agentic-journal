@@ -14,7 +14,7 @@ const CHECKOUT = path.resolve(import.meta.dirname, '../../..');
 const LOCK = path.join(ROOT, 'batch.lock');
 const SLICE = 'aj-results.slice';
 /** All slots together: never more than this, whatever --jobs says. */
-const SLICE_MAX = '12G';
+const SLICE_MAX = '16G';
 const KEEP_RUNS = 40;
 const RUN_NAME = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[a-z0-9.-]+$/;
 const RATE_LIMIT = /\b429\b|RESOURCE_EXHAUSTED|rate[ -]?limit|Resource has been exhausted|Too Many Requests/i;
