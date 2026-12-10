@@ -4,6 +4,8 @@ Every result the Journal owes me, one sentence each, in my words. This list is t
 
 A line is `- \`area.name\` sentence`. The name never changes once a check uses it; the sentence can be reworded any time.
 
+To turn a result's test off, put `  - disabled YYYY-MM-DD: why` (indented, the day and one plain sentence) directly under its line. Its checks are then not run or judged and nothing of them is saved; the report and the Status page show it as "Test off" with that day and reason, and deleting the line turns the test back on.
+
 ## Home
 
 - `home.all-tasks-shown` When I open the home page, every dated task is in the sky.
@@ -262,6 +264,7 @@ A line is `- \`area.name\` sentence`. The name never changes once a check uses i
 - `school.annotation-once` No annotation is ever posted twice.
 - `school.annotation-read-all` When I ask it to read the reading and my classmates' responses, it reads all of them or says exactly what it missed.
 - `school.missed-class-true` A catch-up task lists as covered only what Canvas ties to that day, and marks the rest as a guess.
+  - disabled 2026-12-10: The missed-class skill (triage-skipped-class) is not turned on for OpenClaw, by his choice (Dec 10 2026). Turn the skill on, then remove this line.
 - `school.annotation-writer` My annotation responses are written by ChatGPT Web in my voice, and when it is not available I am told instead of getting other writing.
 - `school.annotation-model` Hypothesis homework runs on the model set for it, or I am asked first; my default model is never changed for it.
 - `school.folded-date` When one assignment of a folded task changes its deadline, the task keeps its date and I get one reminder with the new deadline.
@@ -272,6 +275,7 @@ A line is `- \`area.name\` sentence`. The name never changes once a check uses i
 - `school.lecture-request` A recording I ask to log from the Transcripts page is in the next proposal.
 - `school.duo-code` When Canvas asks for Duo, I get the code to approve, and nothing is read or written until I do.
 - `school.missed-class` When I say I skipped a class, I get one catch-up task with what was covered and its Canvas links, and that lecture is logged as skipped at its time.
+  - disabled 2026-12-10: The missed-class skill (triage-skipped-class) is not turned on for OpenClaw, by his choice (Dec 10 2026). Turn the skill on, then remove this line.
 - `school.canvas-list` When I ask what is due in a Canvas course, I get every assignment with its due date and link, and am told what could not be read.
 - `school.assignment-details` When I ask for an assignment's details, I get its due date, points and exact instructions from the live Canvas page.
 - `school.annotation-fresh` My annotation passages are ones no classmate has highlighted, or the plan tells me which overlap.

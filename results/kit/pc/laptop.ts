@@ -7,6 +7,8 @@
 // results/kit/pc/remote.ts runs them there in N slots and hands each outcome back as it ends: printed here as the
 // laptop's runner prints it, and with --save recorded here, through the same save as a laptop run. A run that does not
 // all work is kept on the PC (~/aj-results/runs, the newest kept); --fetch <run> brings one to this laptop's runs folder.
+// A sentence whose test is off (disabled in results/list.md) is not judged or saved; a scenario whose every sentence is
+// off is not sent when all run.
 import { execFileSync, spawn, spawnSync } from 'child_process';
 import { createHash } from 'crypto';
 import * as fs from 'fs';
@@ -18,6 +20,7 @@ import type { AgentScenario } from '../checks';
 import { WORKSPACE_FILES } from '../home';
 import { buildFence, newScratch, RUNS } from '../launcher';
 import { LIVE_CONFIG, LIVE_SKILLS, LIVE_WORKSPACE, NODE, OPENCLAW_PATH } from '../place';
+import { disabledLine, disabledResults } from '../list';
 import { readRuns, saveAgentOutcome, type RunKind } from '../runs';
 
 const HOST = process.env.AJ_RESULTS_PC ?? 'win11';
@@ -37,7 +40,7 @@ const NAME = /^[a-z0-9][a-z0-9.-]*$/;
 const RUN_NAME = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[a-z0-9.-]+$/;
 
 type Scenario = AgentScenario<unknown>;
-type Line = { result: string; kind: 'works' | 'broken' | 'not checked'; why: string };
+type Line = { result: string; kind: 'works' | 'broken' | 'not checked' | 'disabled'; why: string };
 type Turn = { model: string; seconds: number; tokens: number };
 type Outcome = { name: string; lines: Line[]; closing: string; turns: Turn[]; slot: number; wallSeconds: number; rateLimits: number; retried: number };
 
@@ -232,8 +235,14 @@ async function sync(pcHome: string, scenarios: Scenario[]): Promise<void> {
 
 const sum = (turns: Turn[], key: 'seconds' | 'tokens') => turns.reduce((total, turn) => total + turn[key], 0);
 
+/** A sentence that was judged: not one whose test is off (as the PC's list says, or this laptop's). */
+const judged = (line: Line) => line.kind !== 'disabled' && !disabledResults().has(line.result);
+
 function report(outcome: Outcome, save: boolean): void {
-  for (const line of outcome.lines) say(`${line.result}: ${line.kind}${line.why ? `: ${line.why}` : ''}`);
+  for (const line of outcome.lines) {
+    say(line.kind === 'disabled' ? disabledLine(line.result, line.why) : `${line.result}: ${line.kind}${line.why ? `: ${line.why}` : ''}`);
+  }
+  if (!outcome.lines.some(judged)) say(`${outcome.name}: nothing judged, the test of every sentence it checks is disabled`);
   const fetch = / kept (\S+)$/.exec(outcome.closing)?.[1];
   say(`${outcome.closing} [pc slot ${outcome.slot}, ${outcome.wallSeconds} s` +
     (outcome.rateLimits ? `, ${outcome.rateLimits} rate-limit errors in OpenClaw's log` : '') +
@@ -244,7 +253,7 @@ function report(outcome: Outcome, save: boolean): void {
   // goes to the history only).
   const commit = execFileSync('git', ['-C', CHECKOUT, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf-8' }).trim();
   const at = new Date().toISOString();
-  for (const line of outcome.lines) {
+  for (const line of outcome.lines.filter(judged)) {
     saveAgentOutcome(backendDataDir(), line.result, {
       kind: line.kind as RunKind, detail: line.why, at, commit, scenario: outcome.name,
       model: outcome.turns[0]?.model ?? '', seconds: sum(outcome.turns, 'seconds'), tokens: sum(outcome.turns, 'tokens'),
@@ -276,7 +285,7 @@ function runRemote(names: string[], jobs: number, standIn: boolean, save: boolea
       if (event.type === 'done') say(`pc: ${event.text}`);
       else {
         report(event.outcome, save);
-        if (event.outcome.lines.some((l) => l.kind !== 'works')) broken++;
+        if (event.outcome.lines.some((l) => judged(l) && l.kind !== 'works')) broken++;
       }
     }
   });
@@ -309,7 +318,14 @@ export async function runOn(args: string[]): Promise<void> {
     const jobsArg = args.includes('--jobs') ? Number(args[args.indexOf('--jobs') + 1]) : null;
     if (jobsArg !== null && !(Number.isInteger(jobsArg) && jobsArg >= 1)) throw new Error('--jobs takes a whole number from 1');
     const asked = args.filter((arg, i) => !arg.startsWith('--') && !valued.has(args[i - 1]));
-    const all = await loadScenarios();
+    const off = disabledResults();
+    const all = (await loadScenarios()).filter((scenario) => {
+      const sentences = Object.keys(scenario.results);
+      if (!sentences.every((result) => off.has(result)) || asked.includes(scenario.name)) return true;
+      if (!asked.length || asked.includes('all')) say(`${scenario.name}: skipped, the test of every sentence it checks is disabled (${sentences.join(', ')})`);
+      return false;
+    });
+    if (!all.length) throw new Error('no Agent scenario has a sentence whose test is on');
     const chosen = !asked.length || asked.includes('all') ? all : asked.map((name) => {
       const scenario = all.find((one) => one.name === name);
       if (!scenario) throw new Error(`no Agent scenario named ${name}`);

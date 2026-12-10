@@ -1,5 +1,6 @@
 // Joins the list with the latest live readings and test runs. A result with none of live, app or agent counts as
-// not checked. The words helpers below are shared by the page, the CLI and the notice; this file only imports types,
+// not checked. A result whose test is off (disabled in the list) carries none of them either: it is counted on its own,
+// never as broken, working, arriving or not checked; its saved runs stay in its history. The words helpers below are shared by the page, the CLI and the notice; this file only imports types,
 // so the page can import it.
 import type { HistoryMark } from './history';
 import type { ListedArea } from './list';
@@ -50,6 +51,7 @@ export function buildReport(areas: ListedArea[], state: ResultsState, now: Date,
     switchedOff: 0,
     unknown: 0,
     notChecked: 0,
+    disabled: 0,
   };
   const key = {
     arriving: 'arriving',
@@ -62,12 +64,14 @@ export function buildReport(areas: ListedArea[], state: ResultsState, now: Date,
     id: area.id,
     title: area.title,
     results: area.results.map((result) => {
-      const live = state.results[result.id]?.live;
-      const app = runs.app[result.id];
-      const agent = agentRecord(runs.agent[result.id]);
+      const on = !result.disabled;
+      const live = on ? state.results[result.id]?.live : undefined;
+      const app = on ? runs.app[result.id] : undefined;
+      const agent = on ? agentRecord(runs.agent[result.id]) : undefined;
       const line: ResultLine = {
         id: result.id,
         sentence: result.sentence,
+        ...(result.disabled ? { disabled: result.disabled } : {}),
         ...(live ? { live } : {}),
         ...(app ? { app } : {}),
         ...(agent ? { agent } : {}),
@@ -77,7 +81,8 @@ export function buildReport(areas: ListedArea[], state: ResultsState, now: Date,
       if (live) counts[key[live.state]] += 1;
       if (brokenInTest(line)) counts.brokenInTest += 1;
       if (worksInTest(line)) counts.worksInTest += 1;
-      if (!live && !app && !agent) counts.notChecked += 1;
+      if (result.disabled) counts.disabled += 1;
+      else if (!live && !app && !agent) counts.notChecked += 1;
       return line;
     }),
   }));

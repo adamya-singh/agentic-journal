@@ -27,11 +27,26 @@ const STATES: Record<LineState, { label: string; count: string; text: string; do
 const RED = STATES['not-arriving'];
 const GREEN = STATES.arriving;
 const QUIET = 'text-gray-500 dark:text-gray-400';
+/** A result whose test is off (results/list.md): quiet, neither red nor green; its dot is a ring. */
+const OFF = {
+  label: 'Test off',
+  text: 'text-gray-600 dark:text-gray-300',
+  dot: 'border border-gray-400 dark:border-gray-500',
+};
 
 /** The live states that need him, in the order they are read. */
 const NEEDS_YOU: LiveState[] = ['not-arriving', 'switched-off', 'waiting-on-you', 'unknown'];
 
-const notChecked = (result: ResultLine) => !result.live && !result.app && !result.agent;
+const notChecked = (result: ResultLine) => !result.disabled && !result.live && !result.app && !result.agent;
+const testOff = (result: ResultLine) => !!result.disabled;
+
+/** "Dec 10, 2026", from the list's YYYY-MM-DD. */
+function day(date: string): string {
+  return new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+/** "since Dec 10, 2026 · <why>": when and why a result's test is off. */
+const sinceWhy = (disabled: NonNullable<ResultLine['disabled']>) => `since ${day(disabled.since)} · ${disabled.why}`;
 
 /** A history entry's outcome in his words, and its colour: a test run's, or the live state it changed to. */
 const OUTCOMES: Record<HistoryEntry['outcome'], { label: string; text: string; dot: string }> = {
@@ -203,6 +218,7 @@ function Counts({ results }: { results: ResultLine[] }) {
     { key: 'arriving', count: count((r) => r.live?.state === 'arriving'), words: 'arriving', text: undefined },
     { key: 'works', count: count(worksInTest), words: 'work in test', text: undefined },
     { key: 'not-checked', count: count(notChecked), words: STATES['not-checked'].count, text: undefined },
+    { key: 'disabled', count: count(testOff), words: 'test off', text: undefined },
   ].filter((part) => part.count > 0 || part.key === 'arriving');
   return (
     <>
@@ -218,8 +234,9 @@ function Counts({ results }: { results: ResultLine[] }) {
   );
 }
 
-/** The dot of a result in an opened area: broken in test wins, then its live state, then works in test. */
+/** The dot of a result in an opened area: a test that is off, else broken in test, then its live state, then works in test. */
 function dotOf(result: ResultLine): string {
+  if (result.disabled) return OFF.dot;
   if (brokenInTest(result)) return RED.dot;
   if (result.live) return STATES[result.live.state].dot;
   return worksInTest(result) ? GREEN.dot : STATES['not-checked'].dot;
@@ -227,7 +244,15 @@ function dotOf(result: ResultLine): string {
 
 /** One small line per way the result is checked: live, then app, then agent. */
 function WayLines({ result }: { result: ResultLine }) {
-  const { live, app, agent } = result;
+  const { live, app, agent, disabled } = result;
+  if (disabled) {
+    return (
+      <span className="block text-xs">
+        <span className={OFF.text}>{OFF.label}</span>
+        <span className={QUIET}> · {sinceWhy(disabled)}</span>
+      </span>
+    );
+  }
   if (notChecked(result)) {
     return <span className={`block text-xs ${STATES['not-checked'].text}`}>{STATES['not-checked'].label}</span>;
   }
@@ -292,7 +317,9 @@ function AreaRow({
                 <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${dotOf(result)}`} aria-hidden />
                 <span className="min-w-0">
                   <span
-                    className={`block ${notChecked(result) ? 'text-gray-400 dark:text-gray-500' : 'text-gray-800 dark:text-gray-200'}`}
+                    className={`block ${
+                      notChecked(result) ? 'text-gray-400 dark:text-gray-500' : testOff(result) ? QUIET : 'text-gray-800 dark:text-gray-200'
+                    }`}
                   >
                     {result.sentence}
                   </span>
@@ -336,6 +363,7 @@ export function ResultsSection() {
   const needsYou = NEEDS_YOU.map((state) => ({ state, results: all.filter((r) => r.live?.state === state) })).filter(
     (group) => group.results.length > 0,
   );
+  const off = all.filter(testOff);
 
   return (
     <section
@@ -408,6 +436,23 @@ export function ResultsSection() {
                 </ul>
               </div>
             ))}
+            {off.length > 0 && (
+              <div>
+                <h3 className={`text-sm font-semibold ${OFF.text}`}>{OFF.label}</h3>
+                <ul className="mt-2 space-y-2.5">
+                  {off.map((result) => (
+                    <li key={result.id} className="text-sm">
+                      <Openable result={result}>
+                        <span className="min-w-0">
+                          <span className="block text-gray-700 dark:text-gray-300">{result.sentence}</span>
+                          <span className={`block ${QUIET}`}>Off {sinceWhy(result.disabled!)}</span>
+                        </span>
+                      </Openable>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
           <div className="divide-y divide-gray-100 dark:divide-gray-800">
             {report.areas.map((area) => (

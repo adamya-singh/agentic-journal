@@ -2,9 +2,10 @@
 // looks at the real system, read-only, and says whether that result is arriving.
 import type { CronJob } from '@/lib/uptime/cron-jobs';
 import type { HistoryEntry, HistoryMark } from './history';
+import type { Disabled } from './list';
 import type { AgentRun, SavedApp } from './runs';
 
-export type { AgentRun, CronJob, HistoryEntry, HistoryMark, SavedApp };
+export type { AgentRun, CronJob, Disabled, HistoryEntry, HistoryMark, SavedApp };
 
 /** How a result stands on the real system. */
 export type LiveState =
@@ -53,6 +54,7 @@ export interface ResultsReport {
   /**
    * `brokenInTest`: its app check failed or its agent is broken. `worksInTest`: it has a test and none is broken.
    * The live counts are of results with a live reading; `notChecked` is of results with no live, app or agent.
+   * `disabled`: results whose test is off (results/list.md); they are in none of the other counts.
    */
   counts: {
     total: number;
@@ -64,6 +66,7 @@ export interface ResultsReport {
     switchedOff: number;
     unknown: number;
     notChecked: number;
+    disabled: number;
   };
   areas: Array<{ id: string; title: string; results: ResultLine[] }>;
 }
@@ -71,6 +74,8 @@ export interface ResultsReport {
 export interface ResultLine {
   id: string;
   sentence: string;
+  /** Its test is off (results/list.md): then it has no live, app or agent here, only its history. */
+  disabled?: Disabled;
   /** Present when the result has a live check. */
   live?: SavedLive;
   /** The last app check. */

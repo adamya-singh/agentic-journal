@@ -1,5 +1,8 @@
 // npm run results [-- --json] [-- --data <dir>]
-// Reads every live result now, joins the last test runs (results/runs.json), and prints the report.
+// Reads every live result now, joins the last test runs (results/runs.json), and prints the report. Results whose test
+// is off (disabled in results/list.md) are counted and listed on their own, with the day and the reason.
+// npm run results -- --disabled [-- --json]
+// Prints only the results whose test is off: each with its day and reason.
 // npm run results -- --history <area.name> [-- --limit <n>] [-- --json] [-- --data <dir>]
 // Prints that result's history (results/history.jsonl), newest first: every saved test run and every change in its
 // live state. Either way it writes nothing and sends nothing.
@@ -9,14 +12,14 @@ import { backendDataDir } from '@/lib/backend-data';
 import { parseJsonObjectOutput, runOpenClawCli } from '@/lib/openclaw-cron';
 import { lastOkFromRuns, recurringJobs, toCronJob, type CronJob, type RawCronJob } from '@/lib/uptime/cron-jobs';
 import type { DayMap } from '@/lib/uptime/history';
-import { readList } from './list';
+import { readList, type ListedResult } from './list';
 import { liveContext, runLiveChecks } from './live';
 import { readHistory, type HistoryEntry } from './history';
 import { brokenInTest, buildReport, failedRecord, mornings, worksInTest } from './report';
 import { readRuns } from './runs';
 import { readState, withReadings } from './state';
 import type { LiveState, ResultLine, ResultsReport } from './types';
-import { num } from './words';
+import { num, plural } from './words';
 
 /** What the uptime monitor has read of each job's run log (uptime/history.json, src/lib/uptime/monitor.ts). */
 interface UptimeRuns { cronLastOk?: Record<string, number>; cronLastSummary?: Record<string, string>; runs?: Record<string, DayMap> }
@@ -67,7 +70,8 @@ function text(report: ResultsReport): string {
   const lines = [
     `${counts.total} results: ${counts.brokenInTest} broken in test, ${counts.worksInTest} work in test, ` +
       `${counts.arriving} arriving, ${counts.notArriving} not arriving, ${counts.waitingOnYou} waiting on you, ` +
-      `${counts.switchedOff} switched off, ${counts.unknown} unknown, ${counts.notChecked} not checked yet`,
+      `${counts.switchedOff} switched off, ${counts.unknown} unknown, ${counts.notChecked} not checked yet, ` +
+      `${counts.disabled} test off`,
   ];
   const all = report.areas.flatMap((area) => area.results);
   for (const [heading, here] of [
@@ -84,8 +88,19 @@ function text(report: ResultsReport): string {
     lines.push('', heading);
     for (const result of here) lines.push(`  ${result.sentence}`, `      ${result.live!.detail}`);
   }
-  lines.push('', `${counts.arriving} arriving.`, `${counts.worksInTest} work in test.`, `${counts.notChecked} not checked yet.`);
+  const off = all.filter((result) => result.disabled);
+  if (off.length) lines.push('', 'Test off', ...disabledLines(off));
+  lines.push('', `${counts.arriving} arriving.`, `${counts.worksInTest} work in test.`, `${counts.notChecked} not checked yet.`,
+    `${counts.disabled} test off.`);
   return lines.join('\n');
+}
+
+/** Each result whose test is off: its sentence, then its name, the day and why, indented. */
+function disabledLines(results: (ResultLine | ListedResult)[]): string[] {
+  return results.flatMap((result) => [
+    `  ${result.sentence}`,
+    `      ${result.id} · test off since ${result.disabled!.since} · ${result.disabled!.why}`,
+  ]);
 }
 
 const OUTCOME_WORDS: Record<HistoryEntry['outcome'], string> = {
@@ -120,7 +135,12 @@ const args = process.argv.slice(2);
 const flag = (name: string) => (args.indexOf(name) >= 0 ? args[args.indexOf(name) + 1] : undefined);
 const dataDir = flag('--data') ? path.resolve(flag('--data')!) : backendDataDir();
 const historyOf = flag('--history');
-if (historyOf !== undefined) {
+if (args.includes('--disabled')) {
+  const off = readList().flatMap((area) => area.results).filter((result) => result.disabled);
+  if (args.includes('--json')) console.log(JSON.stringify(off.map(({ id, sentence, disabled }) => ({ id, sentence, ...disabled })), null, 2));
+  else if (!off.length) console.log('No result has its test off.');
+  else console.log([`${plural(off.length, 'result')} with the test off (results/list.md):`, ...disabledLines(off)].join('\n'));
+} else if (historyOf !== undefined) {
   const listed = readList().flatMap((area) => area.results).find((result) => result.id === historyOf);
   if (!listed) {
     console.error(`results: there is no result "${historyOf}" in results/list.md`);
