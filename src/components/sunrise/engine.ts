@@ -84,6 +84,9 @@ export type EngineOptions = {
   label?: string
 }
 /** Where the rings put a task and the slices, in Horizon Dawn's own units (dawn-svg.ts's 1200 × 630 drawing). */
+/** A light as drawn (engine spreadMotes): where, whether its name runs to its left, whether the words veil it. */
+type MoteRect = {left: number, top: number, right: number, bottom: number}
+type MoteSpot = {x: number, y: number, west: boolean, veil: boolean}
 export type SpaceLayout = {spots: {item: HorizonItem, x: number, y: number}[], sectors: {group: string, a0: number, a1: number, mid: number}[]}
 
 // ---- The programs, built once for the page. Building takes most of a second, so it yields between them.
@@ -1174,6 +1177,7 @@ export class SunriseEngine {
       ...[...this.nameBoxes].flatMap(([el, box]) => el.classList.contains('off') ? [] : [{left: box.left, top: box.top, right: box.left + box.width, bottom: box.top + box.height}]),
     ].filter(box => box.right > box.left && box.bottom > box.top)
     const underWords = (x: number, y: number, width: number) => words.some(box => x - 10 < box.right + 6 && x + width > box.left - 6 && y - 11 < box.bottom + 4 && y + 11 > box.top - 4)
+    const spots = off ? new Map<string, MoteSpot>() : this.spreadMotes(items, places, words, underWords)
     for (const item of items) {
       let mote = this.motes.get(item.id)
       if (mote === undefined) {
@@ -1188,10 +1192,10 @@ export class SunriseEngine {
       mote.kind = item.kind
       mote.group = item.group
       const recent = item.kind === 'late' && item.hours > -7 * 24
-      const place = places.get(item.id)
-      const veil = place !== undefined && item.kind !== 'late' && underWords(place.x, place.y, item.wide === true ? 240 : 130)
+      const place = spots.get(item.id)
+      const veil = place?.veil === true
       const className = `mote ${item.kind}${recent ? ' recent' : ''}${item.bundle === undefined ? '' : ` bundle${item.bundle.open ? ' open' : ''}`}${item.member === true ? ' member' : ''}`
-        + `${item.theirs === true ? ' theirs' : ''}${item.kind === 'ranked' && item.unplaced === true ? ' unplaced' : ''}${veil ? ' veil' : ''}`
+        + `${item.theirs === true ? ' theirs' : ''}${item.kind === 'ranked' && item.unplaced === true ? ' unplaced' : ''}${veil ? ' veil' : ''}${place?.west === true ? ' west' : ''}`
       if (item.bundle !== undefined) mote.el.setAttribute('aria-expanded', String(item.bundle.open))
       if (mote.el.className !== className) mote.el.className = className
       if (mote.el.title !== item.title) { mote.el.title = item.title; mote.el.setAttribute('aria-label', item.title) }
@@ -1206,17 +1210,84 @@ export class SunriseEngine {
       tasks += item.bundle === undefined ? 1 : item.bundle.open ? 0 : item.bundle.count
       const transform = `translate(${place.x.toFixed(1)}px,${place.y.toFixed(1)}px)`
       if (mote.transform !== transform) { mote.el.style.transform = transform; mote.transform = transform }
-      // A name runs to the right of its light.
-      const right = place.x + (item.kind === 'late' ? 8 : item.wide === true ? 590 : 140)
+      // A name runs to the right of its light, or to its left (.west).
+      const run = item.kind === 'late' ? 8 : item.wide === true ? 590 : 140
+      const left = place.west ? place.x - run : place.x - 10, right = place.west ? place.x + 10 : place.x + run
       reach = reach === null
-        ? {left: place.x - 10, top: place.y - 12, right, bottom: place.y + 12}
-        : {left: Math.min(reach.left, place.x - 10), top: Math.min(reach.top, place.y - 12), right: Math.max(reach.right, right), bottom: Math.max(reach.bottom, place.y + 12)}
+        ? {left, top: place.y - 12, right, bottom: place.y + 12}
+        : {left: Math.min(reach.left, left), top: Math.min(reach.top, place.y - 12), right: Math.max(reach.right, right), bottom: Math.max(reach.bottom, place.y + 12)}
     }
     this.moteReach = reach
     // One press shows the whole sky, with how many tasks are in it.
     this.allButton.hidden = off || reach === null
     this.allButton.textContent = this.narrow ? `All ${tasks}` : `Whole sky · ${tasks} tasks`
     this.allButton.title = 'Pull back until every open task is in view'
+  }
+
+  /**
+   * Where each light is drawn, so that at rest no light or its name lies on a form (a phone bubble with the day under
+   * it), on the words over the sky, or on a light or name placed before it. A light keeps its place (motes.ts) when
+   * there is room; else its name runs to its left (.west); else it moves out along its ray from the sun until there
+   * is room for it and its name, past the edge of the screen if it must: the sky is bigger than the screen, and the
+   * camera pans and zooms out to it. The most pressing lights choose first: the order of `items` (overdue, waiting,
+   * then the rest). One under the words steps back while the camera is home (.veil), where it is.
+   */
+  private spreadMotes(items: SkyMote[], places: Map<string, {x: number, y: number}>, words: MoteRect[], underWords: (x: number, y: number, width: number) => boolean) {
+    const spots = new Map<string, MoteSpot>()
+    const taken: MoteRect[] = [...words]
+    for (const thing of this.things) {
+      const ghost = thing.el.classList.contains('ghost')
+      const box = ghost ? thing.lastBox : thing.at
+      if (box === null || thing.el.classList.contains('gone') || thing.el.classList.contains('veiled')) continue
+      // A phone's bubble has its day hanging under it.
+      const day = this.narrow && !ghost && thing.hook === null && thing.item.day !== '' && !thing.under ? 16 : 0
+      taken.push({left: box.left, top: box.top, right: box.left + box.width, bottom: box.top + box.height + day})
+    }
+    const hits = (a: MoteRect) => taken.some(b => a.left < b.right + 2 && a.right > b.left - 2 && a.top < b.bottom + 1 && a.bottom > b.top - 1)
+    const family = getComputedStyle(this.root).getPropertyValue('--sans').trim() || 'system-ui, sans-serif'
+    const {width: W, horizonY: Y} = this.stage
+    for (const item of items) {
+      const place = places.get(item.id)
+      if (place === undefined) continue
+      const light = (x: number, y: number) => ({left: x - 4, top: y - 4, right: x + 4, bottom: y + 4})
+      if (item.kind !== 'late' && underWords(place.x, place.y, item.wide === true ? 240 : 130)) {
+        spots.set(item.id, {x: place.x, y: place.y, west: false, veil: true})
+        continue
+      }
+      // An overdue light lies on the horizon, with no name beside it.
+      if (item.kind === 'late' || item.name === '') {
+        spots.set(item.id, {x: place.x, y: place.y, west: false, veil: false})
+        taken.push(light(place.x, place.y))
+        continue
+      }
+      let width = item.name.length * 6
+      if (this.measureContext !== null) {
+        this.measureContext.font = `${item.bundle === undefined ? 500 : 600} 11px ${family}`
+        width = Math.ceil(this.measureContext.measureText(item.bundle === undefined ? item.name : `${item.name} ▸`).width)
+      }
+      width = Math.min(width, item.bundle === undefined ? 128 : 272)
+      const gap = item.bundle === undefined ? 9 : 13
+      // A light that waits on someone has who it waits on under its name.
+      const below = item.kind === 'waiting' && item.note !== undefined ? 19 : 8
+      const name = (x: number, y: number, west: boolean) => west
+        ? {left: x - gap - width, top: y - 8, right: x - gap, bottom: y + below}
+        : {left: x + gap, top: y - 8, right: x + gap + width, bottom: y + below}
+      const fits = (x: number, y: number): boolean | null => hits(light(x, y)) ? null : !hits(name(x, y, false)) ? false : !hits(name(x, y, true)) ? true : null
+      const dx = place.x - W / 2, dy = place.y - Y, r = Math.hypot(dx, dy)
+      const ux = r > 0 ? dx / r : 0, uy = r > 0 ? dy / r : -1
+      let spot: MoteSpot = {x: place.x, y: place.y, west: false, veil: false}
+      for (let out = 0; out <= 4800; out += 12) {
+        const x = place.x + ux * out, y = place.y + uy * out
+        const west = fits(x, y)
+        // Where it stands, a name that runs left off the screen's edge reads worse than one that moves a little.
+        if (west === null || (out === 0 && west && x - gap - width < 0)) continue
+        spot = {x, y, west, veil: false}
+        break
+      }
+      spots.set(item.id, spot)
+      taken.push(light(spot.x, spot.y), name(spot.x, spot.y, spot.west))
+    }
+    return spots
   }
 
   /**
@@ -1954,7 +2025,10 @@ export class SunriseEngine {
       const growBounds = {left: 10, top: 10, right: W - 10, bottom: Y - 6}
       const placed: GrowBox[] = []
       const place = (thing: Thing, size: {width: number, height: number}, anchor: {x: number, y: number, width: number, height: number}) => {
-        const obstacles = [sunBox, ...cornerBoxes, ...placed, ...[...pillBoxes].filter(([other]) => other !== thing && other.level !== 3 && !other.outer && !other.under).map(([, box]) => growBox(box))].slice(0, 40)
+        // The forms on the rings first, then those on the outer rings above the horizon (one veiled under the words
+        // is not drawn while the camera is home, so it is no obstacle).
+        const others = [...pillBoxes].filter(([other]) => other !== thing && other.level !== 3 && !other.under)
+        const obstacles = [sunBox, ...cornerBoxes, ...placed, ...[...others.filter(([other]) => !other.outer), ...others.filter(([other]) => other.outer && !other.look.includes('veiled'))].map(([, box]) => growBox(box))].slice(0, 40)
         const sticky = thing.hook !== null && thing.hook.width === size.width && thing.hook.height === size.height
         const growInput: GrowInput = {
           bounds: growBounds, gap: narrow ? 8 : 14, box: {width: Math.round(size.width), height: Math.round(size.height)},
@@ -2127,6 +2201,13 @@ export class SunriseEngine {
         if (result.free) {
           thing.hook = {left: result.left, top: result.top, ...size}
           placed.push(growBox(thing.hook))
+          // A form on the outer rings the open lead still lies on (there were more than the lead can look around)
+          // steps back while the camera is home, as one under the words does.
+          const hook = thing.hook
+          for (const [other, box] of pillBoxes) {
+            if (!other.outer || other.look.includes('veiled')) continue
+            if (box.left < hook.left + hook.width && box.left + box.width > hook.left && box.top < hook.top + hook.height && box.top + box.height > hook.top) other.look += ' veiled'
+          }
           continue
         }
         // No room to open: it stays a form like the rest, lit.

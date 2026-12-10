@@ -45,7 +45,7 @@ const DAYLIGHT_CSS = `
 .ln-due.near,.ln-due.today{background:#fde3cc;color:#9a3d0c}
 .ln-due.past{background:none;border:1px solid rgba(34,19,10,.18);color:#7a6656}
 .ln-streak{font:12px var(--mono);color:#7a6656}
-.ln-x{position:relative;z-index:2;margin-left:auto;min-height:28px;padding:0 4px;border:0;background:none;color:#a8968a;font:12px var(--sans);cursor:pointer}
+.ln-x{position:relative;z-index:2;margin-left:auto;min-height:28px;padding:0 4px;border:0;background:none;color:#7a6656;font:12px var(--sans);cursor:pointer}
 .ln-x:hover{color:#a3361a;text-decoration:underline;text-underline-offset:3px}
 .ln-name{margin:0;font:400 26px/1.1 var(--serif);letter-spacing:-.01em;text-wrap:balance;color:#22130a}
 /* The whole card is one button: its name's, stretched over it. */

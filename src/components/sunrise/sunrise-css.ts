@@ -179,7 +179,7 @@ input.need{border-color:#e0572a!important;box-shadow:0 0 0 3px rgba(224,87,42,.2
 .sr-streak span{display:flex;gap:3px;align-items:flex-end;height:20px}
 .sr-streak i{width:7px;border-radius:2px;background:rgba(42,20,8,.35)}
 .sr-streak i.now{background:#b0521c}
-.sr-streak small{font:9.5px var(--mono);letter-spacing:.06em;color:rgba(42,29,20,.75)}
+.sr-streak small{font:500 9.5px var(--mono);letter-spacing:.06em;color:#1f140c}
 .sr-arcs{position:absolute;inset:0;z-index:6;pointer-events:none}
 .sr-arcs[hidden]{display:none}
 /* A daily is a bead on the sun's rim: press it for its workspace, press the check on it to check it off. */
@@ -433,7 +433,9 @@ input.need{border-color:#e0572a!important;box-shadow:0 0 0 3px rgba(224,87,42,.2
 .sr-tray .list li.did{text-decoration:line-through;color:#9a8676}
 .sr-tray label.daily{display:flex;gap:8px;align-items:center;padding:5px 0;cursor:pointer}
 /* ---- The hero's own box: a tall stage in the page, the ground strip at its foot. */
-.sr-sky{position:relative;overflow:hidden;outline:none;background:#05070d;height:clamp(560px,62vw,min(860px,100svh))}
+/* clip, not hidden: a hidden box can still be scrolled by focus or scrollIntoView, which slid the whole sky under
+   the pointer until engine.ts put it back. A clipped one never scrolls. */
+.sr-sky{position:relative;overflow:hidden;overflow:clip;outline:none;background:#05070d;height:clamp(560px,62vw,min(860px,100svh))}
 @media (max-width:699px){.sr-sky{height:min(760px,calc(100svh - var(--app-header-h,48px)))}}
 .sr-sky:focus-visible{box-shadow:inset 0 0 0 2px #ffd2a8}
 .sr-loading{position:absolute;inset:0;display:grid;place-items:center;font:13px var(--sans);color:var(--dim);z-index:2;pointer-events:none}
@@ -508,6 +510,10 @@ input.need{border-color:#e0572a!important;box-shadow:0 0 0 3px rgba(224,87,42,.2
 .mote.ranked{color:rgba(248,232,240,.86)}
 /* A light under the headline, the capture box, the controls, the lifted lead or a slice's name steps back while the camera is home. */
 .sr-sky:not(.zoomed) .mote.veil{opacity:0;pointer-events:none}
+/* A light's name that would lie on a form or on another name runs to the light's left (engine.ts spreadMotes). */
+.mote.west:not(:hover):not(:focus-visible) span{left:auto;right:9px;text-align:right}
+.mote.bundle.west:not(:hover):not(:focus-visible) span{right:13px}
+.mote.west:not(:hover):not(:focus-visible) small{left:auto;right:9px;text-align:right}
 .mote{transition:transform .5s cubic-bezier(.2,.8,.2,1),color .15s ease,opacity .25s ease}
 /* The far side's slices: their names read over the lights, and a faint ray parts one from the next. */
 .farside .sl-subject:not(.off){font-size:11px;opacity:.96;color:#f6eef2;background:rgba(14,12,26,.55);padding:4px 9px}
