@@ -20,6 +20,10 @@ export interface Sent {
   method?: string;
   buttons?: { text: string; data?: string; url?: string }[][];
   options?: string[];
+  /** A form or request the agent's browser sent to a fake site (via 'browser', kind 'submit'): its fields. */
+  form?: Record<string, string>;
+  /** What a fake site answered the agent's browser (via 'browser'): 200, a redirect's 302, a failed page's 500... */
+  status?: number;
 }
 
 export interface Doors {
@@ -96,6 +100,15 @@ export interface Doors {
    * available and is capped at 900 MB. Costs nothing until called.
    */
   screen(path: string, options?: ScreenOptions): Promise<Screen>;
+  /**
+   * A fake site the agent's browser reaches (results/sites/<name>, named in the scenario's `sites`) gets this state:
+   * what its pages show from now on. Every page the browser opens there and every form it sends is in `sent()` (via
+   * 'browser', kind 'open' with the address, 'submit' with the address, method and `form`, each with the `status` the
+   * site answered; a host it was refused: kind 'refused').
+   */
+  site(name: string, state: unknown): Promise<void>;
+  /** For a stand-in: opens a page in the agent's browser, fills and submits its form when given; the page's text. */
+  browse(url: string, form?: Record<string, string>): Promise<string>;
   /** The local date, YYYY-MM-DD, `offsetDays` from today (the test Journal's today). */
   today(offsetDays?: number): string;
   /** Now on the test Journal's clock: the time of day its check set (`clock`), else the real time; days passed included. */
@@ -144,11 +157,19 @@ export interface AgentScenario<W> {
    * is). A list is typed one message after another in the same chat, each once the reply to the last has come; a
    * message may be a function of the world (and the doors, e.g. to note what had happened before he typed it);
    * `{ newChat: true }` opens a fresh chat for the messages after it; `{ cron: name }` runs that scheduled job at that
-   * point, and the messages after it are his answers to what the job sent him (in the job's chat).
+   * point, and the messages after it are his answers to what the job sent him (in the job's chat); its `before` runs
+   * first (e.g. to note the state the job starts from).
    */
-  act: { cron: string } | { journal: (d: Doors, w: W) => Promise<void> } | { ask: Message<W> | (Message<W> | { newChat: true } | { cron: string })[] };
+  act: { cron: string } | { journal: (d: Doors, w: W) => Promise<void> } | {
+    ask: Message<W> | (Message<W> | { newChat: true } | { cron: string; before?: (w: W, d: Doors) => Promise<void> })[];
+  };
   /** Switches left on for this scenario's Journal (the launcher turns every other *_DISABLED on), e.g. ['LATE_CHECK']. */
   on?: string[];
+  /**
+   * The fake sites the agent's browser reaches (results/sites/<name>, e.g. ['canvas']): the agent then has OpenClaw's
+   * browser tool, backed by a headless Chrome that reaches only these sites (results/kit/browser.ts). Unset: no browser.
+   */
+  sites?: string[];
   /**
    * The time of day the world is set at, HH:MM, for a world about a time of day: today at that time is what the test
    * Journal, every CLI and script and the programs the agent runs read as now (`d.now()`), and the time each message
