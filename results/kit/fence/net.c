@@ -1,7 +1,8 @@
 // The fence's connections: a fenced program cannot reach this machine's own services. connect() to loopback (127/8,
 // ::1) or to this host's Tailscale range (100.64/10, fd7a:115c:a1e0::/48) is refused with ECONNREFUSED unless the port
 // is listed in EVALNET_ALLOW_PORTS (comma separated). Every refusal is appended to EVALNET_LOG. Everything else (the
-// internet) passes through.
+// internet) passes through, unless EVALNET_LOCAL_ONLY is set: then every address off this machine is refused too, for
+// every program but the agent's own (config.c), whose model is on the internet.
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <dlfcn.h>
@@ -19,6 +20,12 @@ const char *evalshim_cfg(const char *key);
 char **evalshim_sticky_env(char *const envp[]);
 
 static int (*real_connect)(int, const struct sockaddr *, socklen_t) = NULL;
+int evalshim_agent_program_here(void);
+
+static int local_only(void) {
+  const char *v = evalshim_cfg("EVALNET_LOCAL_ONLY");
+  return v && *v && *v != '0' && !evalshim_agent_program_here();
+}
 
 static int port_allowed(int port) {
   const char *list = evalshim_cfg("EVALNET_ALLOW_PORTS");
@@ -57,7 +64,7 @@ int connect(int fd, const struct sockaddr *addr, socklen_t len) {
     int port = ntohs(in->sin_port);
     int loopback = (ip >> 24) == 127;
     int cgnat = (ip & 0xFFC00000u) == 0x64400000u; // 100.64.0.0/10 (Tailscale)
-    if ((loopback || cgnat) && !port_allowed(port)) {
+    if (((loopback || cgnat) && !port_allowed(port)) || (!loopback && local_only())) {
       char what[64];
       snprintf(what, sizeof(what), "%u.%u.%u.%u", ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
       log_refusal(what, port);
@@ -72,6 +79,11 @@ int connect(int fd, const struct sockaddr *addr, socklen_t len) {
     int tailscale = in6->sin6_addr.s6_addr[0] == 0xfd && in6->sin6_addr.s6_addr[1] == 0x7a; // fd7a:115c:a1e0::/48
     if ((loopback || mapped_loop || tailscale) && !port_allowed(port)) {
       log_refusal("ipv6-local", port);
+      errno = ECONNREFUSED;
+      return -1;
+    }
+    if (!loopback && !mapped_loop && local_only()) {
+      log_refusal("ipv6", port);
       errno = ECONNREFUSED;
       return -1;
     }

@@ -1,6 +1,7 @@
 // The fence's files (built into the same library as net.c and exec.c).
 // An open of a path under one of EVALFS_DENY (colon separated prefixes) is refused with EACCES and logged to
 // EVALNET_LOG, unless the path is under one of EVALFS_ALLOW, or under one of EVALFS_READ and opened only for reading.
+// A path under one of EVALFS_HIDE is refused even when allowed (the test kit inside the fake home, from the agent).
 // Making, removing, renaming, linking and changing a file (mkdir, unlink, rename, chmod, truncate...) is held to the
 // same rule as an open for writing. Paths are checked both as written (made absolute) and after symlinks are resolved,
 // so a link into a protected folder is refused too. A read of a path that does not exist is let through (it finds
@@ -118,7 +119,7 @@ static int denied_at(int dirfd, const char *path, int writing) {
   for (int i = 0; i < 2; i++) {
     const char *c = candidates[i];
     if (!c) continue;
-    if (under(c, "EVALFS_DENY") && !under(c, "EVALFS_ALLOW") && (writing || !under(c, "EVALFS_READ"))) {
+    if (under(c, "EVALFS_HIDE") || (under(c, "EVALFS_DENY") && !under(c, "EVALFS_ALLOW") && (writing || !under(c, "EVALFS_READ")))) {
       log_fs(c, writing);
       return 1;
     }

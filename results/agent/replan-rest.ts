@@ -15,6 +15,7 @@ const activeAt = (entries: Entry[], taskId: string) =>
 export default {
   name: 'replan-rest',
   world: halfDay,
+  clock: '14:00',
   act: {
     ask: [
       "I'm running behind. Replan the rest of my day: push everything still ahead of me two hours later.",

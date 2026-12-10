@@ -10,13 +10,18 @@ export const JOURNAL = `${SANDBOX}/projects/agentic-journal`;
 export const DATA = `${JOURNAL}/src/backend/data`;
 export const WORKSPACE = `${SANDBOX}/.openclaw/workspace`;
 export const PORT = 3199;
+/**
+ * The bot token of the agent's Telegram channel (results/kit/agent.ts): made up, so no message can reach Telegram, and
+ * its Bot API is the test Journal's recorder (results/kit/server.ts), which tells the agent's messages by it.
+ */
+export const AGENT_BOT_TOKEN = '1000000001:results-agent';
 
 const LIVE_SKILLS = '/home/openclaw/agent-skills';
 const LIVE_WORKSPACE = '/home/openclaw/.openclaw/workspace';
 const WORKSPACE_FILES = [
   'AGENTS.md', 'SOUL.md', 'USER.md', 'IDENTITY.md', 'MEMORY.md', 'AGENTIC-JOURNAL-CAPTURE-PRIORITIZE.md',
   'AGENTIC-JOURNAL-CHECK-IN.md', 'AGENTIC-JOURNAL-JOB-POSTINGS-DAILY.md', 'AGENTIC-JOURNAL-MORNING-PICK.md',
-  'canvas_to_journal_skill_context.md', 'compass/short-term/compass.md',
+  'canvas_to_journal_skill_context.md', 'compass/short-term/compass.md', 'memory/touch-heartbeat.py',
 ];
 const CHECKOUT = path.resolve(import.meta.dirname, '../..');
 // Of the suite, only its kit (the test server, OpenClaw's stand-in, the fence): the agent must never read a check,
@@ -50,12 +55,19 @@ function filesUnder(dir: string): string[] {
   });
 }
 
+/**
+ * A text with every production path moved into the fake home and port 3000 made the test port: what the fake home's
+ * files get, and what a message from production (a live cron job's) gets before the agent reads it, so the paths it
+ * names are the fake home's copies.
+ */
+export const relocated = (text: string) => RELOCATION.reduce((t, [from, to]) => t.replace(from, to), text);
+
 function relocate(dir: string): void {
   for (const file of filesUnder(dir)) {
     const bytes = fs.readFileSync(file);
     if (bytes.subarray(0, 8192).includes(0)) continue;
     const text = bytes.toString('utf-8');
-    const moved = RELOCATION.reduce((t, [from, to]) => t.replace(from, to), text);
+    const moved = relocated(text);
     if (moved !== text) fs.writeFileSync(file, moved);
   }
 }

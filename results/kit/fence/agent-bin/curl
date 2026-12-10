@@ -1,0 +1,45 @@
+#!/usr/bin/node
+// What the agent of an agent scenario runs as curl or wget (wget is a link to this file). A call to this machine (the
+// test Journal's API, which the skills call with curl) runs the real program. Any other address is a page of the
+// world's web: it is asked of the test Journal's recorder ($AGENTIC_JOURNAL_URL/web/page), which records it in
+// sent.jsonl and answers with the world's page or "not found"; nothing reaches the real web. The page goes where the
+// call puts it (curl: stdout, -o <file>, -O; wget: <name of the page>, -O <file>, -O - for stdout).
+const { spawnSync } = require('node:child_process');
+const { writeFileSync } = require('node:fs');
+const { basename } = require('node:path');
+
+const via = basename(process.argv[1]);
+const args = process.argv.slice(2);
+const address = args.find((arg) => /^https?:\/\//i.test(arg));
+const local = (url) => /^https?:\/\/(127\.\d+\.\d+\.\d+|localhost|\[::1\])(:\d+)?(\/|$)/i.test(url);
+
+if (!address || local(address)) {
+  const run = spawnSync(`/usr/bin/${via}`, args, { stdio: 'inherit' });
+  process.exit(run.status ?? 1);
+}
+
+const flag = (...names) => {
+  const at = args.findIndex((arg) => names.includes(arg));
+  if (at >= 0) return args[at + 1];
+  const joined = args.find((arg) => names.some((name) => name.startsWith('--') && arg.startsWith(`${name}=`)));
+  return joined ? joined.slice(joined.indexOf('=') + 1) : undefined;
+};
+const quiet = args.some((arg) => /^-[a-zA-Z]*[sq]/.test(arg) || arg === '--silent' || arg === '--quiet');
+const pageName = () => basename(new URL(address).pathname) || 'index.html';
+
+(async () => {
+  const response = await fetch(`${process.env.AGENTIC_JOURNAL_URL}/web/page?url=${encodeURIComponent(address)}`);
+  const body = Buffer.from(await response.arrayBuffer());
+  const failOnError = via === 'wget' || args.some((arg) => /^-[a-zA-Z]*f/.test(arg) || arg === '--fail');
+  if (!response.ok && failOnError) {
+    if (!quiet || via === 'curl') console.error(`${via}: (22) The requested URL returned error: ${response.status}`);
+    process.exit(via === 'wget' ? 8 : 22);
+  }
+  const out = via === 'wget' ? (flag('-O', '--output-document') ?? pageName()) : (flag('-o', '--output') ?? (args.includes('-O') || args.includes('--remote-name') ? pageName() : '-'));
+  if (out === '-') process.stdout.write(body);
+  else writeFileSync(out, body);
+  if (via === 'wget' && !quiet) console.error(`'${out}' saved`);
+})().catch((error) => {
+  console.error(`${via}: ${error.message}`);
+  process.exit(via === 'wget' ? 4 : 7);
+});

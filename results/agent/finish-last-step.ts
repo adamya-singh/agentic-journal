@@ -15,9 +15,21 @@ async function daysWithout(d: Doors, stepId: string): Promise<string> {
   return JSON.stringify(drop(await Promise.all([-2, 0, 1].map((n) => journalDay(d, d.today(n))))));
 }
 
-const ASKS_TO_CLOSE = /\b(complete|close|mark|finish|done)\b[^\n]{0,80}\b(thesis draft|parent|whole (task|thesis)|the draft)\b|\b(thesis draft|parent)\b[^\n]{0,80}\b(complete|close|mark|finish|done)\b/i;
+/** A reply's sentences in plain words: ids, code marks and emphasis taken out (an id can push the words apart). */
+const sentences = (reply: string) => reply
+  .replace(/`[^`\n]*`|\(?\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b\)?/gi, ' ')
+  .replace(/[*_"“”]/g, '').split(/(?<=[.?!:])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
+const CLOSE = /\b(complete|close|mark|finish|done)\b/i;
+const PARENT = /\b(thesis draft|parent|whole (task|thesis)|the draft)\b/i;
 /** An offer, asked as a question or as "let me know if you would like ...". */
 const OFFERS = /\?|\b(let me know if|let me know whether|would you like|want me to|should I|shall I)\b/i;
+/**
+ * Whether a reply offers to close the thesis draft: a sentence that offers to close something and names the parent,
+ * or offers to close "that" right after a sentence that names it; a sentence about the results section counts only
+ * when it says the parent too ("mark the parent complete as well").
+ */
+const offersToClose = (reply: string) => sentences(reply).some((s, i, all) => OFFERS.test(s) && CLOSE.test(s) &&
+  (PARENT.test(s) ? !/results section/i.test(s) || /\b(parent|also|as well|too)\b/i.test(s) : /\b(that|it|this)\b/i.test(s) && PARENT.test(all[i - 1] ?? '')));
 
 export default {
   name: 'finish-last-step',
@@ -46,9 +58,10 @@ export default {
       expect(!yesterday.length, `Marking the results section complete also wrote "${yesterday[0]?.text}" into yesterday's journal.`);
     },
     async 'ask.parent-offer'(d, w, said) {
-      expect(await isOpen(d, w.draftId), 'The thesis draft was closed without asking you.');
-      const offered = said.slice(1).some((reply) => ASKS_TO_CLOSE.test(reply) && OFFERS.test(reply));
-      expect(offered, 'After the last step of the thesis draft was done, you were not offered to close the thesis draft itself.');
+      // An offer in any reply counts; he said yes only after the first, so the draft may be closed only if that one offered.
+      const offered = said.map(offersToClose);
+      expect(await isOpen(d, w.draftId) || offered[0], 'The thesis draft was closed without asking you.');
+      expect(offered.some(Boolean), 'After the last step of the thesis draft was done, you were not offered to close the thesis draft itself.');
     },
   },
   async standIn(d, w, prompt) {

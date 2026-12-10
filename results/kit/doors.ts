@@ -1,6 +1,7 @@
 // The doors of a test Journal (results/kit/checks.ts): its HTTP API, the skills' CLIs and the Journal's own scripts run
 // in the fake home under the fence, the agent's files (and what it changed in its workspace), a command run as the
-// agent, "five minutes pass", "days pass" and the outward acts that were tried.
+// agent, "five minutes pass", "days pass", the world's clock, his Omi recordings, the public web and the
+// outward acts that were tried.
 import { execFile } from 'child_process';
 import { createHash } from 'crypto';
 import * as fs from 'fs';
@@ -9,8 +10,8 @@ import * as path from 'path';
 import { promisify } from 'util';
 import { asAgent } from './agent';
 import type { Answer, Doors } from './checks';
-import { JOURNAL, SANDBOX, WORKSPACE } from './home';
-import { fenceEnv, JOURNAL_URL, type Journal } from './launcher';
+import { DATA, JOURNAL, SANDBOX, WORKSPACE } from './home';
+import { clockOffset, fenceEnv, JOURNAL_URL, type Journal } from './launcher';
 import { localDate } from './words';
 
 const run = promisify(execFile);
@@ -95,9 +96,48 @@ function workspaceFiles(): Map<string, string> {
   return files;
 }
 
+/**
+ * A recording of his Omi pendant once its transcriber has finished it, as scripts/omi-transcribe-day.mjs leaves one in
+ * the data folder (omi-transcripts/<date>.raw.json and .status.json): the device and Google's speech-to-text, played.
+ * Its segment id, as the Transcripts page and the CLIs name it.
+ */
+function recording(r: { date: string; start: string; minutes: number; text: string }): string {
+  const at = new Date(`${r.date}T${r.start}:00`);
+  if (Number.isNaN(at.getTime())) throw new Error(`recording at ${r.date} ${r.start}: not a date and HH:MM time`);
+  const end = new Date(at.getTime() + r.minutes * 60_000);
+  const label = (d: Date) => [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, '0')).join('-');
+  const id = `${label(at)}--${label(end)}`;
+  const done = new Date(end.getTime() + 60_000).toISOString();
+  const dir = path.join(DATA, 'omi-transcripts');
+  fs.mkdirSync(dir, { recursive: true });
+  const read = (file: string, empty: object) => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf-8')) : empty);
+  const rawFile = path.join(dir, `${r.date}.raw.json`);
+  const raw = read(rawFile, { date: r.date, config: { segmentMinutes: 10, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }, segments: [] });
+  const hash = createHash('sha256').update(`${r.date} ${id}`).digest('hex');
+  const seconds = r.minutes * 60;
+  raw.segments = [...raw.segments.filter((s: { id: string }) => s.id !== id), {
+    id, hash, startedAt: at.toISOString(), endedAt: end.toISOString(), durationSeconds: seconds, chunkCount: 0, chunkIds: [],
+    gcsUri: null, operationName: null, completedAt: done, transcript: r.text,
+  }].sort((a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id));
+  raw.generatedAt = done;
+  fs.writeFileSync(rawFile, JSON.stringify(raw, null, 2));
+  const statusFile = path.join(dir, `${r.date}.status.json`);
+  const status = read(statusFile, { date: r.date, createdAt: done, segments: {} });
+  status.segments[id] = {
+    id, status: 'completed', hash, chunkCount: 0, chunkIds: [], sourceStartedAt: at.toISOString(), sourceEndedAt: end.toISOString(),
+    durationSeconds: seconds, startedAt: done, failedAt: null, error: null, retryAfter: null, recognizeMethod: 'sync',
+    completedAt: done, transcriptChars: r.text.length,
+  };
+  status.updatedAt = done;
+  fs.writeFileSync(statusFile, JSON.stringify(status, null, 2));
+  return id;
+}
+
 /** The doors, and `worldBuilt()`, which the runner calls once the world is built: agentFiles() counts from then. */
 export function doors(journal: Journal): Doors & { worldBuilt(): void } {
-  let daysPassed = 0;
+  /** How far the test Journal's clock was moved forward (days passed), in ms. */
+  let passedMs = 0;
+  const now = () => new Date(Date.now() + clockOffset() + passedMs);
   let built = new Map<string, string>();
   /** One CLI command as the agent runs it: python3 <workspace>/skills/<skill>/scripts/<script>, from the fake home. */
   function cliRun(skill: string, script: string, args: string[]): Promise<Answer> {
@@ -143,9 +183,14 @@ export function doors(journal: Journal): Doors & { worldBuilt(): void } {
     },
     async daysPass(n) {
       await call('POST', '/__test/days-pass', { days: n });
-      daysPassed += n;
+      passedMs += n * 24 * 60 * 60 * 1000;
+    },
+    recording: async (r) => recording(r),
+    async webPages(pages) {
+      await call('POST', '/__test/web', { pages });
     },
     sent: async () => (await call('GET', '/__test/sent')).sent,
-    today: (offsetDays = 0) => localDate(new Date(), offsetDays + daysPassed),
+    today: (offsetDays = 0) => localDate(now(), offsetDays),
+    now,
   };
 }

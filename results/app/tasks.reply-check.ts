@@ -4,9 +4,10 @@ import { claimTask, handedTask, workReport } from '../worlds/tasks';
 export default {
   result: 'tasks.reply-check',
   on: ['TASK_WORKER_NOTIFY'],
+  clock: '12:00',
   ways: {
     async 'the office replies two days after the email'(d) {
-      const hour = new Date().getHours();
+      const hour = d.now().getHours();
       if (hour < 9 || hour >= 23) throw new SetupFailed('the Journal sends these messages only from 09:00 to 23:00');
       const { taskId } = await handedTask(d);
       await workReport(d, (await claimTask(d))!, 'waiting', { on: 'Maple Court office' });

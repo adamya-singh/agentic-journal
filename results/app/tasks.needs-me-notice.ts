@@ -8,17 +8,18 @@ async function messages(d: Doors): Promise<string[]> {
   return (await d.sent()).filter((s) => s.via === 'telegram').map((s) => s.args[1]);
 }
 
-const awake = () => {
-  const hour = new Date().getHours();
+const awake = (d: Doors) => {
+  const hour = d.now().getHours();
   if (hour < 9 || hour >= 23) throw new SetupFailed('the Journal sends these messages only from 09:00 to 23:00');
 };
 
 export default {
   result: 'tasks.needs-me-notice',
   on: ['TASK_WORKER_NOTIFY', 'JOB_REVIEW_NOTIFY'],
+  clock: '12:00',
   ways: {
     async 'two handed tasks each come back with a question'(d) {
-      awake();
+      awake(d);
       for (const task of ['Email the landlord for the rent receipt', 'Ask the registrar for a transcript']) {
         const { taskId } = await d.post('/api/tasks/add', { task, listType: 'have-to-do', dueDate: d.today(5) });
         await d.post('/api/tasks/work/hand', { taskId, on: true });
@@ -35,7 +36,7 @@ export default {
       expect(sent[0].includes(asked[0]), 'The Telegram message does not link the task that needs you.');
     },
     async 'a handed task asks a question and a job holds answers for review: one message for each'(d) {
-      awake();
+      awake(d);
       const { taskId } = await handedTask(d);
       await workReport(d, (await claimTask(d))!, 'ask', { questions: ['Which email address should it go from?'] });
       await draftedApplication(d);

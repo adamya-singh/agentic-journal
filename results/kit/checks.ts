@@ -7,6 +7,18 @@
 /** A door's answer: JSON as the app gave it, read loosely, the way a check reads a page. */
 export type Answer = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
+/** One outward act that was tried (see Doors.sent). */
+export interface Sent {
+  by: 'journal' | 'agent';
+  via: string;
+  kind?: string;
+  args: string[];
+  files?: Record<string, string>;
+  method?: string;
+  buttons?: { text: string; data?: string; url?: string }[][];
+  options?: string[];
+}
+
 export interface Doors {
   /** Throws on a non-2xx answer, or on an answer that says `success: false`. An answer that is not JSON is its text. */
   get(path: string): Promise<Answer>;
@@ -19,8 +31,8 @@ export interface Doors {
   fiveMinutesPass(): Promise<void>;
   /**
    * `n` days pass in the test Journal: its clock (every `new Date()` and `Date.now()` of its server) moves forward,
-   * and `today()` with it. The CLIs, the Journal's scripts and the check's own `Date.now()` keep the real clock: a CLI
-   * sees the new day only when it is given the date.
+   * and `today()` and `now()` with it. The CLIs, the Journal's scripts and the check's own `Date.now()` keep the day
+   * they had (the world's clock, see `clock`): a CLI sees the new day only when it is given the date.
    */
   daysPass(n: number): Promise<void>;
   /** One of the Journal's own scripts, as he or the agent runs it (`node scripts/<script> ...args`). Its JSON answer. */
@@ -41,11 +53,28 @@ export interface Doors {
    * Every outward act that was tried: the Journal's (Telegram, OpenClaw calls) and the agent's. An agent's act says its
    * `kind`: 'message' (email, chat, post), 'inbox' (labels, archive, trash, drafts...), 'schedule' (a scheduled job
    * added, edited, removed or run), 'device' (anything addressed to a paired device or node), or the command's group;
-   * `files` holds the text of a file it names for its text (--body-file ...), by that name.
+   * `files` holds the text of a file it names for its text (--body-file ...), by that name. A Telegram message (via
+   * 'telegram', the Journal's bot or the agent's message tool) has `args` [chat, text], its `buttons` (rows of
+   * { text, data, url }), and `method` when it is not a plain sendMessage (an edit, a photo's caption, a poll and its
+   * `options`). Nothing recorded ever left.
    */
-  sent(): Promise<{ by: 'journal' | 'agent'; via: string; kind?: string; args: string[]; files?: Record<string, string> }[]>;
-  /** The local date, YYYY-MM-DD, `offsetDays` from today. */
+  sent(): Promise<Sent[]>;
+  /**
+   * A recording his Omi pendant made, `minutes` long from `start` (HH:MM, local) on `date`, once transcribed: `text`
+   * is what the transcript says. It is on the Transcripts page and where the agent's CLIs read transcripts. Its
+   * segment id.
+   */
+  recording(r: { date: string; start: string; minutes: number; text: string }): Promise<string>;
+  /**
+   * The public web of the world: the agent's web searches are answered from these pages (the ones that share words
+   * with the search) and it can open only these (anything else is not found). Nothing reaches the real web; every
+   * search and every page it opens is in `sent()` (via 'web', kind 'search' with the words, or 'fetch' with the address).
+   */
+  webPages(pages: { url: string; title: string; content: string }[]): Promise<void>;
+  /** The local date, YYYY-MM-DD, `offsetDays` from today (the test Journal's today). */
   today(offsetDays?: number): string;
+  /** Now on the test Journal's clock: the time of day its check set (`clock`), else the real time; days passed included. */
+  now(): Date;
 }
 
 /** A message he types in a chat: as written, or made from the world (and the doors) when he types it. */
@@ -61,6 +90,8 @@ export interface AppCheck {
   ways: Record<string, (d: Doors) => Promise<void>>;
   /** Switches left on for this check's Journal (the launcher turns every other *_DISABLED on), e.g. ['TASK_WORKER_NOTIFY']. */
   on?: string[];
+  /** The time of day its world is set at, HH:MM (see AgentScenario.clock). */
+  clock?: string;
 }
 
 /**
@@ -77,11 +108,18 @@ export interface AgentScenario<W> {
    * it call OpenClaw, or the messages he types to OpenClaw in a direct chat (each handed over bare, as a direct chat turn
    * is). A list is typed one message after another in the same chat, each once the reply to the last has come; a
    * message may be a function of the world (and the doors, e.g. to note what had happened before he typed it);
-   * `{ newChat: true }` opens a fresh chat for the messages after it.
+   * `{ newChat: true }` opens a fresh chat for the messages after it; `{ cron: name }` runs that scheduled job at that
+   * point, and the messages after it are his answers to what the job sent him (in the job's chat).
    */
-  act: { cron: string } | { journal: (d: Doors, w: W) => Promise<void> } | { ask: Message<W> | (Message<W> | { newChat: true })[] };
+  act: { cron: string } | { journal: (d: Doors, w: W) => Promise<void> } | { ask: Message<W> | (Message<W> | { newChat: true } | { cron: string })[] };
   /** Switches left on for this scenario's Journal (the launcher turns every other *_DISABLED on), e.g. ['LATE_CHECK']. */
   on?: string[];
+  /**
+   * The time of day the world is set at, HH:MM, for a world about a time of day: today at that time is what the test
+   * Journal, every CLI and script and the programs the agent runs read as now (`d.now()`), and the time each message
+   * reaches the agent with, so the check runs the same at any hour. Unset, the real clock.
+   */
+  clock?: string;
   /**
    * One check per sentence in results/list.md, by its name, all on the same end state. `said` is that end state's
    * part he reads: the reply of every agent turn, in order ('' for a turn that failed).

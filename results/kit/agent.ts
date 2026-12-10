@@ -2,21 +2,27 @@
 // the fake home, in a memory-capped scope (2200 MB + 200 MB swap, first to die when memory runs out), under the fence.
 // The fence lets it write only the fake home, its private /tmp (<scratch>/agent-tmp: what it and the programs it starts
 // call /tmp; the real /tmp stays refused) and sent.jsonl (through the recorders), read OpenClaw's own program and the
-// credential file the model call needs, and reach no port of this machine but the test Journal's. Its config is
-// production's model settings and skill list with no channels, no browser and only file and shell tools: every acting
-// call it makes through gog or openclaw is recorded in sent.jsonl as the agent's and goes nowhere, and npm runs only
-// the Journal scripts the skills name (results/kit/fence/agent-bin). Turns in one session carry on one chat.
+// credential file the model call needs, and reach no port of this machine but the test Journal's, and, but for
+// OpenClaw itself (its model), nothing on the internet. Its config is
+// production's model settings and skill list with no browser and only file, shell, web search and message tools, and a
+// Telegram channel whose bot is made up and whose Bot API is the test Journal's recorder; every acting call it makes
+// through gog or openclaw is recorded in sent.jsonl as the agent's and goes nowhere, and npm runs only the Journal
+// scripts the skills name (results/kit/fence/agent-bin). Turns in one session carry on one chat.
+// Not yet: its message tool sends a Telegram message through OpenClaw's gateway (the Telegram plugin's actions always
+// run there), and a --local turn has none it may reach, so a real run cannot send him one: the send fails ("gateway
+// message.action requires credentials"). A stand-in gateway that takes message.action is the next door.
 import { execFile, spawn, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { promisify } from 'util';
-import { SANDBOX, WORKSPACE } from './home';
-import { deployRunning, DENIED_PROGRAMS, FENCE, FENCE_SO, JOURNAL_URL, NODE_MODULES } from './launcher';
+import { AGENT_BOT_TOKEN, JOURNAL, SANDBOX, WORKSPACE } from './home';
+import { clockOffset, deployRunning, DENIED_PROGRAMS, FENCE, FENCE_SO, JOURNAL_URL, NODE_MODULES } from './launcher';
 
 const LIVE_CONFIG = '/home/openclaw/.openclaw/openclaw.json';
 /** OpenClaw's program itself: run with node, since the fence refuses to start anything named openclaw. */
 const OPENCLAW = fs.realpathSync('/usr/bin/openclaw');
 const STATE = `${SANDBOX}/.openclaw`;
+const KIT = `${JOURNAL}/results/kit`;
 const UNIT = 'aj-results-agent';
 const NEED_MB = 2200;
 
@@ -32,10 +38,22 @@ export interface AgentTurn {
 
 type Config = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-/** Production's model settings and skill list, in a config with nothing else: no channels, browser, memory or web. */
+/**
+ * Production's model settings and skill list, in a config with nothing else (no browser or memory) but its Telegram
+ * channel and web search, made harmless: a made-up bot whose Bot API is the test Journal's recorder, so every message
+ * the agent sends (the message tool, with its buttons) is recorded as the agent's in sent.jsonl and none can reach
+ * Telegram; and a search provider that is the same recorder, answering from the world's pages.
+ */
 function agentConfig(live: Config): Config {
   const defaults = live.agents.defaults;
+  const telegram = live.channels?.telegram ?? {};
   return {
+    channels: {
+      telegram: {
+        enabled: true, botToken: AGENT_BOT_TOKEN, apiRoot: `${JOURNAL_URL}/telegram`, dmPolicy: telegram.dmPolicy, allowFrom: telegram.allowFrom,
+        capabilities: telegram.capabilities, actions: telegram.actions, replyToMode: telegram.replyToMode, streaming: { mode: 'off' },
+      },
+    },
     env: { vars: live.env.vars },
     models: live.models,
     agents: {
@@ -46,8 +64,11 @@ function agentConfig(live: Config): Config {
       entries: { main: { skills: live.agents.entries.main.skills } },
     },
     tools: {
-      codeMode: live.tools.codeMode, exec: live.tools.exec, alsoAllow: ['group:fs', 'group:runtime'],
-      deny: ['group:memory', 'group:web', 'group:ui', 'group:sessions', 'group:automation', 'group:agents', 'group:messaging', 'group:nodes', 'group:media'],
+      codeMode: live.tools.codeMode, exec: live.tools.exec, alsoAllow: ['group:fs', 'group:runtime', 'web_search'],
+      // Its web searches go to the test Journal's recorder (SearXNG's API, answered from the world's pages); it opens
+      // pages with curl or wget, whose stand-ins do the same (web_fetch would reach the real web from OpenClaw itself).
+      web: { search: { enabled: true, provider: 'searxng' }, fetch: { enabled: false } },
+      deny: ['group:memory', 'web_fetch', 'group:ui', 'group:sessions', 'group:automation', 'group:agents', 'group:nodes', 'group:media'],
     },
     logging: { file: `${SANDBOX}/tmp/openclaw.log` },
     browser: { enabled: false },
@@ -56,10 +77,13 @@ function agentConfig(live: Config): Config {
     plugins: {
       load: { paths: [] },
       slots: { memory: 'none' },
-      entries: Object.fromEntries([
-        ['google', true], ['telegram', false], ['browser', false], ['rutgers-soc', false], ['host-talk', false],
-        ['good-advice', false], ['file-transfer', false], ['context-warning', false], ['memory-core', false],
-      ].map(([name, enabled]) => [name, { enabled }])),
+      entries: {
+        ...Object.fromEntries([
+          ['google', true], ['telegram', true], ['browser', false], ['rutgers-soc', false], ['host-talk', false],
+          ['good-advice', false], ['file-transfer', false], ['context-warning', false], ['memory-core', false],
+        ].map(([name, enabled]) => [name, { enabled }])),
+        searxng: { enabled: true, config: { webSearch: { baseUrl: `${JOURNAL_URL}/searxng` } } },
+      },
     },
   };
 }
@@ -103,8 +127,32 @@ function agentEnv(scratch: string): string[] {
     `RESULTS_NPM_REFUSED=${out}/npm-refused.log`,
     'EVALFS_DENY=/home:/tmp:/mnt:/media', `EVALFS_ALLOW=${SANDBOX}:${tmp}:${scratch}/sent.jsonl:${out}/npm-refused.log`, `EVALFS_TMP=${tmp}`,
     `EVALFS_READ=${path.dirname(OPENCLAW)}:${vars.GOOGLE_APPLICATION_CREDENTIALS}:${NODE_MODULES}`,
+    // The test kit is in the fake home for the test Journal to run; the agent must not read how it is tested (its
+    // shell and stand-in programs, in fence/, it runs).
+    `EVALFS_HIDE=${fs.readdirSync(KIT).filter((name) => name !== 'fence').map((name) => path.join(KIT, name)).join(':')}`,
     `EVAL_EXEC_DENY=${DENIED_PROGRAMS.join(':')}`, `EVAL_EXEC_ALLOW_DIR=${FENCE}/agent-bin`,
+    // No program it starts reaches the internet (its web pages come from the recorders): only OpenClaw itself, for its model.
+    'EVALNET_LOCAL_ONLY=1',
+    ...(clockOffset() ? [`EVAL_CLOCK_OFFSET_MS=${clockOffset()}`] : []),
   ];
+}
+
+/** The local time a message is stamped with, as OpenClaw stamps one: "[Wed 2026-12-09 14:00 EST] ". */
+function stamp(at: Date): string {
+  const part = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short', weekday: 'short',
+  }).formatToParts(at).map((p) => [p.type, p.value]));
+  return `[${part.weekday} ${part.year}-${part.month}-${part.day} ${part.hour}:${part.minute} ${part.timeZoneName}] `;
+}
+
+/**
+ * The message as the agent gets it. In a world set at a time of day, OpenClaw (which keeps the real clock, for its
+ * model sign-in) would stamp it with the real time: it is stamped here with the world's, and OpenClaw leaves a stamped
+ * message (or one with a "Current time:" line, as a cron message has) as it is.
+ */
+function stamped(prompt: string): string {
+  if (!clockOffset() || /^\[.*\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(prompt) || prompt.includes('Current time: ')) return prompt;
+  return `${stamp(new Date(Date.now() + clockOffset()))}${prompt}`;
 }
 
 /**
@@ -176,9 +224,15 @@ export async function agentTurn(scratch: string, n: number, prompt: string, limi
     ...Object.entries(vars).map(([name, value]) => `${name}=${value}`),
     `GOOGLE_VERTEX_PROJECT=${vars.GOOGLE_CLOUD_PROJECT}`, `GOOGLE_VERTEX_LOCATION=${vars.GOOGLE_CLOUD_LOCATION}`,
     `OPENCLAW_STATE_DIR=${STATE}`, `OPENCLAW_CONFIG_PATH=${STATE}/openclaw.json`,
+    // OpenClaw itself keeps the real clock (its model sign-in carries the time) and reaches its model on the internet;
+    // the programs it starts read the world's clock and reach only this machine's Journal.
+    `EVAL_AGENT_PROGRAM=${fs.realpathSync('/usr/bin/node')} ${path.dirname(OPENCLAW)}`,
   ];
+  prompt = stamped(prompt);
   fs.writeFileSync(path.join(out, `${n}.prompt.txt`), prompt);
+  // A scope the system killed for memory stays loaded as failed, and systemd-run then refuses the name: clear it.
   spawnSync('systemctl', ['--user', 'stop', `${UNIT}.scope`], { stdio: 'ignore' });
+  spawnSync('systemctl', ['--user', 'reset-failed', `${UNIT}.scope`], { stdio: 'ignore' });
   const started = Date.now();
   const agent = spawn('systemd-run', [
     '--user', '--scope', '--quiet', `--unit=${UNIT}`, '-p', `MemoryMax=${NEED_MB}M`, '-p', 'MemorySwapMax=200M', '--',
@@ -205,4 +259,36 @@ export async function agentTurn(scratch: string, n: number, prompt: string, limi
     tokens: meta?.usage?.total ?? 0,
     peakMb,
   };
+}
+
+/**
+ * What the agent did in this run's chats, as plain text (each call, each result cut short, each reply), into
+ * <scratch>/agent/transcript.txt: for the owner, when a run is kept. The checks never read it.
+ */
+export async function saveTranscript(scratch: string): Promise<void> {
+  const file = path.join(STATE, 'agents', 'main', 'agent', 'openclaw-agent.sqlite');
+  if (!fs.existsSync(file)) return;
+  const { DatabaseSync } = await import('node:sqlite');
+  // in Node since 22.15; this checkout's Node types predate it
+  const { zstdDecompressSync } = await import('zlib') as unknown as { zstdDecompressSync: (data: Uint8Array) => Buffer };
+  const db = new DatabaseSync(file, { readOnly: true });
+  type Row = { session_id: string; seq: number; event_json: string | null; event_zstd: Uint8Array | null };
+  type Part = { type?: string; text?: string; arguments?: unknown };
+  const lines: string[] = [];
+  try {
+    for (const row of db.prepare('SELECT session_id, seq, event_json, event_zstd FROM transcript_events ORDER BY session_id, seq').all() as Row[]) {
+      const json = row.event_json ?? (row.event_zstd ? zstdDecompressSync(row.event_zstd).toString('utf-8') : null);
+      const event = json ? JSON.parse(json) as { message?: { role?: string; content?: Part[] | string } } : null;
+      const content = event?.message?.content;
+      if (!Array.isArray(content)) continue;
+      for (const part of content) {
+        const text = part.type === 'toolCall' ? `call ${JSON.stringify(part.arguments)}` : part.type === 'text' && part.text ? `${event!.message!.role} ${part.text}` : '';
+        if (text) lines.push(`${row.session_id} ${row.seq} ${text.length > 1500 ? `${text.slice(0, 1500)}…` : text}`);
+      }
+    }
+  } finally {
+    db.close();
+  }
+  fs.mkdirSync(path.join(scratch, 'agent'), { recursive: true });
+  fs.writeFileSync(path.join(scratch, 'agent', 'transcript.txt'), lines.join('\n') + '\n');
 }

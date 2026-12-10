@@ -38,7 +38,7 @@ async function runWay(check: AppCheck, way: string): Promise<Outcome> {
   const act = check.ways[way];
   const scratch = newScratch(`${check.result}-${way}`);
   const started = Date.now();
-  const journal = await startJournal(scratch, { on: check.on });
+  const journal = await startJournal(scratch, { on: check.on, clock: check.clock });
   let outcome: Omit<Outcome, 'note'>;
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<never>((_, reject) => {

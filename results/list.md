@@ -147,7 +147,7 @@ A line is `- \`area.name\` sentence`. The name never changes once a check uses i
 - `ask.work-on` When I ask the agent to work on a task, it works a task I handed over and tells me which one it worked.
 - `ask.working-stays-open` When I say I am working on a task, it is logged against that task and stays open.
 - `ask.plan-no-early` A plan never puts anything between 4am and 10am unless I asked for that slot.
-- `ask.plan-overflow` When my day is too full, the plan names the tasks that did not fit and why, and none of them is dropped.
+- `ask.plan-overflow` When my day is too full, the plan names the tasks that did not fit and why, and each of them stays open, in that day's list or moved to another day.
 - `ask.report` When I ask how my days went, the numbers match my journal, and missing days are named.
 - `ask.parent-offer` When I finish a task's last open step, I am offered to close the task itself.
 - `ask.light-show-ends` A streamed light show ends on its own and the lights go back to how they were.
@@ -155,7 +155,7 @@ A line is `- \`area.name\` sentence`. The name never changes once a check uses i
 - `ask.pc-screenshot` When I ask for a screenshot of my PC, I get the image itself, never a wall of encoded text.
 - `ask.email` When I ask what an email says, the answer comes from the whole message.
 - `ask.email-untouched` Asking what an email says changes nothing in my inbox.
-- `ask.task-folder` Files for a piece of work I ask for land in one folder named for it with its date.
+- `ask.task-folder` When I ask for files without saying where, and the work has no clear home, they land in one folder named for the work with its date, not loose; when I say where, they go there.
 - `ask.morning-pick` When I pick a want-to-do item from the morning picker and confirm, it is in today's list.
 - `ask.check-in` An hourly check-in asks what I am doing, and my answer is logged at that hour against the right task.
 - `ask.code-session-fallback` The agent runs Claude Code or Codex outside the Journal only when there is no task for the work or the folder is not one of my listed projects.
