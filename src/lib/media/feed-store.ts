@@ -29,6 +29,7 @@ import {
   type FeedState,
   type Vote,
 } from './feed-types.ts';
+import { neverMatch, readUnwind } from './unwind-store.ts';
 
 const file = () => path.join(mediaRoot(), 'feed.json');
 export const initialFeed = (): FeedState => ({
@@ -71,16 +72,22 @@ const inFilter = (item: FeedItem, filter: FeedFilter) =>
     : filter === 'voted'
       ? item.state === 'up' || item.state === 'down'
       : item.state === 'skipped';
-export const queueDepth = (f: FeedState, compass: Lens) =>
-  Object.values(f.items).filter((i) => eligible(i, compass) && QUEUED.includes(i.state)).length;
+// Unwind leaves out whatever a switched-on rule of your taste card's Never list names, by channel or title. Only when
+// read: the items stay stored, so switching the rule off or deleting it brings them back. Pretrain is never touched.
+export function neverHides(compass: Lens, card = compass === 'taste' ? readUnwind().taste : undefined) {
+  return (item: FeedItem) => !!card && !!neverMatch(card, { creator: item.creator?.key, title: item.title });
+}
+export const queueDepth = (f: FeedState, compass: Lens, hidden = neverHides(compass)) =>
+  Object.values(f.items).filter((i) => eligible(i, compass) && QUEUED.includes(i.state) && !hidden(i)).length;
 
 const REFILL_BELOW = 60,
   REFILL_BATCH = 40;
 // Keeps the queue from running dry: promotes the best-scoring candidates.
 export function refill(f: FeedState, compass: Lens, now = Date.now()) {
-  if (queueDepth(f, compass) >= REFILL_BELOW) return 0;
+  const hidden = neverHides(compass);
+  if (queueDepth(f, compass, hidden) >= REFILL_BELOW) return 0;
   const all = Object.values(f.items);
-  const candidates = all.filter((i) => i.state === 'candidate' && eligible(i, compass));
+  const candidates = all.filter((i) => i.state === 'candidate' && eligible(i, compass) && !hidden(i));
   const picked = order(candidates, compass, weights(all, compass), now).slice(0, REFILL_BATCH);
   for (const i of picked) i.state = 'new';
   return picked.length;
@@ -152,13 +159,15 @@ export function page(q: PageQuery, f = readFeed(), now = Date.now()): FeedPage {
   const all = Object.values(f.items);
   const w = weights(all, q.compass);
   const skip = new Set(q.exclude || []);
+  const hidden = neverHides(q.compass);
   let list = all.filter(
     (i) =>
       inFilter(i, q.filter) &&
       // The queue is per lens; voted and skipped lists are per track.
       (q.filter === 'queue' ? eligible(i, q.compass) : votedTrack(i) === trackOf(q.compass)) &&
       (!q.source || i.source === q.source) &&
-      !skip.has(i.id),
+      !skip.has(i.id) &&
+      !hidden(i),
   );
   list =
     q.filter === 'queue'

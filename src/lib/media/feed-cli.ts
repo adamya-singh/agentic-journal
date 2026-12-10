@@ -9,12 +9,13 @@ import {
   recordRun,
   summarize,
   withFeed,
+  type AddResult,
   type NewItem,
 } from './feed-store.ts';
 import { learned, weights } from './feed-rank.ts';
 import { bookmarkByPost, judgeInput, poolIds, youtubePool } from './feed-pools.ts';
-import { describeTag, trackOf, vocabularyOf, votedTrack, type CompassKind, type FeedItem, type FeedSource, type Lens } from './feed-types.ts';
-import { readUnwind, tasteTarget } from './unwind-store.ts';
+import { describeTag, trackOf, vocabularyOf, votedTrack, type CompassKind, type FeedItem, type FeedSource, type FeedState, type Lens } from './feed-types.ts';
+import { neverMatch, readUnwind, tasteTarget, type TasteCard } from './unwind-store.ts';
 
 // `npm run media -- feed-*`: how OpenClaw (and you) curate the feed from a shell.
 // Output is JSON on stdout like the other media commands.
@@ -182,9 +183,10 @@ export async function addFromFile(file: string, by = 'openclaw', now = new Date(
   const parsed = FileIn.parse(JSON.parse(fs.readFileSync(file, 'utf8')));
   const items = (Array.isArray(parsed) ? parsed : parsed.items) as NewItem[];
   if (items.length > 100) throw new Error('Add at most 100 items per call.');
+  const card = readUnwind().taste;
   return withFeed((f) => {
     const res = addTo(f, items, by, now);
-    if (by !== 'openclaw') return res;
+    if (by !== 'openclaw') return withNever(res, f, card);
     const day = localDay(now);
     const before = f.curator.addedOn?.day === day ? f.curator.addedOn.count : 0;
     const room = Math.max(0, OPENCLAW_DAILY_NEW_ITEMS - before);
@@ -192,15 +194,34 @@ export async function addFromFile(file: string, by = 'openclaw', now = new Date(
     for (const id of refused) delete f.items[id];
     res.added = res.added.slice(0, room);
     f.curator.addedOn = { day, count: before + res.added.length };
-    if (!refused.length) return res;
-    return {
-      ...res,
-      refused,
-      message:
-        `Kept ${res.added.length} new item${res.added.length === 1 ? '' : 's'} and refused ${refused.length}: ` +
-        `OpenClaw adds at most ${OPENCLAW_DAILY_NEW_ITEMS} new feed items a day and had already added ${before} today.`,
-    };
+    if (!refused.length) return withNever(res, f, card);
+    return withNever(
+      {
+        ...res,
+        refused,
+        message:
+          `Kept ${res.added.length} new item${res.added.length === 1 ? '' : 's'} and refused ${refused.length}: ` +
+          `OpenClaw adds at most ${OPENCLAW_DAILY_NEW_ITEMS} new feed items a day and had already added ${before} today.`,
+      },
+      f,
+      card,
+    );
   });
+}
+// Says plainly which Unwind items his taste card's Never list hides: they are stored but Unwind never shows them.
+function withNever<T extends AddResult & { message?: string }>(res: T, f: FeedState, card: TasteCard) {
+  const hidden = [...res.added, ...res.updated]
+    .map((id) => f.items[id])
+    .filter((i) => i?.alignment.taste)
+    .map((i) => ({ id: i.id, rule: neverMatch(card, { creator: i.creator?.key, title: i.title }) }))
+    .filter((x): x is { id: string; rule: string } => !!x.rule);
+  if (!hidden.length) return res;
+  const said = hidden.map((x) => `${x.id} ("${x.rule}")`).join(', ');
+  return {
+    ...res,
+    hiddenByNever: hidden,
+    message: [res.message, `Unwind will not show ${said}: his taste card's Never list hides ${hidden.length === 1 ? 'it' : 'them'}.`].filter(Boolean).join(' '),
+  };
 }
 
 type Args = Record<string, string | true>;
