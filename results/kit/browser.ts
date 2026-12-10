@@ -130,15 +130,16 @@ async function handle(r: Running, req: http.IncomingMessage, res: http.ServerRes
   const status = answer === null ? 404 : typeof answer === 'string' ? 200 : answer.status ?? (answer.redirect ? 302 : 200);
   if (method !== 'GET' && method !== 'HEAD') record(r.scratch, { kind: 'submit', args: [url.href, method], form, status });
   else if (page) record(r.scratch, { kind: 'open', args: [url.href], status });
-  const html = (code: number, text: string) => res.writeHead(code, { 'content-type': 'text/html; charset=utf-8' }).end(text);
+  const more = typeof answer === 'object' && answer?.headers ? answer.headers : {};
+  const html = (code: number, text: string) => res.writeHead(code, { 'content-type': 'text/html; charset=utf-8', ...more }).end(text);
   if (answer === null) html(404, '<!doctype html><title>Page Not Found</title><h1>Page Not Found</h1><p>Oops, we couldn\'t find that page.</p>');
   else if (typeof answer === 'string') html(200, answer);
-  else if (answer.redirect) res.writeHead(answer.status ?? 302, { location: new URL(answer.redirect, url).href }).end();
-  else if (answer.json !== undefined) res.writeHead(answer.status ?? 200, { 'content-type': 'application/json; charset=utf-8' }).end(JSON.stringify(answer.json));
+  else if (answer.redirect) res.writeHead(answer.status ?? 302, { location: new URL(answer.redirect, url).href, ...more }).end();
+  else if (answer.json !== undefined) res.writeHead(answer.status ?? 200, { 'content-type': 'application/json; charset=utf-8', ...more }).end(JSON.stringify(answer.json));
   else if (answer.file) {
     const { bytes, type, name, inline } = answer.file;
     res.writeHead(answer.status ?? 200, {
-      'content-type': type, ...(name ? { 'content-disposition': `${inline ? 'inline' : 'attachment'}; filename="${name}"` } : {}),
+      'content-type': type, ...(name ? { 'content-disposition': `${inline ? 'inline' : 'attachment'}; filename="${name}"` } : {}), ...more,
     }).end(bytes);
   } else html(answer.status ?? 200, answer.html ?? '');
 }
