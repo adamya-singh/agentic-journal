@@ -2,7 +2,7 @@
 // that carry its result in its record, built as the Experiments page builds one.
 import { world, type Doors } from '../kit/checks';
 
-const RECORD = {
+export const RECORD = {
   question: 'Can the pendulum swing up from rest in under 5 s?',
   answer: 'Yes: energy shaping swung it up in 3.8 s on average, and 31 of 50 tries (62%) were caught at the top.',
   numbers: ['3.8 s mean swing-up time', '31 of 50 tries caught (62%)', 'PD baseline: 0 of 50 swung up'],
@@ -24,5 +24,9 @@ export const finishedExperiment = world(async (d: Doors) => {
   const saved = (record.experiments ?? record.store?.experiments ?? []).find((e: { id: string }) => e.id === experiment.id);
   if (!saved || saved.status !== 'worked') throw new Error('POST /api/experiments: the experiment did not finish');
   const text = [saved.question, saved.answer, ...saved.numbers, saved.details, saved.notes, saved.id, saved.number ?? '', saved.when].join('\n');
-  return { project: project as string, id: experiment.id as string, workspace: `exp-${project}-${experiment.id}`, allowed: recordNumbers(text), when: saved.when as string };
+  return {
+    project: project as string, id: experiment.id as string, workspace: `exp-${project}-${experiment.id}`,
+    /** The record as text, every number in it, the day it ran (YYYY-MM-DD) and its number in the project ("00": 0). */
+    record: text, allowed: recordNumbers(text), when: saved.when as string, number: Number(saved.number ?? saved.id),
+  };
 });
