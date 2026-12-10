@@ -5,7 +5,8 @@
 // history (results/history.jsonl); without it nothing outside the fake home and the runs
 // folder is written. A way that does not work keeps its scratch folder (access log, sent.jsonl, fence log, server
 // output, and a picture of each page the screen had open) under /home/openclaw/aj-results-runs; a clean pass keeps
-// nothing. A way gets 2 minutes.
+// nothing. A way gets 2 minutes. A result whose test is off (disabled in results/list.md) is not run: it prints
+// "<result>: disabled (why)" and nothing of it is saved.
 import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -13,7 +14,7 @@ import { backendDataDir } from '@/lib/backend-data';
 import { SetupFailed, type AppCheck } from './checks';
 import { doors } from './doors';
 import { buildFence, newScratch, refused, startJournal } from './launcher';
-import { readList } from './list';
+import { disabledLine, disabledResults, readList } from './list';
 import { saveAppOutcome } from './runs';
 
 type Outcome = { way: string; kind: 'works' | 'broken' | 'not checked'; why: string; note: string };
@@ -81,9 +82,12 @@ const args = process.argv.slice(2);
 const save = args.includes('--save');
 try {
   const checks = await loadChecks(args.find((arg) => !arg.startsWith('--')));
-  buildFence();
+  const off = disabledResults();
+  for (const check of checks.filter((one) => off.has(one.result))) console.log(disabledLine(check.result, off.get(check.result)!.why));
+  const on = checks.filter((check) => !off.has(check.result));
+  if (on.length) buildFence();
   const commit = execFileSync('git', ['-C', CHECKOUT, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf-8' }).trim();
-  for (const check of checks) {
+  for (const check of on) {
     const outcomes: Outcome[] = [];
     for (const way of Object.keys(check.ways)) outcomes.push(await runWay(check, way));
     const { kind, detail } = verdict(outcomes);

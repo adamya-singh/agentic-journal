@@ -8,6 +8,8 @@
 // commit (never for a --stand-in run). A run that does not all work, or that the fence refused something
 // in, keeps its scratch folder under /home/openclaw/aj-results-runs (the agent's prompts, output and fence log are in
 // its agent/ folder, for the owner; the checks never read them).
+// A sentence whose test is off (disabled in results/list.md) is not judged: it prints "<result>: disabled (why)" and is
+// never saved. A scenario whose every sentence is off is skipped when all run, and still runs when named.
 import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -19,13 +21,13 @@ import { SetupFailed, type AgentScenario, type Doors } from './checks';
 import { doors } from './doors';
 import { relocated } from './home';
 import { buildFence, clockOffset, newScratch, refused, startJournal } from './launcher';
-import { readList } from './list';
+import { disabledLine, disabledResults, readList } from './list';
 import { runOn } from './pc/laptop';
 import { saveAgentOutcome } from './runs';
 import { num, plural } from './words';
 
 type Scenario = AgentScenario<unknown>;
-type Line = { result: string; kind: 'works' | 'broken' | 'not checked'; why: string };
+type Line = { result: string; kind: 'works' | 'broken' | 'not checked' | 'disabled'; why: string };
 
 const AGENT = path.resolve(import.meta.dirname, '../agent');
 const TURN_LIMIT_SECONDS = 900;
@@ -127,6 +129,11 @@ async function askInTurn(ask: Ask, d: Doors, w: unknown, scratch: string, take: 
   }
 }
 
+/** The sentences whose test is off, by name: their reason. */
+const off = disabledResults();
+const disabled = (result: string): Line | null => (off.has(result) ? { result, kind: 'disabled', why: off.get(result)!.why } : null);
+const judged = (line: Line): line is Line & { kind: Exclude<Line['kind'], 'disabled'> } => line.kind !== 'disabled';
+
 async function runScenario(scenario: Scenario, standIn: boolean): Promise<{ lines: Line[]; closing: string; turns: AgentTurn[] }> {
   const scratch = newScratch(scenario.name);
   const journal = await startJournal(scratch, { agent: true, on: scenario.on ?? [], clock: scenario.clock });
@@ -166,20 +173,20 @@ async function runScenario(scenario: Scenario, standIn: boolean): Promise<{ line
     const said = turns.map((turn) => (turn.ok ? turn.reply : ''));
     lines = [];
     for (const [result, check] of Object.entries(scenario.results)) {
-      lines.push(await check(d, w, said).then(
+      lines.push(disabled(result) ?? await check(d, w, said).then(
         (): Line => ({ result, kind: 'works', why: '' }),
         (error): Line => ({ result, kind: 'broken', why: message(error) }),
       ));
     }
   } catch (error) {
     const why = error instanceof SetupFailed ? error.message : `the act failed: ${message(error)}`;
-    lines = Object.keys(scenario.results).map((result) => ({ result, kind: 'not checked', why }));
+    lines = Object.keys(scenario.results).map((result) => disabled(result) ?? { result, kind: 'not checked', why });
   }
-  await d.closeScreen(lines.some((line) => line.kind !== 'works'));
+  await d.closeScreen(lines.some((line) => judged(line) && line.kind !== 'works'));
   const browserPeak = stopBrowser();
   const journalPeak = journal.stop();
   const refusals = [...refused(scratch), ...refused(path.join(scratch, 'agent'))];
-  const keep = lines.some((line) => line.kind !== 'works') || refusals.length > 0 || agentFailed !== '';
+  const keep = lines.some((line) => judged(line) && line.kind !== 'works') || refusals.length > 0 || agentFailed !== '';
   if (!keep) fs.rmSync(scratch, { recursive: true });
   else if (!standIn && turns.length) await saveTranscript(scratch).catch(() => undefined);
   const closing = `${scenario.name}: ${turns[0]?.model ?? 'no agent turn'}, ${plural(turns.length, 'turn')}, ${sum(turns, 'seconds')} s, ` +
@@ -198,18 +205,27 @@ const save = args.includes('--save') && !standIn;
 // --on pc: the same runs on the PC, several at once (results/kit/pc).
 if (args.includes('--on') || args.includes('--fetch')) await runOn(args);
 else try {
-  const scenarios = await loadScenarios(args.find((arg) => !arg.startsWith('--')));
+  const named = args.find((arg) => !arg.startsWith('--'));
+  const scenarios = await loadScenarios(named);
   buildFence();
   for (const scenario of scenarios) {
+    const sentences = Object.keys(scenario.results);
+    if (!named && sentences.every((result) => off.has(result))) {
+      console.log(`${scenario.name}: skipped, the test of every sentence it checks is disabled (${sentences.join(', ')})`);
+      continue;
+    }
     const { lines, closing, turns } = await runScenario(scenario, standIn);
-    for (const line of lines) console.log(`${line.result}: ${line.kind}${line.why ? `: ${line.why}` : ''}`);
+    for (const line of lines) {
+      console.log(line.kind === 'disabled' ? disabledLine(line.result, line.why) : `${line.result}: ${line.kind}${line.why ? `: ${line.why}` : ''}`);
+    }
+    if (!lines.some(judged)) console.log(`${scenario.name}: nothing judged, the test of every sentence it checks is disabled`);
     console.log(closing);
     // For the PC's runner (results/kit/pc/remote.ts), which hands the outcome back to the laptop.
     if (process.env.AJ_RESULTS_JSON) fs.appendFileSync(process.env.AJ_RESULTS_JSON, `${JSON.stringify({ name: scenario.name, lines, closing, turns })}\n`);
     if (save) {
       const commit = execFileSync('git', ['-C', path.resolve(AGENT, '../..'), 'rev-parse', '--short', 'HEAD'], { encoding: 'utf-8' }).trim();
       const at = new Date().toISOString();
-      for (const line of lines) {
+      for (const line of lines.filter(judged)) {
         saveAgentOutcome(backendDataDir(), line.result, {
           kind: line.kind, detail: line.why, at, commit, scenario: scenario.name,
           model: turns[0]?.model ?? '', seconds: sum(turns, 'seconds'), tokens: sum(turns, 'tokens'),

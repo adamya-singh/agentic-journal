@@ -83,7 +83,7 @@ function withoutWslProbe(result: Result): Result {
   const kept = / kept (\S+)$/.exec(result.closing)?.[1];
   const counted = /; the fence refused (\d+) things/.exec(result.closing);
   if (!kept || !counted || path.dirname(kept) !== SLOT_RUNS || !RUN_NAME.test(path.basename(kept))) return result;
-  if (result.lines.some((line) => line.kind !== 'works') || / the agent failed: /.test(result.closing)) return result;
+  if (result.lines.some((line) => line.kind !== 'works' && line.kind !== 'disabled') || / the agent failed: /.test(result.closing)) return result;
   const read = (rel: string) => { try { return fs.readFileSync(path.join(kept, rel), 'utf-8'); } catch { return ''; } };
   const refusals = ['fence.log', 'npm-refused.log', 'agent/fence.log', 'agent/npm-refused.log'].flatMap((rel) => read(rel).split('\n').filter(Boolean));
   if (refusals.length !== Number(counted[1]) || !refusals.every((line) => /^refused exec \/usr\/bin\/systemctl pid=\d+$/.test(line))) return result;
