@@ -105,6 +105,12 @@ export function readGpuQueue(keepMs = KEEP_MS): Promise<GpuQueueView> {
   return reading;
 }
 
+/**
+ * The last line read, without asking the machine (null when none was read yet): for what must be answered at once, a
+ * chat's brief. The sampler keeps it at most half a minute old while the server runs; `readAt` says how old it is.
+ */
+export const keptQueue = (): GpuQueueView | null => kept;
+
 /** For the tests: forget the last reading. */
 export function forgetQueue(): void { kept = null; reading = null; keptJobs = []; }
 

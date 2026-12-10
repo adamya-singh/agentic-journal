@@ -27,6 +27,7 @@ import { chatImages, ImageError, readChatPost, saveChatImages } from '@/lib/chat
 import { loadTaskBrief, workspaceRef } from '../brief/build';
 import { adoptedThreadOf } from '../../jobs/thread/load';
 import { loadWorkspace } from '../workspace/load';
+import { projectChatOf } from '@/lib/experiments/types';
 import { readTaskPicks, setTaskPicks, type TaskChatPicks } from './models';
 import { mutateChatThreads, readChatThreads, settleStaleChatTurns } from './store';
 import { chatSummaryWithWork, chatViewWithWork } from './runs';
@@ -272,17 +273,22 @@ export async function POST(request: NextRequest) {
     // The workspace as it stands goes with the turn: in full the first time this chat hears of it (a chat begun
     // before chats knew the workspace is told on its next turn), and again whenever it changed since.
     let workspace: string | null = null;
+    // A project's own chats (exp-project, exp-qwen-project) are a pane of chats alone, with no Work or tabs beside
+    // them: the chat is told the whole project in its brief and nothing about a workspace it has no page for.
+    const paneless = projectChatOf(body.taskId) !== null;
     // Sent from the tab of an open step of a job's thread: for this turn OpenClaw is told that step's workspace, so
     // the prep it writes lands in the step. What the chat was told of the job's own workspace is left as it was.
     const step = about?.step && about.step !== body.taskId && workspaceRef(about.step) ? about.step : null;
-    try {
-      const loaded = loadWorkspace(step ?? body.taskId);
-      if (loaded && step) workspace = stepWorkspace(step, about?.label ?? 'this step', loaded.view, turn.thread.workSeen === undefined, about);
-      else if (loaded) {
-        const told = turn.thread.workSeen;
-        workspace = workspaceBrief(loaded.view, told === undefined ? 'rules' : told !== workspaceSignature(loaded.view) ? 'state' : 'where', about);
-      }
-    } catch (error) { console.error('brief chat: could not load the workspace:', error); }
+    if (!paneless) {
+      try {
+        const loaded = loadWorkspace(step ?? body.taskId);
+        if (loaded && step) workspace = stepWorkspace(step, about?.label ?? 'this step', loaded.view, turn.thread.workSeen === undefined, about);
+        else if (loaded) {
+          const told = turn.thread.workSeen;
+          workspace = workspaceBrief(loaded.view, told === undefined ? 'rules' : told !== workspaceSignature(loaded.view) ? 'state' : 'where', about);
+        }
+      } catch (error) { console.error('brief chat: could not load the workspace:', error); }
+    }
     void answer(body.taskId, turn.thread.id, turn.thread.sessionKey, turn.thread.pendingSince, buildChatTurnMessage({ brief, text: withImagesNote(body.text, images.paths), first: turn.first, about, workspace }), workspace !== null && step === null);
     return NextResponse.json({ success: true, data: viewOf(turn.thread) });
   } catch (error) {

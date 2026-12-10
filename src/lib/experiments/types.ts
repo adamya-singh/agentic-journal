@@ -72,6 +72,18 @@ export function plannedWorkspaceOf(taskId: string): string | null {
   return found ? found[1] ?? FIRST_PROJECT : null;
 }
 /**
+ * The whole project has chats of its own with OpenClaw ("Ask OpenClaw about this project", ProjectChat.tsx), kept under
+ * this id like the Planned box's: "exp-project" for the first project, "exp-<project>-project" for another. In no record.
+ */
+export const projectChatId = (project: string | undefined) => (project === undefined || project === FIRST_PROJECT ? 'exp-project' : `exp-${project}-project`);
+/** The project whose own chats an id names, or null when the id is something else's. */
+export function projectChatOf(taskId: string): string | null {
+  const found = /^exp-(?:([a-z0-9]+(?:-[a-z0-9]+)*)-)?project$/.exec(taskId);
+  return found ? found[1] ?? FIRST_PROJECT : null;
+}
+/** Words a project's id can't be: "exp-gpu" is the GPU's workspace, "exp-planned" the first project's Planned box's, "exp-project" its own chats'. */
+export const TAKEN_PROJECT_IDS: readonly string[] = ['gpu', 'planned', 'project'];
+/**
  * The experiment someone outside names, by its key, its number or its planned number: the key first (what everything
  * is filed under), then the number a started experiment is shown by, then "P13" (or "p13"), the planned number, as
  * the key it is made from (9013). "P13" still finds that experiment after it starts, so a chat that named it so keeps
@@ -145,7 +157,7 @@ export interface ExperimentStore {
 // ---- Projects. The Experiments page keeps one record per project and shows one at a time.
 /** The project the page began with. Its files are where they always were, and a request that names no project means this one. */
 export const FIRST_PROJECT = 'so-arm-101';
-/** A project's id: lower-case letters, digits and single hyphens. "gpu" and "planned" are taken: "exp-gpu" is the GPU's workspace, "exp-planned" the first project's Planned box's. */
+/** A project's id: lower-case letters, digits and single hyphens. "gpu", "planned" and "project" are taken (TAKEN_PROJECT_IDS): "exp-gpu" is the GPU's workspace, "exp-planned" the first project's Planned box's, "exp-project" its own chats'. */
 export const PROJECT_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export interface Project {
   id: string;

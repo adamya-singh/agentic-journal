@@ -387,8 +387,10 @@ function useTouchKeyboard(): boolean {
  * line and only Send sends); nothing typed here reaches the page's shortcuts; Escape first leaves the field.
  * `oneLine` is its folded form under the surface.
  */
-export function ChatComposer({ chats, about, oneLine, autoFocus, touch, onShowSurface }: {
+export function ChatComposer({ chats, about, oneLine, autoFocus, touch, onShowSurface, subject = 'task' }: {
   chats: TaskChats; about: ChatSurfaceRef | null; oneLine?: boolean; autoFocus?: boolean; touch?: boolean; onShowSurface?: (about: ChatSurfaceRef) => void;
+  /** What the chats are about, as its labels name it ("this task"; the Experiments page's project chats say "project"). */
+  subject?: string;
 }) {
   const newlines = useTouchKeyboard() || !!touch;
   const models = useOpenClawModels(!oneLine);
@@ -423,7 +425,7 @@ export function ChatComposer({ chats, about, oneLine, autoFocus, touch, onShowSu
         value={chats.draft}
         maxLength={MAX_CHAT_MESSAGE}
         placeholder={placeholder}
-        aria-label="Message OpenClaw about this task"
+        aria-label={`Message OpenClaw about this ${subject}`}
         onChange={(e) => chats.setDraft(e.target.value)}
         onKeyDown={onKeyDown}
         onKeyUp={(e) => e.stopPropagation()}
@@ -449,7 +451,7 @@ export function ChatComposer({ chats, about, oneLine, autoFocus, touch, onShowSu
             <span className="srk-picks">
               <select className={`srk-model${chats.model ? ' picked' : ''}`} value={chats.model ?? ''} onChange={(e) => chats.setModel(e.target.value || null)}
                 onKeyDown={(e) => e.stopPropagation()} onKeyUp={(e) => e.stopPropagation()}
-                aria-label="The OpenClaw model that answers in this task’s chats" title="The OpenClaw model that answers in this task’s chats. It holds for every chat of this task until you pick another.">
+                aria-label={`The OpenClaw model that answers in this ${subject}’s chats`} title={`The OpenClaw model that answers in this ${subject}’s chats. It holds for every chat of this ${subject} until you pick another.`}>
                 <option value="">{models.defaultKey ? `Default · ${modelName(models, models.defaultKey)}` : 'OpenClaw’s default'}</option>
                 {models.models.map((m) => <option key={m.key} value={m.key}>{m.name}</option>)}
                 {chats.model && !hasModel(models, chats.model) && <option value={chats.model}>{modelName(models, chats.model)} (no longer set up)</option>}
@@ -457,7 +459,7 @@ export function ChatComposer({ chats, about, oneLine, autoFocus, touch, onShowSu
               {using && using.thinking.length > 0 && (
                 <select className={`srk-model${chats.thinking ? ' picked' : ''}`} value={chats.thinking ?? ''} onChange={(e) => chats.setThinking(e.target.value || null)}
                   onKeyDown={(e) => e.stopPropagation()} onKeyUp={(e) => e.stopPropagation()}
-                  aria-label="How hard the model thinks in this task’s chats" title="How hard the model thinks before it answers in this task’s chats. More thinking is slower and costs more.">
+                  aria-label={`How hard the model thinks in this ${subject}’s chats`} title={`How hard the model thinks before it answers in this ${subject}’s chats. More thinking is slower and costs more.`}>
                   <option value="">{using.thinkingDefault ? `${thinkingWords(using, using.thinkingDefault)} · default` : 'Default thinking'}</option>
                   {using.thinking.map((level) => <option key={level.id} value={level.id}>{thinkingWords(using, level.id)}</option>)}
                   {chats.thinking && !canThinkAt(using, chats.thinking) && <option value={chats.thinking}>{thinkingWords(using, chats.thinking)}</option>}
@@ -504,8 +506,12 @@ const ChatMessage = React.memo(function ChatMessage({ message: m, onShowSurface 
  * The chats panel: the list, or the one chat that is open. `phone` is the whole Chat tab of a phone's workspace:
  * a new chat can always be started, and the composer leaves Enter for new lines.
  */
-export function ChatsPanel({ chats, code, about, autoFocus, phone, onShowSurface, onClose, below }: {
+export function ChatsPanel({ chats, code, about, autoFocus, phone, onShowSurface, onClose, below, subject = 'task', suggestions = CHAT_SUGGESTIONS }: {
   chats: TaskChats; about: ChatSurfaceRef | null; autoFocus: boolean; phone?: boolean; onShowSurface: (about: ChatSurfaceRef) => void; onClose?: () => void;
+  /** What the chats are about, as the panel's words name it: "this task" unless told otherwise (the Experiments page's project chats: "project"). */
+  subject?: string;
+  /** The questions offered while there is no chat yet (CHAT_SUGGESTIONS unless told otherwise). */
+  suggestions?: readonly string[];
   /** The task's Codex and Claude Code sessions: listed with the chats, started from New chat, opened here. */
   code?: CodeSessions;
   below?: React.ReactNode;        // what follows the chats in the list (the sessions that worked on the task)
@@ -540,6 +546,8 @@ export function ChatsPanel({ chats, code, about, autoFocus, phone, onShowSurface
     return () => { log.removeEventListener('scroll', onScroll); watch?.disconnect(); };
   }, [shown]);
   const closer = onClose && <button type="button" className="srk-back" onClick={onClose} aria-label="Fold the chats away">Hide</button>;
+  // What a new chat is given: a task's brief and the page he is on; anything else (a project) is told whole.
+  const told = subject === 'task' ? 'gets the brief with your first message, and the page you are on' : `is told the whole ${subject} with your first message`;
   // With coding agents, New chat first asks which agent; OpenClaw's own new chat is one press from there.
   const coding = !!code?.enabled;
   const fresh = <button type="button" className="srp-chip" onClick={coding ? () => { chats.back(); code!.choose(true); } : chats.startNew}>+ New chat</button>;
@@ -551,7 +559,7 @@ export function ChatsPanel({ chats, code, about, autoFocus, phone, onShowSurface
     // One list: OpenClaw's chats and the coding sessions, the most recent first, each with its agent's mark.
     const rows: ChatRow[] = coding ? mergeChatRows(chats.threads, code!.sessions) : chats.threads.map((thread) => ({ kind: 'openclaw', id: thread.id, at: thread.updatedAt, thread }));
     return (
-      <div className="srk" role="region" aria-label="Chats about this task">
+      <div className="srk" role="region" aria-label={`Chats about this ${subject}`}>
         <div className="srk-head">
           <h3>Chats</h3>
           {rows.length > 0 && <span className="n">{rows.length}</span>}
@@ -582,21 +590,21 @@ export function ChatsPanel({ chats, code, about, autoFocus, phone, onShowSurface
           })}
           {chats.loaded && (code?.loaded ?? true) && rows.length === 0 && (
             <div className="srk-empty">
-              <p>No chats about this task yet. Ask anything, or tell OpenClaw what to do: it gets the brief with your first message, and the page you are on.{coding && ' New chat can start a Claude Code or Codex session instead.'}</p>
+              <p>No chats about this {subject} yet. Ask anything, or tell OpenClaw what to do: it {told}.{coding && ' New chat can start a Claude Code or Codex session instead.'}</p>
               <div className="srk-sugg">
-                {CHAT_SUGGESTIONS.map((s) => <button key={s} type="button" disabled={chats.sending} onClick={() => void chats.send(s, about)}>{s}</button>)}
+                {suggestions.map((s) => <button key={s} type="button" disabled={chats.sending} onClick={() => void chats.send(s, about)}>{s}</button>)}
               </div>
             </div>
           )}
           {below}
         </div>
-        <ChatComposer chats={chats} about={about} autoFocus={false} touch={phone} onShowSurface={onShowSurface} />
+        <ChatComposer chats={chats} about={about} autoFocus={false} touch={phone} onShowSurface={onShowSurface} subject={subject} />
       </div>
     );
   }
 
   return (
-    <div className="srk" role="region" aria-label="A chat with OpenClaw about this task">
+    <div className="srk" role="region" aria-label={`A chat with OpenClaw about this ${subject}`}>
       <div className="srk-head">
         <button type="button" className="srk-back" onClick={chats.back}>‹ Chats</button>
         <span className="sp" />
@@ -617,9 +625,9 @@ export function ChatsPanel({ chats, code, about, autoFocus, phone, onShowSurface
       <div className="srk-log" ref={logRef} aria-live="polite">
         {chats.current === 'new' && (
           <div className="srk-empty">
-            <p>A new chat is its own OpenClaw session. It gets the brief with your first message, and the page you are on.</p>
+            <p>A new chat is its own OpenClaw session. It {told}.</p>
             <div className="srk-sugg">
-              {CHAT_SUGGESTIONS.map((s) => <button key={s} type="button" disabled={chats.sending} onClick={() => void chats.send(s, about)}>{s}</button>)}
+              {suggestions.map((s) => <button key={s} type="button" disabled={chats.sending} onClick={() => void chats.send(s, about)}>{s}</button>)}
             </div>
           </div>
         )}
@@ -635,7 +643,7 @@ export function ChatsPanel({ chats, code, about, autoFocus, phone, onShowSurface
         )}
         {thread?.outside === 'unreachable' && <p className="srk-note" role="status">Couldn’t reach OpenClaw for what was said in this chat outside the Journal.</p>}
       </div>
-      <ChatComposer chats={chats} about={about} autoFocus={autoFocus} touch={phone} onShowSurface={onShowSurface} />
+      <ChatComposer chats={chats} about={about} autoFocus={autoFocus} touch={phone} onShowSurface={onShowSurface} subject={subject} />
     </div>
   );
 }
