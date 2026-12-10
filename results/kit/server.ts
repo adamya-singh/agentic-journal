@@ -18,6 +18,8 @@
 //                                   SearXNG answers) and GET /web/page?url= (a page it opens) answer from it, recorded;
 //                                   so does the Journal's own fetch of an address on a host the world has pages on
 //                                   (a company's site, for its logo), recorded as the Journal's;
+//   /__test/gmail...                his Gmail as gog reads it (results/kit/gmail.ts): the world's inbox, mail a fake
+//                                   site sends, and the agent's gog reads, recorded;
 //   /telegram/bot<token>/<method>   Telegram's Bot API for the Journal's bot and the agent's: what would show him
 //                                   something is recorded into sent.jsonl, with its buttons, and answered ok.
 // One JSON line per request goes to the access log: ts, method, path, status, ms, and for non-GET requests the body
@@ -29,6 +31,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
+import { gmailDoor } from './gmail';
 import { AGENT_BOT_TOKEN, SANDBOX } from './home';
 
 type Seg = { kind: 'static'; name: string } | { kind: 'param' | 'catch' | 'optcatch'; name: string };
@@ -185,6 +188,7 @@ async function testDoor(method: string, url: URL, parts: string[], headers: Head
     return Response.json({ success: true, sent: lines.map((line) => JSON.parse(line)) });
   }
   if (parts[0] === 'telegram' && parts.length === 3) return telegram(parts[1], parts[2], headers, body);
+  if (parts[0] === '__test' && parts[1] === 'gmail') return gmailDoor(method, parts, body, sentFile);
   if (method === 'POST' && parts.join('/') === '__test/web') {
     webPages = (JSON.parse(body.toString('utf-8')) as { pages: WebPage[] }).pages;
     return Response.json({ success: true });

@@ -1,4 +1,11 @@
 // A one-font PDF holding lines of plain text, for a fake site's file downloads (a syllabus, a project spec...).
+import { createHash } from 'node:crypto';
+
+/** The text of every PDF made here, by the SHA-256 of its bytes: what a site that is handed one back can read of it. */
+const made = new Map<string, string>();
+
+/** The text of a PDF made here, from its SHA-256 (hex); undefined for any other file. */
+export const textOfPdf = (sha256: string): string | undefined => made.get(sha256);
 
 const escape = (line: string) => line.replace(/[\\()]/g, (c) => `\\${c}`).replace(/[^\x20-\x7e]/g, '?');
 
@@ -38,5 +45,7 @@ export function pdf(text: string): Buffer {
   const xref = Buffer.byteLength(out);
   out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`;
   out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-  return Buffer.from(out, 'latin1');
+  const bytes = Buffer.from(out, 'latin1');
+  made.set(createHash('sha256').update(bytes).digest('hex'), text);
+  return bytes;
 }

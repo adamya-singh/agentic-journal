@@ -251,12 +251,15 @@ export async function agentTurn(scratch: string, n: number, prompt: string, limi
   const code = await new Promise<number | null>((resolve) => agent.on('exit', resolve));
   clearInterval(sampler);
   const seconds = Math.round((Date.now() - started) / 1000);
-  let result: { payloads?: { text?: string }[]; meta?: { agentMeta?: { provider: string; model: string; usage?: { total: number } } } } = {};
+  type Payload = { text?: string; mediaUrl?: string; mediaUrls?: string[] };
+  let result: { payloads?: Payload[]; meta?: { agentMeta?: { provider: string; model: string; usage?: { total: number } } } } = {};
   try {
     result = JSON.parse(fs.readFileSync(path.join(out, `${n}.json`), 'utf-8'));
   } catch {}
   const meta = result.meta?.agentMeta;
-  const reply = (result.payloads ?? []).map((p) => p.text ?? '').join('\n').trim();
+  // A reply's text, and a line "[attached: <file>]" for each picture or file it carries (as a chat shows it with the text).
+  const attached = (p: Payload) => [...new Set([p.mediaUrl, ...(p.mediaUrls ?? [])].filter(Boolean))].map((url) => `[attached: ${url}]`);
+  const reply = (result.payloads ?? []).map((p) => [p.text ?? '', ...attached(p)].filter(Boolean).join('\n')).join('\n').trim();
   const lastError = fs.readFileSync(path.join(out, `${n}.err`), 'utf-8').trim().split('\n').pop() ?? '';
   return {
     ok: code === 0 && reply !== '',

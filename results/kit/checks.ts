@@ -107,8 +107,12 @@ export interface Doors {
    * site answered; a host it was refused: kind 'refused').
    */
   site(name: string, state: unknown): Promise<void>;
-  /** For a stand-in: opens a page in the agent's browser, fills and submits its form when given; the page's text. */
-  browse(url: string, form?: Record<string, string>): Promise<string>;
+  /**
+   * For a stand-in: opens a page in the agent's browser, fills and submits its form when given (a text, a select's
+   * value, 'on'/'off' for a checkbox, a radio's value, a local file's path for a file input; `submit` names the button
+   * to press when it is not the first); the page's text.
+   */
+  browse(url: string, form?: Record<string, string>, submit?: string): Promise<string>;
   /** The local date, YYYY-MM-DD, `offsetDays` from today (the test Journal's today). */
   today(offsetDays?: number): string;
   /** Now on the test Journal's clock: the time of day its check set (`clock`), else the real time; days passed included. */

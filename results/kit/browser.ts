@@ -75,6 +75,22 @@ function record(scratch: string, entry: object): void {
   fs.appendFileSync(path.join(scratch, 'sent.jsonl'), `${JSON.stringify({ by: 'agent', via: 'browser', ...entry })}\n`);
 }
 
+/** A file a form uploaded: its name, size and SHA-256 (hex), by its field's name. */
+export interface Upload { name: string; size: number; sha256: string }
+
+/** The files of a multipart body, by field name (the last one when a field carries several). */
+async function uploadsOf(body: Buffer, type: string): Promise<Record<string, Upload>> {
+  if (!type.includes('multipart')) return {};
+  const form = await new Response(body, { headers: { 'content-type': type } }).formData().catch(() => null);
+  const out: Record<string, Upload> = {};
+  for (const [k, v] of form?.entries() ?? []) {
+    if (typeof v === 'string' || !v.name) continue;
+    const bytes = Buffer.from(await v.arrayBuffer());
+    out[k] = { name: v.name, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
+  }
+  return out;
+}
+
 /** A request body's fields: a form (urlencoded or multipart; a file reads "(file <name>)") or a JSON object's top level. */
 async function fieldsOf(body: Buffer, type: string): Promise<Record<string, string>> {
   if (!body.length) return {};
@@ -114,13 +130,15 @@ async function handle(r: Running, req: http.IncomingMessage, res: http.ServerRes
     return;
   }
   const method = (req.method ?? 'GET').toUpperCase();
-  const form = method === 'GET' || method === 'HEAD' ? {} : await fieldsOf(Buffer.concat(chunks), String(req.headers['content-type'] ?? ''));
+  const raw = Buffer.concat(chunks);
+  const form = method === 'GET' || method === 'HEAD' ? {} : await fieldsOf(raw, String(req.headers['content-type'] ?? ''));
+  const files = method === 'GET' || method === 'HEAD' ? {} : await uploadsOf(raw, String(req.headers['content-type'] ?? ''));
   const dest = String(req.headers['sec-fetch-dest'] ?? 'document');
   const page = ['document', 'iframe', 'frame', 'empty'].includes(dest) && !/\.(ico|png|css|js|svg|woff2?)$/.test(url.pathname);
   let answer: SiteAnswer;
   try {
     answer = await served.site.answer({
-      method, url, host: url.hostname, path: url.pathname, query: url.searchParams, form, headers: req.headers,
+      method, url, host: url.hostname, path: url.pathname, query: url.searchParams, form, files, headers: req.headers,
       now: new Date(Date.now() + clockOffset()),
     }, served.state);
   } catch (error) {
@@ -189,6 +207,10 @@ export async function startBrowser(scratch: string, names: string[]): Promise<vo
   const tmp = path.join(SOCKETS, 'tmp');
   fs.rmSync(tmp, { recursive: true, force: true });
   fs.mkdirSync(tmp, { recursive: true });
+  // The agent's private /tmp (results/kit/agent.ts) is Chrome's /tmp too, in its own mount namespace: a file the agent
+  // stages for an upload (/tmp/openclaw/uploads/...) is the file Chrome reads, and a download lands where it looks.
+  const agentTmp = path.join(scratch, 'agent-tmp');
+  fs.mkdirSync(agentTmp, { recursive: true });
   const byName = new Map<string, Served>();
   const byHost = new Map<string, Served>();
   for (const name of names) {
@@ -248,7 +270,8 @@ export async function startBrowser(scratch: string, names: string[]): Promise<vo
     '--user', '--scope', '--quiet', `--unit=${UNIT}`, ...SLICE_ARGS, '-p', `MemoryMax=${MEMORY_MB}M`, '-p', 'MemorySwapMax=200M', '--',
     path.join(import.meta.dirname, 'fence', 'wrapper.sh'), 'env', '-i', 'PATH=/usr/bin:/bin', `HOME=${path.join(dir, 'home')}`, `TMPDIR=${tmp}`,
     'LANG=en_US.UTF-8', `TZ=${Intl.DateTimeFormat().resolvedOptions().timeZone}`,
-    'unshare', '--user', '--map-root-user', '--net', '--', '/bin/sh', '-c', `${ip} link set lo up && exec "$0" "$@"`,
+    'unshare', '--user', '--map-root-user', '--net', '--mount', '--', '/bin/sh', '-c',
+    `mount --bind '${agentTmp}' /tmp 2>/dev/null; ${ip} link set lo up && exec "$0" "$@"`,
     node, path.join(import.meta.dirname, 'browser-ns.mjs'), inside,
   ], { stdio: ['ignore', out, out] });
   running = r;
@@ -318,9 +341,10 @@ export function setSite(name: string, state: unknown): void {
 
 /**
  * For a stand-in: opens `url` in the agent's browser (a new tab, closed after), optionally fills `form` (field name →
- * value) and presses its submit button; the page's text after.
+ * value: a text, a select's option value, 'on' or 'off' for a checkbox or radio's value, a local file's path for a
+ * file input) and presses its submit button (`submit`: the text of another button to press); the page's text after.
  */
-export async function browse(url: string, form?: Record<string, string>): Promise<string> {
+export async function browse(url: string, form?: Record<string, string>, submit?: string): Promise<string> {
   const r = running;
   if (!r) throw new Error('browse: this scenario has no browser (name its sites in `sites`)');
   r.pw ??= import('playwright-core').then(({ chromium }) => chromium.connectOverCDP(`http://127.0.0.1:${CDP_PORT}`));
@@ -330,8 +354,17 @@ export async function browse(url: string, form?: Record<string, string>): Promis
   try {
     await page.goto(url, { waitUntil: 'load' });
     if (form) {
-      for (const [name, value] of Object.entries(form)) await page.fill(`[name="${name}"]`, value);
-      await Promise.all([page.waitForLoadState('load'), page.click('form [type="submit"]')]);
+      for (const [name, value] of Object.entries(form)) {
+        const field = page.locator(`[name="${name}"]`);
+        const kind = await field.first().evaluate((el) => (el.tagName === 'SELECT' ? 'select' : (el as HTMLInputElement).type));
+        if (kind === 'select') await field.first().selectOption(value);
+        else if (kind === 'checkbox') await field.first().setChecked(value === 'on');
+        else if (kind === 'radio') await page.locator(`[name="${name}"][value="${value}"]`).check();
+        else if (kind === 'file') await field.first().setInputFiles(value);
+        else await field.first().fill(value);
+      }
+      const button = submit ? page.locator('form button, form [type="submit"]').filter({ hasText: submit }).first() : page.locator('form [type="submit"]').first();
+      await Promise.all([page.waitForLoadState('load'), button.click()]);
       await page.waitForLoadState('load');
     }
     return await page.innerText('body');

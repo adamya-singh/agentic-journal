@@ -2,8 +2,9 @@
 // What the test Journal runs as OpenClaw in an agent scenario (results/kit/scenario.ts). Every call is recorded in
 // sent.jsonl ($RESULTS_SENT). An agent turn the Journal asks for is handed to the runner as turns/<n>.json in the run's
 // scratch folder; the runner answers in turns/<n>.reply.json ({ reply } or { error }), and the reply is printed as
-// OpenClaw's gateway prints it. `cron list` knows no jobs and `cron add` is only recorded, so the Journal never wakes a
-// cron by itself: the scenario's act runs it. Anything else fails, as results/kit/fence/openclaw.mjs does.
+// OpenClaw's gateway prints it. Its cron table is a file beside sent.jsonl, as in results/kit/fence/openclaw.mjs: `cron add`
+// adds a job, `cron list` lists them and `cron edit` switches one, but `cron run` only answers that the run was queued, so
+// the Journal never wakes a cron by itself: the scenario's act runs it. Anything else fails, as results/kit/fence/openclaw.mjs does.
 // Run by the Journal as `node openclaw.ts <args>` and as a program; node builtins only.
 import { appendFileSync, existsSync, linkSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -39,8 +40,19 @@ async function turn(message: string, timeoutSeconds: number): Promise<string> {
 }
 
 const flag = (name: string) => args[args.indexOf(name) + 1];
-if (args[0] === 'cron' && args[1] === 'list') console.log(JSON.stringify({ jobs: [] }));
-else if (args[0] === 'cron' && args[1] === 'add') console.log('{}');
+const table = join(dirname(sent), 'crons.json');
+const jobs = (existsSync(table) ? JSON.parse(readFileSync(table, 'utf-8')) : []) as { id: string; name: string; enabled: boolean }[];
+const job = jobs.find((one) => one.id === args[2]);
+if (args[0] === 'cron' && args[1] === 'list') console.log(JSON.stringify({ jobs }));
+else if (args[0] === 'cron' && args[1] === 'add') {
+  const added = { id: `cron-${jobs.length + 1}`, name: flag('--name'), enabled: !args.includes('--disabled') };
+  writeFileSync(table, JSON.stringify([...jobs, added]));
+  console.log(JSON.stringify(added));
+} else if (args[0] === 'cron' && args[1] === 'edit' && job) {
+  job.enabled = args.includes('--enable') ? true : args.includes('--disable') ? false : job.enabled;
+  writeFileSync(table, JSON.stringify(jobs));
+  console.log(JSON.stringify(job));
+} else if (args[0] === 'cron' && args[1] === 'run' && job) console.log(JSON.stringify({ ok: true, runId: `run-${Date.now()}` }));
 else if (args[0] === 'agent') {
   const text = await turn(flag('--message'), Number(flag('--timeout')));
   console.log(JSON.stringify({ status: 'ok', result: { payloads: [{ text }] } }));

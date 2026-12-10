@@ -13,6 +13,8 @@ export interface SiteRequest {
   query: URLSearchParams;
   /** The fields of a submitted form (urlencoded or multipart; a file field reads "(file <name>)"), or a JSON body's. */
   form: Record<string, string>;
+  /** The files a multipart form uploaded, by field name: name, size and SHA-256 (hex). */
+  files: Record<string, { name: string; size: number; sha256: string }>;
   headers: Record<string, string | string[] | undefined>;
   /** The world's clock: now as the world reads it. */
   now: Date;

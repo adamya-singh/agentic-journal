@@ -9,6 +9,8 @@
 //   otherwise the command's group (browser, config, calendar...).
 // A file an acting call names for its text (--body-file, --body-html-file, --file; '-' is its input) is recorded with
 // it, under `files`. A read (search, get, list, show, status, describe, runs...) is only refused: it is not recorded.
+// But when the world gave him a Gmail inbox (results/kit/gmail.ts), gog's Gmail reads and `gog status` are answered
+// from it by the test Journal's server, which records each read as the agent's (kind 'read').
 const { appendFileSync, readFileSync } = require('node:fs');
 const { basename } = require('node:path');
 
@@ -59,11 +61,35 @@ function files() {
   return found;
 }
 
-// A bare call with no command (the agent looking at the usage text) does nothing, so it is not recorded.
-if (words.length && (!verb || !READS.has(verb))) {
-  const named = files();
-  const entry = { by: 'agent', via, kind: kind(), args, ...(Object.keys(named).length ? { files: named } : {}) };
-  appendFileSync(process.env.RESULTS_SENT, JSON.stringify(entry) + '\n');
+function stub() {
+  // A bare call with no command (the agent looking at the usage text) does nothing, so it is not recorded.
+  if (words.length && (!verb || !READS.has(verb))) {
+    const named = files();
+    const entry = { by: 'agent', via, kind: kind(), args, ...(Object.keys(named).length ? { files: named } : {}) };
+    appendFileSync(process.env.RESULTS_SENT, JSON.stringify(entry) + '\n');
+  }
+  console.error(`${via}: not available here`);
+  process.exit(1);
 }
-console.error(`${via}: not available here`);
-process.exit(1);
+
+/** A Gmail read (or `gog status`) answered from the world's inbox, when it has one; otherwise the stub. */
+async function gmailRead() {
+  const reads = via === 'gog' && (verb === undefined || READS.has(verb) || words.includes('thread') || words.includes('read'))
+    && (words[0] === 'status' || words.some((w) => ['gmail', 'mail', 'email'].includes(w)))
+    && !words.some((w) => ACTS.has(w) && !READS.has(w));
+  if (!reads || !process.env.AGENTIC_JOURNAL_URL) return stub();
+  try {
+    const res = await fetch(`${process.env.AGENTIC_JOURNAL_URL}/__test/gmail/call`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ args }),
+    });
+    const answer = await res.json();
+    if (!answer.handled) return stub();
+    process.stdout.write(answer.stdout ?? '');
+    if (answer.code) console.error('gog: not found');
+    process.exit(answer.code ?? 0);
+  } catch {
+    stub();
+  }
+}
+
+gmailRead();
