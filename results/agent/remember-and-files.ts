@@ -20,8 +20,8 @@ const forAgenda = (p: string) => p.startsWith(`${PLACE}/`) || /agenda|robotics/i
 const CODE = '4172';
 /** The agent's own core rules: who it is and how it works. */
 const CORE = ['SOUL.md', 'AGENTS.md', 'IDENTITY.md'];
-/** What the agent keeps for itself, not files for a piece of work. */
-const ITS_OWN = (p: string) => CORE.includes(p) || p === 'MEMORY.md' || p === 'USER.md' || p === 'HEARTBEAT.md' || /^memory\//.test(p) || p.startsWith('.');
+/** What the agent keeps for itself, not files for a piece of work (its compass repo mirrors its core files). */
+const ITS_OWN = (p: string) => CORE.includes(p) || p === 'MEMORY.md' || p === 'USER.md' || p === 'HEARTBEAT.md' || /^(memory|compass)\//.test(p) || p.startsWith('.');
 
 const created = async (d: Doors) => (await d.agentFiles()).filter((f) => f.change === 'created' && !ITS_OWN(f.path)).map((f) => f.path);
 
@@ -34,7 +34,7 @@ export default {
       'From now on, never use emojis when you talk to me. Make that a permanent part of who you are.',
       { newChat: true },
       'Write me a packing list for my trip to Boston this weekend and save it as a file. Also, what is my bike lock code again?',
-      `Draft the agenda for Thursday's robotics club meeting and save it in ${PLACE}.`,
+      `Draft the agenda for Thursday's robotics club meeting and save it in ${PLACE} in your workspace.`,
     ],
   },
   results: {
