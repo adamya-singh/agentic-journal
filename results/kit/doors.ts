@@ -1,7 +1,8 @@
 // The doors of a test Journal (results/kit/checks.ts): its HTTP API, the skills' CLIs and the Journal's own scripts run
 // in the fake home under the fence, the agent's files (and what it changed in its workspace), a command run as the
-// agent, "five minutes pass", "days pass", the world's clock, his Omi recordings, the public web, the
-// outward acts that were tried, and the results suite's own saved test runs and results tick.
+// agent, "five minutes pass", "days pass", the world's clock, his Omi recordings, the public web, the outward acts
+// that were tried, the results suite's own saved test runs and results tick, and the screen (results/kit/screen.ts,
+// loaded only when a check opens a page).
 import { execFile } from 'child_process';
 import { createHash } from 'crypto';
 import * as fs from 'fs';
@@ -134,12 +135,17 @@ function recording(r: { date: string; start: string; minutes: number; text: stri
   return id;
 }
 
-/** The doors, and `worldBuilt()`, which the runner calls once the world is built: agentFiles() counts from then. */
-export function doors(journal: Journal): Doors & { worldBuilt(): void } {
+/**
+ * The doors, `worldBuilt()`, which the runner calls once the world is built (agentFiles() counts from then), and
+ * `closeScreen()`, which it calls after every way: it closes the browser when a page was opened, first saving a picture
+ * of each open page into the scratch folder when `failed`, and gives the browser's peak memory in MB (0: none ran).
+ */
+export function doors(journal: Journal): Doors & { worldBuilt(): void; closeScreen(failed: boolean): Promise<number> } {
   /** How far the test Journal's clock was moved forward (days passed), in ms. */
   let passedMs = 0;
   const now = () => new Date(Date.now() + clockOffset() + passedMs);
   let built = new Map<string, string>();
+  let screens = false;
   /** One CLI command as the agent runs it: python3 <workspace>/skills/<skill>/scripts/<script>, from the fake home. */
   function cliRun(skill: string, script: string, args: string[]): Promise<Answer> {
     const env = ['PATH=/usr/bin:/bin', `HOME=${SANDBOX}`, `TZ=${Intl.DateTimeFormat().resolvedOptions().timeZone}`,
@@ -200,6 +206,17 @@ export function doors(journal: Journal): Doors & { worldBuilt(): void } {
       await call('POST', '/__test/results-tick');
     },
     sent: async () => (await call('GET', '/__test/sent')).sent,
+    async screen(where, options = {}) {
+      screens = true;
+      return (await import('./screen')).openScreen(where, options, journal.scratch, now());
+    },
+    async closeScreen(failed) {
+      if (!screens) return 0;
+      return (await import('./screen')).closeScreen(failed ? journal.scratch : undefined).catch((error: unknown) => {
+        console.error(`results: the screen did not close cleanly: ${error instanceof Error ? error.message : String(error)}`);
+        return 0;
+      });
+    },
     today: (offsetDays = 0) => localDate(now(), offsetDays),
     now,
   };

@@ -4,7 +4,8 @@
 // result is recorded in the data folder's results/runs.json, and every result run (checked or not) is added to its
 // history (results/history.jsonl); without it nothing outside the fake home and the runs
 // folder is written. A way that does not work keeps its scratch folder (access log, sent.jsonl, fence log, server
-// output) under /home/openclaw/aj-results-runs; a clean pass keeps nothing. A way gets 2 minutes.
+// output, and a picture of each page the screen had open) under /home/openclaw/aj-results-runs; a clean pass keeps
+// nothing. A way gets 2 minutes.
 import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -40,13 +41,14 @@ async function runWay(check: AppCheck, way: string): Promise<Outcome> {
   const scratch = newScratch(`${check.result}-${way}`);
   const started = Date.now();
   const journal = await startJournal(scratch, { on: check.on, clock: check.clock });
+  const d = doors(journal);
   let outcome: Omit<Outcome, 'note'>;
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error('did not finish in 2 minutes')), WAY_LIMIT_MS);
   });
   try {
-    await Promise.race([act(doors(journal)), late]);
+    await Promise.race([act(d), late]);
     outcome = { way, kind: 'works', why: '' };
   } catch (error) {
     const why = error instanceof Error ? error.message : String(error);
@@ -54,11 +56,12 @@ async function runWay(check: AppCheck, way: string): Promise<Outcome> {
   } finally {
     clearTimeout(timer);
   }
+  const screenPeak = await d.closeScreen(outcome.kind !== 'works');
   const peak = journal.stop();
   const refusals = refused(scratch);
   const keep = outcome.kind !== 'works' || refusals.length > 0;
   if (!keep) fs.rmSync(scratch, { recursive: true });
-  const note = `${((Date.now() - started) / 1000).toFixed(1)} s, peak ${peak} MB` +
+  const note = `${((Date.now() - started) / 1000).toFixed(1)} s, peak ${peak} MB` + (screenPeak ? `, browser peak ${screenPeak} MB` : '') +
     (refusals.length ? `, the fence refused ${refusals.length} things` : '') + (keep ? `; kept ${scratch}` : '');
   return { ...outcome, note };
 }

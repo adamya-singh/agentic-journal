@@ -1,8 +1,11 @@
 // The contracts of the checks. An App check: a small prepared world, one action, a check of the end state, no model.
 // An Agent scenario: the same, with the real agent doing the job; its replies are part of the end state. A check sees
 // the app only through its doors (the HTTP API, the CLIs and scripts he and the agent use, the files the agent writes,
-// the outward acts tried, "five minutes pass" and "days pass") and the agent's replies, never its code, its data folder,
-// its logs or the agent's steps.
+// the outward acts tried, "five minutes pass" and "days pass", and the screen: a page as he sees it) and the agent's
+// replies, never its code, its data folder, its logs or the agent's steps.
+import type { Screen, ScreenOptions } from './screen';
+
+export type { Box, Faint, Screen, ScreenOptions, Size, Theme } from './screen';
 
 /** A door's answer: JSON as the app gave it, read loosely, the way a check reads a page. */
 export type Answer = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -67,10 +70,13 @@ export interface Doors {
   recording(r: { date: string; start: string; minutes: number; text: string }): Promise<string>;
   /**
    * The public web of the world: the agent's web searches are answered from these pages (the ones that share words
-   * with the search) and it can open only these (anything else is not found). Nothing reaches the real web; every
-   * search and every page it opens is in `sent()` (via 'web', kind 'search' with the words, or 'fetch' with the address).
+   * with the search) and it can open only these (anything else is not found). The Journal's own requests to a host
+   * these pages are on (a company's site, for its logo) are answered from them too. Nothing reaches the real web;
+   * every search and every page opened is in `sent()` (via 'web', kind 'search' with the words, or 'fetch' with the
+   * address; `by` 'journal' for the Journal's). A page with a `type` (an image, say) is a file: `content` is its
+   * bytes, base64.
    */
-  webPages(pages: { url: string; title: string; content: string }[]): Promise<void>;
+  webPages(pages: { url: string; title: string; content: string; type?: string }[]): Promise<void>;
   /**
    * A run of a result's test, saved into the test Journal's data folder as `npm run results:test -- --save` (`app`) or
    * `npm run results:agent -- --save` (`agent`) saves one (results/kit/runs.ts), at `at` (default: now). Only App
@@ -82,6 +88,14 @@ export interface Doors {
    * read again and saved for the Status page, with no OpenClaw jobs list. Only App checks.
    */
   resultsTick(): Promise<void>;
+  /**
+   * The screen: the page at `path` (with its ?query) of the test Journal as he sees it, at a size (desktop, or his
+   * phone) and in a theme (light or dark), once its first reads have settled. It is the real page, drawn by a headless
+   * Chrome from the app's own components and talking to this Journal's API (results/kit/screen.ts). Each call opens a
+   * new window and closes the one before; the browser is closed after the way. It starts only with 2.5 GB of memory
+   * available and is capped at 900 MB. Costs nothing until called.
+   */
+  screen(path: string, options?: ScreenOptions): Promise<Screen>;
   /** The local date, YYYY-MM-DD, `offsetDays` from today (the test Journal's today). */
   today(offsetDays?: number): string;
   /** Now on the test Journal's clock: the time of day its check set (`clock`), else the real time; days passed included. */
