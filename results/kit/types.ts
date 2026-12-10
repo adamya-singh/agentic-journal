@@ -1,9 +1,10 @@
 // The shapes every results check and the report share. A result is one sentence in results/list.md; a live check
 // looks at the real system, read-only, and says whether that result is arriving.
 import type { CronJob } from '@/lib/uptime/cron-jobs';
+import type { HistoryEntry, HistoryMark } from './history';
 import type { AgentRun, SavedApp } from './runs';
 
-export type { AgentRun, CronJob, SavedApp };
+export type { AgentRun, CronJob, HistoryEntry, HistoryMark, SavedApp };
 
 /** How a result stands on the real system. */
 export type LiveState =
@@ -76,4 +77,6 @@ export interface ResultLine {
   app?: SavedApp;
   /** The agent's record over its last runs (at most seven). broken: the last two runs failed, or the only run failed. */
   agent?: { passed: number; of: number; last: AgentRun; broken: boolean };
+  /** Its newest entries in the history (test runs and live changes), newest first; absent when it has none. */
+  recent?: HistoryMark[];
 }

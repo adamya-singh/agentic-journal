@@ -44,6 +44,7 @@
     "results": "node --env-file-if-exists=.env --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./results/kit/register.mjs results/kit/cli.ts",
     "results:test": "node --env-file-if-exists=.env --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./results/kit/register.mjs results/kit/run.ts",
     "results:agent": "node --env-file-if-exists=.env --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./results/kit/register.mjs results/kit/scenario.ts",
+    "results:backfill-history": "node --env-file-if-exists=.env --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./results/kit/register.mjs results/kit/backfill.ts",
     "media:worker": "node --env-file-if-exists=.env scripts/media-worker.ts",
     "library:worker": "node --env-file-if-exists=.env scripts/library-worker.ts",
     "feed:seed": "node --env-file-if-exists=.env scripts/feed-seed.ts",

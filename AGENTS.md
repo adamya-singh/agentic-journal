@@ -25,4 +25,5 @@ Kinds of check and how to run them:
 - **App** (`results/app/<area.name>.ts`): no model, only through the doors a user or the agent has. `npm run results:test <name>`
 - **Agent** (`results/agent/<name>.ts`): a real OpenClaw run in a fenced copy. `npm run results:agent <name>`
 - **Live** (`results/live/*.ts`): read-only checks on production every 5 minutes.
-- Report: `npm run results`. One test Journal at a time; no dev server and no `next build` for tests.
+- Report: `npm run results`; one result's runs over time: `npm run results -- --history area.name` (saved runs go to
+  `<data>/results/history.jsonl`). One test Journal at a time; no dev server and no `next build` for tests.

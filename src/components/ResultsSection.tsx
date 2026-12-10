@@ -1,9 +1,9 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Loader2, MinusSquare, PlusSquare } from 'lucide-react';
+import { ChevronDown, Loader2, MinusSquare, PlusSquare } from 'lucide-react';
 import { brokenInTest, failedRecord, mornings, worksInTest } from '../../results/kit/report';
-import type { LiveState, ResultLine, ResultsReport } from '../../results/kit/types';
+import type { HistoryEntry, HistoryMark, LiveState, ResultLine, ResultsReport } from '../../results/kit/types';
 import { ResultsReview } from './ResultsReview';
 
 const REFRESH_MS = 60_000;
@@ -32,6 +32,159 @@ const QUIET = 'text-gray-500 dark:text-gray-400';
 const NEEDS_YOU: LiveState[] = ['not-arriving', 'switched-off', 'waiting-on-you', 'unknown'];
 
 const notChecked = (result: ResultLine) => !result.live && !result.app && !result.agent;
+
+/** A history entry's outcome in his words, and its colour: a test run's, or the live state it changed to. */
+const OUTCOMES: Record<HistoryEntry['outcome'], { label: string; text: string; dot: string }> = {
+  ...STATES,
+  passed: { label: 'Passed', text: GREEN.text, dot: GREEN.dot },
+  broken: { label: 'Broken', text: RED.text, dot: RED.dot },
+  'not-checked': { ...STATES['not-checked'], label: 'Not checked' },
+};
+const KINDS: Record<HistoryEntry['kind'], string> = { app: 'App check', agent: 'Agent run', live: 'Live' };
+/** The history entries the opened result loads at a time. */
+const HISTORY_PAGE = 20;
+/** Phones show the newest marks of the strip only, so the sentence keeps its room. */
+const MOBILE_MARKS = 6;
+
+/** "Dec 10, 7:17 AM"; with the year when it is not this year's. */
+function when(iso: string): string {
+  const at = new Date(iso);
+  return at.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    ...(at.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }),
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+/** The result's newest runs as small marks, oldest on the left, so a flip from passing to failing shows at a glance. */
+function Strip({ marks }: { marks: HistoryMark[] }) {
+  const oldestFirst = [...marks].reverse();
+  const total = oldestFirst.length;
+  const words = oldestFirst.map((mark) => OUTCOMES[mark.outcome]?.label.toLowerCase() ?? mark.outcome).join(', ');
+  return (
+    <span className="flex h-3.5 gap-[2px]" role="img" aria-label={`Last ${total} runs, oldest first: ${words}`}>
+      {oldestFirst.map((mark, index) => (
+        <span
+          key={`${mark.kind}-${mark.at}-${index}`}
+          title={`${when(mark.at)} · ${KINDS[mark.kind]} · ${OUTCOMES[mark.outcome]?.label ?? mark.outcome}`}
+          className={`w-1.5 rounded-[1px] ${OUTCOMES[mark.outcome]?.dot ?? STATES.unknown.dot} ${
+            index < total - MOBILE_MARKS ? 'hidden sm:block' : ''
+          }`}
+        />
+      ))}
+    </span>
+  );
+}
+
+/** The opened result: its runs, newest first, a page at a time. */
+function ResultHistory({ id }: { id: string }) {
+  const [entries, setEntries] = useState<HistoryEntry[]>();
+  const [more, setMore] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  const load = useCallback(
+    async (before?: string) => {
+      setLoading(true);
+      try {
+        const query = new URLSearchParams({ result: id, limit: String(HISTORY_PAGE), ...(before ? { before } : {}) });
+        const response = await fetch(`/api/results/history?${query}`, { cache: 'no-store' });
+        const payload = await response.json();
+        if (!response.ok || !payload.success) throw new Error(payload.error || 'The history could not be loaded.');
+        setEntries((current) => (before ? [...(current ?? []), ...payload.data.entries] : payload.data.entries));
+        setMore(payload.data.more);
+        setError('');
+      } catch (loadError) {
+        setError(loadError instanceof Error ? loadError.message : 'The history could not be loaded.');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [id],
+  );
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  return (
+    <div className="mt-2 border-l border-gray-200 pl-3 dark:border-gray-800">
+      {!entries && !error && (
+        <p className={`flex items-center gap-1.5 text-xs ${QUIET}`}>
+          <Loader2 className="h-3 w-3 animate-spin" /> Reading its runs…
+        </p>
+      )}
+      {entries && entries.length === 0 && <p className={`text-xs ${QUIET}`}>No run of it is saved yet.</p>}
+      {entries && entries.length > 0 && (
+        <ol className="space-y-1.5">
+          {entries.map((entry, index) => {
+            const outcome = OUTCOMES[entry.outcome] ?? STATES.unknown;
+            const facts = [KINDS[entry.kind], when(entry.at), entry.model, entry.commit].filter(Boolean);
+            return (
+              <li key={`${entry.kind}-${entry.at}-${index}`} className="text-xs">
+                <span className={outcome.text}>{outcome.label}</span>
+                <span className={QUIET}> · {facts.join(' · ')}</span>
+                {entry.detail && entry.outcome !== 'passed' && (
+                  <span className={`block break-words ${QUIET}`}>{entry.detail}</span>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      {error && <p className="text-xs text-[#e74c3c]">{error}</p>}
+      {more && entries && (
+        <button
+          type="button"
+          onClick={() => load(entries[entries.length - 1].at)}
+          disabled={loading}
+          className={`mt-2 rounded text-xs underline hover:text-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:opacity-70 dark:hover:text-gray-200 ${QUIET}`}
+        >
+          {loading ? 'Reading…' : 'Show older runs'}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A result that has a history opens on a press to show its runs; its row carries the strip of its newest runs. One
+ * with none stays as it is. `indent`: the row starts with a dot, so the opened runs line up past it.
+ */
+function Openable({ result, indent = false, children }: { result: ResultLine; indent?: boolean; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  if (!result.recent?.length) return <div className="flex items-start gap-2.5">{children}</div>;
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen((current) => !current)}
+        aria-expanded={open}
+        className="group flex w-full items-start gap-2.5 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+      >
+        {children}
+        <span className="sr-only">{open ? 'Hide its runs' : 'Show its runs'}</span>
+        <span className="ml-auto mt-1 flex shrink-0 items-center gap-1.5 pl-2">
+          <Strip marks={result.recent} />
+          <ChevronDown
+            className={`h-3.5 w-3.5 text-gray-400 transition-transform group-hover:text-gray-600 dark:group-hover:text-gray-300 ${open ? 'rotate-180' : ''}`}
+            strokeWidth={1.5}
+            aria-hidden
+          />
+        </span>
+      </button>
+      {/* Under the sentence: past the dot when the row has one. */}
+      {open && (
+        <div className={indent ? 'ml-[18px]' : ''}>
+          {/* Read again when a newer run arrives with the page's refresh. */}
+          <ResultHistory key={result.recent[0].at} id={result.id} />
+        </div>
+      )}
+    </>
+  );
+}
 
 /**
  * "1 broken in test · 3 not arriving · 21 arriving · 2 work in test · 116 not checked yet": a zero count is left out,
@@ -134,16 +287,18 @@ function AreaRow({
       {expanded && (
         <ul className="ml-1.5 mt-2 divide-y divide-gray-100 border-l border-gray-200 pl-4 sm:pl-6 dark:divide-gray-800 dark:border-gray-800">
           {results.map((result) => (
-            <li key={result.id} className="flex items-start gap-2.5 py-2.5 text-sm">
-              <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${dotOf(result)}`} aria-hidden />
-              <span className="min-w-0">
-                <span
-                  className={`block ${notChecked(result) ? 'text-gray-400 dark:text-gray-500' : 'text-gray-800 dark:text-gray-200'}`}
-                >
-                  {result.sentence}
+            <li key={result.id} className="py-2.5 text-sm">
+              <Openable result={result} indent>
+                <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${dotOf(result)}`} aria-hidden />
+                <span className="min-w-0">
+                  <span
+                    className={`block ${notChecked(result) ? 'text-gray-400 dark:text-gray-500' : 'text-gray-800 dark:text-gray-200'}`}
+                  >
+                    {result.sentence}
+                  </span>
+                  <WayLines result={result} />
                 </span>
-                <WayLines result={result} />
-              </span>
+              </Openable>
             </li>
           ))}
         </ul>
@@ -218,18 +373,25 @@ export function ResultsSection() {
               <div>
                 <h3 className={`text-sm font-semibold ${RED.text}`}>Broken in test</h3>
                 <ul className="mt-2 space-y-2.5">
-                  {broken.map(({ id, sentence, app, agent }) => (
-                    <li key={id} className="text-sm">
-                      <p className="text-gray-900 dark:text-gray-100">{sentence}</p>
-                      {app && !app.passed && <p className={QUIET}>{app.detail}</p>}
-                      {agent?.broken && (
-                        <>
-                          <p className={QUIET}>{agent.last.detail}</p>
-                          <p className={QUIET}>{failedRecord(agent)}</p>
-                        </>
-                      )}
-                    </li>
-                  ))}
+                  {broken.map((result) => {
+                    const { id, sentence, app, agent } = result;
+                    return (
+                      <li key={id} className="text-sm">
+                        <Openable result={result}>
+                          <span className="min-w-0">
+                            <span className="block text-gray-900 dark:text-gray-100">{sentence}</span>
+                            {app && !app.passed && <span className={`block ${QUIET}`}>{app.detail}</span>}
+                            {agent?.broken && (
+                              <>
+                                <span className={`block ${QUIET}`}>{agent.last.detail}</span>
+                                <span className={`block ${QUIET}`}>{failedRecord(agent)}</span>
+                              </>
+                            )}
+                          </span>
+                        </Openable>
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             )}

@@ -1,10 +1,12 @@
 // The server's results tick, run after each uptime check: read every live result, save the state, pick the day's
 // To review items, and send the daily notice when it is due. The notice joins the last test runs (results/runs.json),
 // so it lists what is broken in test. The day is recorded before the message goes, so a send that hangs is never
-// repeated.
+// repeated. A result whose live state changed gets one line in the history (results/history.jsonl); one whose state
+// stayed the same gets none.
 import { backendDataDir } from '@/lib/backend-data';
 import { localDay } from '@/lib/task-work';
 import { sources } from '../review/sources';
+import { appendHistory, liveChanges } from './history';
 import { LABELS_PATH, parseLabels } from './labels';
 import { readList } from './list';
 import { liveContext, runLiveChecks } from './live';
@@ -28,10 +30,12 @@ export async function runResultsTick(crons: CronJob[] | null, now = new Date()):
   const dataDir = backendDataDir();
   const ctx = liveContext(dataDir, crons, now);
   const readings = runLiveChecks(ctx);
-  const state = withReadings(readState(dataDir), readings, now, true);
+  const previous = readState(dataDir);
+  const state = withReadings(previous, readings, now, true);
   const message = noticeDue(state, now) ? noticeMessage(buildReport(readList(), state, now, readRuns(dataDir))) : null;
   if (message) state.noticeDay = localDay(now);
   saveState(dataDir, state);
+  appendHistory(dataDir, liveChanges(previous, state));
   // A review that fails to pick must not cost the day's notice, whose day is already saved.
   try {
     pickDayReview(dataDir, ctx, now);

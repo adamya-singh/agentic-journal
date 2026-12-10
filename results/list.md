@@ -392,6 +392,7 @@ A line is `- \`area.name\` sentence`. The name never changes once a check uses i
 - `system.deploy` A queued deploy ends with the new build live or the old one still serving, never neither.
 - `system.deploy-one` Two deploys never run at once, and a deploy waits while I am watching something or a chat is running.
 - `system.status-true` The Status page shows each part's real state.
+- `system.test-history` For every result I can see the history of its test runs: when each ran and whether it passed.
 - `system.recovery` A handed task whose worker run died is picked up again.
 - `system.backup` My Journal data was backed up to the PC in the last day.
 - `system.no-secrets` Nothing secret is written to a log, the data folder, a memory file, a command line, a chat reply or an API answer.

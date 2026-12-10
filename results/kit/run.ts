@@ -1,7 +1,8 @@
 // npm run results:test [-- <result>] [-- --save]
 // Runs every App check in results/app (or the one for <result>), each way in a fresh test Journal, and prints one line
 // per result: "works", "broken: <why> (way: ...)" or "not checked: setup failed at ...". With --save each checked
-// result is recorded in the data folder's results/runs.json; without it nothing outside the fake home and the runs
+// result is recorded in the data folder's results/runs.json, and every result run (checked or not) is added to its
+// history (results/history.jsonl); without it nothing outside the fake home and the runs
 // folder is written. A way that does not work keeps its scratch folder (access log, sent.jsonl, fence log, server
 // output) under /home/openclaw/aj-results-runs; a clean pass keeps nothing. A way gets 2 minutes.
 import { execFileSync } from 'child_process';
@@ -12,7 +13,7 @@ import { SetupFailed, type AppCheck } from './checks';
 import { doors } from './doors';
 import { buildFence, newScratch, refused, startJournal } from './launcher';
 import { readList } from './list';
-import { saveApp } from './runs';
+import { saveAppOutcome } from './runs';
 
 type Outcome = { way: string; kind: 'works' | 'broken' | 'not checked'; why: string; note: string };
 
@@ -85,9 +86,7 @@ try {
     const { kind, detail } = verdict(outcomes);
     console.log(`${check.result}: ${kind}${detail ? `: ${detail}` : ''}`);
     for (const outcome of outcomes) console.log(`    ${outcome.way}: ${outcome.kind} (${outcome.note})`);
-    if (save && kind !== 'not checked') {
-      saveApp(backendDataDir(), check.result, { passed: kind === 'works', detail: detail || 'works', checkedAt: new Date().toISOString(), commit });
-    }
+    if (save) saveAppOutcome(backendDataDir(), check.result, { kind, detail, at: new Date().toISOString(), commit });
   }
 } catch (error) {
   console.error(`results:test: ${error instanceof Error ? error.message : String(error)}`);

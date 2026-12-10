@@ -1,6 +1,7 @@
 // Joins the list with the latest live readings and test runs. A result with none of live, app or agent counts as
 // not checked. The words helpers below are shared by the page, the CLI and the notice; this file only imports types,
 // so the page can import it.
+import type { HistoryMark } from './history';
 import type { ListedArea } from './list';
 import type { AgentRun, RunsFile } from './runs';
 import type { ResultsState } from './state';
@@ -37,7 +38,8 @@ export function failedRecord(agent: NonNullable<ResultLine['agent']>): string {
   return `Failed the last 2 mornings; ${agent.passed} of the last ${agent.of} passed.`;
 }
 
-export function buildReport(areas: ListedArea[], state: ResultsState, now: Date, runs: RunsFile): ResultsReport {
+/** `recent`: each result's newest history marks, newest first (the page's strip); left out, the lines carry none. */
+export function buildReport(areas: ListedArea[], state: ResultsState, now: Date, runs: RunsFile, recent: Record<string, HistoryMark[]> = {}): ResultsReport {
   const counts = {
     total: 0,
     brokenInTest: 0,
@@ -69,6 +71,7 @@ export function buildReport(areas: ListedArea[], state: ResultsState, now: Date,
         ...(live ? { live } : {}),
         ...(app ? { app } : {}),
         ...(agent ? { agent } : {}),
+        ...(recent[result.id]?.length ? { recent: recent[result.id] } : {}),
       };
       counts.total += 1;
       if (live) counts[key[live.state]] += 1;

@@ -1,7 +1,7 @@
 // The doors of a test Journal (results/kit/checks.ts): its HTTP API, the skills' CLIs and the Journal's own scripts run
 // in the fake home under the fence, the agent's files (and what it changed in its workspace), a command run as the
-// agent, "five minutes pass", "days pass", the world's clock, his Omi recordings, the public web and the
-// outward acts that were tried.
+// agent, "five minutes pass", "days pass", the world's clock, his Omi recordings, the public web, the
+// outward acts that were tried, and the results suite's own saved test runs and results tick.
 import { execFile } from 'child_process';
 import { createHash } from 'crypto';
 import * as fs from 'fs';
@@ -12,6 +12,7 @@ import { asAgent } from './agent';
 import type { Answer, Doors } from './checks';
 import { DATA, JOURNAL, SANDBOX, WORKSPACE } from './home';
 import { clockOffset, fenceEnv, JOURNAL_URL, type Journal } from './launcher';
+import { saveAgentOutcome, saveAppOutcome } from './runs';
 import { localDate } from './words';
 
 const run = promisify(execFile);
@@ -188,6 +189,15 @@ export function doors(journal: Journal): Doors & { worldBuilt(): void } {
     recording: async (r) => recording(r),
     async webPages(pages) {
       await call('POST', '/__test/web', { pages });
+    },
+    // The runners' own save (results/kit/run.ts, scenario.ts), into the test Journal's data folder.
+    async testRunSaved(r) {
+      const saved = { kind: r.outcome, detail: r.detail ?? '', at: r.at ?? now().toISOString(), commit: r.commit };
+      if (r.kind === 'app') saveAppOutcome(DATA, r.result, saved);
+      else saveAgentOutcome(DATA, r.result, { ...saved, model: r.model, seconds: r.seconds, tokens: r.tokens, scenario: r.scenario });
+    },
+    async resultsTick() {
+      await call('POST', '/__test/results-tick');
     },
     sent: async () => (await call('GET', '/__test/sent')).sent,
     today: (offsetDays = 0) => localDate(now(), offsetDays),

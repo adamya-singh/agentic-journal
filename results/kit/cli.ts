@@ -1,6 +1,8 @@
 // npm run results [-- --json] [-- --data <dir>]
-// Reads every live result now, joins the last test runs (results/runs.json), and prints the report. Writes nothing
-// and sends nothing.
+// Reads every live result now, joins the last test runs (results/runs.json), and prints the report.
+// npm run results -- --history <area.name> [-- --limit <n>] [-- --json] [-- --data <dir>]
+// Prints that result's history (results/history.jsonl), newest first: every saved test run and every change in its
+// live state. Either way it writes nothing and sends nothing.
 import * as fs from 'fs';
 import * as path from 'path';
 import { backendDataDir } from '@/lib/backend-data';
@@ -9,10 +11,12 @@ import { lastOkFromRuns, recurringJobs, toCronJob, type CronJob, type RawCronJob
 import type { DayMap } from '@/lib/uptime/history';
 import { readList } from './list';
 import { liveContext, runLiveChecks } from './live';
+import { readHistory, type HistoryEntry } from './history';
 import { brokenInTest, buildReport, failedRecord, mornings, worksInTest } from './report';
 import { readRuns } from './runs';
 import { readState, withReadings } from './state';
 import type { LiveState, ResultLine, ResultsReport } from './types';
+import { num } from './words';
 
 /** What the uptime monitor has read of each job's run log (uptime/history.json, src/lib/uptime/monitor.ts). */
 interface UptimeRuns { cronLastOk?: Record<string, number>; cronLastSummary?: Record<string, string>; runs?: Record<string, DayMap> }
@@ -84,10 +88,55 @@ function text(report: ResultsReport): string {
   return lines.join('\n');
 }
 
+const OUTCOME_WORDS: Record<HistoryEntry['outcome'], string> = {
+  passed: 'passed',
+  broken: 'broken',
+  'not-checked': 'not checked',
+  arriving: 'arriving',
+  'not-arriving': 'not arriving',
+  'waiting-on-you': 'waiting on you',
+  'switched-off': 'switched off',
+  unknown: 'could not check',
+};
+const KIND_WORDS: Record<HistoryEntry['kind'], string> = { app: 'App check', agent: 'Agent run', live: 'Live' };
+
+/** "Dec 10 2026, 7:17 AM  App check  passed  3ae1891", then the reason, indented, when it did not pass. */
+function historyLines(entries: HistoryEntry[]): string[] {
+  return entries.flatMap((entry) => {
+    const when = new Date(entry.at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+    const facts = [
+      entry.model, entry.commit, entry.seconds !== undefined ? `${num(entry.seconds)} s` : '',
+      entry.tokens !== undefined ? `${num(entry.tokens)} tokens` : '', entry.scenario ? `scenario ${entry.scenario}` : '',
+      entry.backfilled ? 'saved before the history began' : '',
+    ].filter(Boolean);
+    const line = `${when.padEnd(24)} ${KIND_WORDS[entry.kind].padEnd(10)} ${OUTCOME_WORDS[entry.outcome] ?? entry.outcome}` +
+      (facts.length ? `  (${facts.join(', ')})` : '');
+    const said = entry.detail && entry.outcome !== 'passed' ? [`    ${entry.detail}`] : [];
+    return [line, ...said];
+  });
+}
+
 const args = process.argv.slice(2);
-const dataAt = args.indexOf('--data');
-const dataDir = dataAt >= 0 ? path.resolve(args[dataAt + 1]) : backendDataDir();
-const now = new Date();
-const readings = runLiveChecks(liveContext(dataDir, await readCrons(dataDir), now));
-const report = buildReport(readList(), withReadings(readState(dataDir), readings, now, false), now, readRuns(dataDir));
-console.log(args.includes('--json') ? JSON.stringify(report, null, 2) : text(report));
+const flag = (name: string) => (args.indexOf(name) >= 0 ? args[args.indexOf(name) + 1] : undefined);
+const dataDir = flag('--data') ? path.resolve(flag('--data')!) : backendDataDir();
+const historyOf = flag('--history');
+if (historyOf !== undefined) {
+  const listed = readList().flatMap((area) => area.results).find((result) => result.id === historyOf);
+  if (!listed) {
+    console.error(`results: there is no result "${historyOf}" in results/list.md`);
+    process.exit(1);
+  }
+  const all = readHistory(dataDir).get(historyOf) ?? [];
+  const entries = flag('--limit') ? all.slice(0, Math.max(1, Number(flag('--limit')) || 1)) : all;
+  if (args.includes('--json')) console.log(JSON.stringify({ result: historyOf, sentence: listed.sentence, entries }, null, 2));
+  else {
+    console.log(`${listed.sentence} (${historyOf})`);
+    console.log(entries.length ? historyLines(entries).join('\n') : 'No run of it is in the history yet.');
+    if (entries.length < all.length) console.log(`… ${num(all.length - entries.length)} older not shown.`);
+  }
+} else {
+  const now = new Date();
+  const readings = runLiveChecks(liveContext(dataDir, await readCrons(dataDir), now));
+  const report = buildReport(readList(), withReadings(readState(dataDir), readings, now, false), now, readRuns(dataDir));
+  console.log(args.includes('--json') ? JSON.stringify(report, null, 2) : text(report));
+}

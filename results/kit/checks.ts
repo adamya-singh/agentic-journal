@@ -71,11 +71,32 @@ export interface Doors {
    * search and every page it opens is in `sent()` (via 'web', kind 'search' with the words, or 'fetch' with the address).
    */
   webPages(pages: { url: string; title: string; content: string }[]): Promise<void>;
+  /**
+   * A run of a result's test, saved into the test Journal's data folder as `npm run results:test -- --save` (`app`) or
+   * `npm run results:agent -- --save` (`agent`) saves one (results/kit/runs.ts), at `at` (default: now). Only App
+   * checks: what the Status page's Results shows of runs.
+   */
+  testRunSaved(run: SavedTestRun): Promise<void>;
+  /**
+   * The results tick that follows each uptime check, every five minutes (src/instrumentation.ts): every live result is
+   * read again and saved for the Status page, with no OpenClaw jobs list. Only App checks.
+   */
+  resultsTick(): Promise<void>;
   /** The local date, YYYY-MM-DD, `offsetDays` from today (the test Journal's today). */
   today(offsetDays?: number): string;
   /** Now on the test Journal's clock: the time of day its check set (`clock`), else the real time; days passed included. */
   now(): Date;
 }
+
+/** A test run as a runner saves it (see Doors.testRunSaved): an Agent run also says its model, seconds and tokens. */
+export type SavedTestRun = {
+  result: string;
+  outcome: 'works' | 'broken' | 'not checked';
+  /** Why it did not pass ('' or left out when it did). */
+  detail?: string;
+  commit: string;
+  at?: string;
+} & ({ kind: 'app' } | { kind: 'agent'; model: string; seconds: number; tokens: number; scenario: string });
 
 /** A message he types in a chat: as written, or made from the world (and the doors) when he types it. */
 export type Message<W> = string | ((w: W, d: Doors) => string | Promise<string>);

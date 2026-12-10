@@ -9,6 +9,9 @@
 //   POST /__test/start-up           declares the Journal's scheduled jobs to OpenClaw as src/instrumentation.ts does at
 //                                   server start, each behind its own switch (the timers and wakes it starts are left
 //                                   out: nothing runs by itself); answers when done, with any job that failed;
+//   POST /__test/results-tick       runs the results tick that follows each uptime check (results/kit/tick.ts, from
+//                                   src/instrumentation.ts) with no jobs list, and answers when done (App checks only:
+//                                   an agent's Journal has no live checks);
 //   POST /__test/days-pass { days } moves this process's clock forward: every `new Date()` and `Date.now()` after it;
 //   GET  /__test/sent               every message that tried to leave (sent.jsonl);
 //   POST /__test/web { pages }      the public web of the world: GET /searxng/search?q= (the agent's web search, as
@@ -144,6 +147,11 @@ async function testDoor(method: string, url: URL, parts: string[], headers: Head
   if (method === 'POST' && parts.join('/') === '__test/five-minutes-pass') {
     const { fiveMinutesPass } = await import('@/lib/server-timer');
     await fiveMinutesPass();
+    return Response.json({ success: true });
+  }
+  if (method === 'POST' && parts.join('/') === '__test/results-tick') {
+    const { runResultsTick } = await import('./tick');
+    await runResultsTick(null);
     return Response.json({ success: true });
   }
   if (method === 'POST' && parts.join('/') === '__test/start-up') {

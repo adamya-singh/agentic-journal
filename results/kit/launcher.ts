@@ -204,7 +204,7 @@ export async function startJournal(scratch: string, mode: JournalMode = {}): Pro
   await lock();
   try {
     if (await portTaken()) throw new Error(`something already listens on ${PORT}`);
-    buildHome();
+    buildHome({ results: !mode.agent });
     clockOffsetMs = mode.clock ? offsetFor(mode.clock) : 0;
     for (const dir of ['tmp', 'deploy-queue', 'state', 'runtime', 'turns']) fs.mkdirSync(path.join(scratch, dir), { recursive: true });
     if (!fs.realpathSync(DATA).startsWith(`${SANDBOX}/`)) throw new Error(`the data folder ${DATA} is not inside the fake home`);

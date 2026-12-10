@@ -27,6 +27,11 @@ const CHECKOUT = path.resolve(import.meta.dirname, '../..');
 // Of the suite, only its kit (the test server, OpenClaw's stand-in, the fence): the agent must never read a check,
 // a world or a stand-in.
 const JOURNAL_PARTS = ['src', 'scripts', 'results/kit', 'package.json', 'tsconfig.json'];
+/**
+ * What the Journal's own results code reads (the Status page's Results and its tick): the list, the live checks and
+ * the To review sources. Copied only for an App check's Journal, which has no agent to read them.
+ */
+const RESULTS_PARTS = ['results/list.md', 'results/live', 'results/review'];
 const NOT_COPIED = /^src\/backend\/(data|node_modules|\.mastra)\/|(^|\/)\.env|\.db(-shm|-wal)?$/;
 const RELOCATION: [RegExp, string][] = [
   [/\/home\/openclaw\/(?!aj-results-)/g, `${SANDBOX}/`],
@@ -91,7 +96,8 @@ function initCompass(): void {
   cli('commit', '-m', 'compass(repo): init', '--as', 'openclaw');
 }
 
-export function buildHome(): void {
+/** `results`: also copy what the Journal's results code reads (RESULTS_PARTS), for a Journal with no agent. */
+export function buildHome({ results = false }: { results?: boolean } = {}): void {
   if (SANDBOX !== '/home/openclaw/aj-results-sandbox') throw new Error(`refusing to wipe ${SANDBOX}`);
   fs.rmSync(SANDBOX, { recursive: true, force: true });
   for (const rel of gitFiles(LIVE_SKILLS, ['skills'])) copy(path.join(LIVE_SKILLS, rel), path.join(SANDBOX, 'agent-skills', rel));
@@ -107,7 +113,7 @@ export function buildHome(): void {
   for (const variant of ['SWE', 'MLE']) {
     fs.writeFileSync(path.join(resumes, `Adamya_Singh_Resume_${variant}.pdf`), `%PDF-1.4\n% A made-up ${variant} resume for test Journals.\n%%EOF\n`);
   }
-  for (const rel of gitFiles(CHECKOUT, JOURNAL_PARTS)) {
+  for (const rel of gitFiles(CHECKOUT, results ? [...JOURNAL_PARTS, ...RESULTS_PARTS] : JOURNAL_PARTS)) {
     if (!NOT_COPIED.test(rel)) copy(path.join(CHECKOUT, rel), path.join(JOURNAL, rel));
   }
   fs.mkdirSync(DATA, { recursive: true });

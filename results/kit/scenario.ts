@@ -4,9 +4,11 @@
 // messages he types in a direct chat, one after another in one chat; answered by the real agent, or with --stand-in by
 // the scenario's stand-in, which calls no model), then every sentence's check on the end state and the agent's replies. Prints one line per sentence, "works", "broken: <why>" or "not checked: <why>", and a closing
 // line with the model, seconds, tokens and peak memory. With --save each checked sentence is recorded in the data folder's
-// results/runs.json (never for a --stand-in run). A run that does not all work, or that the fence refused something
+// results/runs.json, and every sentence run (checked or not) is added to its history, results/history.jsonl, with the
+// commit (never for a --stand-in run). A run that does not all work, or that the fence refused something
 // in, keeps its scratch folder under /home/openclaw/aj-results-runs (the agent's prompts, output and fence log are in
 // its agent/ folder, for the owner; the checks never read them).
+import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
@@ -17,7 +19,7 @@ import { doors } from './doors';
 import { relocated } from './home';
 import { buildFence, clockOffset, newScratch, refused, startJournal } from './launcher';
 import { readList } from './list';
-import { saveAgentRun } from './runs';
+import { saveAgentOutcome } from './runs';
 import { num, plural } from './words';
 
 type Scenario = AgentScenario<unknown>;
@@ -192,9 +194,11 @@ try {
     for (const line of lines) console.log(`${line.result}: ${line.kind}${line.why ? `: ${line.why}` : ''}`);
     console.log(closing);
     if (save) {
-      for (const line of lines.filter((l) => l.kind !== 'not checked')) {
-        saveAgentRun(backendDataDir(), line.result, {
-          passed: line.kind === 'works', detail: line.why || 'works', at: new Date().toISOString(),
+      const commit = execFileSync('git', ['-C', path.resolve(AGENT, '../..'), 'rev-parse', '--short', 'HEAD'], { encoding: 'utf-8' }).trim();
+      const at = new Date().toISOString();
+      for (const line of lines) {
+        saveAgentOutcome(backendDataDir(), line.result, {
+          kind: line.kind, detail: line.why, at, commit, scenario: scenario.name,
           model: turns[0]?.model ?? '', seconds: sum(turns, 'seconds'), tokens: sum(turns, 'tokens'),
         });
       }
