@@ -10,6 +10,8 @@
 // its agent/ folder, for the owner; the checks never read them).
 // A sentence whose test is off (disabled in results/list.md) is not judged: it prints "<result>: disabled (why)" and is
 // never saved. A scenario whose every sentence is off is skipped when all run, and still runs when named.
+// A coding agent scenario (`kind: 'code'`) runs Claude Code in a throwaway git repo instead, with no test Journal
+// (results/kit/code.ts); it runs on this laptop only.
 import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -17,7 +19,8 @@ import { randomUUID } from 'crypto';
 import { backendDataDir } from '@/lib/backend-data';
 import { agentTurn, liveJob, saveTranscript, type AgentTurn } from './agent';
 import { startBrowser, stopBrowser } from './browser';
-import { SetupFailed, type AgentScenario, type Doors } from './checks';
+import { isCodeScenario, SetupFailed, type AgentScenario, type CodeScenario, type Doors } from './checks';
+import { runCodeScenario } from './code';
 import { doors } from './doors';
 import { relocated } from './home';
 import { buildFence, clockOffset, newScratch, refused, startJournal } from './launcher';
@@ -34,11 +37,11 @@ const TURN_LIMIT_SECONDS = 900;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-async function loadScenarios(only: string | undefined): Promise<Scenario[]> {
+async function loadScenarios(only: string | undefined): Promise<(Scenario | CodeScenario)[]> {
   const listed = new Set(readList().flatMap((area) => area.results.map((result) => result.id)));
-  const scenarios: Scenario[] = [];
+  const scenarios: (Scenario | CodeScenario)[] = [];
   for (const file of fs.readdirSync(AGENT).filter((name) => name.endsWith('.ts')).sort()) {
-    const scenario = (await import(path.join(AGENT, file))).default as Scenario;
+    const scenario = (await import(path.join(AGENT, file))).default as Scenario | CodeScenario;
     const unknown = Object.keys(scenario.results).find((result) => !listed.has(result));
     if (unknown) throw new Error(`results/agent/${file} checks ${unknown}, which is not in results/list.md`);
     scenarios.push(scenario);
@@ -207,14 +210,14 @@ if (args.includes('--on') || args.includes('--fetch')) await runOn(args);
 else try {
   const named = args.find((arg) => !arg.startsWith('--'));
   const scenarios = await loadScenarios(named);
-  buildFence();
+  if (scenarios.some((scenario) => !isCodeScenario(scenario))) buildFence();
   for (const scenario of scenarios) {
     const sentences = Object.keys(scenario.results);
     if (!named && sentences.every((result) => off.has(result))) {
       console.log(`${scenario.name}: skipped, the test of every sentence it checks is disabled (${sentences.join(', ')})`);
       continue;
     }
-    const { lines, closing, turns } = await runScenario(scenario, standIn);
+    const { lines, closing, turns } = isCodeScenario(scenario) ? await runCodeScenario(scenario, standIn, disabled) : await runScenario(scenario, standIn);
     for (const line of lines) {
       console.log(line.kind === 'disabled' ? disabledLine(line.result, line.why) : `${line.result}: ${line.kind}${line.why ? `: ${line.why}` : ''}`);
     }
