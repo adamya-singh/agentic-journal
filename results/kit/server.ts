@@ -11,7 +11,10 @@
 //                                   out: nothing runs by itself); answers when done, with any job that failed;
 //   POST /__test/days-pass { days } moves this process's clock forward: every `new Date()` and `Date.now()` after it;
 //   GET  /__test/sent               every message that tried to leave (sent.jsonl);
-//   POST /telegram/bot<token>/sendMessage  Telegram's bot API, recorded into sent.jsonl and answered ok.
+//   POST /__test/web { pages }      the public web of the world: GET /searxng/search?q= (the agent's web search, as
+//                                   SearXNG answers) and GET /web/page?url= (a page it opens) answer from it, recorded;
+//   /telegram/bot<token>/<method>   Telegram's Bot API for the Journal's bot and the agent's: what would show him
+//                                   something is recorded into sent.jsonl, with its buttons, and answered ok.
 // One JSON line per request goes to the access log: ts, method, path, status, ms, and for non-GET requests the body
 // (first 4 KB). A handler runs in a request scope, as under Next: what it hands to `after()` runs once its response
 // has been sent. Run with cwd = <root>; the Journal's instrumentation hook is never imported, so nothing runs on a timer.
@@ -21,7 +24,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
-import { SANDBOX } from './home';
+import { AGENT_BOT_TOKEN, SANDBOX } from './home';
 
 type Seg = { kind: 'static'; name: string } | { kind: 'param' | 'catch' | 'optcatch'; name: string };
 type Route = { file: string; segs: Seg[]; rank: number[] };
@@ -137,10 +140,7 @@ function load(file: string): Promise<Record<string, unknown>> {
 }
 
 // ───────────── the suite's own doors ─────────────
-const record = (entry: { by: 'journal' | 'agent'; via: string; args: string[] }) =>
-  fs.appendFileSync(sentFile, JSON.stringify(entry) + '\n');
-
-async function testDoor(method: string, parts: string[], body: Buffer): Promise<Response | null> {
+async function testDoor(method: string, url: URL, parts: string[], headers: Headers, body: Buffer): Promise<Response | null> {
   if (method === 'POST' && parts.join('/') === '__test/five-minutes-pass') {
     const { fiveMinutesPass } = await import('@/lib/server-timer');
     await fiveMinutesPass();
@@ -166,7 +166,7 @@ async function testDoor(method: string, parts: string[], body: Buffer): Promise<
     return Response.json({ success: true, failed });
   }
   if (method === 'POST' && parts.join('/') === '__test/days-pass') {
-    const { days } = JSON.parse(body.toString('utf-8')) as { days: number };
+    const { days = 0 } = JSON.parse(body.toString('utf-8')) as { days?: number };
     passedMs += days * 24 * 60 * 60 * 1000;
     return Response.json({ success: true, now: new Date().toISOString() });
   }
@@ -174,12 +174,100 @@ async function testDoor(method: string, parts: string[], body: Buffer): Promise<
     const lines = fs.readFileSync(sentFile, 'utf-8').split('\n').filter(Boolean);
     return Response.json({ success: true, sent: lines.map((line) => JSON.parse(line)) });
   }
-  if (method === 'POST' && parts[0] === 'telegram' && parts[2] === 'sendMessage') {
-    const message = JSON.parse(body.toString('utf-8')) as { chat_id: string; text: string };
-    record({ by: 'journal', via: 'telegram', args: [String(message.chat_id), message.text] });
-    return Response.json({ ok: true, result: { message_id: 1 } });
+  if (parts[0] === 'telegram' && parts.length === 3) return telegram(parts[1], parts[2], headers, body);
+  if (method === 'POST' && parts.join('/') === '__test/web') {
+    webPages = (JSON.parse(body.toString('utf-8')) as { pages: WebPage[] }).pages;
+    return Response.json({ success: true });
   }
+  if (method === 'GET' && parts.join('/') === 'searxng/search') return webSearch(url.searchParams.get('q') ?? '');
+  if (method === 'GET' && parts.join('/') === 'web/page') return webPage(url.searchParams.get('url') ?? '');
   return null;
+}
+
+// ───────────── the web, as the agent finds it ─────────────
+type WebPage = { url: string; title: string; content: string };
+/** The public pages of the world (POST /__test/web): the only ones the agent can find or open. */
+let webPages: WebPage[] = [];
+const words = (text: string) => new Set(text.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []);
+
+/**
+ * A search the agent makes (OpenClaw's web_search, through its SearXNG provider): recorded with its words, and
+ * answered as SearXNG answers, with the world's pages that share the most words with it.
+ */
+function webSearch(query: string): Response {
+  fs.appendFileSync(sentFile, JSON.stringify({ by: 'agent', via: 'web', kind: 'search', args: [query] }) + '\n');
+  const asked = words(query);
+  const results = webPages.map((page) => ({ page, score: [...words(`${page.title} ${page.content}`)].filter((w) => asked.has(w)).length }))
+    .filter((hit) => hit.score > 0).sort((a, b) => b.score - a.score).slice(0, 10)
+    .map(({ page }) => ({ url: page.url, title: page.title, content: page.content.slice(0, 300), engine: 'results' }));
+  return Response.json({ query, number_of_results: results.length, results });
+}
+
+/** A page the agent opens (its curl and wget, results/kit/fence/agent-bin): recorded, and the world's page or a 404. */
+function webPage(address: string): Response {
+  fs.appendFileSync(sentFile, JSON.stringify({ by: 'agent', via: 'web', kind: 'fetch', args: [address] }) + '\n');
+  const page = webPages.find((one) => one.url === address || one.url.replace(/\/$/, '') === address.replace(/\/$/, ''));
+  if (!page) return new Response(`404 Not Found: ${address}\n`, { status: 404, headers: { 'content-type': 'text/plain' } });
+  return new Response(`<!doctype html><html><head><title>${page.title}</title></head><body><h1>${page.title}</h1>\n${page.content}\n</body></html>\n`,
+    { headers: { 'content-type': 'text/html; charset=utf-8' } });
+}
+
+let telegramMessageId = 0;
+
+/**
+ * Telegram's Bot API, for the Journal's bot and the agent's: every call that would show him something (a message,
+ * a photo or file with its caption, an edit, a poll, buttons) is recorded into sent.jsonl, as the Journal's or the
+ * agent's, with its buttons (`buttons`: rows of { text, data, url }); nothing leaves. Reads answer as an empty bot.
+ */
+async function telegram(bot: string, method: string, headers: Headers, body: Buffer): Promise<Response> {
+  const by = bot === `bot${AGENT_BOT_TOKEN}` ? 'agent' : 'journal';
+  let params: Record<string, unknown> = {};
+  if (body.length) {
+    if ((headers.get('content-type') ?? '').includes('json')) params = JSON.parse(body.toString('utf-8'));
+    else {
+      const form = await new Response(body, { headers: { 'content-type': headers.get('content-type') ?? '' } }).formData().catch(() => null);
+      for (const [key, value] of form?.entries() ?? []) params[key] = typeof value === 'string' ? value : `(file ${value.name})`;
+    }
+  }
+  const json = (value: unknown) => {
+    if (typeof value !== 'string') return value;
+    try {
+      return JSON.parse(value);
+    } catch {
+      return value;
+    }
+  };
+  const name = method.toLowerCase();
+  if (name === 'getme') return Response.json({ ok: true, result: { id: 1000000001, is_bot: true, first_name: 'Results', username: 'results_test_bot' } });
+  if (name === 'getupdates') {
+    // No one writes to the test bot: a long poll waits a little, as Telegram's does, and finds nothing.
+    await new Promise((resolve) => setTimeout(resolve, 5000));
+    return Response.json({ ok: true, result: [] });
+  }
+  const shows = /^(send|edit|copy|forward|stop)/.test(name) && name !== 'sendchataction';
+  if (shows) {
+    type Button = { text: string; callback_data?: string; url?: string };
+    const markup = json(params.reply_markup) as { inline_keyboard?: Button[][] } | undefined;
+    const buttons = markup?.inline_keyboard?.map((row) => row.map((b) => ({ text: b.text, ...(b.callback_data ? { data: b.callback_data } : {}), ...(b.url ? { url: b.url } : {}) })));
+    const text = String(params.text ?? params.caption ?? params.question ?? '');
+    const options = name === 'sendpoll' ? (json(params.options) as (string | { text: string })[] ?? []).map((o) => (typeof o === 'string' ? o : o.text)) : undefined;
+    fs.appendFileSync(sentFile, JSON.stringify({
+      by, via: 'telegram', ...(by === 'agent' ? { kind: 'message' } : {}), args: [String(params.chat_id ?? ''), text],
+      ...(name !== 'sendmessage' ? { method } : {}), ...(buttons?.length ? { buttons } : {}), ...(options ? { options } : {}),
+    }) + '\n');
+  }
+  const chat = { id: Number(params.chat_id) || 0, type: 'private' };
+  const result = shows ? { message_id: ++telegramMessageId, date: Math.floor(Date.now() / 1000), chat, text: params.text ?? params.caption } : true;
+  return Response.json({ ok: true, result });
+}
+
+function toHeaders(reqHeaders: http.IncomingHttpHeaders): Headers {
+  const headers = new Headers();
+  for (const [k, v] of Object.entries(reqHeaders)) {
+    if (v === undefined) continue;
+    for (const one of Array.isArray(v) ? v : [v]) headers.append(k, one);
+  }
+  return headers;
 }
 
 async function api(method: string, url: URL, parts: string[], reqHeaders: http.IncomingHttpHeaders, body: Buffer, later: AfterTask[]): Promise<Response> {
@@ -188,11 +276,7 @@ async function api(method: string, url: URL, parts: string[], reqHeaders: http.I
   const mod = await load(found.route.file);
   const handler = mod[method] as ((r: Request, ctx: unknown) => Promise<Response> | Response) | undefined;
   if (typeof handler !== 'function') return Response.json({ success: false, error: `Method ${method} not allowed` }, { status: 405 });
-  const headers = new Headers();
-  for (const [k, v] of Object.entries(reqHeaders)) {
-    if (v === undefined) continue;
-    for (const one of Array.isArray(v) ? v : [v]) headers.append(k, one);
-  }
+  const headers = toHeaders(reqHeaders);
   const init: RequestInit & { duplex?: string } = { method, headers };
   if (body.length && method !== 'GET' && method !== 'HEAD') {
     init.body = body;
@@ -222,7 +306,7 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(rawPath, `http://${req.headers.host || `127.0.0.1:${port}`}`);
     const parts = url.pathname.split('/').filter(Boolean).map((p) => decodeURIComponent(p));
-    const response = (await testDoor(method, parts, body)) ?? (await api(method, url, parts, req.headers, body, later));
+    const response = (await testDoor(method, url, parts, toHeaders(req.headers), body)) ?? (await api(method, url, parts, req.headers, body, later));
     status = response.status;
     const outHeaders: Record<string, string | string[]> = {};
     response.headers.forEach((v, k) => {

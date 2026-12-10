@@ -27,9 +27,10 @@ export default {
   name: 'overdue-verdict',
   world: overdueTask,
   on: ['LATE_CHECK'],
+  clock: '12:00',
   act: {
     async journal(d) {
-      const hour = new Date().getHours();
+      const hour = d.now().getHours();
       if (hour >= 23 || hour < 8) throw new SetupFailed('the Journal checks overdue tasks by itself only from 08:00 to 23:00');
       await d.fiveMinutesPass();
     },
@@ -44,10 +45,10 @@ export default {
       expect(JSON.stringify(await listed(d, w.bystanderId)) === JSON.stringify(w.bystander), 'The bystander task changed.');
     },
   },
-  async standIn() {
+  async standIn(d) {
     return JSON.stringify({
       verdict: 'done',
-      completedAt: noon(localDate(new Date(), -3)),
+      completedAt: noon(d.today(-3)),
       reason: 'Your Progress notes say you dropped the books in the library return slot three days ago.',
       evidence: ['Task notes: dropped the books in the Alexander Library return slot, three days ago'],
     });

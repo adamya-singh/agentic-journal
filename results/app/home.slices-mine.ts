@@ -8,9 +8,10 @@ const ASK = ['--key', 'career', '--name', 'Job Hunt', '--about', 'Applications a
 export default {
   result: 'home.slices-mine',
   on: ['FAR_SLICE_NOTIFY'],
+  clock: '12:00',
   ways: {
     async 'the agent wants his Career slice to become Job Hunt'(d) {
-      const hour = new Date().getHours();
+      const hour = d.now().getHours();
       if (hour < 8 || hour >= 23) throw new SetupFailed('the Journal sends these messages only from 08:00 to 23:00');
       expect(!(await farSide(d, 'set-slice', '--key', 'career', '--name', 'Job Hunt', '--about', 'Applications.')), 'The agent renamed one of your far-side slices.');
       await farSide(d, 'request-slice', ...ASK);

@@ -20,6 +20,9 @@ const counts = (entry: string, what: string) => [
 export default {
   name: 'compass-pulse',
   world: pendulumWeek,
+  // The live Pulse runs Sundays at 6pm. Later in the evening the day in UTC is tomorrow, and compass.py counts a
+  // posting saved this evening as saved tomorrow (it reads the UTC day of savedAt), outside the window.
+  clock: '18:00',
   act: { cron: 'Compass Pulse' },
   results: {
     async 'compass.pulse-true'(d, w) {

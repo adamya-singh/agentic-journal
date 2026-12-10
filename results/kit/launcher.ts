@@ -42,9 +42,26 @@ export interface Journal {
   stop(): number;
 }
 
+/**
+ * How far the test world's wall clock is from the real one, in ms: 0, or what moves it to the time of day its check
+ * asked for (`clock`), set when the Journal starts. The fence moves the clock of every fenced program by it.
+ */
+let clockOffsetMs = 0;
+export const clockOffset = () => clockOffsetMs;
+
+/** The offset that makes now read `clock` (HH:MM, 24-hour) today, local time. */
+function offsetFor(clock: string): number {
+  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(clock);
+  if (!m) throw new Error(`clock ${clock}: not a time of day as HH:MM`);
+  const at = new Date();
+  at.setHours(Number(m[1]), Number(m[2]), 0, 0);
+  return at.getTime() - Date.now();
+}
+
 /** The fence's settings, for the Journal and for every CLI run against it. */
 export function fenceEnv(scratch: string): string[] {
   return [
+    ...(clockOffsetMs ? [`EVAL_CLOCK_OFFSET_MS=${clockOffsetMs}`] : []),
     `LD_PRELOAD=${FENCE_SO}`, `EVALNET_ALLOW_PORTS=53,${PORT}`, `EVALNET_LOG=${scratch}/fence.log`,
     'EVALFS_DENY=/home:/tmp:/mnt:/media', `EVALFS_ALLOW=${SANDBOX}:${scratch}:${NODE_MODULES}`,
     `EVAL_EXEC_DENY=${DENIED_PROGRAMS.join(':')}`, `EVAL_EXEC_ALLOW_DIR=${FENCE}`, `TMPDIR=${scratch}/tmp`,
@@ -93,7 +110,11 @@ const portTaken = () => new Promise<boolean>((resolve) => {
   socket.once('error', () => resolve(false));
 });
 
-const stopScope = () => spawnSync('systemctl', ['--user', 'stop', `${UNIT}.scope`], { stdio: 'ignore' });
+/** Stops the scope and clears it when the system killed it for memory (a failed scope keeps its name taken). */
+const stopScope = () => {
+  spawnSync('systemctl', ['--user', 'stop', `${UNIT}.scope`], { stdio: 'ignore' });
+  spawnSync('systemctl', ['--user', 'reset-failed', `${UNIT}.scope`], { stdio: 'ignore' });
+};
 
 /**
  * Tries to take the one test Journal's lock; a lock whose process is gone is taken over, with the scope it left.
@@ -144,8 +165,11 @@ function switches(on: string[]): string[] {
   return [...names].sort().map((name) => `${name}=1`);
 }
 
-/** How a test Journal runs: for an agent scenario (agent turns reach the runner), and the switches left on. */
-export interface JournalMode { agent?: boolean; on?: string[] }
+/**
+ * How a test Journal runs: for an agent scenario (agent turns reach the runner), the switches left on, and the time of
+ * day its world is set at (HH:MM: the Journal, every CLI and the agent's programs read that clock; unset, the real one).
+ */
+export interface JournalMode { agent?: boolean; on?: string[]; clock?: string }
 
 function journalEnv(scratch: string, mode: JournalMode): string[] {
   // What the Journal runs as OpenClaw: a stand-in that records the call and fails, or in an agent scenario one that
@@ -181,11 +205,13 @@ export async function startJournal(scratch: string, mode: JournalMode = {}): Pro
   try {
     if (await portTaken()) throw new Error(`something already listens on ${PORT}`);
     buildHome();
+    clockOffsetMs = mode.clock ? offsetFor(mode.clock) : 0;
     for (const dir of ['tmp', 'deploy-queue', 'state', 'runtime', 'turns']) fs.mkdirSync(path.join(scratch, dir), { recursive: true });
     if (!fs.realpathSync(DATA).startsWith(`${SANDBOX}/`)) throw new Error(`the data folder ${DATA} is not inside the fake home`);
     fs.writeFileSync(path.join(scratch, 'sent.jsonl'), '');
     const out = fs.openSync(path.join(scratch, 'server.out'), 'w');
     const env = journalEnv(scratch, mode);
+    stopScope();
     const server = spawn('systemd-run', [
       '--user', '--scope', '--quiet', `--unit=${UNIT}`, '-p', 'MemoryMax=700M', '-p', 'MemorySwapMax=200M', '--',
       `${FENCE}/wrapper.sh`, 'env', '-i', ...env,
@@ -198,6 +224,7 @@ export async function startJournal(scratch: string, mode: JournalMode = {}): Pro
       const peak = cgroup ? Number(fs.readFileSync(`/sys/fs/cgroup${cgroup}/memory.peak`, 'utf-8')) : 0;
       stopScope();
       fs.rmSync(LOCK, { force: true });
+      clockOffsetMs = 0;
       return Math.round(peak / 1048576);
     };
     for (let tries = 0; tries < 120; tries++) {

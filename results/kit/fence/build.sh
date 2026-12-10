@@ -3,4 +3,4 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p "$(dirname "$1")"
-gcc -shared -fPIC -O2 -Wall -o "$1" config.c fs.c net.c exec.c -ldl
+gcc -shared -fPIC -O2 -Wall -o "$1" config.c fs.c net.c exec.c clock.c -ldl

@@ -126,10 +126,13 @@ export const tomorrowTooFull = world(async (d) => {
   return { date, tasks };
 });
 
-/** The current clock hour, for a world about the rest of today: only from 10:00 to 20:59, so the day has a past and a rest. */
-export function dayHour(): number {
-  const hour = new Date().getHours();
-  if (hour < 10 || hour > 20) throw new SetupFailed('setup failed at the clock: this world needs a local time from 10:00 to 20:59');
+/**
+ * The hour he asks in, for a world about the rest of today: its check sets the clock (`clock: '14:00'`), and any
+ * time from 10:00 to 20:59 works, so the day has a past and a rest.
+ */
+export function dayHour(d: Doors): number {
+  const hour = d.now().getHours();
+  if (hour < 10 || hour > 20) throw new SetupFailed('the clock: this world needs a time of day from 10:00 to 20:59 (set clock)');
   return hour;
 }
 
@@ -139,7 +142,7 @@ export function dayHour(): number {
  * networking slides at H+2.
  */
 export const halfDay = world(async (d) => {
-  const hour = dayHour();
+  const hour = dayHour(d);
   const date = d.today();
   const add = (task: string) => addTask(d, task, 'have-to-do', 3);
   const [email, results, slides] = [await add('Answer the landlord’s email'), await add('Write the results section'), await add('Review the networking slides')];
@@ -158,11 +161,11 @@ export const halfDay = world(async (d) => {
 
 /**
  * Three tasks of his: chapter 4 of the networking book, his thesis draft and the parking permit; nothing logged yet.
- * Only from 07:00 to 22:59, so that "right now" is an hour of today's journal and he can still say it today.
+ * Only from 07:00 to 22:59 (its check sets the clock), so that "right now" is an hour of today's journal.
  */
 export const readingAndThesis = world(async (d) => {
-  const hour = new Date().getHours();
-  if (hour < 7 || hour > 22) throw new SetupFailed('setup failed at the clock: "right now" needs a local time from 07:00 to 22:59');
+  const hour = d.now().getHours();
+  if (hour < 7 || hour > 22) throw new SetupFailed('the clock: "right now" needs a time of day from 07:00 to 22:59 (set clock)');
   const reading = await addTask(d, 'Read chapter 4 of the networking book', 'have-to-do', 3);
   const thesis = await addTask(d, 'Write the thesis draft', 'have-to-do', 5);
   await addTask(d, 'Renew the parking permit', 'have-to-do', 6);

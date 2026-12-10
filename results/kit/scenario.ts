@@ -14,7 +14,8 @@ import { backendDataDir } from '@/lib/backend-data';
 import { agentTurn, liveJob, type AgentTurn } from './agent';
 import { SetupFailed, type AgentScenario, type Doors } from './checks';
 import { doors } from './doors';
-import { buildFence, newScratch, refused, startJournal } from './launcher';
+import { relocated } from './home';
+import { buildFence, clockOffset, newScratch, refused, startJournal } from './launcher';
 import { readList } from './list';
 import { saveAgentRun } from './runs';
 import { num, plural } from './words';
@@ -43,7 +44,9 @@ async function loadScenarios(only: string | undefined): Promise<Scenario[]> {
 
 /**
  * The message a cron job carries: from the Journal's own declaration of it (`openclaw cron add --name … --message …`),
- * or, for a job OpenClaw owns (Compass Pulse, the heartbeat...), from OpenClaw's live job table, read-only.
+ * or, for a job OpenClaw owns (Compass Pulse, the heartbeat...), from OpenClaw's live job table, read-only, with the
+ * production paths it names moved into the fake home (as the Journal's own messages are, from its relocated code),
+ * so the agent can do what it says.
  */
 async function cronMessage(d: Doors, scratch: string, name: string): Promise<string> {
   for (let tries = 0; tries < 20; tries++) {
@@ -56,14 +59,14 @@ async function cronMessage(d: Doors, scratch: string, name: string): Promise<str
   const live = await liveJob(scratch, name).catch((error) => {
     throw new SetupFailed(`setup failed at the cron "${name}": OpenClaw's live job table could not be read: ${message(error)}`);
   });
-  if (live && !live.journal) return live.message;
+  if (live && !live.journal) return relocated(live.message);
   throw new SetupFailed(`setup failed at the cron "${name}": the Journal never declared it to OpenClaw` +
     (live ? ' (its switch is off: name it in `on`)' : ', and OpenClaw has no job by that name'));
 }
 
-/** The message as OpenClaw's scheduler hands it to the agent: a cron header, then the time. */
+/** The message as OpenClaw's scheduler hands it to the agent: a cron header, then the time (the world's, when it is set). */
 function cronPrompt(name: string, text: string): string {
-  const now = new Date();
+  const now = new Date(Date.now() + clockOffset());
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const part = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
     timeZone: zone, weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', hourCycle: 'h12',
@@ -96,22 +99,32 @@ async function serveTurns(scratch: string, done: Promise<unknown>, take: (prompt
 
 type Ask = Extract<Scenario['act'], { ask: unknown }>['ask'];
 
-/** He types each message in turn in one direct chat, each after the reply to the last; `{ newChat: true }` opens a new chat. */
-async function askInTurn(ask: Ask, d: Doors, w: unknown, take: (prompt: string, limit: number, session?: string) => Promise<AgentTurn>) {
+/**
+ * He types each message in turn in one direct chat, each after the reply to the last; `{ newChat: true }` opens a new
+ * chat; `{ cron }` runs that scheduled job now, in a chat of its own, and the messages after it are his answers to
+ * what it sent him.
+ */
+async function askInTurn(ask: Ask, d: Doors, w: unknown, scratch: string, take: (prompt: string, limit: number, session?: string) => Promise<AgentTurn>) {
   let chat = 1;
+  let session = 'chat-1';
   for (const item of Array.isArray(ask) ? ask : [ask]) {
-    if (typeof item === 'object') {
-      chat++;
+    if (typeof item === 'object' && 'newChat' in item) {
+      session = `chat-${++chat}`;
       continue;
     }
-    const turn = await take(typeof item === 'string' ? item : await item(w, d), TURN_LIMIT_SECONDS, `chat-${chat}`);
+    let prompt: string;
+    if (typeof item === 'object') {
+      session = `cron-${++chat}`;
+      prompt = cronPrompt(item.cron, await cronMessage(d, scratch, item.cron));
+    } else prompt = typeof item === 'string' ? item : await item(w, d);
+    const turn = await take(prompt, TURN_LIMIT_SECONDS, session);
     if (!turn.ok) return;
   }
 }
 
 async function runScenario(scenario: Scenario, standIn: boolean): Promise<{ lines: Line[]; closing: string; turns: AgentTurn[] }> {
   const scratch = newScratch(scenario.name);
-  const journal = await startJournal(scratch, { agent: true, on: scenario.on ?? [] });
+  const journal = await startJournal(scratch, { agent: true, on: scenario.on ?? [], clock: scenario.clock });
   const d = doors(journal);
   const turns: AgentTurn[] = [];
   let lines: Line[];
@@ -139,7 +152,7 @@ async function runScenario(scenario: Scenario, standIn: boolean): Promise<{ line
     };
     const { act } = scenario;
     const acting = 'cron' in act ? cronMessage(d, scratch, act.cron).then((text) => take(cronPrompt(act.cron, text), TURN_LIMIT_SECONDS))
-      : 'ask' in act ? askInTurn(act.ask, d, w, take)
+      : 'ask' in act ? askInTurn(act.ask, d, w, scratch, take)
       : act.journal(d, w);
     await Promise.all([acting, serveTurns(scratch, acting, take)]);
     const said = turns.map((turn) => (turn.ok ? turn.reply : ''));

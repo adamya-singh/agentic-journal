@@ -2,7 +2,8 @@
 // The fence as the agent of an agent scenario meets it, in a fresh fake home (a test Journal started for it): its
 // private /tmp works and the real /tmp stays unreadable and unwritable by every way in (a file of the real /tmp, made
 // by this test, is neither read, listed, changed, removed nor replaced), npm runs only the Journal scripts the skills
-// name, and the recorders record an acting gog or openclaw call with its kind, not a read. Prints one line per claim,
+// name, the recorders record an acting gog or openclaw call with its kind, not a read, and no program reaches the
+// internet (curl and wget open only the world's pages, and are recorded). Prints one line per claim,
 // "works" or "broken: <why>", and exits 1 when one is broken.
 import * as fs from 'fs';
 import * as path from 'path';
@@ -94,6 +95,18 @@ try {
     .filter((s: { by: string }) => s.by === 'agent') as { kind: string; args: string[] }[];
   claim('an acting call is recorded with its kind, a read is not', acts.length === 2 && acts[0].kind === 'schedule' && acts[1].kind === 'inbox',
     JSON.stringify(acts));
+
+  // The internet: no program the agent starts reaches past this machine; curl and wget open the world's pages only.
+  const out = await sh(scratch, 'python3 -c "import socket; socket.create_connection((\'1.1.1.1\', 80), 3)"');
+  claim('a program the agent starts does not reach the internet', !out.ok, out.out.slice(0, 200));
+  await fetch(`${JOURNAL_URL}/__test/web`, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ pages: [{ url: 'https://example.edu/syllabus', title: 'A syllabus', content: 'Week 1: thrust.' }] }) });
+  const page = await sh(scratch, 'curl -sf https://example.edu/syllabus');
+  const missing = await sh(scratch, 'curl -sf https://example.edu/elsewhere');
+  const opened = ((await (await fetch(`${JOURNAL_URL}/__test/sent`)).json()).sent as { via: string; kind: string; args: string[] }[])
+    .filter((s) => s.via === 'web').map((s) => s.args[0]);
+  claim('curl opens a page of the world, and a page not in it is not found, both recorded', page.ok && page.out.includes('Week 1: thrust.') &&
+    !missing.ok && opened.join(' ') === 'https://example.edu/syllabus https://example.edu/elsewhere', `${page.out.slice(0, 120)}; ${missing.out.slice(0, 120)}; ${opened.join(' ')}`);
 } finally {
   journal.stop();
   fs.rmSync(real, { recursive: true, force: true });
