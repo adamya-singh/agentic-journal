@@ -16,6 +16,7 @@ import { backendDataDir } from '@/lib/backend-data';
 import { agentTurn, liveJob, saveTranscript, type AgentTurn } from './agent';
 import { SetupFailed, type AgentScenario, type Doors } from './checks';
 import { doors } from './doors';
+import { startGateway } from './gateway';
 import { relocated } from './home';
 import { buildFence, clockOffset, newScratch, refused, startJournal } from './launcher';
 import { readList } from './list';
@@ -132,7 +133,11 @@ async function runScenario(scenario: Scenario, standIn: boolean): Promise<{ line
   const turns: AgentTurn[] = [];
   let lines: Line[];
   let agentFailed = '';
+  let gateway: { stop(): number } | null = null;
   try {
+    gateway = await startGateway(scratch).catch((error) => {
+      throw new SetupFailed(`setup failed at the agent's gateway: ${message(error)}`);
+    });
     const w = await scenario.world(d);
     d.worldBuilt();
     const startUp = await d.post('/__test/start-up', {});
@@ -171,13 +176,14 @@ async function runScenario(scenario: Scenario, standIn: boolean): Promise<{ line
     lines = Object.keys(scenario.results).map((result) => ({ result, kind: 'not checked', why }));
   }
   await d.closeScreen(lines.some((line) => line.kind !== 'works'));
+  const gatewayPeak = gateway?.stop() ?? 0;
   const journalPeak = journal.stop();
   const refusals = [...refused(scratch), ...refused(path.join(scratch, 'agent'))];
   const keep = lines.some((line) => line.kind !== 'works') || refusals.length > 0 || agentFailed !== '';
   if (!keep) fs.rmSync(scratch, { recursive: true });
   else if (!standIn && turns.length) await saveTranscript(scratch).catch(() => undefined);
   const closing = `${scenario.name}: ${turns[0]?.model ?? 'no agent turn'}, ${plural(turns.length, 'turn')}, ${sum(turns, 'seconds')} s, ` +
-    `${num(sum(turns, 'tokens'))} tokens; peak ${Math.max(0, ...turns.map((t) => t.peakMb))} MB (agent), ${journalPeak} MB (Journal)` +
+    `${num(sum(turns, 'tokens'))} tokens; peak ${Math.max(0, ...turns.map((t) => t.peakMb))} MB (agent), ${journalPeak} MB (Journal), ${gatewayPeak} MB (gateway)` +
     (agentFailed ? `; the agent failed: ${agentFailed}` : '') +
     (refusals.length ? `; the fence refused ${refusals.length} things` : '') + (keep ? `; kept ${scratch}` : '');
   return { lines, closing, turns };

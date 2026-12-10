@@ -48,7 +48,7 @@ function lockBatch(): void {
 
 const systemctl = (...a: string[]) => spawnSync('systemctl', ['--user', ...a], { encoding: 'utf-8' });
 const stopSlot = (slot: number) => {
-  for (const unit of [`aj-results-agent-${slot}.scope`, `aj-results-journal-${slot}.scope`]) {
+  for (const unit of [`aj-results-agent-${slot}.scope`, `aj-results-gateway-${slot}.scope`, `aj-results-journal-${slot}.scope`]) {
     systemctl('stop', unit);
     systemctl('reset-failed', unit);
   }
