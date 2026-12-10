@@ -15,6 +15,7 @@ import { execFile, spawn, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { promisify } from 'util';
+import { browserPorts, withBrowser } from './browser';
 import { AGENT_BOT_TOKEN, JOURNAL, SANDBOX, WORKSPACE } from './home';
 import { clockOffset, deployRunning, DENIED_PROGRAMS, FENCE, FENCE_SO, JOURNAL_URL, NODE_MODULES } from './launcher';
 import { FENCE_READS, LIVE_CONFIG, LIVE_CRONS, NODE, OPENCLAW_PATH, SLICE_ARGS, unitName, withNode } from './place';
@@ -123,7 +124,7 @@ function agentEnv(scratch: string): string[] {
   return [
     `PATH=${withNode('/usr/local/bin:/usr/bin:/bin')}`, `HOME=${SANDBOX}`, `TZ=${Intl.DateTimeFormat().resolvedOptions().timeZone}`, 'LANG=C.UTF-8',
     `SHELL=${FENCE}/agent-shell.sh`, `RESULTS_SENT=${scratch}/sent.jsonl`, `TMPDIR=${SANDBOX}/tmp`, `AGENTIC_JOURNAL_URL=${JOURNAL_URL}`,
-    `LD_PRELOAD=${FENCE_SO}`, `EVALNET_ALLOW_PORTS=53,${new URL(JOURNAL_URL).port}`, `EVALNET_LOG=${out}/fence.log`,
+    `LD_PRELOAD=${FENCE_SO}`, `EVALNET_ALLOW_PORTS=${[53, new URL(JOURNAL_URL).port, ...browserPorts()].join(',')}`, `EVALNET_LOG=${out}/fence.log`,
     `RESULTS_NPM_REFUSED=${out}/npm-refused.log`,
     'EVALFS_DENY=/home:/tmp:/mnt:/media', `EVALFS_ALLOW=${SANDBOX}:${tmp}:${scratch}/sent.jsonl:${out}/npm-refused.log`, `EVALFS_TMP=${tmp}`,
     `EVALFS_READ=${path.dirname(OPENCLAW)}:${vars.GOOGLE_APPLICATION_CREDENTIALS}:${NODE_MODULES}${FENCE_READS.map((dir) => `:${dir}`).join('')}`,
@@ -222,7 +223,7 @@ export async function liveJob(scratch: string, name: string): Promise<{ message:
 export async function agentTurn(scratch: string, n: number, prompt: string, limitSeconds: number, session = `results-${n}`): Promise<AgentTurn> {
   await waitForRoom();
   const live = JSON.parse(fs.readFileSync(LIVE_CONFIG, 'utf-8')) as Config;
-  fs.writeFileSync(path.join(STATE, 'openclaw.json'), JSON.stringify(agentConfig(live), null, 2), { mode: 0o600 });
+  fs.writeFileSync(path.join(STATE, 'openclaw.json'), JSON.stringify(withBrowser(agentConfig(live)), null, 2), { mode: 0o600 });
   const out = path.join(scratch, 'agent');
   const vars = live.env.vars as Record<string, string>;
   const env = [

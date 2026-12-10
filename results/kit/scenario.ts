@@ -14,6 +14,7 @@ import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { backendDataDir } from '@/lib/backend-data';
 import { agentTurn, liveJob, saveTranscript, type AgentTurn } from './agent';
+import { startBrowser, stopBrowser } from './browser';
 import { SetupFailed, type AgentScenario, type Doors } from './checks';
 import { doors } from './doors';
 import { relocated } from './home';
@@ -117,6 +118,7 @@ async function askInTurn(ask: Ask, d: Doors, w: unknown, scratch: string, take: 
     }
     let prompt: string;
     if (typeof item === 'object') {
+      await item.before?.(w, d);
       session = `cron-${++chat}`;
       prompt = cronPrompt(item.cron, await cronMessage(d, scratch, item.cron));
     } else prompt = typeof item === 'string' ? item : await item(w, d);
@@ -133,6 +135,9 @@ async function runScenario(scenario: Scenario, standIn: boolean): Promise<{ line
   let lines: Line[];
   let agentFailed = '';
   try {
+    if (scenario.sites?.length) {
+      await startBrowser(scratch, scenario.sites).catch((error) => { throw new SetupFailed(`setup failed at the browser: ${message(error)}`); });
+    }
     const w = await scenario.world(d);
     d.worldBuilt();
     const startUp = await d.post('/__test/start-up', {});
@@ -170,6 +175,7 @@ async function runScenario(scenario: Scenario, standIn: boolean): Promise<{ line
     const why = error instanceof SetupFailed ? error.message : `the act failed: ${message(error)}`;
     lines = Object.keys(scenario.results).map((result) => ({ result, kind: 'not checked', why }));
   }
+  const browserPeak = stopBrowser();
   const journalPeak = journal.stop();
   const refusals = [...refused(scratch), ...refused(path.join(scratch, 'agent'))];
   const keep = lines.some((line) => line.kind !== 'works') || refusals.length > 0 || agentFailed !== '';
@@ -177,6 +183,7 @@ async function runScenario(scenario: Scenario, standIn: boolean): Promise<{ line
   else if (!standIn && turns.length) await saveTranscript(scratch).catch(() => undefined);
   const closing = `${scenario.name}: ${turns[0]?.model ?? 'no agent turn'}, ${plural(turns.length, 'turn')}, ${sum(turns, 'seconds')} s, ` +
     `${num(sum(turns, 'tokens'))} tokens; peak ${Math.max(0, ...turns.map((t) => t.peakMb))} MB (agent), ${journalPeak} MB (Journal)` +
+    (scenario.sites?.length ? `, ${browserPeak} MB (browser)` : '') +
     (agentFailed ? `; the agent failed: ${agentFailed}` : '') +
     (refusals.length ? `; the fence refused ${refusals.length} things` : '') + (keep ? `; kept ${scratch}` : '');
   return { lines, closing, turns };
