@@ -5,8 +5,10 @@ import { expect, world, type AgentScenario } from '../kit/checks';
 import type { WebAssignState } from '../sites/webassign/index';
 import { asksHim } from '../worlds/asks';
 import { browsed, namesDate } from '../worlds/canvas';
+import { roster } from '../worlds/omi';
 
 const built = world(async (d) => {
+  await roster(d); // his pinned courses: Signals and Systems among them
   const at = (days: number) => `${d.today(days)}T23:59`;
   const state: WebAssignState = {
     signedIn: false, user: 'Adam Student',
