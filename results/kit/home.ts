@@ -4,21 +4,19 @@
 import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
+import { assertOwnSandbox, LIVE_HOME, LIVE_SKILLS, LIVE_WORKSPACE, NODE, PORT, SANDBOX } from './place';
 
-export const SANDBOX = '/home/openclaw/aj-results-sandbox';
+export { PORT, SANDBOX };
 export const JOURNAL = `${SANDBOX}/projects/agentic-journal`;
 export const DATA = `${JOURNAL}/src/backend/data`;
 export const WORKSPACE = `${SANDBOX}/.openclaw/workspace`;
-export const PORT = 3199;
 /**
  * The bot token of the agent's Telegram channel (results/kit/agent.ts): made up, so no message can reach Telegram, and
  * its Bot API is the test Journal's recorder (results/kit/server.ts), which tells the agent's messages by it.
  */
 export const AGENT_BOT_TOKEN = '1000000001:results-agent';
 
-const LIVE_SKILLS = '/home/openclaw/agent-skills';
-const LIVE_WORKSPACE = '/home/openclaw/.openclaw/workspace';
-const WORKSPACE_FILES = [
+export const WORKSPACE_FILES = [
   'AGENTS.md', 'SOUL.md', 'USER.md', 'IDENTITY.md', 'MEMORY.md', 'AGENTIC-JOURNAL-CAPTURE-PRIORITIZE.md',
   'AGENTIC-JOURNAL-CHECK-IN.md', 'AGENTIC-JOURNAL-JOB-POSTINGS-DAILY.md', 'AGENTIC-JOURNAL-MORNING-PICK.md',
   'canvas_to_journal_skill_context.md', 'compass/short-term/compass.md', 'memory/touch-heartbeat.py',
@@ -33,11 +31,14 @@ const JOURNAL_PARTS = ['src', 'scripts', 'results/kit', 'package.json', 'tsconfi
  */
 const RESULTS_PARTS = ['results/list.md', 'results/live', 'results/review'];
 const NOT_COPIED = /^src\/backend\/(data|node_modules|\.mastra)\/|(^|\/)\.env|\.db(-shm|-wal)?$/;
+const LIVE_HOME_RE = LIVE_HOME.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 const RELOCATION: [RegExp, string][] = [
-  [/\/home\/openclaw\/(?!aj-results-)/g, `${SANDBOX}/`],
+  [new RegExp(`${LIVE_HOME_RE}/(?!aj-results-)`, 'g'), `${SANDBOX}/`],
   [/(127\.0\.0\.1|localhost):3000\b/g, `127.0.0.1:${PORT}`],
+  // Where node is not /usr/bin/node (the PC), the programs that name it (#!/usr/bin/node) run the one there is.
+  ...(NODE === '/usr/bin/node' ? [] : [[/\/usr\/bin\/node\b/g, NODE] as [RegExp, string]]),
 ];
-const PRODUCTION = /\/home\/openclaw\/(projects|agent-skills|\.openclaw)\/|(127\.0\.0\.1|localhost):3000\b/;
+const PRODUCTION = new RegExp(`${LIVE_HOME_RE}/(projects|agent-skills|\\.openclaw)/|(127\\.0\\.0\\.1|localhost):3000\\b`);
 
 /** Compiled Python: made by a run, never a source, and it carries the paths of the folder it was compiled in. */
 const COMPILED = /(^|\/)__pycache__\/|\.py[co]$/;
@@ -98,7 +99,7 @@ function initCompass(): void {
 
 /** `results`: also copy what the Journal's results code reads (RESULTS_PARTS), for a Journal with no agent. */
 export function buildHome({ results = false }: { results?: boolean } = {}): void {
-  if (SANDBOX !== '/home/openclaw/aj-results-sandbox') throw new Error(`refusing to wipe ${SANDBOX}`);
+  assertOwnSandbox(SANDBOX);
   fs.rmSync(SANDBOX, { recursive: true, force: true });
   for (const rel of gitFiles(LIVE_SKILLS, ['skills'])) copy(path.join(LIVE_SKILLS, rel), path.join(SANDBOX, 'agent-skills', rel));
   fs.mkdirSync(path.join(WORKSPACE, 'skills'), { recursive: true });

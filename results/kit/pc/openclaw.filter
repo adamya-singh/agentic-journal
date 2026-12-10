@@ -1,0 +1,27 @@
+# rsync filter: the part of the OpenClaw checkout a test agent runs (results/kit/pc/laptop.ts sends it to the PC).
+# Left out: git history, build tools, and the platform programs of other agents and of local models, which an agent
+# turn on Vertex with only file, shell, web search and Telegram tools never starts.
+- /node_modules/.cache/
+- /node_modules/.ignored_*/
+- /node_modules/@node-llama-cpp/
+- /node_modules/.pnpm/@openai+codex@*-linux-x64/
+- /node_modules/.pnpm/onnxruntime-node@*/
+- /node_modules/.pnpm/@anthropic-ai+claude-agent-sdk-linux-x64@*/
+- /node_modules/.pnpm/@lancedb+lancedb-linux-x64-gnu@*/
+- /node_modules/.pnpm/@github+copilot-sdk-linux-x64@*/
+- /node_modules/.pnpm/@tloncorp+tlon-skill-linux-x64@*/
+- /node_modules/.pnpm/@trycua+cua-driver-linux-x64-gnu@*/
+- /node_modules/.pnpm/jscpd-linux-x64-gnu@*/
+- /node_modules/.pnpm/@typescript+typescript-linux-x64@*/
+- /node_modules/.pnpm/@oxlint*/
++ /*.mjs
++ /package.json
++ /pnpm-workspace.yaml
++ /dist/***
++ /dist-runtime/***
++ /extensions/***
++ /packages/***
++ /skills/***
++ /src/***
++ /node_modules/***
+- *

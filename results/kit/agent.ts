@@ -17,13 +17,13 @@ import * as path from 'path';
 import { promisify } from 'util';
 import { AGENT_BOT_TOKEN, JOURNAL, SANDBOX, WORKSPACE } from './home';
 import { clockOffset, deployRunning, DENIED_PROGRAMS, FENCE, FENCE_SO, JOURNAL_URL, NODE_MODULES } from './launcher';
+import { FENCE_READS, LIVE_CONFIG, LIVE_CRONS, NODE, OPENCLAW_PATH, SLICE_ARGS, unitName, withNode } from './place';
 
-const LIVE_CONFIG = '/home/openclaw/.openclaw/openclaw.json';
 /** OpenClaw's program itself: run with node, since the fence refuses to start anything named openclaw. */
-const OPENCLAW = fs.realpathSync('/usr/bin/openclaw');
+const OPENCLAW = fs.realpathSync(OPENCLAW_PATH);
 const STATE = `${SANDBOX}/.openclaw`;
 const KIT = `${JOURNAL}/results/kit`;
-const UNIT = 'aj-results-agent';
+const UNIT = unitName('agent');
 const NEED_MB = 2200;
 
 export interface AgentTurn {
@@ -44,7 +44,7 @@ type Config = any; // eslint-disable-line @typescript-eslint/no-explicit-any
  * the agent sends (the message tool, with its buttons) is recorded as the agent's in sent.jsonl and none can reach
  * Telegram; and a search provider that is the same recorder, answering from the world's pages.
  */
-function agentConfig(live: Config): Config {
+export function agentConfig(live: Config): Config {
   const defaults = live.agents.defaults;
   const telegram = live.channels?.telegram ?? {};
   return {
@@ -121,12 +121,12 @@ function agentEnv(scratch: string): string[] {
   for (const dir of [out, tmp, path.join(SANDBOX, 'tmp')]) fs.mkdirSync(dir, { recursive: true });
   const vars = JSON.parse(fs.readFileSync(LIVE_CONFIG, 'utf-8')).env.vars as Record<string, string>;
   return [
-    'PATH=/usr/local/bin:/usr/bin:/bin', `HOME=${SANDBOX}`, `TZ=${Intl.DateTimeFormat().resolvedOptions().timeZone}`, 'LANG=C.UTF-8',
+    `PATH=${withNode('/usr/local/bin:/usr/bin:/bin')}`, `HOME=${SANDBOX}`, `TZ=${Intl.DateTimeFormat().resolvedOptions().timeZone}`, 'LANG=C.UTF-8',
     `SHELL=${FENCE}/agent-shell.sh`, `RESULTS_SENT=${scratch}/sent.jsonl`, `TMPDIR=${SANDBOX}/tmp`, `AGENTIC_JOURNAL_URL=${JOURNAL_URL}`,
     `LD_PRELOAD=${FENCE_SO}`, `EVALNET_ALLOW_PORTS=53,${new URL(JOURNAL_URL).port}`, `EVALNET_LOG=${out}/fence.log`,
     `RESULTS_NPM_REFUSED=${out}/npm-refused.log`,
     'EVALFS_DENY=/home:/tmp:/mnt:/media', `EVALFS_ALLOW=${SANDBOX}:${tmp}:${scratch}/sent.jsonl:${out}/npm-refused.log`, `EVALFS_TMP=${tmp}`,
-    `EVALFS_READ=${path.dirname(OPENCLAW)}:${vars.GOOGLE_APPLICATION_CREDENTIALS}:${NODE_MODULES}`,
+    `EVALFS_READ=${path.dirname(OPENCLAW)}:${vars.GOOGLE_APPLICATION_CREDENTIALS}:${NODE_MODULES}${FENCE_READS.map((dir) => `:${dir}`).join('')}`,
     // The test kit is in the fake home for the test Journal to run; the agent must not read how it is tested (its
     // shell and stand-in programs, in fence/, it runs).
     `EVALFS_HIDE=${fs.readdirSync(KIT).filter((name) => name !== 'fence').map((name) => path.join(KIT, name)).join(':')}`,
@@ -177,6 +177,12 @@ export async function asAgent(scratch: string, command: string): Promise<string>
  * there is no job by that name; `journal` when the job is one the Journal declares (agentic-journal.* key).
  */
 export async function liveJob(scratch: string, name: string): Promise<{ message: string; journal: boolean } | null> {
+  if (LIVE_CRONS) {
+    // On the PC: the laptop read them before the run (results/kit/pc/laptop.ts).
+    const sent = JSON.parse(fs.readFileSync(LIVE_CRONS, 'utf-8')) as Record<string, { message: string; journal: boolean } | null>;
+    if (!(name in sent)) throw new Error(`the laptop sent no copy of OpenClaw's job "${name}"`);
+    return sent[name];
+  }
   const live = JSON.parse(fs.readFileSync(LIVE_CONFIG, 'utf-8')) as Config;
   const dir = path.join(scratch, 'live-cron');
   fs.mkdirSync(path.join(dir, 'tmp'), { recursive: true });
@@ -185,7 +191,7 @@ export async function liveJob(scratch: string, name: string): Promise<{ message:
     `LD_PRELOAD=${FENCE_SO}`, `EVALNET_ALLOW_PORTS=${live.gateway.port}`, `EVALNET_LOG=${scratch}/fence.log`,
     'EVALFS_DENY=/home:/tmp:/mnt:/media', `EVALFS_READ=${process.env.HOME}`, `EVALFS_ALLOW=${dir}`, `EVALFS_TMP=${dir}/tmp`,
   ];
-  const cli = async (...args: string[]) => JSON.parse((await promisify(execFile)('env', ['-i', ...env, '/usr/bin/node', OPENCLAW, ...args, '--json'],
+  const cli = async (...args: string[]) => JSON.parse((await promisify(execFile)('env', ['-i', ...env, NODE, OPENCLAW, ...args, '--json'],
     { cwd: dir, maxBuffer: 16 * 1024 * 1024 })).stdout);
   type Job = { id: string; name: string; declarationKey?: string; payload?: { kind?: string; message?: string } };
   const job = ((await cli('cron', 'list', '--all')).jobs as Job[]).find((one) => one.name === name);
@@ -226,7 +232,7 @@ export async function agentTurn(scratch: string, n: number, prompt: string, limi
     `OPENCLAW_STATE_DIR=${STATE}`, `OPENCLAW_CONFIG_PATH=${STATE}/openclaw.json`,
     // OpenClaw itself keeps the real clock (its model sign-in carries the time) and reaches its model on the internet;
     // the programs it starts read the world's clock and reach only this machine's Journal.
-    `EVAL_AGENT_PROGRAM=${fs.realpathSync('/usr/bin/node')} ${path.dirname(OPENCLAW)}`,
+    `EVAL_AGENT_PROGRAM=${fs.realpathSync(NODE)} ${path.dirname(OPENCLAW)}`,
   ];
   prompt = stamped(prompt);
   fs.writeFileSync(path.join(out, `${n}.prompt.txt`), prompt);
@@ -235,9 +241,9 @@ export async function agentTurn(scratch: string, n: number, prompt: string, limi
   spawnSync('systemctl', ['--user', 'reset-failed', `${UNIT}.scope`], { stdio: 'ignore' });
   const started = Date.now();
   const agent = spawn('systemd-run', [
-    '--user', '--scope', '--quiet', `--unit=${UNIT}`, '-p', `MemoryMax=${NEED_MB}M`, '-p', 'MemorySwapMax=200M', '--',
+    '--user', '--scope', '--quiet', `--unit=${UNIT}`, ...SLICE_ARGS, '-p', `MemoryMax=${NEED_MB}M`, '-p', 'MemorySwapMax=200M', '--',
     `${FENCE}/wrapper.sh`, 'env', '-i', ...env, 'timeout', '-k', '30', String(limitSeconds + 60),
-    '/usr/bin/node', OPENCLAW, 'agent', '--local', '--session-id', session, '--message', prompt, '--json', '--timeout', String(limitSeconds),
+    NODE, OPENCLAW, 'agent', '--local', '--session-id', session, '--message', prompt, '--json', '--timeout', String(limitSeconds),
   ], { cwd: WORKSPACE, stdio: ['ignore', fs.openSync(path.join(out, `${n}.json`), 'w'), fs.openSync(path.join(out, `${n}.err`), 'w')] });
   let peakMb = 0;
   const sampler = setInterval(() => { peakMb = Math.max(peakMb, scopePeak()); }, 2000);

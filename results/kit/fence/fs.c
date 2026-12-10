@@ -71,9 +71,18 @@ static void log_fs(const char *path, int writing) {
   close(fd);
 }
 
+// glibc has two realpaths, and dlsym may hand back the old one (GLIBC_2.2.5, as on the PC's glibc 2.35), which refuses
+// a NULL buffer with EINVAL (node's fs.realpathSync.native passes one): the current one is asked for by its version.
+typedef char *(*realpath_t)(const char *, char *);
+static realpath_t realpath_next(void) {
+  static realpath_t real = NULL;
+  if (!real) real = (realpath_t)dlvsym(RTLD_NEXT, "realpath", "GLIBC_2.3");
+  if (!real) real = (realpath_t)dlsym(RTLD_NEXT, "realpath");
+  return real;
+}
+
 static char *real_realpath(const char *path, char *resolved) {
-  REAL(char *, realpath, const char *, char *);
-  return real(path, resolved);
+  return realpath_next()(path, resolved);
 }
 
 // 1 = refuse
@@ -430,7 +439,10 @@ LOOK_HOOK(int, lstat64, struct stat64 *)
 LOOK_HOOK(int, access, int)
 LOOK_HOOK(int, eaccess, int)
 LOOK_HOOK(int, euidaccess, int)
-LOOK_HOOK(char *, realpath, char *)
+char *realpath(const char *path, char *resolved) {
+  TMP(path);
+  return realpath_next()(path, resolved);
+}
 
 int chdir(const char *path) {
   REAL(int, chdir, const char *);

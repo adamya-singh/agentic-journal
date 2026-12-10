@@ -19,6 +19,7 @@ import { doors } from './doors';
 import { relocated } from './home';
 import { buildFence, clockOffset, newScratch, refused, startJournal } from './launcher';
 import { readList } from './list';
+import { runOn } from './pc/laptop';
 import { saveAgentOutcome } from './runs';
 import { num, plural } from './words';
 
@@ -186,13 +187,17 @@ const sum = (turns: AgentTurn[], key: 'seconds' | 'tokens') => turns.reduce((tot
 const args = process.argv.slice(2);
 const standIn = args.includes('--stand-in');
 const save = args.includes('--save') && !standIn;
-try {
+// --on pc: the same runs on the PC, several at once (results/kit/pc).
+if (args.includes('--on') || args.includes('--fetch')) await runOn(args);
+else try {
   const scenarios = await loadScenarios(args.find((arg) => !arg.startsWith('--')));
   buildFence();
   for (const scenario of scenarios) {
     const { lines, closing, turns } = await runScenario(scenario, standIn);
     for (const line of lines) console.log(`${line.result}: ${line.kind}${line.why ? `: ${line.why}` : ''}`);
     console.log(closing);
+    // For the PC's runner (results/kit/pc/remote.ts), which hands the outcome back to the laptop.
+    if (process.env.AJ_RESULTS_JSON) fs.appendFileSync(process.env.AJ_RESULTS_JSON, `${JSON.stringify({ name: scenario.name, lines, closing, turns })}\n`);
     if (save) {
       const commit = execFileSync('git', ['-C', path.resolve(AGENT, '../..'), 'rev-parse', '--short', 'HEAD'], { encoding: 'utf-8' }).trim();
       const at = new Date().toISOString();

@@ -11,8 +11,9 @@ import * as net from 'net';
 import * as path from 'path';
 import { codeAgentEnv } from './code-agents';
 import { buildHome, DATA, JOURNAL, PORT, SANDBOX, WORKSPACE } from './home';
+import { FENCE_READS, LOCK, NODE, RUNS, SLICE_ARGS, slotEnv, unitName, withNode } from './place';
 
-export const RUNS = '/home/openclaw/aj-results-runs';
+export { RUNS };
 const FENCE_SOURCES = path.resolve(import.meta.dirname, 'fence');
 /**
  * The fence library built from this checkout's sources, named for them: a run from another checkout keeps loading
@@ -22,8 +23,7 @@ export const FENCE_SO = `${RUNS}/fence/fence-${createHash('sha256')
   .update(fs.readdirSync(FENCE_SOURCES).filter((f) => f.endsWith('.c')).sort().map((f) => fs.readFileSync(path.join(FENCE_SOURCES, f), 'utf-8')).join('\0'))
   .digest('hex').slice(0, 12)}.so`;
 export const JOURNAL_URL = `http://127.0.0.1:${PORT}`;
-const LOCK = `${RUNS}/journal.lock`;
-const UNIT = 'aj-results-journal';
+const UNIT = unitName('journal');
 export const FENCE = `${JOURNAL}/results/kit/fence`;
 export const NODE_MODULES = fs.realpathSync(path.resolve(import.meta.dirname, '../../node_modules'));
 export const DENIED_PROGRAMS = [
@@ -63,7 +63,7 @@ export function fenceEnv(scratch: string): string[] {
   return [
     ...(clockOffsetMs ? [`EVAL_CLOCK_OFFSET_MS=${clockOffsetMs}`] : []),
     `LD_PRELOAD=${FENCE_SO}`, `EVALNET_ALLOW_PORTS=53,${PORT}`, `EVALNET_LOG=${scratch}/fence.log`,
-    'EVALFS_DENY=/home:/tmp:/mnt:/media', `EVALFS_ALLOW=${SANDBOX}:${scratch}:${NODE_MODULES}`,
+    'EVALFS_DENY=/home:/tmp:/mnt:/media', `EVALFS_ALLOW=${SANDBOX}:${scratch}:${NODE_MODULES}`, ...(FENCE_READS.length ? [`EVALFS_READ=${FENCE_READS.join(':')}`] : []),
     `EVAL_EXEC_DENY=${DENIED_PROGRAMS.join(':')}`, `EVAL_EXEC_ALLOW_DIR=${FENCE}`, `TMPDIR=${scratch}/tmp`,
   ];
 }
@@ -177,7 +177,7 @@ function journalEnv(scratch: string, mode: JournalMode): string[] {
   const openclaw = mode.agent ? `${JOURNAL}/results/kit/openclaw.ts` : `${FENCE}/openclaw.mjs`;
   const nowhere = (name: string) => `/nonexistent/${name}`;
   return [
-    'PATH=/usr/bin:/bin', `HOME=${SANDBOX}`, `TZ=${Intl.DateTimeFormat().resolvedOptions().timeZone}`, 'LANG=C.UTF-8',
+    `PATH=${withNode('/usr/bin:/bin')}`, `HOME=${SANDBOX}`, `TZ=${Intl.DateTimeFormat().resolvedOptions().timeZone}`, 'LANG=C.UTF-8',
     'NODE_ENV=production', 'NODE_OPTIONS=--max-old-space-size=384', 'NEXT_TELEMETRY_DISABLED=1',
     `BACKEND_DATA_DIR=${DATA}`, `JOB_APPLICATION_JOBS_DIR=${DATA}/jobs`,
     `OPENCLAW_CLI_PATH=${openclaw}`, 'OPENCLAW_BROWSER_CDP_URL=http://127.0.0.1:9',
@@ -190,17 +190,17 @@ function journalEnv(scratch: string, mode: JournalMode): string[] {
     `AGENTIC_JOURNAL_URL=${JOURNAL_URL}`, `AGENTIC_JOURNAL_ORIGIN=${JOURNAL_URL}`,
     // Telegram goes to the server's own recorder, from a bot and to a chat that do not exist.
     `TELEGRAM_API_URL=${JOURNAL_URL}/telegram`, 'TASK_WORKER_TELEGRAM_BOT_TOKEN=results-test', 'TASK_WORKER_TELEGRAM_TARGET=results-test',
-    `RESULTS_SENT=${scratch}/sent.jsonl`,
+    `RESULTS_SENT=${scratch}/sent.jsonl`, ...slotEnv(),
     ...switches(mode.on ?? []), ...fenceEnv(scratch),
   ];
 }
 
 /**
- * Starts a fresh test Journal on 127.0.0.1:3199 with its scratch folder at `scratch`. With `mode.agent` it runs for an
+ * Starts a fresh test Journal on 127.0.0.1:<PORT> (3199 on the laptop) with its scratch folder at `scratch`. With `mode.agent` it runs for an
  * agent scenario: agent turns reach the runner. The switches named in `mode.on` (e.g. LATE_CHECK) stay on.
  */
 export async function startJournal(scratch: string, mode: JournalMode = {}): Promise<Journal> {
-  fs.mkdirSync(RUNS, { recursive: true });
+  for (const dir of [RUNS, path.dirname(LOCK)]) fs.mkdirSync(dir, { recursive: true });
   await lock();
   try {
     if (await portTaken()) throw new Error(`something already listens on ${PORT}`);
@@ -213,9 +213,9 @@ export async function startJournal(scratch: string, mode: JournalMode = {}): Pro
     const env = journalEnv(scratch, mode);
     stopScope();
     const server = spawn('systemd-run', [
-      '--user', '--scope', '--quiet', `--unit=${UNIT}`, '-p', 'MemoryMax=700M', '-p', 'MemorySwapMax=200M', '--',
+      '--user', '--scope', '--quiet', `--unit=${UNIT}`, ...SLICE_ARGS, '-p', 'MemoryMax=700M', '-p', 'MemorySwapMax=200M', '--',
       `${FENCE}/wrapper.sh`, 'env', '-i', ...env,
-      '/usr/bin/node', '--disable-warning=ExperimentalWarning', '--disable-warning=MODULE_TYPELESS_PACKAGE_JSON',
+      NODE, '--disable-warning=ExperimentalWarning', '--disable-warning=MODULE_TYPELESS_PACKAGE_JSON',
       '--import', `${JOURNAL}/scripts/test-register.mjs`, `${JOURNAL}/results/kit/server.ts`,
       '--root', JOURNAL, '--port', String(PORT), '--log', `${scratch}/access.jsonl`, '--sent', `${scratch}/sent.jsonl`,
     ], { cwd: JOURNAL, stdio: ['ignore', out, out] });
