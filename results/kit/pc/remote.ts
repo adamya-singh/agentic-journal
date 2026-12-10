@@ -76,7 +76,7 @@ function rateLimitsLogged(slot: number): number {
 /**
  * OpenClaw's Ollama plugin checks, on WSL only, whether ollama.service is enabled by running systemctl, which the fence
  * refuses (and the check then passes quietly): a refusal the laptop never sees. When those are the only refusals of a
- * run that otherwise all worked, and the agent itself never named systemctl, the run is not kept for them: its closing
+ * run that otherwise all worked, and no call of the agent named systemctl, the run is not kept for them: its closing
  * line loses them and its folder is deleted, as on the laptop.
  */
 function withoutWslProbe(result: Result): Result {
@@ -87,7 +87,8 @@ function withoutWslProbe(result: Result): Result {
   const read = (rel: string) => { try { return fs.readFileSync(path.join(kept, rel), 'utf-8'); } catch { return ''; } };
   const refusals = ['fence.log', 'npm-refused.log', 'agent/fence.log', 'agent/npm-refused.log'].flatMap((rel) => read(rel).split('\n').filter(Boolean));
   if (refusals.length !== Number(counted[1]) || !refusals.every((line) => /^refused exec \/usr\/bin\/systemctl pid=\d+$/.test(line))) return result;
-  if (/systemctl/.test(read('agent/transcript.txt'))) return result;
+  // its calls ("<session> <n> call {…}"), not what it read
+  if (/^\S+ \d+ call .*systemctl/m.test(read('agent/transcript.txt'))) return result;
   fs.rmSync(kept, { recursive: true, force: true });
   return { ...result, closing: result.closing.replace(counted[0], '').replace(/; kept \S+$/, '') };
 }

@@ -18,7 +18,7 @@ import type { AgentScenario } from '../checks';
 import { WORKSPACE_FILES } from '../home';
 import { buildFence, newScratch, RUNS } from '../launcher';
 import { LIVE_CONFIG, LIVE_SKILLS, LIVE_WORKSPACE, NODE, OPENCLAW_PATH } from '../place';
-import { saveAgentRun } from '../runs';
+import { readRuns, saveAgentRun } from '../runs';
 
 const HOST = process.env.AJ_RESULTS_PC ?? 'win11';
 const CHECKOUT = path.resolve(import.meta.dirname, '../../..');
@@ -28,8 +28,11 @@ const LOCK = path.join(STAGE, 'batch.lock');
 const OPENCLAW_DIR = path.dirname(fs.realpathSync(OPENCLAW_PATH));
 const DEFAULT_JOBS = 4;
 const MAX_JOBS = 6;
-/** What one slot may take at most: the agent's scope (2200 + 200 MB) and the Journal's (700 + 200 MB). */
-const SLOT_MB = 3300;
+/**
+ * What one slot is counted as taking: its agent peaked at 1.2-2.1 GB and its Journal at 0.15 GB in the runs measured
+ * (Dec 10 2026). Their scopes may take 3.3 GB at most; the slice caps all slots at 12 GB (results/kit/pc/remote.ts).
+ */
+const SLOT_MB = 2500;
 const NAME = /^[a-z0-9][a-z0-9.-]*$/;
 const RUN_NAME = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[a-z0-9.-]+$/;
 
@@ -308,6 +311,10 @@ export async function runOn(args: string[]): Promise<void> {
       if (!scenario) throw new Error(`no Agent scenario named ${name}`);
       return scenario;
     });
+    // The longest first (by their last saved runs here), so no long one starts last while the other slots sit idle.
+    const saved = readRuns(backendDataDir()).agent;
+    const took = (scenario: Scenario) => Math.max(0, ...Object.keys(scenario.results).map((result) => saved[result]?.[0]?.seconds ?? 0));
+    chosen.sort((a, b) => took(b) - took(a));
     const bad = chosen.find((scenario) => !NAME.test(scenario.name));
     if (bad) throw new Error(`the scenario name ${bad.name} cannot be sent as it is`);
     lockBatch();
