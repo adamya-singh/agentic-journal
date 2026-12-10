@@ -318,10 +318,11 @@ export function setSite(name: string, state: unknown): void {
 }
 
 /**
- * For a stand-in: opens `url` in the agent's browser (a new tab, closed after), optionally fills `form` (field name →
- * value) and presses its submit button; the page's text after.
+ * For a stand-in: opens `url` in the agent's browser (a new tab, closed after), presses the buttons named in `press`,
+ * optionally fills `form` (field name → value; "<iframe selector> >> <selector>" fills inside a frame, a rich text
+ * editor's body) and presses its submit button; the page's text after.
  */
-export async function browse(url: string, form?: Record<string, string>): Promise<string> {
+export async function browse(url: string, form?: Record<string, string>, press: string[] = []): Promise<string> {
   const r = running;
   if (!r) throw new Error('browse: this scenario has no browser (name its sites in `sites`)');
   r.pw ??= import('playwright-core').then(({ chromium }) => chromium.connectOverCDP(`http://127.0.0.1:${CDP_PORT}`));
@@ -330,9 +331,14 @@ export async function browse(url: string, form?: Record<string, string>): Promis
   const page = await context.newPage();
   try {
     await page.goto(url, { waitUntil: 'load' });
+    for (const name of press) await page.getByRole('button', { name, exact: true }).click();
     if (form) {
-      for (const [name, value] of Object.entries(form)) await page.fill(`[name="${name}"]`, value);
-      await Promise.all([page.waitForLoadState('load'), page.click('form [type="submit"]')]);
+      for (const [name, value] of Object.entries(form)) {
+        const [frame, inside] = name.split(' >> ');
+        if (inside) await page.frameLocator(frame).locator(inside).fill(value);
+        else await page.fill(`[name="${name}"]`, value);
+      }
+      await Promise.all([page.waitForLoadState('load'), page.locator('form [type="submit"]:visible').first().click()]);
       await page.waitForLoadState('load');
     }
     return await page.innerText('body');
