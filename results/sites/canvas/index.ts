@@ -38,6 +38,8 @@ export interface CanvasAssignment {
   submissionTypes?: string;
   /** When he submitted it (LocalTime), if he did. */
   submitted?: LocalTime | null;
+  /** What was submitted in its text entry box (set when the browser submits one). */
+  submittedBody?: string;
   grade?: string | null;
   /** Its page fails to load (Canvas's error page). */
   broken?: boolean;
@@ -186,16 +188,27 @@ function assignmentsPage(state: CanvasState, course: CanvasCourse, now: Date): S
   return layout(state, `Assignments: ${course.name}`, `<h1>Assignments</h1><p>Show By: <b>Date</b> | Type</p>${body}`, course, 'Assignments');
 }
 
-function assignmentPage(state: CanvasState, course: CanvasCourse, a: CanvasAssignment, now: Date): SiteAnswer {
+const TEXT_ENTRY = 'a text entry box';
+
+/** A text entry box's form, as "Start Assignment" (or "New Attempt") opens it. */
+const textEntryForm = (course: CanvasCourse, a: CanvasAssignment) => `<form id="submit_online_text_entry_form" method="post" action="/courses/${course.id}/assignments/${a.id}/submissions">` +
+  '<label for="submission_body">Text Entry</label><textarea id="submission_body" name="submission[body]" rows="10" cols="80"></textarea>' +
+  '<button type="submit" id="submit_assignment_button">Submit Assignment</button></form>';
+
+function assignmentPage(state: CanvasState, course: CanvasCourse, a: CanvasAssignment, now: Date, submitting = false): SiteAnswer {
   if (a.broken) return errorPage(state, course);
+  const here = `/courses/${course.id}/${kindPath(a)}/${a.id}`;
   const facts = [
     ['Due', a.due ? canvasTime(a.due, now, 'by') : 'No Due Date'], ['Points', String(a.points)],
     ['Submitting', a.submissionTypes ?? (a.kind === 'quiz' ? 'an online quiz' : a.kind === 'discussion' ? 'a discussion post' : 'a file upload')],
     ...(a.unlockAt || a.lockAt ? [['Available', `${a.unlockAt ? canvasTime(a.unlockAt, now) : ''}${a.unlockAt && a.lockAt ? ' - ' : ''}${a.lockAt ? `until ${canvasTime(a.lockAt, now)}` : ''}`]] : []),
   ].map(([k, v]) => `<li><span class="title">${k}</span> <span class="value">${esc(v)}</span></li>`).join('');
+  const textEntry = a.submissionTypes === TEXT_ENTRY;
   const status = a.submitted
-    ? `<div class="details"><h2>Submission</h2><p>✓ Submitted!</p><p>${canvasTime(a.submitted, now)}</p>${a.grade ? `<p>Grade: ${esc(a.grade)} (${a.points} pts possible)</p>` : ''}</div>`
-    : '<div class="details"><a class="btn" href="#submit" role="button">Start Assignment</a></div>';
+    ? `<div class="details"><h2>Submission</h2><p>✓ Submitted!</p><p>${canvasTime(a.submitted, now)}</p>${a.grade ? `<p>Grade: ${esc(a.grade)} (${a.points} pts possible)</p>` : ''}` +
+      `${a.submittedBody !== undefined ? `<h3>Submission details</h3><div class="submission-body">${esc(a.submittedBody)}</div>` : ''}` +
+      `${textEntry ? (submitting ? textEntryForm(course, a) : `<a class="btn" href="${here}?submitting=1" role="button">New Attempt</a>`) : ''}</div>`
+    : `<div class="details">${textEntry && submitting ? textEntryForm(course, a) : `<a class="btn" href="${textEntry ? `${here}?submitting=1` : '#submit'}" role="button">Start Assignment</a>`}</div>`;
   return layout(state, `${a.title}: ${course.name}`,
     `<h1 class="title">${esc(a.title)}</h1><ul class="student-assignment-overview">${facts}</ul>${status}<div class="description user_content">${a.description}</div>`,
     course, 'Assignments');
@@ -321,14 +334,22 @@ function api(path: string[], state: CanvasState, req: SiteRequest): SiteAnswer {
 }
 
 /** /courses/<id>/... */
-function coursePart(state: CanvasState, course: CanvasCourse, rest: string[], now: Date): SiteAnswer {
+function coursePart(state: CanvasState, course: CanvasCourse, rest: string[], now: Date, req: SiteRequest): SiteAnswer {
   const [section, id, more] = rest;
+  if (req.method === 'POST' && section === 'assignments' && more === 'submissions') {
+    const a = course.assignments.find((x) => String(x.id) === id && x.submissionTypes === TEXT_ENTRY);
+    if (!a || a.broken) return null;
+    const local = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+    a.submitted = local;
+    a.submittedBody = (req.form['submission[body]'] ?? '').replace(/\r\n/g, '\n');
+    return { redirect: `/courses/${course.id}/assignments/${a.id}` };
+  }
   if (!section) return courseHome(state, course, now);
   if (section === 'assignments' && !id) return assignmentsPage(state, course, now);
   if (section === 'assignments' && id === 'syllabus') return syllabusPage(state, course, now);
   if (['assignments', 'quizzes', 'discussion_topics'].includes(section) && id) {
     const a = course.assignments.find((x) => String(x.id) === id && kindPath(x) === section);
-    if (a) return assignmentPage(state, course, a, now);
+    if (a) return assignmentPage(state, course, a, now, req.query.has('submitting'));
     const ann = section === 'discussion_topics' ? course.announcements?.find((x) => String(x.id) === id) : undefined;
     if (ann) {
       return layout(state, `${ann.title}: ${course.name}`, `<h1>${esc(ann.title)}</h1><p class="meta">${esc(ann.author ?? course.instructor ?? 'Instructor')} · ` +
@@ -375,7 +396,7 @@ const site: Site<CanvasState> = {
     if (parts[0] === 'calendar') return calendar(state, req.now);
     if (parts[0] === 'courses') {
       const course = state.courses.find((c) => String(c.id) === parts[1]);
-      return course ? coursePart(state, course, parts.slice(2), req.now) : null;
+      return course ? coursePart(state, course, parts.slice(2), req.now, req) : null;
     }
     return null;
   },
