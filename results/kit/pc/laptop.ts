@@ -35,7 +35,7 @@ const MAX_JOBS = 6;
  * What one slot is counted as taking: its agent peaked at 1.2-2.1 GB and its Journal at 0.15 GB in the runs measured
  * (Dec 10 2026). Their scopes may take 3.3 GB at most; the slice caps all slots at 12 GB (results/kit/pc/remote.ts).
  */
-const SLOT_MB = 2500;
+const SLOT_MB = 3500;
 const NAME = /^[a-z0-9][a-z0-9.-]*$/;
 const RUN_NAME = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[a-z0-9.-]+$/;
 
