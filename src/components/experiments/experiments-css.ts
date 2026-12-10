@@ -646,6 +646,37 @@ const PLANNED_CSS = `
 .dark .xq-pn{color:#a9998a;border-color:rgba(255,255,255,.22)}
 `;
 
+// The project's own chats (ProjectChat.tsx): a pill on the sky beside "+ Experiment", on the sky's glass in both
+// themes, and the pane it opens at the right of the page, over it. The pane is a workspace's OpenClaw side alone:
+// the same daylight ground, bar and chats (PANE_CSS draws them, and turns them over for the dark theme).
+const PROJECT_CHAT_CSS = `
+.xs-ask{display:inline-flex;align-items:center;gap:8px;float:right;margin-right:8px;font:500 13px var(--sans);color:#f3efe7;background:rgba(10,14,24,.55);border:1px solid rgba(255,255,255,.2);border-radius:999px;padding:7px 14px 7px 10px;cursor:pointer;backdrop-filter:blur(6px);white-space:nowrap}
+.xs-ask:hover,.xs-ask:focus-visible{border-color:#ffd2a8;outline:none}
+.xs-ask[aria-pressed=true]{background:#ffd2a8;border-color:#ffd2a8;color:#1b0d05}
+.xs-ask-of{color:rgba(243,239,231,.62)}
+.xs-ask[aria-pressed=true] .xs-ask-of{color:rgba(27,13,5,.62)}
+.xs-orb{flex:none;width:12px;height:12px;border-radius:50%;background:radial-gradient(circle at 34% 30%,#fff,#ffc98a 46%,#c2551b 100%);box-shadow:0 0 0 3px rgba(255,201,138,.16),0 0 10px 1px rgba(255,150,70,.45)}
+.xs-orb.working{animation:srp-breathe 1.1s ease-in-out infinite}
+.xs-ask em{flex:none;min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:#ffd2a8;color:#1b0d05;font:600 10px/16px var(--mono);font-style:normal;text-align:center}
+.xs-ask[aria-pressed=true] em{background:#1b0d05;color:#ffd2a8}
+/* A phone: the orb alone, beside "+ Experiment", so the chips below keep their rows. */
+.narrow .xs-ask{width:38px;height:38px;justify-content:center;margin-right:8px;padding:0;position:relative}
+.narrow .xs-ask-l{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.narrow .xs-orb{width:16px;height:16px}
+.narrow .xs-ask em{position:absolute;right:-4px;top:-4px}
+.xpc{position:fixed;right:0;bottom:0;z-index:60;width:clamp(400px,30vw,520px);border-radius:18px 0 0 0;overflow:hidden;box-shadow:-30px 0 70px -34px rgba(0,0,0,.75),-1px 0 0 rgba(255,255,255,.35);animation:xpc-in .32s cubic-bezier(.22,.8,.24,1) both}
+@keyframes xpc-in{from{transform:translateX(36px);opacity:0}}
+@media (prefers-reduced-motion:reduce){.xpc{animation:none}}
+.xpc>.srp{--sans:var(--font-geist-sans),Geist,system-ui,sans-serif;--mono:var(--font-geist-mono),'Geist Mono',ui-monospace,monospace;--serif:var(--font-instrument-serif),'Instrument Serif',Georgia,serif}
+.xpc .srw-bar{padding:10px 12px 10px 18px}
+.xpc .srw-name h1{font-size:24px}
+.xpc .srp-eyebrow{gap:7px}
+.xpc-orb{flex:none;width:9px;height:9px;border-radius:50%;background:radial-gradient(circle at 34% 30%,#fff,var(--glow) 46%,var(--a) 100%);box-shadow:0 0 0 3px var(--a-soft)}
+.xpc .wide>.srw-chats{padding:10px 12px 12px}
+.xpc.phone{top:0;left:0;width:auto;z-index:80;border-radius:0;box-shadow:none;animation-name:xpc-up}
+@keyframes xpc-up{from{transform:translateY(24px);opacity:0}}
+`;
+
 // The workspace parts (the brief's head, the write-up, its post) follow the site's dark theme; the sky and the
 // history under the horizon are night already.
-export const EXPERIMENTS_CSS = DAYLIGHT_CSS + darkCss(DAYLIGHT_CSS, { under: '.dark', only: /\.(xp|xw|xo)(?![a-z])/, keep: /\.(xp-stage|look-scene|xh-pic|xw-tile|xw-cmd)(?![\w-])/ }) + CHARTS_DARK_CSS + PLANNED_CSS;
+export const EXPERIMENTS_CSS = DAYLIGHT_CSS + darkCss(DAYLIGHT_CSS, { under: '.dark', only: /\.(xp|xw|xo)(?![a-z])/, keep: /\.(xp-stage|look-scene|xh-pic|xw-tile|xw-cmd)(?![\w-])/ }) + CHARTS_DARK_CSS + PLANNED_CSS + PROJECT_CHAT_CSS;

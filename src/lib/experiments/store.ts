@@ -6,7 +6,7 @@ import { SEED } from './seed.ts';
 import { SEED_QWEN } from './seed-qwen.ts';
 import { ExperimentError, QWEN_PROJECT, keepProject, projectDir, projectFileName, readProjects, requireProject } from './projects.ts';
 import {
-  EXPERIMENT_STATUSES, FIRST_PROJECT, PLAN_KEYS_FROM, PROJECT_ID, RESULT_STATUSES, STATUS_WORDS, experimentWords, findExperiment, needsReview, nextNumber, nextPlanKey, planNumber, shownNumber, unstarted,
+  EXPERIMENT_STATUSES, FIRST_PROJECT, PLAN_KEYS_FROM, PROJECT_ID, RESULT_STATUSES, STATUS_WORDS, TAKEN_PROJECT_IDS, experimentWords, findExperiment, needsReview, nextNumber, nextPlanKey, planNumber, shownNumber, unstarted,
   type Direction, type Experiment, type ExperimentStore, type Project, type ProjectSummary,
 } from './types.ts';
 
@@ -251,8 +251,9 @@ export function addDirection(input: unknown, project: string = FIRST_PROJECT): D
 
 /**
  * A new project, with its own record and nothing in it (no directions: the first experiment waits for one). Its id is
- * its name as a slug ("Qwen Feature Playground" is "qwen-feature-playground"), never "gpu" or "planned" (the GPU's
- * workspace is "exp-gpu", the first project's Planned box's "exp-planned"; "Planned" is made "planned-2"). `root` is its checkout on the training machine, when it has one.
+ * its name as a slug ("Qwen Feature Playground" is "qwen-feature-playground"), never "gpu", "planned" or "project" (the
+ * GPU's workspace is "exp-gpu", the first project's Planned box's "exp-planned" and its own chats' "exp-project";
+ * "Planned" is made "planned-2"). `root` is its checkout on the training machine, when it has one.
  */
 export function addProject(input: unknown): Project {
   const parsed = z.object({
@@ -262,8 +263,8 @@ export function addProject(input: unknown): Project {
   if (!parsed.success) throw fail(parsed.error);
   const { name, root } = parsed.data;
   const projects = readProjects();
-  // "exp-gpu" is the GPU's workspace and "exp-planned" the first project's Planned box's.
-  const taken = (id: string) => id === 'gpu' || id === 'planned' || projects.some((p) => p.id === id);
+  // "exp-gpu" is the GPU's workspace, "exp-planned" the first project's Planned box's and "exp-project" its own chats'.
+  const taken = (id: string) => TAKEN_PROJECT_IDS.includes(id) || projects.some((p) => p.id === id);
   if (projects.some((p) => p.name.toLowerCase() === name.toLowerCase() || readNameOf(p).toLowerCase() === name.toLowerCase())) throw new ExperimentError(`There is already a project called "${name}".`);
   const slug = slugOf(name, 'project');
   let id = slug;

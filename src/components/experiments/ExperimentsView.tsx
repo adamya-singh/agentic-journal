@@ -30,6 +30,7 @@ import { ReviewBox } from './ReviewMark';
 import { ExperimentWorkspace } from './ExperimentWorkspace';
 import { ProjectNotes } from './ProjectNotes';
 import { ProjectSwitch } from './ProjectSwitch';
+import { ProjectChatHost } from './ProjectChat';
 
 const serif = Instrument_Serif({ weight: '400', style: ['normal', 'italic'], subsets: ['latin'], variable: '--font-instrument-serif' });
 
@@ -61,7 +62,11 @@ export function ExperimentsView() {
   const [shown, setShown] = React.useState<string | null>(null);
   const [fromPlanned, setFromPlanned] = React.useState(false);
   const [fresh, setFresh] = React.useState<string | null>(null);
+  // The project's own chats (ProjectChat.tsx): a pane at the right of the page, over it, opened from the sky.
+  const [chatOpen, setChatOpen] = React.useState(false);
   const opened = React.useCallback((taskId: string | null) => {
+    // A workspace has its own chats: opening one puts the project's away.
+    if (taskId !== null) setChatOpen(false);
     openRef.current = taskId;
     setShown(taskId);
     setFromPlanned(false);
@@ -144,6 +149,7 @@ export function ExperimentsView() {
       return;
     }
     engineRef.current?.closeTask();   // an open workspace belongs to the record it came from
+    setChatOpen(false);                // and so do the project's chats
     readdress({ open: null });         // a link's ?open= named an experiment of the project it opened on
     pendingOpen.current = then ?? null;
     projectRef.current = id;
@@ -293,6 +299,9 @@ export function ExperimentsView() {
   const openIn = React.useCallback<OpenIn>((id, of) => { if (of === viewRef.current?.id) openExperiment(id); else show(of, id); }, [openExperiment, show]);
   // On the sky and in the workspace an experiment goes by its workspace id ("exp-62"; another project's "exp-qwen-00").
   const current = view && view.id === project ? view : null;
+  const closeChat = React.useCallback(() => setChatOpen(false), []);
+  // Opening the project's chats puts an open workspace away: one pane at a time at the right.
+  const toggleChat = React.useCallback(() => { if (!chatOpen) engineRef.current?.closeTask(); setChatOpen(!chatOpen); }, [chatOpen]);
   const shownExperiment = shown && current ? current.experiments.find((e) => workspaceId(current.id, e.id) === shown) ?? null : null;
   const shownPlanned = shown !== null && current !== null && plannedWorkspaceOf(shown) === current.id;
   // An open experiment that is gone (deleted somewhere else) closes.
@@ -327,6 +336,8 @@ export function ExperimentsView() {
         {engine && view && createPortal(
           <>
             <button type="button" className="xs-add" onClick={(event) => { event.stopPropagation(); void change({ op: 'create' }); }}>+ Experiment</button>
+            {/* The whole project's chats with OpenClaw, in a pane beside the page (keyed: each project's are its own). */}
+            <ProjectChatHost key={`c-${view.id}`} project={view.id} name={view.project} open={chatOpen && current !== null} onToggle={toggleChat} onClose={closeChat} />
             {/* The results he has not reviewed, whether or not their direction is on the sky. */}
             <ReviewBox key={`r-${view.id}`} view={view} onOpen={openExperiment} />
             {/* What is planned and not ready to queue waits here, not on the sky. */}

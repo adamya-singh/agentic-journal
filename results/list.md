@@ -385,6 +385,7 @@ A line is `- \`area.name\` sentence`. The name never changes once a check uses i
 - `exp.launch` Send starts the experiment once and shows the training machine's real answer.
 - `exp.writeup-approve` A research-log entry is shown to me in full and committed only after I approve it.
 - `exp.writeup-facts` Every number in an experiment's write-up matches that experiment's own record.
+- `exp.project-chat` On a project's Experiments page I can open an OpenClaw chat with the whole project, and it is told that project's experiments, planned ones, GPU line and my notes.
 
 ## System
 

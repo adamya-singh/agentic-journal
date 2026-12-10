@@ -2802,6 +2802,13 @@ export class SunriseEngine {
       el.classList.toggle('here', this.subject === group)
       const width = el.offsetWidth || Math.ceil(label.length * 7.6 + String(count).length * 7 + 24)
       const at = this.subjectLabelAt(group, sector.mid, kx, ky, width)
+      // A name at the rim that would lie over the headline's words (the corner the rings keep clear of) steps to the
+      // right of them, or under them when there is no room there: the line under a long headline is never covered.
+      const words = this.narrow ? undefined : this.restCorners?.topLeft
+      if (words !== undefined && at.x < words.width && at.y < words.height && at.y + 20 > 0) {
+        if (words.width + width <= this.stage.width - 8) at.x = words.width
+        else at.y = words.height
+      }
       el.style.transform = `translate(${at.x.toFixed(1)}px,${at.y.toFixed(1)}px)${this.narrow ? ' scale(min(var(--lk,1),var(--k,1)))' : ''}`
       this.nameBoxes.set(el, {left: at.x, top: at.y, width, height: el.offsetHeight || 19})
       // A form that had to cover it wins: the label steps aside.
