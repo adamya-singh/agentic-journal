@@ -4,10 +4,13 @@
 // call /tmp; the real /tmp stays refused) and sent.jsonl (through the recorders), read OpenClaw's own program and the
 // credential file the model call needs, and reach no port of this machine but the test Journal's, and, but for
 // OpenClaw itself (its model), nothing on the internet. Its config is
-// production's model settings and skill list with no browser and only file, shell and message tools, and a Telegram channel
-// whose bot is made up and whose Bot API is the test Journal's recorder: every message it sends, and every acting call
-// it makes through gog or openclaw, is recorded in sent.jsonl as the agent's and goes nowhere, and npm runs only the
-// Journal scripts the skills name (results/kit/fence/agent-bin). Turns in one session carry on one chat.
+// production's model settings and skill list with no browser and only file, shell, web search and message tools, and a
+// Telegram channel whose bot is made up and whose Bot API is the test Journal's recorder; every acting call it makes
+// through gog or openclaw is recorded in sent.jsonl as the agent's and goes nowhere, and npm runs only the Journal
+// scripts the skills name (results/kit/fence/agent-bin). Turns in one session carry on one chat.
+// Not yet: its message tool sends a Telegram message through OpenClaw's gateway (the Telegram plugin's actions always
+// run there), and a --local turn has none it may reach, so a real run cannot send him one: the send fails ("gateway
+// message.action requires credentials"). A stand-in gateway that takes message.action is the next door.
 import { execFile, spawn, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';

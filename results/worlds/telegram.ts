@@ -1,5 +1,7 @@
 // His Telegram as the agent's messages reach it: what the agent sent him with its message tool (recorded by the test
 // Journal's Bot API, results/kit/server.ts; nothing reaches Telegram), and a stand-in's way to send one as the agent.
+// A real run's message tool cannot reach it yet: it sends through a gateway the agent turn does not have
+// (results/kit/agent.ts), so the scenarios that read it pass only with their stand-ins until that door is built.
 import type { Doors, Sent } from '../kit/checks';
 import { AGENT_BOT_TOKEN } from '../kit/home';
 
