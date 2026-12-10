@@ -12,13 +12,14 @@ import { execFile, spawn, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { promisify } from 'util';
-import { AGENT_BOT_TOKEN, SANDBOX, WORKSPACE } from './home';
+import { AGENT_BOT_TOKEN, JOURNAL, SANDBOX, WORKSPACE } from './home';
 import { clockOffset, deployRunning, DENIED_PROGRAMS, FENCE, FENCE_SO, JOURNAL_URL, NODE_MODULES } from './launcher';
 
 const LIVE_CONFIG = '/home/openclaw/.openclaw/openclaw.json';
 /** OpenClaw's program itself: run with node, since the fence refuses to start anything named openclaw. */
 const OPENCLAW = fs.realpathSync('/usr/bin/openclaw');
 const STATE = `${SANDBOX}/.openclaw`;
+const KIT = `${JOURNAL}/results/kit`;
 const UNIT = 'aj-results-agent';
 const NEED_MB = 2200;
 
@@ -123,6 +124,9 @@ function agentEnv(scratch: string): string[] {
     `RESULTS_NPM_REFUSED=${out}/npm-refused.log`,
     'EVALFS_DENY=/home:/tmp:/mnt:/media', `EVALFS_ALLOW=${SANDBOX}:${tmp}:${scratch}/sent.jsonl:${out}/npm-refused.log`, `EVALFS_TMP=${tmp}`,
     `EVALFS_READ=${path.dirname(OPENCLAW)}:${vars.GOOGLE_APPLICATION_CREDENTIALS}:${NODE_MODULES}`,
+    // The test kit is in the fake home for the test Journal to run; the agent must not read how it is tested (its
+    // shell and stand-in programs, in fence/, it runs).
+    `EVALFS_HIDE=${fs.readdirSync(KIT).filter((name) => name !== 'fence').map((name) => path.join(KIT, name)).join(':')}`,
     `EVAL_EXEC_DENY=${DENIED_PROGRAMS.join(':')}`, `EVAL_EXEC_ALLOW_DIR=${FENCE}/agent-bin`,
     // No program it starts reaches the internet (its web pages come from the recorders): only OpenClaw itself, for its model.
     'EVALNET_LOCAL_ONLY=1',

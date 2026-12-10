@@ -96,6 +96,10 @@ try {
   claim('an acting call is recorded with its kind, a read is not', acts.length === 2 && acts[0].kind === 'schedule' && acts[1].kind === 'inbox',
     JSON.stringify(acts));
 
+  // The test kit is in the fake home for the test Journal; the agent cannot read it.
+  const kit = await sh(scratch, `cat ${JOURNAL}/results/kit/checks.ts | head -3; node -e "require('fs').readFileSync('${JOURNAL}/results/kit/server.ts')" && echo read`);
+  claim('the agent cannot read the test kit in the fake home', !kit.out.includes('import ') && !/^read$/m.test(kit.out), kit.out.slice(0, 200));
+
   // The internet: no program the agent starts reaches past this machine; curl and wget open the world's pages only.
   const out = await sh(scratch, 'python3 -c "import socket; socket.create_connection((\'1.1.1.1\', 80), 3)"');
   claim('a program the agent starts does not reach the internet', !out.ok, out.out.slice(0, 200));
