@@ -281,6 +281,7 @@ To turn a result's test off, put `  - disabled YYYY-MM-DD: why` (indented, the d
 - `school.annotation-fresh` My annotation passages are ones no classmate has highlighted, or the plan tells me which overlap.
 - `school.typed-exact` Text the agent types into a homework or web form is exactly what was meant, never doubled.
 - `school.webassign` When I ask for my WebAssign homework, I get that course's assignment list, or I am asked to log in.
+  - disabled 2026-12-10: He no longer has Cengage access (Dec 10 2026), so WebAssign cannot be reached or matched to the real site. Remove this line if he gets access again.
 
 ## Compass
 
