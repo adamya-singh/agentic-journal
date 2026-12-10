@@ -23,7 +23,8 @@ import { JOURNAL_URL, NODE_MODULES, RUNS } from './launcher';
 
 const CHECKOUT = path.resolve(import.meta.dirname, '../..');
 const STANDS = path.join(import.meta.dirname, 'screen-parts');
-const CACHE = path.join(RUNS, 'screen-cache');
+// One cache per checkout: a page built from one worktree's code must never be served to another's check.
+const CACHE = path.join(RUNS, 'screen-cache', createHash('sha1').update(CHECKOUT).digest('hex').slice(0, 10));
 const UNIT = 'aj-results-screen';
 // The browser starts only with this much memory available (MemAvailable; it waits up to a minute for it, else the
 // way is not checked), so a check never pushes the machine, and the OpenClaw gateway on it, into the kernel's OOM
