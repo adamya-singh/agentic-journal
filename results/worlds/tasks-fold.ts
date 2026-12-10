@@ -34,3 +34,21 @@ export async function stillOpen(d: Doors, ids: string[]): Promise<string[]> {
   for (const id of ids) if (await listed(d, id)) open.push(id);
   return open;
 }
+
+/** Ask OpenClaw to fill one task's brief and wait until the fill ends, or until the task is folded away mid-fill. */
+export async function fillOrFold(d: Doors, taskId: string): Promise<void> {
+  await d.post('/api/tasks/brief-agent', { action: 'refresh', taskId });
+  for (let waited = 0; waited < 20 * 60; waited += 2) {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    if (!(await listed(d, taskId))) return;
+    let status: string | undefined;
+    try {
+      status = (await d.get(`/api/tasks/brief?id=${taskId}`)).data.agent?.status;
+    } catch (e) {
+      if (!(await listed(d, taskId))) return;
+      throw e;
+    }
+    if (status === 'done' || status === 'failed') return;
+  }
+  throw new Error('the brief fill never ended');
+}

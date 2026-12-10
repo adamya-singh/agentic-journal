@@ -2,8 +2,7 @@
 // watch the guest talk, then post a reflection on the discussion board. OpenClaw fills both briefs (he presses Refresh
 // on each); once both fills name the same step, the Journal folds the two into one by itself.
 import { expect, SetupFailed, type AgentScenario, type Doors } from '../kit/checks';
-import { briefFill } from '../worlds/agent-tasks';
-import { BOARD, moduleNine, stillOpen, TALK } from '../worlds/tasks-fold';
+import { BOARD, fillOrFold, moduleNine, stillOpen, TALK } from '../worlds/tasks-fold';
 import { listed } from '../worlds/tasks';
 
 type W = Awaited<ReturnType<typeof moduleNine>>;
@@ -20,7 +19,7 @@ export default {
     async journal(d, w) {
       const ids = w.tasks.map((t) => t.id);
       // The Journal may fill (and fold) one by itself first: a task already folded away has no brief to refresh.
-      for (const id of ids) if ((await stillOpen(d, ids)).length > 1 && (await stillOpen(d, [id])).length) await briefFill(d, id);
+      for (const id of ids) if ((await stillOpen(d, ids)).length > 1 && (await stillOpen(d, [id])).length) await fillOrFold(d, id);
       for (let waited = 0; (await stillOpen(d, ids)).length > 1; waited += 2) {
         if (waited > 60) throw new SetupFailed('setup failed at the fold: OpenClaw’s two fills did not both name one step, so the Journal never folded the tasks');
         await sleep(2000);
