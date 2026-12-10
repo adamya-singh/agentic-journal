@@ -508,6 +508,13 @@ input.need{border-color:#e0572a!important;box-shadow:0 0 0 3px rgba(224,87,42,.2
 .mote.ranked{color:rgba(248,232,240,.86)}
 /* A light under the headline, the capture box, the controls, the lifted lead or a slice's name steps back while the camera is home. */
 .sr-sky:not(.zoomed) .mote.veil{opacity:0;pointer-events:none}
+/* A light's name that would lie on a form or on another name runs to the light's left (.west), or, with no room on
+   either side, waits until the light is hovered or focused, or tapped once on a phone (.hush, .peek): engine.ts
+   clearMoteNames. */
+.mote.west:not(:hover):not(:focus-visible) span{left:auto;right:9px;text-align:right}
+.mote.bundle.west:not(:hover):not(:focus-visible) span{right:13px}
+.mote.west:not(:hover):not(:focus-visible) small{left:auto;right:9px;text-align:right}
+.mote.hush:not(:hover):not(:focus-visible):not(.peek) :is(span,small){opacity:0}
 .mote{transition:transform .5s cubic-bezier(.2,.8,.2,1),color .15s ease,opacity .25s ease}
 /* The far side's slices: their names read over the lights, and a faint ray parts one from the next. */
 .farside .sl-subject:not(.off){font-size:11px;opacity:.96;color:#f6eef2;background:rgba(14,12,26,.55);padding:4px 9px}

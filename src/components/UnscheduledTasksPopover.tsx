@@ -101,10 +101,15 @@ export function UnscheduledTasksPopover({
     updatePosition();
     window.addEventListener('resize', updatePosition);
     window.addEventListener('scroll', updatePosition, true);
+    // The page can move under the badge with no scroll or resize: on home the sky above the week loads after it
+    // and pushes it down. The popover follows its badge, so it is never left floating where the badge was.
+    const moved = new ResizeObserver(updatePosition);
+    moved.observe(document.body);
 
     return () => {
       window.removeEventListener('resize', updatePosition);
       window.removeEventListener('scroll', updatePosition, true);
+      moved.disconnect();
     };
   }, [isExpanded, positionHint]);
 
