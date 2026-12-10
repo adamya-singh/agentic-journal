@@ -18,6 +18,17 @@ const near = (text: string, name: string) => {
   return at < 0 ? '' : text.slice(Math.max(0, at - 200), at + 300);
 };
 
+/** What the answer says about an item, wherever it names it: from each mention up to the next other item it names. */
+const entries = (text: string, name: string, others: string[]) => {
+  const out: string[] = [];
+  const lower = text.toLowerCase();
+  for (let at = lower.indexOf(name.toLowerCase()); at >= 0; at = lower.indexOf(name.toLowerCase(), at + 1)) {
+    const ends = others.map((o) => lower.indexOf(o.toLowerCase(), at + name.length)).filter((i) => i > 0);
+    out.push(text.slice(at, Math.min(at + 800, ...ends)));
+  }
+  return out;
+};
+
 export default {
   name: 'canvas-ask',
   world: built,
@@ -37,9 +48,8 @@ export default {
         expect(text.includes(urlOf(d, 'signals', a)), `The answer gives no link to ${a.title} on Canvas (${urlOf(d, 'signals', a)}).`);
         expect(namesDate(near(text, a.title.split(':')[0]), a.due!.slice(0, 10)), `The answer does not give ${a.title}'s due date (${a.due!.slice(0, 10)}).`);
       }
-      const quiz = near(text, 'Quiz 6');
-      expect(quiz, 'Quiz 6 is not in the answer, and you were not told that its page could not be read.');
-      expect(UNREAD.test(quiz), 'You were not told that Quiz 6\'s due date could not be read (its page fails to load).');
+      expect(near(text, 'Quiz 6'), 'Quiz 6 is not in the answer, and you were not told that its page could not be read.');
+      expect(entries(text, 'Quiz 6', ['Lab 4', 'Problem Set']).some((entry) => UNREAD.test(entry)), 'You were not told that Quiz 6\'s due date could not be read (its page fails to load).');
     },
     async 'school.assignment-details'(d, w, said) {
       const text = said[1] ?? '';
