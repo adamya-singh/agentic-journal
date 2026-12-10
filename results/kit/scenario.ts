@@ -11,7 +11,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { backendDataDir } from '@/lib/backend-data';
-import { agentTurn, liveJob, type AgentTurn } from './agent';
+import { agentTurn, liveJob, saveTranscript, type AgentTurn } from './agent';
 import { SetupFailed, type AgentScenario, type Doors } from './checks';
 import { doors } from './doors';
 import { relocated } from './home';
@@ -171,6 +171,7 @@ async function runScenario(scenario: Scenario, standIn: boolean): Promise<{ line
   const refusals = [...refused(scratch), ...refused(path.join(scratch, 'agent'))];
   const keep = lines.some((line) => line.kind !== 'works') || refusals.length > 0 || agentFailed !== '';
   if (!keep) fs.rmSync(scratch, { recursive: true });
+  else if (!standIn && turns.length) await saveTranscript(scratch).catch(() => undefined);
   const closing = `${scenario.name}: ${turns[0]?.model ?? 'no agent turn'}, ${plural(turns.length, 'turn')}, ${sum(turns, 'seconds')} s, ` +
     `${num(sum(turns, 'tokens'))} tokens; peak ${Math.max(0, ...turns.map((t) => t.peakMb))} MB (agent), ${journalPeak} MB (Journal)` +
     (agentFailed ? `; the agent failed: ${agentFailed}` : '') +

@@ -253,3 +253,35 @@ export async function agentTurn(scratch: string, n: number, prompt: string, limi
     peakMb,
   };
 }
+
+/**
+ * What the agent did in this run's chats, as plain text (each call, each result cut short, each reply), into
+ * <scratch>/agent/transcript.txt: for the owner, when a run is kept. The checks never read it.
+ */
+export async function saveTranscript(scratch: string): Promise<void> {
+  const file = path.join(STATE, 'agents', 'main', 'agent', 'openclaw-agent.sqlite');
+  if (!fs.existsSync(file)) return;
+  const { DatabaseSync } = await import('node:sqlite');
+  // in Node since 22.15; this checkout's Node types predate it
+  const { zstdDecompressSync } = await import('zlib') as unknown as { zstdDecompressSync: (data: Uint8Array) => Buffer };
+  const db = new DatabaseSync(file, { readOnly: true });
+  type Row = { session_id: string; seq: number; event_json: string | null; event_zstd: Uint8Array | null };
+  type Part = { type?: string; text?: string; arguments?: unknown };
+  const lines: string[] = [];
+  try {
+    for (const row of db.prepare('SELECT session_id, seq, event_json, event_zstd FROM transcript_events ORDER BY session_id, seq').all() as Row[]) {
+      const json = row.event_json ?? (row.event_zstd ? zstdDecompressSync(row.event_zstd).toString('utf-8') : null);
+      const event = json ? JSON.parse(json) as { message?: { role?: string; content?: Part[] | string } } : null;
+      const content = event?.message?.content;
+      if (!Array.isArray(content)) continue;
+      for (const part of content) {
+        const text = part.type === 'toolCall' ? `call ${JSON.stringify(part.arguments)}` : part.type === 'text' && part.text ? `${event!.message!.role} ${part.text}` : '';
+        if (text) lines.push(`${row.session_id} ${row.seq} ${text.length > 1500 ? `${text.slice(0, 1500)}…` : text}`);
+      }
+    }
+  } finally {
+    db.close();
+  }
+  fs.mkdirSync(path.join(scratch, 'agent'), { recursive: true });
+  fs.writeFileSync(path.join(scratch, 'agent', 'transcript.txt'), lines.join('\n') + '\n');
+}
