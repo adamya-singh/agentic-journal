@@ -553,7 +553,7 @@ function TaskList({
                   {isCollapsed ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                 </button>
               )}
-              <span className="text-gray-400 dark:text-gray-500 mr-2">{index + 1}.</span>
+              <span className="text-gray-400 mr-2">{index + 1}.</span>
               <TaskTextWithProjectBadges text={task.text} projects={task.projects} />
               {task.isDaily && (
                 <span className="ml-2 inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-purple-100 dark:bg-purple-900/50 text-purple-700 dark:text-purple-300" title="Daily recurring task">
@@ -564,7 +564,7 @@ function TaskList({
                 </span>
               )}
               {formatTaskDueLabel(task) && (
-                <span className="ml-2 text-xs text-gray-400 dark:text-gray-500">
+                <span className="ml-2 text-xs text-gray-400">
                   ({formatTaskDueLabel(task)})
                 </span>
               )}
@@ -936,7 +936,7 @@ function TodayTaskList({ title, expandToFit = false, tasks, automaticTasks = [],
               </span>
             )}
             {formatTaskDueLabel(task) && (
-              <span className={`ml-2 text-xs ${task.completed ? 'text-gray-300 dark:text-gray-600' : 'text-gray-400 dark:text-gray-500'}`}>
+              <span className={`ml-2 text-xs ${task.completed ? 'text-gray-300 dark:text-gray-600' : 'text-gray-400'}`}>
                 ({formatTaskDueLabel(task)})
               </span>
             )}

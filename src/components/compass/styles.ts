@@ -122,7 +122,7 @@ export const CP_CSS = `
 .cp-chip{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 9px;border-radius:999px;border:1px solid var(--bf-rule-2);font:500 11px var(--bf-mono);color:var(--bf-ink-2);background:var(--bf-paper);white-space:nowrap}
 .cp-chip.file{color:var(--bf-ink);border-color:var(--bf-sun-3);background:var(--bf-glow)}
 .cp-chip.warn{color:var(--cp-warn);border-color:currentColor;background:var(--cp-warn-bg)}
-.cp-chip.off{opacity:.45;border-style:dashed}
+.cp-chip.off{color:var(--bf-ink-3);background:transparent;border-style:dashed}
 .cp-chiprow{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .cp-chiprow .r{margin-left:auto}
 .cp-path{font:11px var(--bf-mono);color:var(--bf-ink-3);overflow-wrap:anywhere}

@@ -985,14 +985,14 @@ export default function BookmarksPage() {
               </p>
               {collectionTotal ? (
                 <button
-                  className={`${button} mt-5 text-indigo-600`}
+                  className={`${button} mt-5 text-indigo-600 dark:text-indigo-300`}
                   onClick={() => setFilters({ ...emptyFilters, sort: filters.sort })}
                 >
                   Show all bookmarks
                 </button>
               ) : (
                 <button
-                  className={`${button} mt-5 text-indigo-600`}
+                  className={`${button} mt-5 text-indigo-600 dark:text-indigo-300`}
                   onClick={() => setSettingsOpen(true)}
                 >
                   Set up your collection <ArrowUpRight size={15} />
