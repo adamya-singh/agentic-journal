@@ -9,7 +9,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-const HOME = os.homedir();
+// From the user database, not $HOME: a test Journal runs with its fake home as $HOME.
+const HOME = os.userInfo().homedir;
 const slotSetting = process.env.AJ_RESULTS_SLOT;
 if (slotSetting !== undefined && !/^([1-9]|[12]\d|3[0-2])$/.test(slotSetting)) throw new Error(`AJ_RESULTS_SLOT=${slotSetting}: not a slot number from 1 to 32`);
 /** This run's slot, or null on the laptop. */
@@ -45,6 +46,17 @@ export const OPENCLAW_PATH = SLOT === null ? '/usr/bin/openclaw' : path.join(ROO
 export const NODE = SLOT === null ? '/usr/bin/node' : path.join(ROOT, 'node', 'bin', 'node');
 /** On the PC, node's folder, which fenced programs may read and find on their PATH (none on the laptop: /usr/bin). */
 export const NODE_DIR = SLOT === null ? null : path.dirname(NODE);
+/** What a test Journal is told of its slot (it runs with a clean environment), so the kit it runs finds its own fake home. */
+export const slotEnv = () => (SLOT === null ? [] : [`AJ_RESULTS_SLOT=${SLOT}`, `AJ_RESULTS_LIVE_HOME=${LIVE_HOME}`]);
+/**
+ * What every fenced program may read beyond the laptop's rules, on a machine whose files differ: node's folder, and the
+ * resolver's settings where /etc/resolv.conf is a link under a refused folder (WSL: /mnt/wsl/resolv.conf), without
+ * which no name resolves, the model's included. None on the laptop.
+ */
+export const FENCE_READS = [
+  ...(NODE_DIR ? [NODE_DIR] : []),
+  ...[fs.realpathSync('/etc/resolv.conf')].filter((file) => /^\/(home|tmp|mnt|media)\//.test(file)),
+];
 /** PATH with node's folder first, on the PC. */
 export const withNode = (pathList: string) => (NODE_DIR ? `${NODE_DIR}:${pathList}` : pathList);
 

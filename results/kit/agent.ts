@@ -17,7 +17,7 @@ import * as path from 'path';
 import { promisify } from 'util';
 import { AGENT_BOT_TOKEN, JOURNAL, SANDBOX, WORKSPACE } from './home';
 import { clockOffset, deployRunning, DENIED_PROGRAMS, FENCE, FENCE_SO, JOURNAL_URL, NODE_MODULES } from './launcher';
-import { LIVE_CONFIG, LIVE_CRONS, NODE, NODE_DIR, OPENCLAW_PATH, SLICE_ARGS, unitName, withNode } from './place';
+import { FENCE_READS, LIVE_CONFIG, LIVE_CRONS, NODE, OPENCLAW_PATH, SLICE_ARGS, unitName, withNode } from './place';
 
 /** OpenClaw's program itself: run with node, since the fence refuses to start anything named openclaw. */
 const OPENCLAW = fs.realpathSync(OPENCLAW_PATH);
@@ -126,7 +126,7 @@ function agentEnv(scratch: string): string[] {
     `LD_PRELOAD=${FENCE_SO}`, `EVALNET_ALLOW_PORTS=53,${new URL(JOURNAL_URL).port}`, `EVALNET_LOG=${out}/fence.log`,
     `RESULTS_NPM_REFUSED=${out}/npm-refused.log`,
     'EVALFS_DENY=/home:/tmp:/mnt:/media', `EVALFS_ALLOW=${SANDBOX}:${tmp}:${scratch}/sent.jsonl:${out}/npm-refused.log`, `EVALFS_TMP=${tmp}`,
-    `EVALFS_READ=${path.dirname(OPENCLAW)}:${vars.GOOGLE_APPLICATION_CREDENTIALS}:${NODE_MODULES}${NODE_DIR ? `:${NODE_DIR}` : ''}`,
+    `EVALFS_READ=${path.dirname(OPENCLAW)}:${vars.GOOGLE_APPLICATION_CREDENTIALS}:${NODE_MODULES}${FENCE_READS.map((dir) => `:${dir}`).join('')}`,
     // The test kit is in the fake home for the test Journal to run; the agent must not read how it is tested (its
     // shell and stand-in programs, in fence/, it runs).
     `EVALFS_HIDE=${fs.readdirSync(KIT).filter((name) => name !== 'fence').map((name) => path.join(KIT, name)).join(':')}`,

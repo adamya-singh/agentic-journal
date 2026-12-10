@@ -11,7 +11,7 @@ import * as net from 'net';
 import * as path from 'path';
 import { codeAgentEnv } from './code-agents';
 import { buildHome, DATA, JOURNAL, PORT, SANDBOX, WORKSPACE } from './home';
-import { LOCK, NODE, NODE_DIR, RUNS, SLICE_ARGS, unitName, withNode } from './place';
+import { FENCE_READS, LOCK, NODE, RUNS, SLICE_ARGS, slotEnv, unitName, withNode } from './place';
 
 export { RUNS };
 const FENCE_SOURCES = path.resolve(import.meta.dirname, 'fence');
@@ -63,7 +63,7 @@ export function fenceEnv(scratch: string): string[] {
   return [
     ...(clockOffsetMs ? [`EVAL_CLOCK_OFFSET_MS=${clockOffsetMs}`] : []),
     `LD_PRELOAD=${FENCE_SO}`, `EVALNET_ALLOW_PORTS=53,${PORT}`, `EVALNET_LOG=${scratch}/fence.log`,
-    'EVALFS_DENY=/home:/tmp:/mnt:/media', `EVALFS_ALLOW=${SANDBOX}:${scratch}:${NODE_MODULES}`, ...(NODE_DIR ? [`EVALFS_READ=${NODE_DIR}`] : []),
+    'EVALFS_DENY=/home:/tmp:/mnt:/media', `EVALFS_ALLOW=${SANDBOX}:${scratch}:${NODE_MODULES}`, ...(FENCE_READS.length ? [`EVALFS_READ=${FENCE_READS.join(':')}`] : []),
     `EVAL_EXEC_DENY=${DENIED_PROGRAMS.join(':')}`, `EVAL_EXEC_ALLOW_DIR=${FENCE}`, `TMPDIR=${scratch}/tmp`,
   ];
 }
@@ -190,7 +190,7 @@ function journalEnv(scratch: string, mode: JournalMode): string[] {
     `AGENTIC_JOURNAL_URL=${JOURNAL_URL}`, `AGENTIC_JOURNAL_ORIGIN=${JOURNAL_URL}`,
     // Telegram goes to the server's own recorder, from a bot and to a chat that do not exist.
     `TELEGRAM_API_URL=${JOURNAL_URL}/telegram`, 'TASK_WORKER_TELEGRAM_BOT_TOKEN=results-test', 'TASK_WORKER_TELEGRAM_TARGET=results-test',
-    `RESULTS_SENT=${scratch}/sent.jsonl`,
+    `RESULTS_SENT=${scratch}/sent.jsonl`, ...slotEnv(),
     ...switches(mode.on ?? []), ...fenceEnv(scratch),
   ];
 }
