@@ -18,6 +18,24 @@ const STUCK_MS = 3 * DAY_MS;
 const IMDB_WITHIN_MS = 7 * DAY_MS;
 /** The X refresh is due 3 days after the last one and runs at the next Action Cards pass (7:30 or 17:30). */
 const BOOKMARKS_WITHIN_MS = 4 * DAY_MS;
+/**
+ * The acquisition worker asks Jellyfin what the PS4 plays by default every 10 minutes (src/lib/media/subtitle-text.ts);
+ * a reading older than two hours says the worker is not running.
+ */
+const SUBTITLES_READ_WITHIN_MS = 2 * HOUR_MS;
+/**
+ * A new download is read into text within its first passes (about a minute per episode, ten for a film, one file at
+ * a time); one that still plays pictures six hours after it landed on disk was not.
+ */
+const SUBTITLES_GRACE_MS = 6 * HOUR_MS;
+
+/**
+ * media/subtitles.json (src/lib/media/subtitle-text.ts): what Jellyfin plays by default for the PS4 user, as the
+ * acquisition worker last read it. `picture` is every file whose default subtitle is a picture, with when it landed.
+ */
+interface SubtitlesFile {
+  jellyfin?: { at: string; files: number; picture: { rel: string; title: string; mtime?: string }[] };
+}
 
 /** media/youtube.json (src/lib/media/youtube-store.ts): when the last sync finished. */
 interface YouTubeFile { lastSyncAt?: string }
@@ -147,6 +165,34 @@ export const checks: LiveCheck[] = [
       }
       if (short.length) return { state: 'arriving', detail: `${names(short.map((r) => r.title))} on the way; none older than 3 days.` };
       return { state: 'arriving', detail: 'Everything marked for download is on disk.' };
+    },
+  },
+  {
+    // Jellyfin's own answer, not the worker's record of what it wrote: the default subtitle stream of each file it
+    // lists for the PS4 user (MediaSources[].DefaultSubtitleStreamIndex), kept by the worker only when it is a picture.
+    result: 'media.subtitles-text',
+    check(ctx) {
+      const read = ctx.json<SubtitlesFile>('media/subtitles.json')?.jellyfin;
+      if (!read) return null;
+      if (ctx.now.getTime() - Date.parse(read.at) > SUBTITLES_READ_WITHIN_MS) {
+        return { state: 'unknown', detail: `What the PS4 plays by default was last read ${day(read.at)}; is the acquisition worker running?` };
+      }
+      const landed = (p: { mtime?: string }) => (p.mtime ? Date.parse(p.mtime) : 0);
+      const late = read.picture.filter((p) => ctx.now.getTime() - landed(p) > SUBTITLES_GRACE_MS);
+      const fresh = read.picture.length - late.length;
+      if (late.length) {
+        const byTitle = new Map<string, number>();
+        for (const p of late) byTitle.set(p.title, (byTitle.get(p.title) ?? 0) + 1);
+        const titles = [...byTitle].map(([title, n]) => (n > 1 ? `${title} (${n})` : title));
+        const since = oldest(late.map((p) => p.mtime ?? read.at));
+        return {
+          state: 'not-arriving',
+          detail: `${plural(late.length, 'file')} ${late.length === 1 ? 'plays' : 'play'} picture subtitles on the PS4: ${names(titles)}.`,
+          since: after(since, SUBTITLES_GRACE_MS),
+        };
+      }
+      const reading = fresh ? `; ${plural(fresh, 'new download')} being read` : '';
+      return { state: 'arriving', detail: `None of ${plural(read.files, 'file')} plays picture subtitles on the PS4${reading}.`, lastArrivedAt: read.at };
     },
   },
   {

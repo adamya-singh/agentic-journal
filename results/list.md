@@ -348,6 +348,7 @@ A line is `- \`area.name\` sentence`. The name never changes once a check uses i
 - `media.tbpn` The TBPN page plays my oldest unfinished episode from the last 60 days.
 - `media.layout` On Media nothing overlaps.
 - `media.playback` A library title plays directly, with subtitles.
+- `media.subtitles-text` Nothing on disk plays with picture subtitles on the PS4: a download whose English subtitles are pictures gets English text subtitles as its default.
 - `media.drive-gone` When the media drive disappears the downloads stop, and they come back with it.
 - `media.bookmarks-sync` My X bookmarks have synced in the last few days.
 - `media.bookmarks-keep-old` A bookmark import keeps the folder's older posts.

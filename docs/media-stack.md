@@ -74,6 +74,19 @@ journalctl -u agentic-journal-acquisition-worker -n 50
 npm run media:stack -- status
 ```
 
+### Text subtitles for picture subtitles
+
+The PS4's Jellyfin client (Switchfin) shows a blue screen when the subtitle it plays is a Blu-ray picture subtitle (PGS). The acquisition worker therefore runs a second loop beside its 30-second reconcile (`src/lib/media/subtitle-text.ts`). Every minute it looks at each video under `<dataRoot>/library` that it has not seen at its current size and mtime. When the default subtitle is a picture, or the only English subtitles are pictures, it reads the English PGS track into text. It prefers a full track over a signs-and-songs one, and then the track with the most cues. It saves the text beside the video as `<video name>.en.default.srt` with the disc's cue times, then asks Jellyfin to refresh that item and checks that the new track is listed. When the file has an English text track inside it, that track is copied out instead. Reading runs one file at a time in a niced child process (`scripts/media-subtitles.ts read`) with Tesseract (`tesseract.js` and the English model from `@tesseract.js-data/eng`, both in `node_modules`, so nothing is fetched). It takes about half a second a cue and about 220 MB of memory, and gets half the video's running time, at least 20 minutes.
+
+Outcomes are kept in `media/subtitles.json` under the data folder: `text` (nothing plays as a picture), `made`, `unreadable` (a picture default with no English PGS track; also logged to the worker's journal), or `failed` with the reason, retried after 1, 6, 24, 72 and then 168 hours. The step never changes a video, never writes over a subtitle file it did not write, and removes its own file when the video goes or changes. With the media drive missing it does nothing. Every ten minutes it also records which files Jellyfin would play with a picture by default for the `ps4` user; the `media.subtitles-text` live result reads that.
+
+```bash
+node scripts/media-subtitles.ts pass --reads 0          # look and record only; writes nothing beside a video
+node scripts/media-subtitles.ts file "shows/Show/Season 1/S01E01 - Name.mkv"   # read one file again from scratch
+```
+
+Run them as `openclaw` from the deployed checkout. `file` takes the path under `<dataRoot>/library`, forgets the file's record, removes the subtitle file the step made for it, and reads it again. While the worker is in the middle of its own pass they stop with `Media is busy`; run them again a little later.
+
 The normal Journal deployment installs and restarts its acquisition workers. Container and host setup are managed separately with `install-media-stack.sh`. To update images, back up private configurations, run `media:stack -- lock-images`, review the changed digests, run `up`, then run the live smoke test. Retain the previous image lock for rollback. Restart all VPN services together after recreating Gluetun so qBittorrent joins the current network namespace.
 
 ## Move media to an external drive

@@ -1,6 +1,11 @@
 // Worlds for the Media results, built through doors only: feed items go in as the Feed Curator adds them
-// (`npm run -s media -- feed-add --file items.json`), from made-up channels.
+// (`npm run -s media -- feed-add --file items.json`), from made-up channels. A download lands on the media drive
+// as the downloader leaves it, a made-up video file, since no door of the Journal's puts one there.
+import * as fs from 'fs';
+import * as path from 'path';
+import { pictureSubtitleVideo, type FixtureTrack } from '../../scripts/fixtures/picture-subtitles';
 import { world, type Doors } from '../kit/checks';
+import { SANDBOX } from '../kit/home';
 
 type Lens = 'long' | 'taste';
 type Card = { id: string };
@@ -43,3 +48,26 @@ export const pretrainAndUnwind = world(async (d) => {
   await curatorAdds(d, [video('grimwood001', 'Grimwood Talks', 0.6), video('grimwood009', 'Grimwood Talks', 0.6, 'taste')]);
   return { clip: 'yt:grimwood009' };
 });
+
+/**
+ * The test Journal's media drive: its stack settings are the defaults (MEDIA_STACK_CONFIG names no file), so the
+ * drive is ~/media-stack/data in the fake home, known by the default storage marker.
+ */
+export const MEDIA_DRIVE = `${SANDBOX}/media-stack/data`;
+
+/**
+ * A download lands on the media drive: a video at `rel` under its library carrying these picture subtitle tracks
+ * (made-up lines drawn and encoded as PGS by scripts/fixtures/picture-subtitles.ts). The downloader, not the Journal,
+ * puts files there, so the world writes it as a finished import would be. Returns where the video is.
+ */
+export const pictureDownload = (rel: string, tracks: FixtureTrack[]) =>
+  world(async () => {
+    fs.mkdirSync(MEDIA_DRIVE, { recursive: true });
+    fs.writeFileSync(path.join(MEDIA_DRIVE, '.journal-storage'), 'agentic-journal-media-v1\n');
+    const video = path.join(MEDIA_DRIVE, 'library', rel);
+    pictureSubtitleVideo(video, tracks);
+    // Finished ten minutes ago: a file still changing is left until it holds still.
+    const landed = new Date(Date.now() - 10 * 60_000);
+    fs.utimesSync(video, landed, landed);
+    return { video };
+  });

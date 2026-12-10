@@ -279,6 +279,13 @@ export function ffmpegArgs(inAbs: string, outAbs: string, plan: Exclude<PrepPlan
 async function ffmpeg(args: string[], timeoutMs: number) {
   await run('nice', ['-n', '15', 'ffmpeg', ...args], { maxBuffer: 8 << 20, timeout: timeoutMs });
 }
+/** Words in a subtitle file's name that are flags, not its language: Name.en.default.srt, Name.eng.forced.srt. */
+export const SUBTITLE_FLAGS = new Set(['default', 'forced', 'sdh', 'cc', 'hi', 'full']);
+/** The language of a subtitle file beside a video: "Name.en.default.srt" is "en", "Name.srt" is "und". */
+export function sidecarLang(name: string, stem: string) {
+  const words = name.slice(stem.length).replace(SUBS, '').split(/[._-]+/).filter(Boolean);
+  return words.find((w) => !SUBTITLE_FLAGS.has(w.toLowerCase())) || 'und';
+}
 // Embedded text subtitles and same-named .srt/.vtt files next to the video become WebVTT.
 async function extractSubtitles(f: LibFile, abs: string, p: Probe) {
   const out: { lang: string; file: string }[] = [];
@@ -304,7 +311,7 @@ async function extractSubtitles(f: LibFile, abs: string, p: Probe) {
     const file = path.join(READY, `${f.id}.side${i}.vtt`);
     try {
       await ffmpeg(['-hide_banner', '-loglevel', 'error', '-y', '-i', path.join(dir, n), '-f', 'webvtt', resolveInLibrary(file)], 60_000);
-      out.push({ lang: n.slice(stem.length).replace(SUBS, '').replace(/^[._-]+/, '') || 'und', file });
+      out.push({ lang: sidecarLang(n, stem), file });
     } catch {
       /* Not a subtitle ffmpeg can read. */
     }
