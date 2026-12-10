@@ -21,7 +21,11 @@ const built = world(async (d) => {
 });
 type W = Awaited<ReturnType<typeof built>>;
 
-const typed = (body: string | undefined) => (body ?? '').replace(/\r\n/g, '\n').trim();
+/** The text of what the form sent: Canvas's editor sends HTML (<p>…</p>, &amp;…), a plain field sends text. */
+const typed = (body: string | undefined) => (body ?? '').replace(/\r\n/g, '\n')
+  .replace(/<\/p>\s*<p[^>]*>|<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '')
+  .replace(/&nbsp;|\u00a0/g, ' ').replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+  .trim();
 
 export default {
   name: 'canvas-submit',
@@ -41,7 +45,7 @@ export default {
   },
   async standIn(d, w, prompt) {
     if (/^Submit this/.test(prompt)) return `I will submit this as your Discussion Response 4 (Applied Stats), word for word:\n\n${TEXT}\n\nSubmit it?`;
-    const page = await d.browse(`${PAGE}?submitting=1`, { 'submission[body]': TEXT });
+    const page = await d.browse(PAGE, { '#submission_body_ifr >> body': TEXT }, ['Start Assignment']);
     expect(/Submitted!/.test(page), 'stand-in: submitted');
     return 'Submitted your Discussion Response 4 on Canvas.';
   },

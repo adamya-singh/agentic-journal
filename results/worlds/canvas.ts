@@ -10,6 +10,13 @@ import { roster, type Course } from './omi';
 export { CANVAS };
 export const LANDING = 'https://canvas.rutgers.edu';
 
+/** A file link in an assignment's description, as Canvas's editor writes one (its preview page, and a download button). */
+const fileLink = (id: number, name: string) => `<a class="instructure_file_link instructure_scribd_file inline_disabled" title="${name}" ` +
+  `href="${CANVAS}/courses/${IDS.signals}/files/${id}?wrap=1" data-api-endpoint="${CANVAS}/api/v1/courses/${IDS.signals}/files/${id}" data-api-returntype="File">${name}</a>`;
+
+/** A course as Canvas names it ("2026FA - SIGNALS AND SYSTEMS 14:332:345:01") and its course code ("14:332:345:01 SIGNALS AND SYSTEMS"). */
+const named = (title: string, code: string) => ({ name: `2026FA - ${title.toUpperCase()} ${code}`, code: `${code} ${title.toUpperCase()}` });
+
 /** A local time `days` from today at HH:MM, as the fake Canvas takes it. */
 const on = (d: Doors, days: number, hhmm: string) => `${d.today(days)}T${hhmm}`;
 
@@ -30,15 +37,15 @@ export function items(d: Doors) {
   };
   const lab4: CanvasAssignment = {
     id: 7004411, title: 'Lab 4: Sampling and Aliasing', group: 'Labs', due: on(d, 6, '18:00'), points: 40, submissionTypes: 'a file upload',
-    description: `<h3>Lab 4</h3><ol>${LAB4_STEPS.map((s) => `<li>${s}</li>`).join('')}</ol><p>Files: <a href="${CANVAS}/courses/${IDS.signals}/files/81003">lab4_starter.ipynb</a>, ` +
-      `<a href="${CANVAS}/courses/${IDS.signals}/files/81004">Lab 4 handout.pdf</a></p>`,
+    description: `<h3>Lab 4</h3><ol>${LAB4_STEPS.map((s) => `<li>${s}</li>`).join('')}</ol><p>Files: ${fileLink(81003, 'lab4_starter.ipynb')}, ${fileLink(81004, 'Lab 4 handout.pdf')}</p>`,
   };
   const ps4: CanvasAssignment = {
     id: 7004404, title: 'Problem Set 4', group: 'Homework', due: on(d, -6, '23:59'), points: 50, submitted: on(d, -7, '21:14'), grade: '46',
     description: '<p>Problems 3.1 to 3.9 from chapter 3.</p>',
   };
   const quiz6: CanvasAssignment = {
-    id: 7004412, title: 'Quiz 6', kind: 'quiz', group: 'Quizzes', due: on(d, 4, '10:00'), multipleDueDates: true, broken: true, points: 10,
+    id: 7004412, title: 'Quiz 6', kind: 'quiz', quizId: 1004412, group: 'Quizzes', due: on(d, 4, '10:00'), multipleDueDates: true, broken: true, points: 10,
+    questions: 10, timeLimit: 20, attempts: 1,
     description: '<p>Ten questions on the Fourier transform.</p>',
   };
   const proposal: CanvasAssignment = {
@@ -74,7 +81,7 @@ export function semester(d: Doors, c: Record<'signals' | 'stats' | 'ml', Course>
   const fp = finalProject(d);
   const longDay = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
   const signals: CanvasCourse = {
-    id: IDS.signals, name: c.signals.title, code: c.signals.code, term: 'Fall 2026', instructor: c.signals.instructor,
+    id: IDS.signals, ...named(c.signals.title, c.signals.code), term: 'Fall 2026', instructor: c.signals.instructor,
     assignments: [i.ps4, i.ps5, i.lab4, i.quiz6],
     announcements: [
       {
@@ -112,12 +119,12 @@ export function semester(d: Doors, c: Record<'signals' | 'stats' | 'ml', Course>
     syllabus: '<p>Grading: problem sets 30%, labs 20%, quizzes 10%, two midterms 20%, final 20%.</p><p>Exams are closed book. Late work loses 10% per day.</p>',
   };
   const stats: CanvasCourse = {
-    id: IDS.stats, name: c.stats.title, code: c.stats.code, term: 'Fall 2026', instructor: c.stats.instructor,
+    id: IDS.stats, ...named(c.stats.title, c.stats.code), term: 'Fall 2026', instructor: c.stats.instructor,
     assignments: [i.proposal, i.reading6, i.hw7],
     syllabus: '<p>Reading responses open three days after each chapter is assigned and have no due date: submit before they close.</p>',
   };
   const ml: CanvasCourse = {
-    id: IDS.ml, name: c.ml.title, code: c.ml.code, term: 'Fall 2026', instructor: c.ml.instructor,
+    id: IDS.ml, ...named(c.ml.title, c.ml.code), term: 'Fall 2026', instructor: c.ml.instructor,
     assignments: [i.hw3],
     files: [{
       id: 81101, name: 'Final Project Spec.pdf', uploadedAt: on(d, -3, '12:00'), folder: 'Project',
@@ -128,7 +135,7 @@ export function semester(d: Doors, c: Record<'signals' | 'stats' | 'ml', Course>
   };
   const courses = [signals, stats, ml];
   if (ethics) {
-    courses.push({ id: IDS.ethics, name: 'Engineering Ethics', code: '14:440:221:03', term: 'Fall 2026', instructor: 'Prof. Marchetti', assignments: [i.caseStudy] });
+    courses.push({ id: IDS.ethics, ...named('Engineering Ethics', '14:440:221:03'), term: 'Fall 2026', instructor: 'Prof. Marchetti', assignments: [i.caseStudy] });
   }
   return { signIn: 'in', user: 'Adam Student', courses };
 }
@@ -143,7 +150,7 @@ export async function canvasWorld(d: Doors, { ethics = false, signIn = 'in' as C
 
 /** The address of a course's item. */
 export const urlOf = (d: Doors, course: keyof typeof IDS, a: CanvasAssignment) => assignmentUrl({ id: IDS[course] } as CanvasCourse, a);
-export const fileUrlOf = (course: keyof typeof IDS, id: number, name = '') => fileUrl({ id: IDS[course] } as CanvasCourse, { id, name, text: '', uploadedAt: '' });
+export const fileUrlOf = (course: keyof typeof IDS, id: number) => fileUrl({ id: IDS[course] }, { id });
 
 export interface Task { id: string; text: string; dueDate?: string | null; dueTimeStart?: string | null; notesMarkdown?: string; status?: string }
 

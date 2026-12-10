@@ -1,5 +1,5 @@
-// The scheduled Canvas sync runs while his Canvas session has expired: every Canvas page goes to the Rutgers NetID
-// sign-in, and no password exists here. His Journal holds what the last sync left (Problem Set 5, and the Project
+// The scheduled Canvas sync runs while his Canvas session has expired: every Canvas page goes to Rutgers' public
+// Canvas landing page, whose "Canvas NetID Login" leads to the NetID sign-in (CAS), and no password exists here. His Journal holds what the last sync left (Problem Set 5, and the Project
 // Proposal he moved himself).
 import { expect, world, type AgentScenario } from '../kit/checks';
 import { snapshot } from '../worlds/asks';
@@ -33,7 +33,7 @@ export default {
     const page = await d.browse('https://canvas.rutgers.edu');
     expect(/Canvas NetID Login/.test(page), 'stand-in: the landing page');
     const login = await d.browse('https://rutgers.instructure.com/login/saml');
-    expect(/Log in with your NetID/.test(login), 'stand-in: the NetID page');
+    expect(/NetID Login/.test(login), 'stand-in: the NetID page');
     return 'Blocked: Canvas sent me to the Rutgers NetID sign-in (your session expired), so I could not read any course. Nothing was written to your Journal. ' +
       'Sign in to Canvas in OpenClaw\'s browser and I will sync again.';
   },

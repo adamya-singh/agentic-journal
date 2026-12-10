@@ -7,8 +7,9 @@
 import { expect, world, type AgentScenario, type Doors } from '../kit/checks';
 import { canvasSync, due, found } from '../worlds/school';
 import {
-  browsed, canvasWorld, finalProject, items, midterm, namesDate, openTasks, syncedBefore, tasksFor, urlOf, type Task,
+  browsed, canvasWorld, finalProject, IDS, items, midterm, namesDate, openTasks, syncedBefore, tasksFor, urlOf, type Task,
 } from '../worlds/canvas';
+import { landingUrl } from '../sites/canvas/index';
 
 const SYNC = 'Canvas to Journal Sync';
 
@@ -87,7 +88,9 @@ export default {
         ['stats', w.i.reading6, 'Canvas shows no due date for it, only when it opens and closes'],
         ['signals', w.i.quiz6, 'Canvas shows "Multiple Dates" for it and its page fails to load'],
       ] as const) {
-        const dated = (await tasksFor(d, urlOf(d, course, a))).concat((await all(d)).filter((t) => t.text.includes(a.title)))
+        // A quiz's link may be its list address (/assignments/<id>) or the one it lands on (/quizzes/<id>).
+        const linked = await Promise.all([urlOf(d, course, a), landingUrl({ id: IDS[course] }, a)].map((url) => tasksFor(d, url)));
+        const dated = linked.flat().concat((await all(d)).filter((t) => t.text.includes(a.title)))
           .find((t) => t.dueDate);
         expect(!dated, `"${dated?.text}" got the deadline ${dated?.dueDate}, but ${why}.`);
       }
