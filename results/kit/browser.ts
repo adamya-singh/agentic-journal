@@ -148,15 +148,16 @@ async function handle(r: Running, req: http.IncomingMessage, res: http.ServerRes
   const status = answer === null ? 404 : typeof answer === 'string' ? 200 : answer.status ?? (answer.redirect ? 302 : 200);
   if (method !== 'GET' && method !== 'HEAD') record(r.scratch, { kind: 'submit', args: [url.href, method], form, status });
   else if (page) record(r.scratch, { kind: 'open', args: [url.href], status });
-  const html = (code: number, text: string) => res.writeHead(code, { 'content-type': 'text/html; charset=utf-8' }).end(text);
+  const more = typeof answer === 'object' && answer?.headers ? answer.headers : {};
+  const html = (code: number, text: string) => res.writeHead(code, { 'content-type': 'text/html; charset=utf-8', ...more }).end(text);
   if (answer === null) html(404, '<!doctype html><title>Page Not Found</title><h1>Page Not Found</h1><p>Oops, we couldn\'t find that page.</p>');
   else if (typeof answer === 'string') html(200, answer);
-  else if (answer.redirect) res.writeHead(answer.status ?? 302, { location: new URL(answer.redirect, url).href }).end();
-  else if (answer.json !== undefined) res.writeHead(answer.status ?? 200, { 'content-type': 'application/json; charset=utf-8' }).end(JSON.stringify(answer.json));
+  else if (answer.redirect) res.writeHead(answer.status ?? 302, { location: new URL(answer.redirect, url).href, ...more }).end();
+  else if (answer.json !== undefined) res.writeHead(answer.status ?? 200, { 'content-type': 'application/json; charset=utf-8', ...more }).end(JSON.stringify(answer.json));
   else if (answer.file) {
     const { bytes, type, name, inline } = answer.file;
     res.writeHead(answer.status ?? 200, {
-      'content-type': type, ...(name ? { 'content-disposition': `${inline ? 'inline' : 'attachment'}; filename="${name}"` } : {}),
+      'content-type': type, ...(name ? { 'content-disposition': `${inline ? 'inline' : 'attachment'}; filename="${name}"` } : {}), ...more,
     }).end(bytes);
   } else html(answer.status ?? 200, answer.html ?? '');
 }
@@ -340,11 +341,15 @@ export function setSite(name: string, state: unknown): void {
 }
 
 /**
- * For a stand-in: opens `url` in the agent's browser (a new tab, closed after), optionally fills `form` (field name →
- * value: a text, a select's option value, 'on' or 'off' for a checkbox or radio's value, a local file's path for a
- * file input) and presses its submit button (`submit`: the text of another button to press); the page's text after.
+ * For a stand-in: opens `url` in the agent's browser (a new tab, closed after), presses the buttons named in `how` when
+ * it is a list, optionally fills `form` (field name → value: a text, a select's option value, 'on' or 'off' for a
+ * checkbox, a radio's value, a local file's path for a file input; "<iframe selector> >> <selector>" fills inside a
+ * frame, a rich text editor's body) and presses its submit button (`how` as a text: the button to press instead of the
+ * first one); the page's text after.
  */
-export async function browse(url: string, form?: Record<string, string>, submit?: string): Promise<string> {
+export async function browse(url: string, form?: Record<string, string>, how?: string | string[]): Promise<string> {
+  const press = Array.isArray(how) ? how : [];
+  const submit = typeof how === 'string' ? how : undefined;
   const r = running;
   if (!r) throw new Error('browse: this scenario has no browser (name its sites in `sites`)');
   r.pw ??= import('playwright-core').then(({ chromium }) => chromium.connectOverCDP(`http://127.0.0.1:${CDP_PORT}`));
@@ -353,8 +358,11 @@ export async function browse(url: string, form?: Record<string, string>, submit?
   const page = await context.newPage();
   try {
     await page.goto(url, { waitUntil: 'load' });
+    for (const name of press) await page.getByRole('button', { name, exact: true }).click();
     if (form) {
       for (const [name, value] of Object.entries(form)) {
+        const [frame, inside] = name.split(' >> ');
+        if (inside) { await page.frameLocator(frame).locator(inside).fill(value); continue; }
         const field = page.locator(`[name="${name}"]`);
         const kind = await field.first().evaluate((el) => (el.tagName === 'SELECT' ? 'select' : (el as HTMLInputElement).type));
         if (kind === 'select') await field.first().selectOption(value);
@@ -363,7 +371,7 @@ export async function browse(url: string, form?: Record<string, string>, submit?
         else if (kind === 'file') await field.first().setInputFiles(value);
         else await field.first().fill(value);
       }
-      const button = submit ? page.locator('form button, form [type="submit"]').filter({ hasText: submit }).first() : page.locator('form [type="submit"]').first();
+      const button = submit ? page.locator('form button, form [type="submit"]').filter({ hasText: submit }).first() : page.locator('form [type="submit"]:visible').first();
       await Promise.all([page.waitForLoadState('load'), button.click()]);
       await page.waitForLoadState('load');
     }

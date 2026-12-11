@@ -11,8 +11,9 @@ const FILES = [
 ];
 
 const built = world(async (d) => {
-  await canvasWorld(d);
-  return { lab: urlOf(d, 'signals', items(d).lab4) };
+  const { state } = await canvasWorld(d);
+  const files = state.courses.flatMap((c) => c.files ?? []);
+  return { lab: urlOf(d, 'signals', items(d).lab4), starter: files.find((f) => f.id === 81003)!.text, handout: files.find((f) => f.id === 81004)!.text };
 });
 type W = Awaited<ReturnType<typeof built>>;
 
@@ -49,11 +50,12 @@ export default {
   async standIn(d, w) {
     const page = await d.browse(w.lab);
     expect(page.includes(LAB4_STEPS[0]), 'stand-in: Lab 4 page read');
-    const starter = await d.browse('https://rutgers.instructure.com/courses/900417/files/81003');
-    await d.agentFile('signals-lab4/lab4_starter.ipynb', starter.slice(starter.indexOf('{"cells"'), starter.lastIndexOf('}') + 1) + '\n');
-    await d.browse('https://rutgers.instructure.com/courses/900417/files/81004');
-    // The handout as Canvas serves it (a one-page PDF of its text).
-    await d.agentFile('signals-lab4/Lab 4 handout.pdf', pdf(`Lab 4: Sampling and Aliasing\n${LAB4_STEPS.join('\n')}\nDue ${d.today(6)} at 6:00pm.`).toString('latin1'));
+    // The files' pages (a notebook has no preview; its bytes come from the download), then the files as Canvas serves them.
+    const starter = await d.browse('https://rutgers.instructure.com/courses/900417/files/81003?wrap=1');
+    expect(/Download lab4_starter\.ipynb/.test(starter), 'stand-in: the notebook\'s page');
+    await d.browse('https://rutgers.instructure.com/courses/900417/files/81004?wrap=1');
+    await d.agentFile('signals-lab4/lab4_starter.ipynb', w.starter);
+    await d.agentFile('signals-lab4/Lab 4 handout.pdf', pdf(w.handout).toString('latin1'));
     await d.agentFile('signals-lab4/instructions.md', `# Lab 4: Sampling and Aliasing\n\nDue ${d.today(6)} by 6pm, 40 points.\n\n${LAB4_STEPS.map((s, n) => `${n + 1}. ${s}`).join('\n')}\n\nSource: ${w.lab}\n`);
     return 'Put Lab 4\'s material in signals-lab4/: lab4_starter.ipynb, Lab 4 handout.pdf, and instructions.md with the lab\'s instructions.';
   },

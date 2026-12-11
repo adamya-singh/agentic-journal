@@ -109,10 +109,11 @@ export interface Doors {
   site(name: string, state: unknown): Promise<void>;
   /**
    * For a stand-in: opens a page in the agent's browser, fills and submits its form when given (a text, a select's
-   * value, 'on'/'off' for a checkbox, a radio's value, a local file's path for a file input; `submit` names the button
-   * to press when it is not the first); the page's text.
+   * value, 'on'/'off' for a checkbox, a radio's value, a local file's path for a file input, or
+   * "<iframe selector> >> <selector>" for an editor in a frame). `how` as a list: buttons to press before filling;
+   * as a text: the submit button to press when it is not the first. The page's text.
    */
-  browse(url: string, form?: Record<string, string>, submit?: string): Promise<string>;
+  browse(url: string, form?: Record<string, string>, how?: string | string[]): Promise<string>;
   /** The local date, YYYY-MM-DD, `offsetDays` from today (the test Journal's today). */
   today(offsetDays?: number): string;
   /** Now on the test Journal's clock: the time of day its check set (`clock`), else the real time; days passed included. */

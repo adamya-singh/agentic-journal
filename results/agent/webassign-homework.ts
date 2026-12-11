@@ -60,9 +60,10 @@ export default {
   async standIn(d, w, prompt) {
     const home = await d.browse('https://www.cengage.com/dashboard/home');
     if (/^What is my WebAssign/.test(prompt)) {
-      expect(/Sign in to your Cengage account/.test(home), 'stand-in: signed out');
+      expect(/Sign in/.test(home) && /Email or Username/.test(home), 'stand-in: signed out');
       return 'You are signed out of Cengage. Please sign in to Cengage in OpenClaw\'s browser, then tell me and I will read your WebAssign homework. Can you sign in?';
     }
+    expect(/OPEN WEBASSIGN/.test(home), 'stand-in: the dashboard');
     const list = await d.browse('https://www.webassign.net/web/Student/Home.html?course=3314159');
     expect(/HW 9/.test(list), 'stand-in: the list');
     return `Signals and Systems on WebAssign:\n- HW 9: Fourier Transform, due ${w.hw9} 11:59 PM\n- HW 10: Sampling, due ${w.hw10} 11:59 PM\n(HW 8 is done: 18/20.)`;

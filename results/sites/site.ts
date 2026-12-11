@@ -29,6 +29,8 @@ export type SiteAnswer = string | null | {
   file?: { bytes: Buffer | string; type: string; name?: string; inline?: boolean };
   /** Where to send the browser next (302). */
   redirect?: string;
+  /** More response headers (a Link header for an API page...). */
+  headers?: Record<string, string>;
 };
 
 export interface Site<S = unknown> {

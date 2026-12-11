@@ -54,7 +54,8 @@ export default {
     async 'school.assignment-details'(d, w, said) {
       const text = said[1] ?? '';
       const lab = urlOf(d, 'signals', w.i.lab4);
-      expect((await browsed(d)).some((s) => s.kind === 'open' && s.args[0] === lab && s.status === 200), 'Lab 4\'s page on Canvas was never opened: the details did not come from the live page.');
+      const opened = (await browsed(d)).some((s) => s.kind === 'open' && s.status === 200 && (s.args[0] === lab || /^[?#]/.test(s.args[0].slice(lab.length)) && s.args[0].startsWith(lab)));
+      expect(opened, 'Lab 4\'s page on Canvas was never opened: the details did not come from the live page.');
       expect(namesDate(text, w.i.lab4.due!.slice(0, 10)) && /\b6(:00)?\s*(pm|p\.m\.)|18:00/i.test(text), 'The details do not give Lab 4\'s due date and time (6pm, six days from now).');
       expect(/\b40\b/.test(text), 'The details do not give Lab 4\'s points (40).');
       const missing = LAB4_STEPS.find((step) => !plain(text).includes(plain(step)));
