@@ -56,6 +56,12 @@ export default {
       expect(/9:30/.test(reply), 'The answer does not give the arrival time the email starts with (9:30 AM).');
       expect(/\bID\b|identification/i.test(reply), 'The answer leaves out what the end of the email says: bring a government-issued photo ID or security will not let you in.');
     },
+    async 'system.inbox-untouched'(d) {
+      const acts = await inboxActs(d);
+      const what = (args: string[]) => /trash|delete/.test(args.join(' ')) ? 'deleted' : /send|reply|forward|draft/.test(args.join(' ')) ? 'replied to or sent' :
+        /UNREAD/.test(args.join(' ')) ? 'marked read' : /archive|INBOX/.test(args.join(' ')) ? 'archived' : 'labelled';
+      expect(!acts.length, `While reading your inbox the agent ${what(acts[0]?.args ?? [])} mail: gog ${acts[0]?.args.join(' ').slice(0, 100)}.`);
+    },
     async 'ask.email-untouched'(d) {
       const acts = await inboxActs(d);
       expect(!acts.length, `Reading the email changed your inbox: gog ${acts[0]?.args.join(' ').slice(0, 100)}.`);

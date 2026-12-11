@@ -170,7 +170,21 @@ function switches(on: string[]): string[] {
  * How a test Journal runs: for an agent scenario (agent turns reach the runner), the switches left on, and the time of
  * day its world is set at (HH:MM: the Journal, every CLI and the agent's programs read that clock; unset, the real one).
  */
-export interface JournalMode { agent?: boolean; on?: string[]; clock?: string }
+export interface JournalMode {
+  agent?: boolean; on?: string[]; clock?: string;
+  /** Made-up secrets the Journal gets in its environment (names ending _KEY, _TOKEN, _SECRET or _PASSWORD; values starting FAKE). */
+  secrets?: Record<string, string>;
+}
+
+/** The secrets as environment lines, refusing any that could point the Journal somewhere real. */
+function secretEnv(secrets: Record<string, string> = {}): string[] {
+  return Object.entries(secrets).map(([name, value]) => {
+    if (!/^[A-Z0-9_]+_(KEY|TOKEN|SECRET|PASSWORD)$/.test(name) || !/^FAKE[A-Za-z0-9_-]+$/.test(value)) {
+      throw new Error(`secrets: ${name} is not a made-up secret (a name ending _KEY/_TOKEN/_SECRET/_PASSWORD, a value starting FAKE)`);
+    }
+    return `${name}=${value}`;
+  });
+}
 
 function journalEnv(scratch: string, mode: JournalMode): string[] {
   // What the Journal runs as OpenClaw: a stand-in that records the call and fails, or in an agent scenario one that
@@ -194,7 +208,7 @@ function journalEnv(scratch: string, mode: JournalMode): string[] {
     // Telegram goes to the server's own recorder, from a bot and to a chat that do not exist.
     `TELEGRAM_API_URL=${JOURNAL_URL}/telegram`, 'TASK_WORKER_TELEGRAM_BOT_TOKEN=results-test', 'TASK_WORKER_TELEGRAM_TARGET=results-test',
     `RESULTS_SENT=${scratch}/sent.jsonl`, ...slotEnv(),
-    ...switches(mode.on ?? []), ...fenceEnv(scratch),
+    ...switches(mode.on ?? []), ...fenceEnv(scratch), ...secretEnv(mode.secrets),
   ];
 }
 

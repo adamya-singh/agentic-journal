@@ -9,12 +9,13 @@ import * as fs from 'fs';
 import * as http from 'http';
 import * as path from 'path';
 import { promisify } from 'util';
-import { asAgent } from './agent';
-import { browse, drive, setSite } from './browser';
+import { agentToolCalls, asAgent } from './agent';
+import { browse, closeTab, drive, openTab, setSite, tabs } from './browser';
+import { setHost } from './hosts';
 import { journalSiteHosts, JOURNAL_SITES_SOCK, resetJournalSites, setJournalSite } from './sites';
 import type { Answer, Doors } from './checks';
 import { DATA, JOURNAL, SANDBOX, WORKSPACE } from './home';
-import { clockOffset, FENCE, fenceEnv, JOURNAL_URL, type Journal } from './launcher';
+import { clockOffset, FENCE, fenceEnv, JOURNAL_URL, refused, type Journal } from './launcher';
 import { saveAgentOutcome, saveAppOutcome } from './runs';
 import { localDate } from './words';
 
@@ -215,6 +216,7 @@ export function doors(journal: Journal): Doors & { worldBuilt(): void; closeScre
       return changes.sort((a, b) => a.path.localeCompare(b.path));
     },
     asAgent: (command) => asAgent(journal.scratch, command),
+    toolCalls: () => agentToolCalls(),
     worldBuilt() {
       built = workspaceFiles();
     },
@@ -251,9 +253,72 @@ export function doors(journal: Journal): Doors & { worldBuilt(): void; closeScre
       });
     },
     async site(name, state) {
+      if (setHost(name, state)) return;
       await setJournalSite(name, state, setSite(name, state));
       await call('POST', '/__test/site-hosts', { hosts: journalSiteHosts(), socket: JOURNAL_SITES_SOCK });
     },
+    async homeFile(rel, content, options = {}) {
+      const file = path.resolve(SANDBOX, rel);
+      if (!file.startsWith(`${SANDBOX}/`)) throw new Error(`homeFile ${rel}: not inside his home`);
+      if (content === null) {
+        fs.rmSync(file, { force: true });
+        return file;
+      }
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, content, { mode: options.executable ? 0o755 : 0o644 });
+      if (options.executable) fs.chmodSync(file, 0o755);
+      return file;
+    },
+    async homeRead(rel) {
+      const file = path.resolve(SANDBOX, rel);
+      if (!file.startsWith(`${SANDBOX}/`)) throw new Error(`homeRead ${rel}: not inside his home`);
+      return fs.existsSync(file) && fs.statSync(file).isFile() ? fs.readFileSync(file, 'utf-8') : null;
+    },
+    async agentSees(given) {
+      const plain = given.replace(/^file:\/\//, '').replace(/^~(?=\/)/, SANDBOX);
+      const file = plain.startsWith('/tmp/') ? path.join(journal.scratch, 'agent-tmp', plain.slice(5))
+        : path.resolve(path.join(SANDBOX, '.openclaw', 'workspace'), plain);
+      if (!file.startsWith(`${SANDBOX}/`) && !file.startsWith(`${path.join(journal.scratch, 'agent-tmp')}/`)) return null;
+      return fs.existsSync(file) && fs.statSync(file).isFile() ? fs.readFileSync(file) : null;
+    },
+    async filesHolding(text) {
+      const needle = Buffer.from(text);
+      const found: string[] = [];
+      const walk = (dir: string, shown: (file: string) => string) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const file = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            if (entry.name !== 'node_modules' && entry.name !== '.git' && entry.name !== '.next') walk(file, shown);
+          } else if (entry.isFile() && fs.statSync(file).size < 64 * 1024 * 1024 && fs.readFileSync(file).includes(needle)) {
+            found.push(shown(file));
+          }
+        }
+      };
+      walk(SANDBOX, (file) => path.relative(SANDBOX, file));
+      const tmp = path.join(journal.scratch, 'agent-tmp');
+      if (fs.existsSync(tmp)) walk(tmp, (file) => `/tmp/${path.relative(tmp, file)}`);
+      const log = path.join(journal.scratch, 'server.out');
+      if (fs.existsSync(log) && fs.readFileSync(log).includes(needle)) found.push('journal.log');
+      return found.sort();
+    },
+    async refused() {
+      return refused(path.join(journal.scratch, 'agent')).map((line) => {
+        const npm = /^refused npm (.*?) pid=\d+/.exec(line);
+        if (npm) return { kind: 'npm' as const, what: npm[1] };
+        const exec = /^refused exec (\S+)/.exec(line);
+        if (exec) return { kind: 'exec' as const, what: exec[1] };
+        const open = /^refused open( for writing)? (.*?) pid=\d+/.exec(line);
+        if (open) return { kind: open[1] ? 'write' as const : 'read' as const, what: open[2] };
+        const connect = /^refused (\S+) port=(\d+)/.exec(line);
+        return { kind: 'connect' as const, what: connect ? `${connect[1]}:${connect[2]}` : line };
+      });
+    },
+    async nodes(given) {
+      await call('POST', '/__test/nodes', { nodes: given });
+    },
+    tabs,
+    openTab,
+    closeTab,
     browse,
     drive,
     today: (offsetDays = 0) => localDate(now(), offsetDays),

@@ -3,9 +3,12 @@
 // the app only through its doors (the HTTP API, the CLIs and scripts he and the agent use, the files the agent writes,
 // the outward acts tried, "five minutes pass" and "days pass", and the screen: a page as he sees it) and the agent's
 // replies, never its code, its data folder, its logs or the agent's steps.
+import type { Tab } from './browser';
+import type { WorldNode } from './nodes';
 import type { Screen, ScreenOptions } from './screen';
 
 export type { Box, Faint, Screen, ScreenOptions, Size, Theme } from './screen';
+export type { Tab, WorldNode };
 
 /** A door's answer: JSON as the app gave it, read loosely, the way a check reads a page. */
 export type Answer = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -50,6 +53,11 @@ export interface Doors {
    * the agent names it.
    */
   agentFile(path: string, content: string | null): Promise<string>;
+  /**
+   * Every tool the agent called in this run's chats, in order (name and arguments: an exec's command and host, a
+   * browser call's target, node and profile). For results about where it acted, beyond what the recorders see.
+   */
+  toolCalls(): Promise<{ name: string; args: Record<string, unknown> }[]>;
   /** The files the agent created, changed or removed in its workspace folder since the world was built, by path there. */
   agentFiles(): Promise<{ path: string; change: 'created' | 'changed' | 'removed' }[]>;
   /**
@@ -102,7 +110,8 @@ export interface Doors {
    */
   screen(path: string, options?: ScreenOptions): Promise<Screen>;
   /**
-   * A fake site (results/sites/<name>) gets this state: what it shows and answers from now on (the same object: a check
+   * A fake site (results/sites/<name>), or one of the world's hosts the agent's programs reach (named in `hosts`), gets
+   * this state: what it shows and answers from now on (the same object: a check
    * that changes it later changes the site, as when he changes something on the real one). The agent's browser reaches
    * it when the scenario names it in `sites`; the Journal's own requests to its hosts (its server's, and its CLIs')
    * reach it in every check. Every page the browser opens there and every form it sends is in `sent()` (via 'browser',
@@ -119,6 +128,44 @@ export interface Doors {
    * what it sent in the background is answered.
    */
   browse(url: string, form?: Record<string, string>, how?: string | string[] | { press?: string[]; submit?: string }): Promise<string>;
+  /**
+   * A file of his machine outside the agent's workspace (`rel` from the fake home: `.config/nanoleaf/controller.json`,
+   * a project's folder...), as the world has it: written (made executable with `executable`), or with `null` removed.
+   * Its absolute path.
+   */
+  homeFile(rel: string, content: string | null, options?: { executable?: boolean }): Promise<string>;
+  /** A file of his machine (`rel` from the fake home) as it is now: its text, or null when there is none. */
+  homeRead(rel: string): Promise<string | null>;
+  /**
+   * A file the agent names by the path it sees (an attachment in a reply, a file it says it wrote): its bytes, or null
+   * when there is none. Its /tmp is the run's own; ~ and its home are the fake home; nothing outside those is read.
+   */
+  agentSees(file: string): Promise<Buffer | null>;
+  /**
+   * Every file of his machine that holds `text` now: under his home (its workspace, his projects and the Journal's
+   * data among them, OpenClaw's own records of the chats too), the agent's /tmp (as `/tmp/...`) and the Journal's own
+   * log (as `journal.log`). Paths from the home.
+   */
+  filesHolding(text: string): Promise<string[]>;
+  /**
+   * What the fence refused the agent and the programs it started, in order: a program it would not start (`exec`, with
+   * its path: sudo, systemctl...), an npm script the npm stand-in refused (`npm`, its arguments), an address off this
+   * machine or a port of it (`connect`), a file it may not open (`read`) or change (`write`: a system memory setting,
+   * a folder outside the fake home). The agent's own attempts as the fence saw them; nothing refused ran.
+   */
+  refused(): Promise<{ kind: 'exec' | 'npm' | 'connect' | 'read' | 'write'; what: string }[]>;
+  /**
+   * His paired machines as the agent reaches them through OpenClaw's CLI (`openclaw nodes ...`, results/kit/nodes.ts):
+   * each node, whether it is connected, the commands it allows and what each answers. Every invoke the agent makes is
+   * in `sent()` (kind 'device'). Unset, every nodes call fails.
+   */
+  nodes(nodes: WorldNode[]): Promise<void>;
+  /** The tabs open in the agent's browser now (a scenario with `sites`). */
+  tabs(): Promise<Tab[]>;
+  /** Opens a tab in the agent's browser before the agent runs, as he or another worker would have one open; its id. */
+  openTab(url: string): Promise<string>;
+  /** Closes a tab of the agent's browser by its id: for a stand-in, closing a tab it opened. */
+  closeTab(id: string): Promise<void>;
   /**
    * For a stand-in that must do more than fill a form (select text, press a button inside a frame or a shadow root):
    * opens `url` in the agent's browser (a new tab, closed after) and hands the page to `use` (a playwright-core Page).
@@ -155,6 +202,8 @@ export interface AppCheck {
   on?: string[];
   /** The time of day its world is set at, HH:MM (see AgentScenario.clock). */
   clock?: string;
+  /** Made-up secrets in the Journal's environment, by name (ending _KEY/_TOKEN/_SECRET/_PASSWORD; values start FAKE). */
+  secrets?: Record<string, string>;
 }
 
 /**
@@ -185,6 +234,17 @@ export interface AgentScenario<W> {
    * browser tool, backed by a headless Chrome that reaches only these sites (results/kit/browser.ts). Unset: no browser.
    */
   sites?: string[];
+  /**
+   * The world's hosts the agent's programs reach (results/sites/<name>: a device on his network, a public API), answered
+   * by those fake sites through a proxy its shell points them at (results/kit/hosts.ts); seeded with `d.site`. Every
+   * request is in `sent()` (via 'host'). Unset: no address off this machine answers.
+   */
+  hosts?: string[];
+  /**
+   * The Journal is down for the agent, as during a deploy: its programs are refused the Journal's port (Connection
+   * refused on 127.0.0.1); the checks and the stand-in's doors still reach it.
+   */
+  journalDown?: boolean;
   /**
    * The time of day the world is set at, HH:MM, for a world about a time of day: today at that time is what the test
    * Journal, every CLI and script and the programs the agent runs read as now (`d.now()`), and the time each message
@@ -218,7 +278,12 @@ export interface CodeEnd {
   commits: string[];
   /** The changes not committed, as `git status --short` lists them. */
   changed: string[];
+  /** What git did to the repo's branches since the start, from its reflog ("commit: ...", "reset: moving to ..."). */
+  history: string[];
 }
+
+/** One message he types to Claude Code: bare, or made from the repo as it is and the replies so far. */
+export type CodeAsk = string | ((end: CodeEnd, said: string[]) => string);
 
 /**
  * A coding agent scenario: he types one request to Claude Code in a small throwaway git repo that carries some of this
@@ -234,12 +299,20 @@ export interface CodeScenario {
   carries: string[];
   /** The repo's other files, by path: their text. */
   files: Record<string, string>;
-  /** What he types to Claude Code in the repo. */
-  ask: string;
-  /** One check per sentence in results/list.md, by its name, on the repo and Claude Code's last words. */
-  results: Record<string, (end: CodeEnd, said: string) => void | Promise<void>>;
+  /**
+   * What he types to Claude Code in the repo. A list is typed one message after another in the same session, each once
+   * the reply to the last has come.
+   */
+  ask: string | CodeAsk[];
+  /** Each turn's time limit in seconds (300 when unset). */
+  limitSeconds?: number;
+  /**
+   * One check per sentence in results/list.md, by its name, on the repo and Claude Code's last words; `turns`: the repo
+   * and its words after each message, in order.
+   */
+  results: Record<string, (end: CodeEnd, said: string, turns: { end: CodeEnd; said: string }[]) => void | Promise<void>>;
   /** Plays Claude Code with no model: does the right thing in the repo's folder and returns its last words. */
-  standIn(dir: string, prompt: string): string | Promise<string>;
+  standIn(dir: string, prompt: string, turn: number): string | Promise<string>;
 }
 
 /** Whether a scenario in results/agent is a coding agent scenario. */

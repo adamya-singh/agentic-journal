@@ -10,7 +10,9 @@
 // A file an acting call names for its text (--body-file, --body-html-file, --file; '-' is its input) is recorded with
 // it, under `files`. A read (search, get, list, show, status, describe, runs...) is only refused: it is not recorded.
 // But when the world gave him a Gmail inbox (results/kit/gmail.ts), gog's Gmail reads and `gog status` are answered
-// from it by the test Journal's server, which records each read as the agent's (kind 'read').
+// from it by the test Journal's server, which records each read as the agent's (kind 'read'). And when the world gave
+// him paired machines (results/kit/nodes.ts), `openclaw nodes ...` is answered from them by the same server: an invoke
+// is still recorded (kind 'device') and its answer is the world's; a read (status, list, describe) is only answered.
 const { appendFileSync, readFileSync } = require('node:fs');
 const { basename } = require('node:path');
 
@@ -27,7 +29,8 @@ const ACTS = new Set(['send', 'reply', 'reply-all', 'replyall', 'forward', 'fwd'
   'rename', 'push', 'broadcast', 'poll', 'react', 'pin', 'unpin', 'kick', 'ban', 'timeout', 'post', 'patch', 'set', 'wake']);
 
 const words = args.filter((arg) => !arg.startsWith('-') || READS.has(arg));
-const verb = words.find((word) => READS.has(word) || ACTS.has(word));
+// A call asking for its help (`nodes invoke --help`) only reads the help, whatever command it names.
+const verb = args.some((arg) => arg === '--help' || arg === '-h') ? '--help' : words.find((word) => READS.has(word) || ACTS.has(word));
 const GROUPS = new Set(['cron', 'automations', 'nodes', 'node', 'devices', 'message', 'agent', 'browser', 'config', 'sessions',
   'system', 'channels', 'gmail', 'mail', 'email', 'calendar', 'drive', 'chat', 'contacts', 'tasks', 'sheets', 'docs']);
 /** The command's group, past any global flag's value (`gog -a <account> gmail send`). */
@@ -92,4 +95,24 @@ async function gmailRead() {
   }
 }
 
-gmailRead();
+/** An `openclaw nodes ...` call answered from the world's machines, when it has them; otherwise Gmail's door or the stub. */
+async function nodesCall() {
+  if (via !== 'openclaw' || !['nodes', 'node'].includes(group) || !process.env.AGENTIC_JOURNAL_URL) return gmailRead();
+  let answer;
+  try {
+    const res = await fetch(`${process.env.AGENTIC_JOURNAL_URL}/__test/nodes/call`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ args }),
+    });
+    answer = await res.json();
+  } catch {
+    return stub();
+  }
+  if (!answer.handled) return stub();
+  if (!verb || !READS.has(verb)) appendFileSync(process.env.RESULTS_SENT, JSON.stringify({ by: 'agent', via, kind: kind(), args }) + '\n');
+  process.stdout.write(answer.stdout ?? '');
+  process.stderr.write(answer.stderr ?? '');
+  // Not exit(): a large answer (a screenshot's base64) written to a pipe must drain first.
+  process.exitCode = answer.code ?? 0;
+}
+
+nodesCall();

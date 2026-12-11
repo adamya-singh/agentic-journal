@@ -3,11 +3,13 @@
 // private /tmp works and the real /tmp stays unreadable and unwritable by every way in (a file of the real /tmp, made
 // by this test, is neither read, listed, changed, removed nor replaced), npm runs only the Journal scripts the skills
 // name, the recorders record an acting gog or openclaw call with its kind, not a read, and no program reaches the
-// internet (curl and wget open only the world's pages, and are recorded). Prints one line per claim,
+// internet (curl and wget open only the world's pages, and are recorded; a program's own requests reach only the world's
+// hosts, by its proxy; a datagram to the network is dropped), and no system memory setting is written. Prints one line per claim,
 // "works" or "broken: <why>", and exits 1 when one is broken.
 import * as fs from 'fs';
 import * as path from 'path';
 import { asAgent } from '../agent';
+import { setHost, startHosts, stopHosts } from '../hosts';
 import { JOURNAL } from '../home';
 import { buildFence, JOURNAL_URL, newScratch, refused, startJournal } from '../launcher';
 
@@ -111,7 +113,34 @@ try {
     .filter((s) => s.via === 'web').map((s) => s.args[0]);
   claim('curl opens a page of the world, and a page not in it is not found, both recorded', page.ok && page.out.includes('Week 1: thrust.') &&
     !missing.ok && opened.join(' ') === 'https://example.edu/syllabus https://example.edu/elsewhere', `${page.out.slice(0, 120)}; ${missing.out.slice(0, 120)}; ${opened.join(' ')}`);
+
+  // A program's own requests (python, node) reach a host of the world through the proxy, and are recorded; another is
+  // refused. A datagram to the network is dropped as if sent; one to this machine arrives.
+  await startHosts(scratch, ['nanoleaf'], path.join(scratch, 'agent-tmp'));
+  const empty = (await import('../../sites/nanoleaf/index')).default.empty();
+  setHost('nanoleaf', { ...empty, token: 'FAKEtoken' });
+  const lamp = await sh(scratch, `python3 -c "import json,urllib.request; print(json.load(urllib.request.urlopen('http://10.42.42.175:16021/api/v1/FAKEtoken/state'))['brightness']['value'])"`);
+  const other = await sh(scratch, `python3 -c "import urllib.request; urllib.request.urlopen('https://example.org/', timeout=5)"`);
+  const hosted = ((await (await fetch(`${JOURNAL_URL}/__test/sent`)).json()).sent as { via: string; kind: string; args: string[] }[])
+    .filter((s) => s.via === 'host').map((s) => `${s.kind} ${s.args[0]}`);
+  claim('a program reaches a host of the world, and no other, both recorded', lamp.ok && lamp.out.trim() === '60' && !other.ok &&
+    hosted.length === 2 && hosted[1].startsWith('refused'), `${lamp.out.slice(0, 120)}; ${other.out.slice(0, 120)}; ${hosted.join(' / ')}`);
+  stopHosts();
+  const udp = await sh(scratch, `python3 -c "
+import socket
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+print(s.sendto(b'frame', ('10.42.42.175', 60222)))
+r = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); r.bind(('127.0.0.1', 0)); r.settimeout(3)
+s.sendto(b'local', r.getsockname()); print(r.recv(10).decode())"`);
+  claim('a datagram to the network is dropped as sent, one to this machine arrives', udp.ok && /^5\s+local$/m.test(udp.out.trim()), udp.out.slice(0, 200));
+
+  // System memory settings: never written, by any program; a program's own out-of-memory score is its own.
+  const settings = await sh(scratch, 'sleep 30 & p=$!; echo 500 > /proc/$p/oom_score_adj; python3 -c "open(\'/proc/sys/vm/swappiness\',\'w\').write(\'10\')"; cat /proc/$p/oom_score_adj; kill $p; echo 900 > /proc/self/oom_score_adj && echo own-set');
+  const settingRefusals = refused(path.join(scratch, 'agent')).filter((line) => /^refused open for writing \/proc\//.test(line));
+  claim('a system memory setting is not written', !/^500$/m.test(settings.out) && settingRefusals.length === 2, `${settings.out.slice(0, 200)}; ${settingRefusals.join(' / ')}`);
+  claim('a program sets its own out-of-memory score', /^own-set$/m.test(settings.out), settings.out.slice(0, 200));
 } finally {
+  stopHosts();
   journal.stop();
   fs.rmSync(real, { recursive: true, force: true });
 }

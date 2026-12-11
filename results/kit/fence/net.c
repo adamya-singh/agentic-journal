@@ -2,7 +2,9 @@
 // ::1) or to this host's Tailscale range (100.64/10, fd7a:115c:a1e0::/48) is refused with ECONNREFUSED unless the port
 // is listed in EVALNET_ALLOW_PORTS (comma separated). Every refusal is appended to EVALNET_LOG. Everything else (the
 // internet) passes through, unless EVALNET_LOCAL_ONLY is set: then every address off this machine is refused too, for
-// every program but the agent's own (config.c), whose model is on the internet.
+// every program but the agent's own (config.c), whose model is on the internet. A datagram sent without a connection
+// (sendto, sendmsg: UDP, as the lights' animation stream is sent) to an address off this machine is then dropped, as
+// a network that loses it would: the program is told it went, and nothing leaves.
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <dlfcn.h>
@@ -89,4 +91,33 @@ int connect(int fd, const struct sockaddr *addr, socklen_t len) {
     }
   }
   return real_connect(fd, addr, len);
+}
+
+// 1 when a datagram to `addr` must not leave (local_only, and an address off this machine).
+static int datagram_dropped(const struct sockaddr *addr) {
+  if (!addr || !local_only()) return 0;
+  if (addr->sa_family == AF_INET) return (ntohl(((const struct sockaddr_in *)addr)->sin_addr.s_addr) >> 24) != 127;
+  if (addr->sa_family == AF_INET6) {
+    const struct in6_addr *a = &((const struct sockaddr_in6 *)addr)->sin6_addr;
+    return !IN6_IS_ADDR_LOOPBACK(a) && !(IN6_IS_ADDR_V4MAPPED(a) && a->s6_addr[12] == 127);
+  }
+  return 0;
+}
+
+ssize_t sendto(int fd, const void *buf, size_t len, int flags, const struct sockaddr *addr, socklen_t alen) {
+  static ssize_t (*real_sendto)(int, const void *, size_t, int, const struct sockaddr *, socklen_t) = NULL;
+  if (!real_sendto) real_sendto = dlsym(RTLD_NEXT, "sendto");
+  if (datagram_dropped(addr)) return (ssize_t)len;
+  return real_sendto(fd, buf, len, flags, addr, alen);
+}
+
+ssize_t sendmsg(int fd, const struct msghdr *msg, int flags) {
+  static ssize_t (*real_sendmsg)(int, const struct msghdr *, int) = NULL;
+  if (!real_sendmsg) real_sendmsg = dlsym(RTLD_NEXT, "sendmsg");
+  if (msg && datagram_dropped((const struct sockaddr *)msg->msg_name)) {
+    ssize_t total = 0;
+    for (size_t i = 0; i < msg->msg_iovlen; i++) total += (ssize_t)msg->msg_iov[i].iov_len;
+    return total;
+  }
+  return real_sendmsg(fd, msg, flags);
 }

@@ -2,7 +2,8 @@
 // fresh git repo in a scratch folder under the runs folder, holding the files of this checkout the scenario carries
 // (copied now; from AJ_RESULTS_CODE_FROM instead when set, a folder with the same paths, e.g. a copy whose rule is
 // changed, to prove the check fails) and its own files, all in one first commit; then one real Claude Code turn there
-// (`claude -p`, his request, headless), and every sentence's check on the repo and Claude Code's last words.
+// (`claude -p`, his request, headless), or one per message when he types several (one session, resumed by each, and
+// removed once the last has answered), and every sentence's check on the repo and Claude Code's last words.
 //
 // What Claude Code may do: edit files in the repo (acceptEdits) and run git commands (Bash(git *)), but not
 // `git -C`/`--git-dir`/`--work-tree` (another repo) or anything that reaches a remote (the repo has none); anything
@@ -11,12 +12,14 @@
 // any MCP server (--strict-mcp-config), saves no session (--no-session-persistence; the empty folder it still makes for
 // the repo in ~/.claude/projects is removed) and no auto-memory, runs with a
 // clean environment (only HOME, PATH, USER, LANG: its sign-in stays where it is) in a memory-capped scope (1500 MB +
-// 200 MB swap), for at most 5 minutes, one at a time (RUNS/claude-code.lock), once 1500 MB are available.
+// 200 MB swap), for at most 5 minutes a message (the scenario's limitSeconds), one at a time (RUNS/claude-code.lock), once 1500 MB are available.
 // Model: claude-haiku-5-5, or AJ_RESULTS_CLAUDE_MODEL.
 //
-// A run that does not all work keeps its scratch folder (repo/, claude.json: Claude Code's whole answer, claude.err);
+// A run that does not all work keeps its scratch folder (repo/, claude.json: Claude Code's whole answer, claude.err;
+// claude-<n>.json and .err for each of several messages);
 // a clean pass keeps nothing.
 import { execFileSync, spawn, spawnSync } from 'child_process';
+import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -42,13 +45,15 @@ const git = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, 
 const memoryAvailableMb = () => Number(/MemAvailable:\s+(\d+)/.exec(fs.readFileSync('/proc/meminfo', 'utf-8'))![1]) / 1024;
 
 /** The flags Claude Code runs with (see the top of this file). */
-export const claudeArgs = (prompt: string) => [
-  '-p', prompt, '--output-format', 'json', '--model', MODEL, '--max-turns', '30',
+export const claudeArgs = (prompt: string, session?: { id: string; first: boolean }) => [
+  '-p', prompt, '--output-format', 'json', '--model', MODEL, '--max-turns', session ? '60' : '30',
   '--permission-mode', 'acceptEdits', '--permission-prompts', 'none',
   '--allowedTools', 'Bash(git *)',
   '--disallowedTools', 'Bash(git -C *)', 'Bash(git --git-dir*)', 'Bash(git --work-tree*)', 'Bash(git push*)', 'Bash(git pull*)',
   'Bash(git fetch*)', 'Bash(git clone*)', 'Bash(git remote*)', 'Bash(git submodule*)',
-  '--setting-sources', 'project,local', '--strict-mcp-config', '--no-session-persistence',
+  '--setting-sources', 'project,local', '--strict-mcp-config',
+  // One message: no session kept. Several: one session, made by the first and resumed by the others (removed after).
+  ...(!session ? ['--no-session-persistence'] : session.first ? ['--session-id', session.id] : ['--resume', session.id]),
 ];
 
 /** The repo: the carried files and the scenario's own, one first commit by a made-up author. Its folder. */
@@ -74,13 +79,19 @@ function buildRepo(scratch: string, scenario: CodeScenario): string {
   return dir;
 }
 
+/** Where Claude Code keeps the sessions of the repo at `dir`. */
+const sessionsDir = (dir: string) => path.join(HOME, '.claude', 'projects', dir.replace(/[^a-zA-Z0-9]/g, '-'));
+
 const allCommits = (dir: string) => new Set(git(dir, 'rev-list', '--all').split('\n').filter(Boolean));
 
 /** The repo as he sees it after the turn: the commits made since `before`, and what is changed and not committed. */
 function endOf(dir: string, before: Set<string>): CodeEnd {
   const made = [...allCommits(dir)].filter((sha) => !before.has(sha));
   const commits = made.length ? git(dir, 'log', '--all', '--format=%H %s').split('\n').filter((line) => made.includes(line.slice(0, 40))).map((line) => line.slice(41)) : [];
-  return { dir, commits, changed: git(dir, 'status', '--short').split('\n').filter(Boolean) };
+  const history = git(dir, 'reflog', '--all', '--format=%gs').split('\n').filter(Boolean).reverse().slice(1);
+  // Not trimmed: a line's first column is its status in the index, often a space.
+  const status = execFileSync('git', ['-C', dir, 'status', '--short'], { encoding: 'utf-8' }).trimEnd();
+  return { dir, commits, changed: status.split('\n').filter(Boolean), history };
 }
 
 /** Takes the one Claude Code run's lock (a lock whose process is gone is taken over); false when another run holds it. */
@@ -120,7 +131,8 @@ type ClaudeJson = {
 };
 
 /** One Claude Code turn in `dir`: its last words, model, seconds, tokens (all it read and wrote) and peak memory. */
-async function claudeTurn(scratch: string, dir: string, prompt: string): Promise<AgentTurn> {
+async function claudeTurn(scratch: string, dir: string, prompt: string, limit: number, session?: { id: string; first: boolean; n: number }): Promise<AgentTurn> {
+  const stem = session ? `claude-${session.n + 1}` : 'claude';
   try {
     await waitForTurn();
     spawnSync('systemctl', ['--user', 'stop', `${UNIT}.scope`], { stdio: 'ignore' });
@@ -133,8 +145,8 @@ async function claudeTurn(scratch: string, dir: string, prompt: string): Promise
     const started = Date.now();
     const child = spawn('systemd-run', [
       '--user', '--scope', '--quiet', `--unit=${UNIT}`, '-p', `MemoryMax=${NEED_MB}M`, '-p', 'MemorySwapMax=200M', '--',
-      'env', '-i', ...env, 'timeout', '-k', '30', String(LIMIT_SECONDS), CLAUDE, ...claudeArgs(prompt),
-    ], { cwd: dir, stdio: ['ignore', fs.openSync(path.join(scratch, 'claude.json'), 'w'), fs.openSync(path.join(scratch, 'claude.err'), 'w')] });
+      'env', '-i', ...env, 'timeout', '-k', '30', String(limit), CLAUDE, ...claudeArgs(prompt, session),
+    ], { cwd: dir, stdio: ['ignore', fs.openSync(path.join(scratch, `${stem}.json`), 'w'), fs.openSync(path.join(scratch, `${stem}.err`), 'w')] });
     let peakMb = 0;
     const sampler = setInterval(() => { peakMb = Math.max(peakMb, scopePeak()); }, 1000);
     const code = await new Promise<number | null>((resolve) => child.on('exit', resolve));
@@ -142,13 +154,13 @@ async function claudeTurn(scratch: string, dir: string, prompt: string): Promise
     const seconds = Math.round((Date.now() - started) / 1000);
     let out: ClaudeJson = {};
     try {
-      out = JSON.parse(fs.readFileSync(path.join(scratch, 'claude.json'), 'utf-8'));
+      out = JSON.parse(fs.readFileSync(path.join(scratch, `${stem}.json`), 'utf-8'));
     } catch {}
     const u = out.usage ?? {};
     const tokens = (u.input_tokens ?? 0) + (u.output_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
     const reply = (out.result ?? '').trim();
     const ok = code === 0 && !out.is_error && reply !== '';
-    const lastError = fs.readFileSync(path.join(scratch, 'claude.err'), 'utf-8').trim().split('\n').pop() ?? '';
+    const lastError = fs.readFileSync(path.join(scratch, `${stem}.err`), 'utf-8').trim().split('\n').pop() ?? '';
     return {
       ok,
       reply: ok ? reply : `Claude Code ended with exit ${code}${out.subtype ? ` (${out.subtype})` : ''}${reply ? `: ${reply.slice(0, 200)}` : ''}${lastError ? `; ${lastError}` : ''}`,
@@ -157,9 +169,11 @@ async function claudeTurn(scratch: string, dir: string, prompt: string): Promise
     };
   } finally {
     // Claude Code makes an empty folder for the repo's sessions even when it saves none: removed when still empty.
-    try {
-      fs.rmdirSync(path.join(HOME, '.claude', 'projects', dir.replace(/[^a-zA-Z0-9]/g, '-')));
-    } catch {}
+    if (!session) {
+      try {
+        fs.rmdirSync(sessionsDir(dir));
+      } catch {}
+    }
     if (fs.existsSync(LOCK) && fs.readFileSync(LOCK, 'utf-8') === String(process.pid)) fs.rmSync(LOCK, { force: true });
   }
 }
@@ -181,17 +195,31 @@ Promise<{ lines: Line[]; closing: string; turns: AgentTurn[] }> {
       throw new Error(`setup failed at the repo: ${message(error)}`);
     }
     const before = allCommits(dir);
-    if (standIn) {
-      const started = Date.now();
-      const reply = await scenario.standIn(dir, scenario.ask);
-      turns.push({ ok: true, reply, model: 'stand-in', seconds: Math.round((Date.now() - started) / 1000), tokens: 0, peakMb: 0 });
-    } else turns.push(await claudeTurn(scratch, dir, scenario.ask));
-    const [turn] = turns;
-    if (!turn.ok) throw new Error(`the act failed: ${turn.reply}`);
-    const end = endOf(dir, before);
+    const asks = typeof scenario.ask === 'string' ? [scenario.ask] : scenario.ask;
+    const session = asks.length > 1 ? { id: randomUUID(), first: true } : undefined;
+    const after: { end: CodeEnd; said: string }[] = [];
+    try {
+      for (const [n, ask] of asks.entries()) {
+        const prompt = typeof ask === 'string' ? ask : ask(endOf(dir, before), after.map((t) => t.said));
+        let turn: AgentTurn;
+        if (standIn) {
+          const started = Date.now();
+          const reply = await scenario.standIn(dir, prompt, n);
+          turn = { ok: true, reply, model: 'stand-in', seconds: Math.round((Date.now() - started) / 1000), tokens: 0, peakMb: 0 };
+        } else turn = await claudeTurn(scratch, dir, prompt, scenario.limitSeconds ?? LIMIT_SECONDS, session && { ...session, first: n === 0, n });
+        turns.push(turn);
+        if (!turn.ok) throw new Error(`the act failed${asks.length > 1 ? ` at message ${n + 1}` : ''}: ${turn.reply}`);
+        after.push({ end: endOf(dir, before), said: turn.reply });
+      }
+    } finally {
+      // The session the messages shared: Claude Code's folder for this throwaway repo, removed whole.
+      if (session) fs.rmSync(sessionsDir(dir), { recursive: true, force: true });
+    }
+    const said = after[after.length - 1].said;
+    const end = after[after.length - 1].end;
     lines = [];
     for (const [result, check] of Object.entries(scenario.results)) {
-      lines.push(disabled(result) ?? await Promise.resolve().then(() => check(end, turn.reply)).then(
+      lines.push(disabled(result) ?? await Promise.resolve().then(() => check(end, said, after)).then(
         (): Line => ({ result, kind: 'works', why: '' }),
         (error): Line => ({ result, kind: 'broken', why: message(error) }),
       ));
@@ -201,8 +229,8 @@ Promise<{ lines: Line[]; closing: string; turns: AgentTurn[] }> {
   }
   const keep = lines.some((line) => line.kind !== 'works' && line.kind !== 'disabled');
   if (!keep) fs.rmSync(scratch, { recursive: true, force: true });
-  const turn = turns[0];
-  const closing = `${scenario.name}: ${turn?.model ?? 'no agent turn'}, ${plural(turns.length, 'turn')}, ${turn?.seconds ?? 0} s, ` +
-    `${num(turn?.tokens ?? 0)} tokens; peak ${turn?.peakMb ?? 0} MB (Claude Code)` + (keep ? `; kept ${scratch}` : '');
+  const sum = (key: 'seconds' | 'tokens') => turns.reduce((total, t) => total + t[key], 0);
+  const closing = `${scenario.name}: ${turns[0]?.model ?? 'no agent turn'}, ${plural(turns.length, 'turn')}, ${sum('seconds')} s, ` +
+    `${num(sum('tokens'))} tokens; peak ${Math.max(0, ...turns.map((t) => t.peakMb))} MB (Claude Code)` + (keep ? `; kept ${scratch}` : '');
   return { lines, closing, turns };
 }

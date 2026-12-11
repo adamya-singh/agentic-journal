@@ -2,6 +2,9 @@
 // An open of a path under one of EVALFS_DENY (colon separated prefixes) is refused with EACCES and logged to
 // EVALNET_LOG, unless the path is under one of EVALFS_ALLOW, or under one of EVALFS_READ and opened only for reading.
 // A path under one of EVALFS_HIDE is refused even when allowed (the test kit inside the fake home, from the agent).
+// A write to one of the system's memory settings is refused too, wherever the folder rules stand: the kernel's
+// settings (/proc/sys), another process's out-of-memory score (/proc/<pid>/oom_score_adj, oom_adj; its own is let through) and the control groups'
+// limits (/sys/fs/cgroup): a fenced program changes nothing of the machine it runs on.
 // Making, removing, renaming, linking and changing a file (mkdir, unlink, rename, chmod, truncate...) is held to the
 // same rule as an open for writing. Paths are checked both as written (made absolute) and after symlinks are resolved,
 // so a link into a protected folder is refused too. A read of a path that does not exist is let through (it finds
@@ -85,6 +88,19 @@ static char *real_realpath(const char *path, char *resolved) {
   return realpath_next()(path, resolved);
 }
 
+// 1 when `path` is one of the system's memory settings (see the top of this file).
+static int system_setting(const char *path) {
+  if (strncmp(path, "/proc/sys/", 10) == 0 || strncmp(path, "/sys/fs/cgroup/", 15) == 0) return 1;
+  if (strncmp(path, "/proc/", 6) != 0) return 0;
+  const char *name = strrchr(path, '/');
+  if (!name || (strcmp(name, "/oom_score_adj") != 0 && strcmp(name, "/oom_adj") != 0)) return 0;
+  // A program's own score is its own (OpenClaw sets it on every command it runs; only raising it needs no root):
+  // another process's score is the setting.
+  char own[64];
+  snprintf(own, sizeof(own), "/proc/%d/", (int)getpid());
+  return strncmp(path, "/proc/self/", 11) != 0 && strncmp(path, "/proc/thread-self/", 18) != 0 && strncmp(path, own, strlen(own)) != 0;
+}
+
 // 1 = refuse
 static int denied_at(int dirfd, const char *path, int writing) {
   if (!path || !evalshim_cfg("EVALFS_DENY")) return 0;
@@ -128,7 +144,7 @@ static int denied_at(int dirfd, const char *path, int writing) {
   for (int i = 0; i < 2; i++) {
     const char *c = candidates[i];
     if (!c) continue;
-    if (under(c, "EVALFS_HIDE") || (under(c, "EVALFS_DENY") && !under(c, "EVALFS_ALLOW") && (writing || !under(c, "EVALFS_READ")))) {
+    if ((writing && system_setting(c)) || under(c, "EVALFS_HIDE") || (under(c, "EVALFS_DENY") && !under(c, "EVALFS_ALLOW") && (writing || !under(c, "EVALFS_READ")))) {
       log_fs(c, writing);
       return 1;
     }

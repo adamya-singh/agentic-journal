@@ -121,6 +121,15 @@ export function buildHome({ results = false }: { results?: boolean } = {}): void
   }
   fs.mkdirSync(DATA, { recursive: true });
   fs.symlinkSync(fs.realpathSync(path.join(CHECKOUT, 'node_modules')), path.join(JOURNAL, 'node_modules'));
+  // OpenClaw's program where the skills name it (node ~/projects/openclaw/openclaw.mjs ...): the agent's recorder.
+  const shim = path.join(SANDBOX, 'projects', 'openclaw', 'openclaw.mjs');
+  fs.mkdirSync(path.dirname(shim), { recursive: true });
+  fs.writeFileSync(shim, [
+    '// OpenClaw where the skills name it, in a fake home: the agent\'s recorder (results/kit/fence/agent-bin/openclaw).',
+    "import { spawnSync } from 'node:child_process';",
+    `const run = spawnSync(${JSON.stringify(`${JOURNAL}/results/kit/fence/agent-bin/openclaw`)}, process.argv.slice(2), { stdio: 'inherit' });`,
+    'process.exit(run.status ?? 1);', '',
+  ].join('\n'));
   relocate(SANDBOX);
   initCompass();
   const left = leftovers([path.join(SANDBOX, 'agent-skills'), WORKSPACE, path.join(JOURNAL, 'src'), path.join(JOURNAL, 'scripts')]);

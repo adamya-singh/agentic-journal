@@ -2,7 +2,9 @@
 // What the agent of an agent scenario runs as curl or wget (wget is a link to this file). A call to this machine (the
 // test Journal's API, which the skills call with curl) runs the real program. Any other address is a page of the
 // world's web: it is asked of the test Journal's recorder ($AGENTIC_JOURNAL_URL/web/page), which records it in
-// sent.jsonl and answers with the world's page or "not found"; nothing reaches the real web. The page goes where the
+// sent.jsonl and answers with the world's page or "not found"; nothing reaches the real web. An address on one of the
+// world's hosts (a device or API a fake site answers, results/kit/hosts.ts) runs the real program, which the agent's
+// shell points at their proxy. The page goes where the
 // call puts it (curl: stdout, -o <file>, -O; wget: <name of the page>, -O <file>, -O - for stdout).
 const { spawnSync } = require('node:child_process');
 const { writeFileSync } = require('node:fs');
@@ -27,7 +29,24 @@ const flag = (...names) => {
 const quiet = args.some((arg) => /^-[a-zA-Z]*[sq]/.test(arg) || arg === '--silent' || arg === '--quiet');
 const pageName = () => basename(new URL(address).pathname) || 'index.html';
 
+/** Whether the world's hosts (results/kit/hosts.ts) serve this address: then the real program asks their proxy. */
+async function worldHost() {
+  if (!process.env.RESULTS_PROXY) return false;
+  try {
+    const host = new URL(address).hostname.replace(/^\[|\]$/g, '');
+    const answer = await fetch(`${process.env.RESULTS_PROXY}/__serves?host=${encodeURIComponent(host)}`).then((r) => r.json());
+    return answer.serves === true;
+  } catch {
+    return false;
+  }
+}
+
 (async () => {
+  if (await worldHost()) {
+    const extra = via === 'wget' ? [`--ca-certificate=${process.env.RESULTS_PROXY_CA}`] : [];
+    const run = spawnSync(`/usr/bin/${via}`, [...extra, ...args], { stdio: 'inherit' });
+    process.exit(run.status ?? 1);
+  }
   const response = await fetch(`${process.env.AGENTIC_JOURNAL_URL}/web/page?url=${encodeURIComponent(address)}`);
   const body = Buffer.from(await response.arrayBuffer());
   const failOnError = via === 'wget' || args.some((arg) => /^-[a-zA-Z]*f/.test(arg) || arg === '--fail');

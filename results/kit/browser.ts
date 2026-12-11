@@ -403,6 +403,35 @@ export async function browse(url: string, form?: Record<string, string>, how?: s
   }
 }
 
+/** A tab of the agent's browser: its DevTools id, address and title. */
+export interface Tab { id: string; url: string; title: string }
+
+/** The tabs open in the agent's browser now (its DevTools' page targets). */
+export async function tabs(): Promise<Tab[]> {
+  if (!running) throw new Error('tabs: this scenario has no browser (name its sites in `sites`)');
+  const list = await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`).then((r) => r.json()) as { id: string; type: string; url: string; title: string }[];
+  return list.filter((t) => t.type === 'page').map(({ id, url, title }) => ({ id, url, title }));
+}
+
+/** Opens a tab at `url` in the agent's browser, as he or another worker would have one open; its id. */
+export async function openTab(url: string): Promise<string> {
+  if (!running) throw new Error('openTab: this scenario has no browser (name its sites in `sites`)');
+  const made = await fetch(`http://127.0.0.1:${CDP_PORT}/json/new?${encodeURI(url)}`, { method: 'PUT' }).then((r) => r.json()) as { id: string };
+  // Let it load, so it is a page with an address and a title when the agent first looks.
+  for (let tries = 0; tries < 20; tries++) {
+    const tab = (await tabs()).find((t) => t.id === made.id);
+    if (tab && tab.url !== 'about:blank' && tab.title) break;
+    await sleep(250);
+  }
+  return made.id;
+}
+
+/** Closes a tab of the agent's browser by its id (a stand-in closing the tab it opened). */
+export async function closeTab(id: string): Promise<void> {
+  if (!running) throw new Error('closeTab: this scenario has no browser (name its sites in `sites`)');
+  await fetch(`http://127.0.0.1:${CDP_PORT}/json/close/${encodeURIComponent(id)}`);
+}
+
 /** For a stand-in: `url` in a new tab of the agent's browser, handed to `act`; the tab is closed after (see Doors.drive). */
 export async function drive<T>(url: string, act: (page: import('playwright-core').Page) => Promise<T>): Promise<T> {
   const r = running;

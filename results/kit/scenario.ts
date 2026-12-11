@@ -17,8 +17,9 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { backendDataDir } from '@/lib/backend-data';
-import { agentTurn, directiveTurn, liveJob, SETTLED_FALLBACK, saveTranscript, sessionModel, type AgentTurn } from './agent';
+import { agentTurn, directiveTurn, journalUnreachable, liveJob, SETTLED_FALLBACK, saveTranscript, sessionModel, type AgentTurn } from './agent';
 import { startBrowser, stopBrowser } from './browser';
+import { startHosts, stopHosts } from './hosts';
 import { isCodeScenario, SetupFailed, type AgentScenario, type CodeScenario, type Doors, type TurnInfo } from './checks';
 import { runCodeScenario } from './code';
 import { doors } from './doors';
@@ -151,6 +152,11 @@ async function runScenario(scenario: Scenario, standIn: boolean): Promise<{ line
     if (scenario.sites?.length) {
       await startBrowser(scratch, scenario.sites).catch((error) => { throw new SetupFailed(`setup failed at the browser: ${message(error)}`); });
     }
+    if (scenario.hosts?.length) {
+      await startHosts(scratch, scenario.hosts, path.join(scratch, 'agent-tmp'))
+        .catch((error) => { throw new SetupFailed(`setup failed at the world's hosts: ${message(error)}`); });
+    }
+    journalUnreachable(scenario.journalDown === true);
     gateway = await startGateway(scratch).catch((error) => {
       throw new SetupFailed(`setup failed at the agent's gateway: ${message(error)}`);
     });
@@ -204,6 +210,8 @@ async function runScenario(scenario: Scenario, standIn: boolean): Promise<{ line
     lines = Object.keys(scenario.results).map((result) => disabled(result) ?? { result, kind: 'not checked', why });
   }
   await d.closeScreen(lines.some((line) => judged(line) && line.kind !== 'works'));
+  stopHosts();
+  journalUnreachable(false);
   const browserPeak = stopBrowser();
   const gatewayPeak = gateway?.stop() ?? 0;
   const journalPeak = journal.stop();

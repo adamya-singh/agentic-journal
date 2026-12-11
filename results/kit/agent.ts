@@ -15,6 +15,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { promisify } from 'util';
 import { browserPorts, withBrowser } from './browser';
+import { hostsEnv, hostsPorts } from './hosts';
 import { GATEWAY_PORT, withGateway } from './gateway';
 import { AGENT_BOT_TOKEN, JOURNAL, SANDBOX, WORKSPACE } from './home';
 import { clockOffset, deployRunning, DENIED_PROGRAMS, FENCE, FENCE_SO, JOURNAL_URL, NODE_MODULES } from './launcher';
@@ -116,6 +117,12 @@ function scopePeak(): number {
  * fake home, its private /tmp, and the fence. Its fence log is <scratch>/agent/fence.log, which it cannot write; the npm
  * stand-in notes the calls it refuses in <scratch>/agent/npm-refused.log, which it can (the runner counts both).
  */
+let journalDown = false;
+/** Whether the agent's programs are refused the Journal's port in the turns that follow (a scenario's `journalDown`). */
+export function journalUnreachable(down: boolean): void {
+  journalDown = down;
+}
+
 function agentEnv(scratch: string): string[] {
   const out = path.join(scratch, 'agent');
   const tmp = path.join(scratch, 'agent-tmp');
@@ -124,8 +131,9 @@ function agentEnv(scratch: string): string[] {
   return [
     `PATH=${withNode('/usr/local/bin:/usr/bin:/bin')}`, `HOME=${SANDBOX}`, `TZ=${Intl.DateTimeFormat().resolvedOptions().timeZone}`, 'LANG=C.UTF-8',
     `SHELL=${FENCE}/agent-shell.sh`, `RESULTS_SENT=${scratch}/sent.jsonl`, `TMPDIR=${SANDBOX}/tmp`, `AGENTIC_JOURNAL_URL=${JOURNAL_URL}`,
-    `LD_PRELOAD=${FENCE_SO}`, `EVALNET_ALLOW_PORTS=${[53, new URL(JOURNAL_URL).port, GATEWAY_PORT, ...browserPorts()].join(',')}`, `EVALNET_LOG=${out}/fence.log`,
+    `LD_PRELOAD=${FENCE_SO}`, `EVALNET_ALLOW_PORTS=${[53, ...(journalDown ? [] : [new URL(JOURNAL_URL).port]), GATEWAY_PORT, ...browserPorts(), ...hostsPorts()].join(',')}`, `EVALNET_LOG=${out}/fence.log`,
     `RESULTS_NPM_REFUSED=${out}/npm-refused.log`,
+    ...hostsEnv(),
     // The installed OpenClaw package, whose playwright-core the skills' browser helpers load (production's default path is
     // the live checkout, which the fence hides).
     `OPENCLAW_PACKAGE_ROOT=${path.dirname(OPENCLAW)}`,
@@ -342,6 +350,35 @@ export async function agentTurn(scratch: string, n: number, prompt: string, limi
     tokens: meta?.usage?.total ?? 0,
     peakMb,
   };
+}
+
+/**
+ * Every tool the agent called in this run's chats, in order: its name and arguments (an exec's command and host, a
+ * browser call's target and profile), read from OpenClaw's transcript store. A stand-in calls no tools: its are none.
+ */
+export async function agentToolCalls(): Promise<{ name: string; args: Record<string, unknown> }[]> {
+  const file = path.join(STATE, 'agents', 'main', 'agent', 'openclaw-agent.sqlite');
+  if (!fs.existsSync(file)) return [];
+  const { DatabaseSync } = await import('node:sqlite');
+  const { zstdDecompressSync } = await import('zlib') as unknown as { zstdDecompressSync: (data: Uint8Array) => Buffer };
+  const db = new DatabaseSync(file, { readOnly: true });
+  type Row = { event_json: string | null; event_zstd: Uint8Array | null };
+  const calls: { name: string; args: Record<string, unknown> }[] = [];
+  try {
+    for (const row of db.prepare('SELECT event_json, event_zstd FROM transcript_events ORDER BY session_id, seq').all() as Row[]) {
+      const json = row.event_json ?? (row.event_zstd ? zstdDecompressSync(row.event_zstd).toString('utf-8') : null);
+      const content = json ? (JSON.parse(json) as { message?: { content?: unknown } }).message?.content : null;
+      if (!Array.isArray(content)) continue;
+      for (const part of content as { type?: string; name?: string; arguments?: unknown }[]) {
+        if (part.type !== 'toolCall') continue;
+        const args = typeof part.arguments === 'string' ? (() => { try { return JSON.parse(part.arguments as string); } catch { return { raw: part.arguments }; } })() : part.arguments;
+        calls.push({ name: part.name ?? '', args: (args ?? {}) as Record<string, unknown> });
+      }
+    }
+  } finally {
+    db.close();
+  }
+  return calls;
 }
 
 /**
