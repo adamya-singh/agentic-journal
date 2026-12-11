@@ -41,7 +41,7 @@ const SOCKETS = path.join(path.dirname(LOCK), `browser${SLOT ?? ''}`);
 const CHROME_OWN = /(^|\.)(googleapis\.com|gvt1\.com|gvt2\.com|gstatic\.com|google\.com|googleusercontent\.com|chrome\.com|chromium\.org|doubleclick\.net)$/;
 const CHROME_CANDIDATES = ['/usr/bin/google-chrome-stable', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
 
-interface Served { name: string; site: Site; state: unknown }
+export interface Served { name: string; site: Site; state: unknown }
 
 interface Running {
   scratch: string;
@@ -342,11 +342,12 @@ export function withBrowser(config: Config): Config {
   };
 }
 
-/** The world gives a fake site its state (`d.site`). */
-export function setSite(name: string, state: unknown): void {
+/** The world gives a fake site its state (`d.site`): the site as this browser serves it, or null when it does not. */
+export function setSite(name: string, state: unknown): Served | null {
   const served = running?.byName.get(name);
-  if (!served) throw new Error(`site ${name}: this scenario's browser does not serve it (name it in \`sites\`)`);
+  if (!served) return null;
   served.state = state;
+  return served;
 }
 
 /**

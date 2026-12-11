@@ -11,30 +11,59 @@ import * as path from 'path';
 import { promisify } from 'util';
 import { asAgent } from './agent';
 import { browse, setSite } from './browser';
+import { journalSiteHosts, JOURNAL_SITES_SOCK, resetJournalSites, setJournalSite } from './sites';
 import type { Answer, Doors } from './checks';
 import { DATA, JOURNAL, SANDBOX, WORKSPACE } from './home';
-import { clockOffset, fenceEnv, JOURNAL_URL, type Journal } from './launcher';
+import { clockOffset, FENCE, fenceEnv, JOURNAL_URL, type Journal } from './launcher';
 import { saveAgentOutcome, saveAppOutcome } from './runs';
 import { localDate } from './words';
 
 const run = promisify(execFile);
 
-/** One request to the Journal. Plain http, not fetch: fetch gives up after 5 minutes, and an agent turn takes longer. */
+/**
+ * The cookies the test Journal set, as his browser keeps them (by name; a cookie set empty or expired is dropped), sent
+ * with every later request: the X connection's state cookie, set by one request and read by the next.
+ */
+let cookies = new Map<string, string>();
+
+function keepCookies(set: string[] | undefined): void {
+  for (const line of set ?? []) {
+    const [pair, ...attrs] = line.split(';');
+    const at = pair.indexOf('=');
+    if (at < 1) continue;
+    const name = pair.slice(0, at).trim();
+    const value = pair.slice(at + 1).trim();
+    if (!value || attrs.some((a) => /^\s*max-age=0\s*$/i.test(a))) cookies.delete(name);
+    else cookies.set(name, value);
+  }
+}
+
+/**
+ * One request to the Journal. Plain http, not fetch: fetch gives up after 5 minutes, and an agent turn takes longer.
+ * A redirect (a page the Journal sends his browser on to) is answered as `{ redirect: <its address> }`.
+ */
 async function call(method: 'GET' | 'POST', path: string, body?: unknown): Promise<Answer> {
   // A FormData body goes as a file upload does from a page or a CLI; anything else as JSON.
   const form = body instanceof FormData ? new Response(body) : null;
   const sent = form ? Buffer.from(await form.arrayBuffer()) : body === undefined ? undefined : JSON.stringify(body);
   return new Promise((resolve, reject) => {
     // A page's POST carries its origin, as a browser sends it; same-origin routes refuse one without.
-    const headers = body === undefined ? {} : { 'content-type': form?.headers.get('content-type') ?? 'application/json', origin: JOURNAL_URL };
+    const headers: Record<string, string> = body === undefined ? {} : { 'content-type': form?.headers.get('content-type') ?? 'application/json', origin: JOURNAL_URL };
+    if (cookies.size) headers.cookie = [...cookies].map(([name, value]) => `${name}=${value}`).join('; ');
     const request = http.request(`${JOURNAL_URL}${path}`, { method, headers }, (response) => {
+      keepCookies(response.headers['set-cookie']);
+      const status = response.statusCode ?? 0;
+      if (status >= 300 && status < 400 && response.headers.location) {
+        response.resume();
+        resolve({ redirect: response.headers.location });
+        return;
+      }
       let text = '';
       response.setEncoding('utf-8').on('data', (chunk: string) => { text += chunk; }).on('end', () => {
         let answer: Answer = text;
         try {
           answer = JSON.parse(text);
         } catch {}
-        const status = response.statusCode ?? 0;
         if (status < 200 || status > 299 || answer?.success === false) {
           reject(new Error(`${method} ${path}: answered ${status} (${answer?.error ?? 'no JSON'})`));
         } else resolve(answer);
@@ -147,6 +176,8 @@ export function doors(journal: Journal): Doors & { worldBuilt(): void; closeScre
   const now = () => new Date(Date.now() + clockOffset() + passedMs);
   let built = new Map<string, string>();
   let screens = false;
+  cookies = new Map();
+  resetJournalSites(journal.scratch);
   /** One CLI command as the agent runs it: python3 <workspace>/skills/<skill>/scripts/<script>, from the fake home. */
   function cliRun(skill: string, script: string, args: string[]): Promise<Answer> {
     const env = ['PATH=/usr/bin:/bin', `HOME=${SANDBOX}`, `TZ=${Intl.DateTimeFormat().resolvedOptions().timeZone}`,
@@ -161,8 +192,9 @@ export function doors(journal: Journal): Doors & { worldBuilt(): void; closeScre
       return cliRun(skill, script, [...args, '--apply']);
     },
     cliOnce: (skill, script, ...args) => cliRun(skill, script, args),
-    // As the skills run them: `node scripts/<script>` from the Journal's folder, with the Journal's environment.
-    journal: (script, ...args) => runJson(`${script} ${args.join(' ')}`, journal.env, ['node', `scripts/${script}`, ...args], JOURNAL),
+    // As the skills run them: `node scripts/<script>` from the Journal's folder, with the Journal's environment (and its
+    // requests to a fake site's host answered by that site, results/kit/fence/site-fetch.mjs).
+    journal: (script, ...args) => runJson(`${script} ${args.join(' ')}`, journal.env, ['node', '--import', `${FENCE}/site-fetch.mjs`, `scripts/${script}`, ...args], JOURNAL),
     async agentFile(rel, content) {
       const file = path.resolve(WORKSPACE, rel);
       if (!file.startsWith(`${WORKSPACE}/`)) throw new Error(`agentFile ${rel}: not inside the agent's workspace folder`);
@@ -218,7 +250,10 @@ export function doors(journal: Journal): Doors & { worldBuilt(): void; closeScre
         return 0;
       });
     },
-    site: async (name, state) => setSite(name, state),
+    async site(name, state) {
+      await setJournalSite(name, state, setSite(name, state));
+      await call('POST', '/__test/site-hosts', { hosts: journalSiteHosts(), socket: JOURNAL_SITES_SOCK });
+    },
     browse,
     today: (offsetDays = 0) => localDate(now(), offsetDays),
     now,

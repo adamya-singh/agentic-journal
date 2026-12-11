@@ -188,7 +188,9 @@ function journalEnv(scratch: string, mode: JournalMode): string[] {
     ...codeAgentEnv(), `MEDIA_STACK_CONFIG=${nowhere('media-stack.json')}`, `CODEX_APP_SERVER_SOCKET=${nowhere('codex.sock')}`,
     `CODEX_HOME=${nowhere('codex')}`, `CODEX_CLI_PATH=${nowhere('codex')}`, `SESSION_INDEX_CLI=${nowhere('session-index')}`,
     ...machineEnv(), `MEDIA_LIBRARY_DIR=${nowhere('library')}`,
-    `AGENTIC_JOURNAL_URL=${JOURNAL_URL}`, `AGENTIC_JOURNAL_ORIGIN=${JOURNAL_URL}`,
+    `AGENTIC_JOURNAL_URL=${JOURNAL_URL}`, `AGENTIC_JOURNAL_ORIGIN=${JOURNAL_URL}`, `X_BOOKMARKS_ORIGIN=${JOURNAL_URL}`,
+    // An X app of the test world (its API is a fake site, results/sites/xapi): made up, it opens nothing real.
+    'X_CLIENT_ID=results-test', 'X_CLIENT_SECRET=results-test',
     // Telegram goes to the server's own recorder, from a bot and to a chat that do not exist.
     `TELEGRAM_API_URL=${JOURNAL_URL}/telegram`, 'TASK_WORKER_TELEGRAM_BOT_TOKEN=results-test', 'TASK_WORKER_TELEGRAM_TARGET=results-test',
     `RESULTS_SENT=${scratch}/sent.jsonl`, ...slotEnv(),

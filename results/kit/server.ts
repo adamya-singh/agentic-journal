@@ -5,7 +5,8 @@
 // Serves /api/... by mapping URLs onto <root>/src/app/api/**/route.ts (static > [param] > [...param] > [[...param]]),
 // importing each route module on its first hit, and calling its exported GET/POST/PUT/PATCH/DELETE with a NextRequest
 // and { params } (a Promise that also carries the values, for old and new handler styles). Besides the API:
-//   POST /__test/five-minutes-pass  runs the Journal's five-minute pass (src/lib/server-timer.ts) and answers when done;
+//   POST /__test/five-minutes-pass  runs the Journal's five-minute pass (src/lib/server-timer.ts) and the X bookmarks
+//                                   worker's pass over a waiting import, and answers when done;
 //   POST /__test/start-up           declares the Journal's scheduled jobs to OpenClaw as src/instrumentation.ts does at
 //                                   server start, each behind its own switch (the timers and wakes it starts are left
 //                                   out: nothing runs by itself); answers when done, with any job that failed;
@@ -14,10 +15,14 @@
 //                                   an agent's Journal has no live checks);
 //   POST /__test/days-pass { days } moves this process's clock forward: every `new Date()` and `Date.now()` after it;
 //   GET  /__test/sent               every message that tried to leave (sent.jsonl);
+//   POST /__test/site-hosts { hosts, socket }  the fake sites' hosts (results/kit/sites.ts): the Journal's own requests
+//                                   to them are answered by the runner over that unix socket, which records them;
+//   POST /__test/site-fetch         the same for a request of one of the Journal's CLIs (results/kit/fence/site-fetch.mjs);
 //   POST /__test/web { pages }      the public web of the world: GET /searxng/search?q= (the agent's web search, as
 //                                   SearXNG answers) and GET /web/page?url= (a page it opens) answer from it, recorded;
 //                                   so does the Journal's own fetch of an address on a host the world has pages on
-//                                   (a company's site, for its logo), recorded as the Journal's;
+//                                   (a company's site, for its logo), recorded as the Journal's; a page the agent opens
+//                                   with curl on a fake site's host is that site's answer, recorded as the agent's;
 //   /__test/gmail...                his Gmail as gog reads it (results/kit/gmail.ts): the world's inbox, mail a fake
 //                                   site sends, and the agent's gog reads, recorded;
 //   /telegram/bot<token>/<method>   Telegram's Bot API for the Journal's bot and the agent's: what would show him
@@ -152,6 +157,11 @@ async function testDoor(method: string, url: URL, parts: string[], headers: Head
   if (method === 'POST' && parts.join('/') === '__test/five-minutes-pass') {
     const { fiveMinutesPass } = await import('@/lib/server-timer');
     await fiveMinutesPass();
+    // The X bookmarks worker (scripts/bookmarks-worker.ts, always on in production, a pass every two seconds) has
+    // taken the import waiting for it: here, once, with this server's requests (X's API is a fake site).
+    const { heartbeat, processJob } = await import('@/lib/bookmarks/sync');
+    heartbeat();
+    await processJob();
     return Response.json({ success: true });
   }
   if (method === 'POST' && parts.join('/') === '__test/results-tick') {
@@ -193,8 +203,26 @@ async function testDoor(method: string, url: URL, parts: string[], headers: Head
     webPages = (JSON.parse(body.toString('utf-8')) as { pages: WebPage[] }).pages;
     return Response.json({ success: true });
   }
+  if (method === 'POST' && parts.join('/') === '__test/site-hosts') {
+    const sites = JSON.parse(body.toString('utf-8')) as { hosts: string[]; socket: string };
+    siteHosts = new Set(sites.hosts.map((h) => h.toLowerCase()));
+    siteSocket = sites.socket;
+    return Response.json({ success: true });
+  }
+  if (method === 'POST' && parts.join('/') === '__test/site-fetch') {
+    // A request of one of the Journal's CLIs (results/kit/fence/site-fetch.mjs): a fake site's, or not one.
+    const asked = JSON.parse(body.toString('utf-8')) as { url: string; method?: string; headers?: Record<string, string>; body?: string };
+    if (!siteHosts.has(hostOf(asked.url))) return new Response(null, { status: 404, headers: { 'x-results-not-site': '1' } });
+    const answer = await globalThis.fetch(asked.url, { method: asked.method, headers: asked.headers, body: asked.body ? Buffer.from(asked.body, 'base64') : undefined });
+    const headers = new Headers(answer.headers);
+    headers.set('x-results-url', answer.url || asked.url);
+    return new Response(await answer.arrayBuffer(), { status: answer.status, headers });
+  }
   if (method === 'GET' && parts.join('/') === 'searxng/search') return webSearch(url.searchParams.get('q') ?? '');
-  if (method === 'GET' && parts.join('/') === 'web/page') return webPage(url.searchParams.get('url') ?? '');
+  if (method === 'GET' && parts.join('/') === 'web/page') {
+    const address = url.searchParams.get('url') ?? '';
+    return siteHosts.has(hostOf(address)) ? agentSitePage(address) : webPage(address);
+  }
   return null;
 }
 
@@ -228,17 +256,84 @@ function webPage(address: string, by = 'agent'): Response {
     { headers: { 'content-type': 'text/html; charset=utf-8' } });
 }
 
-// The Journal's own requests to the web (a logo from a company's site): an address on a host the world has pages on
-// is answered from the world, recorded as the Journal's; any other goes out as it would, and the fence stops it.
+// ───────────── the fake sites, as the Journal reaches them ─────────────
+/** The hosts of the fake sites the world seeded (POST /__test/site-hosts), and where the runner answers for them. */
+let siteHosts = new Set<string>();
+let siteSocket = '';
+const hostOf = (address: string) => {
+  try {
+    return /^https?:/.test(address) ? new URL(address).hostname.toLowerCase() : '';
+  } catch {
+    return '';
+  }
+};
+
+/** One request to a fake site, answered by the runner (results/kit/sites.ts), which records it. */
+function siteRequest(address: string, init: { method?: string; headers?: Record<string, string>; body?: Buffer }): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const request = http.request({
+      socketPath: siteSocket, path: '/', method: (init.method ?? 'GET').toUpperCase(),
+      headers: { ...init.headers, 'x-results-url': address, ...(init.body ? { 'content-length': String(init.body.length) } : {}) },
+    }, (response) => {
+      const chunks: Buffer[] = [];
+      response.on('data', (chunk: Buffer) => chunks.push(chunk)).on('end', () => {
+        const headers = new Headers();
+        for (const [k, v] of Object.entries(response.headers)) if (v !== undefined) headers.set(k, Array.isArray(v) ? v.join(', ') : v);
+        const status = response.statusCode ?? 500;
+        const bodyless = [204, 304].includes(status) || (status >= 300 && status < 400);
+        const answer = new Response(bodyless ? null : Buffer.concat(chunks), { status, headers });
+        Object.defineProperty(answer, 'url', { value: address });
+        resolve(answer);
+      });
+    });
+    request.on('error', (error) => reject(new TypeError(`fetch failed: ${error.message}`)));
+    request.end(init.body);
+  });
+}
+
+/** A page of a fake site the agent opens with curl or wget: answered (redirects followed) and recorded as the agent's. */
+async function agentSitePage(address: string): Promise<Response> {
+  let answer = await siteRequest(address, { headers: { 'x-results-by': 'agent' } });
+  for (let hops = 0; hops < 10 && answer.status >= 300 && answer.status < 400 && answer.headers.get('location'); hops++) {
+    address = new URL(answer.headers.get('location')!, address).href;
+    answer = await siteRequest(address, { headers: { 'x-results-by': 'agent' } });
+  }
+  return answer;
+}
+
+/** A fetch's request as plain parts: its method, headers and body. */
+async function requestParts(input: string | URL | Request, init?: RequestInit) {
+  const request = new Request(input, init);
+  const headers: Record<string, string> = {};
+  request.headers.forEach((v, k) => { headers[k] = v; });
+  const body = ['GET', 'HEAD'].includes(request.method) ? undefined : Buffer.from(await request.arrayBuffer());
+  return { method: request.method, headers, body };
+}
+
+// The Journal's own requests to the web. A fake site's host (X's API, YouTube, a catalog) is answered by that site,
+// following its redirects as fetch does; an address on a host the world has pages on (a logo from a company's site) is
+// answered from the world, recorded as the Journal's; any other goes out as it would, and the fence stops it.
 const realFetch = globalThis.fetch;
-globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
-  const address = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+  let address = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  if (siteHosts.has(hostOf(address))) {
+    let parts = await requestParts(input, init);
+    for (let hops = 0; ; hops++) {
+      const answer = await siteRequest(address, parts);
+      const location = answer.headers.get('location');
+      if (!location || answer.status < 300 || answer.status > 399 || init?.redirect === 'manual') return answer;
+      if (init?.redirect === 'error' || hops >= 10) throw new TypeError('fetch failed: redirect');
+      address = new URL(location, address).href;
+      parts = { method: 'GET', headers: parts.headers, body: undefined };
+      if (!siteHosts.has(hostOf(address))) return realFetch(address, { headers: parts.headers });
+    }
+  }
   let host = '';
   try {
     if (/^https?:/.test(address)) host = new URL(address).host;
   } catch {}
   const ours = host && webPages.some((page) => { try { return new URL(page.url).host === host; } catch { return false; } });
-  return ours ? Promise.resolve(webPage(address, 'journal')) : realFetch(input, init);
+  return ours ? webPage(address, 'journal') : realFetch(input, init);
 }) as typeof fetch;
 
 let telegramMessageId = 0;

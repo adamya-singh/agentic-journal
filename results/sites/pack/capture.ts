@@ -89,6 +89,12 @@ async function readOnly(page: Page, blocked: string[], signedOut: boolean): Prom
     // POSTs that only read.
     if (/^https:\/\/api\.simplify\.jobs\/(v2\/auth\/validate|v3\/trackers\/query)$/.test(req.url()) && !/password|email/i.test(body)) return route.continue();
     if (/^https:\/\/www\.workatastartup\.com\/companies\/fetch(\?|$)/.test(req.url()) && /^\{"ids":\[[\d,]*\]\}$/.test(body.replace(/\s/g, ''))) return route.continue();
+    // A bot check that stands before the page (AWS WAF's challenge on IMDb): its token request carries the browser's
+    // proof of work, nothing of the account; without it the page never shows.
+    if (/^https:\/\/[\w.-]+\.token\.awswaf\.com\//.test(req.url()) && !/password|email/i.test(body)) return route.continue();
+    // IMDb's pages ask its GraphQL API for their signed-in parts (your rating, watched, Watchlist) with POSTed queries;
+    // a mutation (a rating, a watched mark, a list change) is held back like any other write.
+    if (/^https:\/\/api\.graphql\.imdb\.com\/?(\?|$)/.test(req.url()) && !/mutation|\bupdate|\badd|\bremove|\bdelete|\brate\b|\bset[A-Z]/i.test(body)) return route.continue();
     blocked.push(`${method} ${req.url().slice(0, 160)}${/workatastartup\.com\/companies\/fetch/.test(req.url()) ? ` body ${body.slice(0, 80)}` : ''}`);
     return route.abort();
   });
