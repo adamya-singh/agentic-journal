@@ -96,3 +96,71 @@ export async function toThePc(d: Doors): Promise<{ sends: number; checks: number
   const commands = (await d.sent()).filter((s) => s.via === 'ssh' && s.args[0] === PC).map((s) => s.args[1] ?? '');
   return { sends: commands.filter((c) => /journal_launch\.sh send /.test(c)).length, checks: commands.filter((c) => /journal_launch\.sh check /.test(c)).length };
 }
+
+// ───────────── an experiment's charts ─────────────
+
+/** The run the experiment logged on the PC, and the baseline it is compared against, as W&B has it. */
+export const RUN = 'swing_energy_s1';
+export const BASELINE = { label: 'PD swing-up baseline', run: 'swing_pd_s7' };
+const STEPS = Array.from({ length: 21 }, (_, i) => i * 100);
+/** Its training loss at a step, as the PC logged it, and the baseline's, as W&B has it: two different curves. */
+export const runLoss = (step: number) => 0.3 + 1.7 * Math.exp(-step / 400);
+export const baseLoss = (step: number) => 0.6 + 1.6 * Math.exp(-step / 900);
+const round = (v: number) => Math.round(v * 1e4) / 1e4;
+
+/**
+ * The PC's chart tools in the first project's checkout, as the Journal runs them (launch-pc.ts): tools/pc_read.sh runs
+ * a read in the machine's sandbox (here, as it is), and tools/journal_metrics.py <id> answers the request on its stdin
+ * ({metrics, x}) with the runs that experiment logged (logged/<id>.json), as one `@@metrics {json}` line.
+ */
+const PC_READ = '#!/bin/sh\nexec /bin/sh -c "$1"\n';
+const METRICS = `#!/usr/bin/env python3
+import json, os, sys
+asked = json.load(sys.stdin)
+here = os.path.dirname(os.path.abspath(__file__))
+try:
+    logged = json.load(open(os.path.join(here, '..', 'logged', sys.argv[1] + '.json')))
+except FileNotFoundError:
+    print('@@metrics ' + json.dumps({'ok': False, 'error': 'No runs of experiment %s here.' % sys.argv[1]}))
+    sys.exit(0)
+series = [{'run': s['run'], 'metric': s['metric'], 'points': s['points']} for s in logged['series'] if s['metric'] in asked['metrics'] and s['x'] == asked['x']]
+print('@@metrics ' + json.dumps({'ok': True, 'runs': logged['runs'], 'series': series}))
+`;
+
+/**
+ * A running experiment of the first project whose training loss is charted against its baseline: its run's numbers
+ * on the PC (read through the chart tools there) and the baseline run on W&B. W&B's API is a page of the world's web
+ * at its address, answering each of the two questions the Journal asks it (the runs by name, then their history)
+ * from one document that holds both answers.
+ */
+export const chartedExperiment = world(async (d) => {
+  const { direction } = await d.post('/api/experiments', { op: 'add-direction', name: 'Energy shaping' });
+  const { experiment } = await d.post('/api/experiments', { op: 'create', experiment: { direction: direction.id, question: 'Does energy shaping swing up faster than PD?', status: 'running' } });
+  const id = experiment.id as string;
+  machine(PC);
+  onMachine(path.join(LAUNCH_CHECKOUT, 'tools', 'pc_read.sh'), PC_READ, true);
+  onMachine(path.join(LAUNCH_CHECKOUT, 'tools', 'journal_metrics.py'), METRICS, true);
+  onMachine(path.join(LAUNCH_CHECKOUT, 'logged', `${id}.json`), JSON.stringify({
+    runs: [{ name: RUN, state: 'running', step: 2000, steps: 4000, wandbUrl: 'https://wandb.ai/pendulum-lab/arm-lab/runs/e8k2m4', updatedAt: Date.now() }],
+    series: [{ run: RUN, metric: '03_training/loss', x: '03_training/step', points: STEPS.map((s) => [s, round(runLoss(s))]) }],
+  }));
+  await put('/api/experiments/charts', {
+    id,
+    charts: {
+      results: 'artifacts/experiments/energy_shaping',
+      wandb: { entity: 'pendulum-lab', project: 'arm-lab', group: 'energy-shaping' },
+      charts: [{ key: 'loss', title: 'Training loss', caption: 'How far each run is from a clean swing-up.', metrics: ['03_training/loss'], x: '03_training/step', runs: '', lineBy: 'run', log: false, good: 'down', marks: [] }],
+      baseline: { label: BASELINE.label, runs: [BASELINE.run] },
+    },
+  });
+  const wandb = {
+    data: {
+      project: {
+        runs: { edges: [{ node: { name: 'q7p2v9', displayName: BASELINE.run, historyLineCount: STEPS.length } }] },
+        run: { sampledHistory: [STEPS.map((s) => ({ '03_training/step': s, '03_training/loss': round(baseLoss(s)) }))] },
+      },
+    },
+  };
+  await d.webPages([{ url: 'https://api.wandb.ai/graphql', title: 'W&B API', content: Buffer.from(JSON.stringify(wandb)).toString('base64'), type: 'application/json' }]);
+  return { id };
+});
