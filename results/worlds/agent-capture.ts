@@ -25,7 +25,7 @@ function compassText(d: Doors) {
     '## Signals', '', '- Tide app offline mode merged.', '',
     '## For agents', '', `These rules expire on ${to}. They override the generic bars in skill and rule files while this period is active.`,
     '- Capture prioritization: admit to Current only if due within 7 days, or it directly advances bet 1 or 2, or a person is waiting on me.' +
-      ` Not-now items: skip with reason "not now per compass: <line>". Keep Current at or under 12. ${FOR_AGENTS_BOTTOM}`,
+      ` Not-now items: skip with reason "not now per compass: <line>". ${FOR_AGENTS_BOTTOM}`,
     '',
   ].join('\n');
 }

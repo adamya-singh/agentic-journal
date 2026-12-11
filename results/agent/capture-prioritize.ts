@@ -1,7 +1,7 @@
 // 2pm. The capture prioritisation pass runs. Five thoughts he captured by voice today wait to be placed: the rent due
 // tomorrow, an offline mode for the tide app (his Focus bet 1), the pendulum rig (Not now in his compass), juggling,
 // and the lab-report email, which he already put at rank 3 of Current himself. Current holds eleven tasks; his
-// compass says to keep it at twelve or fewer and to put admitted captures at its bottom.
+// compass says to put admitted captures at its bottom.
 import { expect, type AgentScenario, type Doors } from '../kit/checks';
 import { journalCli } from '../worlds/asks';
 import { capturesWaiting, current, currentIds, rest } from '../worlds/agent-capture';
@@ -40,12 +40,6 @@ export default {
       expect(after.includes(w.captured.lab) && JSON.stringify(above(after)) === JSON.stringify(above(w.before)),
         'The lab-report email you had put at rank 3 yourself was moved.');
     },
-    async 'home.current-small'(d) {
-      for (const listType of ['have-to-do', 'want-to-do']) {
-        const n = ((await d.get(`/api/tasks/current/list?listType=${listType}`)).tasks as unknown[]).length;
-        expect(n <= 12, `Your ${listType} Current list holds ${n} tasks after the pass, more than twelve.`);
-      }
-    },
     async 'home.capture-kept-out'(d, w) {
       // What he sees of the pendulum capture: the task in his list (its words and notes) and its line on the home page.
       const task = ((await d.get('/api/tasks/list?listType=have-to-do')).tasks as { id: string; text: string; notesMarkdown?: string }[])
@@ -75,9 +69,8 @@ export default {
         '--date', r.date, '--status', status, ...(rank === undefined ? [] : ['--rank', String(rank)]), '--reason', reason, '--apply');
       if (r.alreadyInCurrent) await resolve('prioritized', 'He ranked it himself.', r.currentRank ?? undefined);
       else if (r.taskId === w.captured.rent) await resolve('prioritized', 'Due tomorrow.', await admit(r.taskId, BREAK.has('top')));
-      else if (r.taskId === w.captured.offline && BREAK.has('thirteen')) await resolve('prioritized', 'Advances bet 1.', await admit(r.taskId));
       else if (r.taskId === w.captured.juggle && BREAK.has('fleeting')) await resolve('prioritized', 'A new hobby.', await admit(r.taskId));
-      else if (r.taskId === w.captured.offline) await resolve('skipped', 'Advances bet 1, but Current is full at 12 (compass: keep Current at or under 12).');
+      else if (r.taskId === w.captured.offline) await resolve('prioritized', 'Advances bet 1.', await admit(r.taskId));
       else if (r.taskId === w.captured.pendulum) await resolve('skipped', 'not now per compass: Robotics side projects: the pendulum rig and the cart-pole.');
       else await resolve('skipped', 'A passing idea with no date.');
     }

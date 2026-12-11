@@ -29,7 +29,6 @@ To turn a result's test off, put `  - disabled YYYY-MM-DD: why` (indented, the d
 - `home.agent-mark` A task the agent added says so until I press Approve, and then it is mine.
 - `home.plan-status` A planned block shows done when I log that task, and missed an hour after it ends if I did not.
 - `home.capture-fit` A capture gets a ranked place only when it is due soon or serves my compass focus, and one I already ranked myself is not moved.
-- `home.current-small` My Current list stays at twelve or fewer.
 - `home.capture-kept-out` A capture kept out of my Current list says which compass line kept it out.
 
 ## Tasks
