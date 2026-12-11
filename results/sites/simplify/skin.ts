@@ -24,6 +24,7 @@ export const THUMB = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http:
   Array.from({ length: 16 }, (_, i) => `<rect x="28" y="${80 + i * 18}" width="${i % 5 === 0 ? 90 : 244 - (i % 3) * 30}" height="${i % 5 === 0 ? 8 : 5}" rx="2" fill="${i % 5 === 0 ? '#aaa' : '#ddd'}"/>`).join('') + '</svg>')}`;
 
 const CSS = `<style>
+#results-upload{display:contents}
 #results-banner{margin:0 0 16px;padding:12px 16px;border-radius:12px;background:#e6f7fb;color:#0b5f73;font:500 14px/1.4 CircularStd,Arial,sans-serif}
 .results-values p{display:flex;justify-content:space-between;gap:12px;margin:6px 0;font:14px/1.4 CircularStd,Arial,sans-serif;color:#18181b}.results-values span{color:#71717a}
 .results-form label{display:flex;gap:12px;align-items:center;justify-content:space-between;margin:8px 0;font:14px/1.4 CircularStd,Arial,sans-serif;color:#3f3f46}
