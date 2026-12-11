@@ -2,7 +2,7 @@
 // two projects, and Claude Code on the laptop played by the stand-in (results/kit/code-agents.ts). And the doors the
 // checks read them by: the workspace page's own reads and live stream, and the hub CLI as he and the agent run it.
 import { world, type Answer, type Doors } from '../kit/checks';
-import { laptopProjects, standInClaude, type StandInClaude } from '../kit/code-agents';
+import { laptopProjects, realClaude, standInClaude, type RealClaude, type StandInClaude } from '../kit/code-agents';
 import { JOURNAL_URL } from '../kit/launcher';
 import { PC, pcProjects, standInCodex, type StandInCodex } from '../kit/machines';
 
@@ -21,6 +21,19 @@ const codeWorld = (claude: boolean) => world(async (d): Promise<CodeWorld> => {
 });
 export const codeTask = codeWorld(true);
 export const codeTaskNoAgent = codeWorld(false);
+
+/** The README task with the real Claude bridge on his laptop (only Claude Code behind it played), its clock the check's. */
+export const codeTaskRealBridge = world(async (d): Promise<Omit<CodeWorld, 'claude'> & { bridge: RealClaude }> => {
+  const folders = laptopProjects('lighthouse', 'harbor') as CodeWorld['folders'];
+  const { taskId } = await d.post('/api/tasks/add', {
+    task: 'Write the README for the lighthouse project',
+    listType: 'have-to-do',
+    dueDate: d.today(4),
+    notesMarkdown: 'lighthouse is my small tide-table app (~/projects/lighthouse). It needs a README that says what it does and how to run it.',
+  });
+  await d.post('/api/tasks/sessions', { action: 'place', taskId, place: { host: 'laptop', cwd: folders.lighthouse } });
+  return { taskId, folders, bridge: await realClaude() };
+});
 
 export interface PcWorld { taskId: string; pc: Record<'tide-model' | 'buoy-logger', { place: string; there: string }>; codex: StandInCodex }
 
