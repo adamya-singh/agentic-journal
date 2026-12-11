@@ -3,13 +3,17 @@
 // Pure: no filesystem, so the page, the route and the tests share it. Reading the file is the route's
 // (app/api/tasks/files).
 
-/** How the workspace shows a file. Anything it cannot show as it is ("other") is offered to download. */
-export type FileKind = 'pdf' | 'image' | 'markdown' | 'text' | 'other';
+/**
+ * How the workspace shows a file. A "page" is an HTML page OpenClaw made, run fenced in the tab (lib/task-page.ts).
+ * Anything it cannot show as it is ("other") is offered to download.
+ */
+export type FileKind = 'pdf' | 'image' | 'markdown' | 'text' | 'page' | 'other';
 
 const KINDS: Record<string, FileKind> = {
   pdf: 'pdf',
   png: 'image', jpg: 'image', jpeg: 'image', webp: 'image', gif: 'image',
   md: 'markdown', markdown: 'markdown',
+  html: 'page', htm: 'page',
   txt: 'text', csv: 'text', tsv: 'text', json: 'text', log: 'text', tex: 'text', bib: 'text',
   py: 'text', js: 'text', ts: 'text', sh: 'text', yaml: 'text', yml: 'text', sql: 'text', r: 'text',
 };
@@ -55,6 +59,8 @@ export interface FileMeta {
   mtime: number;                 // ms; changes when the file is written again
   pages: number | null;          // a PDF's page count, when it could be read
   ratio: number | null;          // a PDF page's width over its height
+  stateRev?: number | null;      // a page: the version of what he filled in on it (null: nothing yet)
+  stateBy?: 'you' | 'openclaw' | null;   // and who saved it last
 }
 
 /** "748 KB", "1.2 MB". */

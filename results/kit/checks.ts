@@ -12,6 +12,14 @@ export interface Doors {
   get(path: string): Promise<Answer>;
   /** JSON, or a FormData body sent as the file upload a page or a CLI makes. */
   post(path: string, body: unknown): Promise<Answer>;
+  /**
+   * What his browser is handed for an address of the Journal, as it is: the status, the headers (names in lower case)
+   * and the body, never thrown on. `from` is who asks, with the headers a browser sends for it: 'journal' (one of the
+   * Journal's own pages, the default), 'page' (a page running fenced in a tab: an opaque origin) or 'site' (another
+   * site's page in his browser). `dest` is what the browser loads it as ('iframe' for a frame, 'document' for an
+   * address opened on its own); left out, it is a script's request.
+   */
+  browse(path: string, init?: { method?: 'GET' | 'POST' | 'PUT'; body?: unknown; from?: 'journal' | 'page' | 'site'; dest?: 'iframe' | 'document' }): Promise<Seen>;
   /** A skill's CLI, run as the skill text says: a dry-run, then the same command with --apply. The applied answer. */
   cli(skill: string, script: string, ...args: string[]): Promise<Answer>;
   /** A skill's CLI command that has no dry-run, run once as the skill text says: a read (find-tasks), or compass.py. Its answer. */
@@ -47,6 +55,9 @@ export interface Doors {
   /** The local date, YYYY-MM-DD, `offsetDays` from today. */
   today(offsetDays?: number): string;
 }
+
+/** What a browser was handed: see Doors.browse. */
+export interface Seen { status: number; headers: Record<string, string>; body: string }
 
 /** A message he types in a chat: as written, or made from the world (and the doors) when he types it. */
 export type Message<W> = string | ((w: W, d: Doors) => string | Promise<string>);

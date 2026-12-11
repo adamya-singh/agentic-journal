@@ -53,6 +53,9 @@ A line is `- \`area.name\` sentence`. The name never changes once a check uses i
 - `tasks.work-tab-kept` What I type in a task's Work tab is still there after a reload, a chat's change, a brief refill or a merge.
 - `tasks.workspace-model` The model and effort I pick in a task chat are used for its next turn.
 - `tasks.workspace-zoom` Zooming a workspace tab zooms only that tab.
+- `tasks.page-tab` A page a chat makes for me opens as a tab I can use, and what I fill in is still there after a reload.
+- `tasks.page-fenced` A page in a tab cannot read or change anything else in the Journal, or send anything out.
+- `tasks.page-read` When I ask a task chat about a page I filled in, it has what I filled in.
 - `tasks.merge-combine` A merged task keeps every fact, link and Canvas assignment of both tasks, their chats and work, and adds nothing that was in neither.
 - `tasks.project` Related tasks I group show as one project with one timeline.
 - `tasks.agent-project` A project the agent makes is named to me and never holds a single task or a job.

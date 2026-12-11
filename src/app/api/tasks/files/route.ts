@@ -3,7 +3,9 @@ import { Readable } from 'stream';
 import { NextRequest, NextResponse } from 'next/server';
 import { fromThisApp } from '@/lib/same-origin';
 import { fileKind, fileName, fileType, PAGE_WIDTHS, pageWidth } from '@/lib/task-files';
+import { framePage, PAGE_CSP, PAGE_MAX_BYTES, pageTheme } from '@/lib/task-page';
 import { fileBlockOf, fileMeta, findWorkspaceFile, pdfFacts, pdfPage } from './store';
+import { readPageState } from './state/store';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -17,8 +19,10 @@ const stream = (file: string) => Readable.toWeb(fs.createReadStream(file)) as un
 
 /**
  * GET /api/tasks/files?id=<taskId>&block=<blockId>                what the file is now: { name, folder, kind, size, mtime, pages, ratio }
+ *                                                                  (a page: also stateRev, stateBy of what he filled in on it)
  * GET /api/tasks/files?id=<taskId>&block=<blockId>&page=N&w=W     page N of a PDF as a PNG, W one of 320 | 1600 | 2400
  * GET /api/tasks/files?id=<taskId>&block=<blockId>&raw=1[&dl=1]   the file itself (dl: as a download)
+ * GET /api/tasks/files?id=<taskId>&block=<blockId>&raw=1&theme=T  a page (an .html file): as its tab runs it, fenced
  */
 export async function GET(request: NextRequest) {
   if (!fromThisApp(request.headers)) return fail(403, 'Only the Journal’s own pages may read a task’s files.');
@@ -51,9 +55,29 @@ export async function GET(request: NextRequest) {
       });
     }
 
+    if (params.has('raw') && !params.has('dl') && fileKind(file.rel) === 'page') {
+      if (file.size > PAGE_MAX_BYTES) return fail(413, 'This page is too big to run here: download it.');
+      // A page runs only inside the tab's frame. Opened as an address of its own it would be a whole window it could
+      // send away from, so a browser that says it is not framing it gets the file as a download.
+      const dest = request.headers.get('sec-fetch-dest');
+      if (!dest || dest === 'iframe') {
+        const html = framePage(fs.readFileSync(file.abs, 'utf-8'), { theme: pageTheme(params.get('theme')) });
+        return new NextResponse(html, {
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'private, no-store',
+            'X-Content-Type-Options': 'nosniff',
+            'Referrer-Policy': 'no-referrer',
+            // An opaque origin that runs scripts and nothing more: it cannot reach the Journal or send anything out.
+            'Content-Security-Policy': PAGE_CSP,
+          },
+        });
+      }
+    }
+
     if (params.has('raw')) {
       const kind = fileKind(file.rel);
-      const inline = kind !== 'other' && !params.has('dl');
+      const inline = kind !== 'other' && kind !== 'page' && !params.has('dl');
       return new NextResponse(stream(file.abs), {
         headers: {
           'Content-Type': fileType(file.rel),
@@ -68,7 +92,12 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    return NextResponse.json({ success: true, data: await fileMeta(file) }, { headers: { 'Cache-Control': 'no-store' } });
+    const meta = await fileMeta(file);
+    if (meta.kind === 'page') {
+      const state = readPageState(id, blockId);
+      Object.assign(meta, { stateRev: state?.rev ?? null, stateBy: state?.by ?? null });
+    }
+    return NextResponse.json({ success: true, data: meta }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     console.error('task files: could not read:', error);
     return fail(500, 'The file could not be read.');
