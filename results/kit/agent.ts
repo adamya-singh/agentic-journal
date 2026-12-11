@@ -215,6 +215,9 @@ export async function liveJob(scratch: string, name: string): Promise<{ message:
   return { message: scratchText ? `${prompt}\n\nHeartbeat monitor scratch:\n${scratchText}` : prompt, journal };
 }
 
+/** What OpenClaw answers itself when a turn's tools finished and the agent gave no final words. */
+const SETTLED_FALLBACK = 'The tool run finished, but no final summary was produced. I did not repeat any completed actions.';
+
 /**
  * One turn on `prompt` in the chat `session` (a later turn in the same session carries on that chat), stopped after
  * `limitSeconds`. Its output, error stream and fence log go to <scratch>/agent/ (kept with a failed run, for the owner;
@@ -259,11 +262,18 @@ export async function agentTurn(scratch: string, n: number, prompt: string, limi
   const meta = result.meta?.agentMeta;
   // A reply's text, and a line "[attached: <file>]" for each picture or file it carries (as a chat shows it with the text).
   const attached = (p: Payload) => [...new Set([p.mediaUrl, ...(p.mediaUrls ?? [])].filter(Boolean))].map((url) => `[attached: ${url}]`);
-  const reply = (result.payloads ?? []).map((p) => [p.text ?? '', ...attached(p)].filter(Boolean).join('\n')).join('\n').trim();
+  const said = (result.payloads ?? []).map((p) => [p.text ?? '', ...attached(p)].filter(Boolean).join('\n')).join('\n').trim();
+  // After a scheduled job whose agent answers NO_REPLY, OpenClaw sends nothing (its runner swaps in the silent token when
+  // the trigger is "cron"). A turn here is started by hand, so the same ending comes back as OpenClaw's fallback text:
+  // for a scheduled job's turn that text is the quiet ending it would be in production.
+  const reply = session.startsWith('cron-') && said === SETTLED_FALLBACK ? '' : said;
   const lastError = fs.readFileSync(path.join(out, `${n}.err`), 'utf-8').trim().split('\n').pop() ?? '';
+  // A turn that ends cleanly with nothing to say (the agent answered NO_REPLY, as after sending its own message) is a
+  // quiet ending, not a failure: in a real chat nothing would be sent. The checks judge whether quiet was right.
+  const quiet = code === 0 && Array.isArray(result.payloads) && reply === '';
   return {
-    ok: code === 0 && reply !== '',
-    reply: code === 0 && reply ? reply : `the agent ended with exit ${code}${reply ? '' : ' and no reply'}: ${lastError}`,
+    ok: code === 0 && (reply !== '' || quiet),
+    reply: code === 0 && (reply || quiet) ? reply : `the agent ended with exit ${code}${reply ? '' : ' and no reply'}: ${lastError}`,
     model: meta ? `${meta.provider}/${meta.model}` : live.agents.defaults.model.primary,
     seconds,
     tokens: meta?.usage?.total ?? 0,
