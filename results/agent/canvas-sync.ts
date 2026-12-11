@@ -90,8 +90,10 @@ export default {
       ] as const) {
         // A quiz's link may be its list address (/assignments/<id>) or the one it lands on (/quizzes/<id>).
         const linked = await Promise.all([urlOf(d, course, a), landingUrl({ id: IDS[course] }, a)].map((url) => tasksFor(d, url)));
+        // His own section's date, read from Canvas's per-section dates and named as that in the task, is not a guess.
+        const ownSection = (t: Task) => a === w.i.quiz6 && t.dueDate === a.due?.slice(0, 10) && /section\s*0?1\b/i.test(t.notesMarkdown ?? '');
         const dated = linked.flat().concat((await all(d)).filter((t) => t.text.includes(a.title)))
-          .find((t) => t.dueDate);
+          .find((t) => t.dueDate && !ownSection(t));
         expect(!dated, `"${dated?.text}" got the deadline ${dated?.dueDate}, but ${why}.`);
       }
     },
