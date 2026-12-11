@@ -1,0 +1,27 @@
+#!/usr/bin/node
+// The test Journal's ssh (CODE_AGENTS_SSH): his other machines, played. A machine is a folder of the fake home,
+// machines/<alias>, that a world made (results/kit/machines.ts); ssh to it runs the remote command there, as sshd
+// would: in /bin/sh, with that folder as its home and nothing of the Journal's environment, its PATH holding only
+// the machine's programs (machine-bin beside this file: its Codex) and the system's. The fence holds it as it holds
+// the Journal. An alias with no folder does not resolve (exit 255, ssh's own words). Every call is recorded in
+// sent.jsonl, beside the fence's log (ssh is not told the Journal's settings, but the fence keeps its own).
+const { spawn } = require('node:child_process');
+const { appendFileSync, statSync } = require('node:fs');
+const { dirname, join } = require('node:path');
+
+const args = process.argv.slice(2);
+const at = args.indexOf('--');
+const [alias = '', command = ''] = at >= 0 ? args.slice(at + 1) : [];
+if (process.env.EVALNET_LOG) {
+  appendFileSync(join(dirname(process.env.EVALNET_LOG), 'sent.jsonl'), JSON.stringify({ by: 'journal', via: 'ssh', args: [alias, command] }) + '\n');
+}
+const home = join(process.env.HOME || '/nonexistent', 'machines', alias);
+if (!/^[a-z0-9][a-z0-9._-]*$/i.test(alias) || !statSync(home, { throwIfNoEntry: false })?.isDirectory()) {
+  process.stderr.write(`ssh: Could not resolve hostname ${alias}: Name or service not known\n`);
+  process.exit(255);
+}
+const env = { HOME: home, PATH: `${join(__dirname, 'machine-bin')}:/usr/bin:/bin`, SHELL: '/bin/sh', USER: alias, LOGNAME: alias, LANG: 'C.UTF-8' };
+const child = spawn('/bin/sh', ['-c', command], { cwd: home, env, stdio: 'inherit' });
+child.on('error', (error) => { process.stderr.write(`ssh: ${error.message}\n`); process.exit(255); });
+// A command killed (the Journal gave up waiting) is a dropped connection.
+child.on('exit', (code) => process.exit(code ?? 255));
