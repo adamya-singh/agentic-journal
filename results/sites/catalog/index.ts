@@ -14,6 +14,8 @@ export interface CatalogSeason {
   runtime?: number;
   /** The first episode's air date, YYYY-MM-DD; the rest follow a week apart. A later date: not aired yet. */
   from: string;
+  /** Episode names, in order (unnamed: "Chapter <n>"). */
+  names?: string[];
 }
 
 export interface CatalogEntry {
@@ -52,7 +54,7 @@ function episodes(t: CatalogEntry) {
     const airdate = plus(s.from, i * 7);
     return {
       id, url: `https://www.tvmaze.com/episodes/${id}/${slug(t.title)}-${s.season}x${String(i + 1).padStart(2, '0')}-chapter-${i + 1}`,
-      name: `Chapter ${i + 1}`, season: s.season, number: i + 1, type: 'regular', airdate, airtime: '21:00',
+      name: s.names?.[i] ?? `Chapter ${i + 1}`, season: s.season, number: i + 1, type: 'regular', airdate, airtime: '21:00',
       airstamp: `${airdate}T01:00:00+00:00`, runtime: s.runtime ?? 30, rating: { average: null }, image: null,
       summary: `<p>Season ${s.season}, chapter ${i + 1} of ${t.title}.</p>`,
       _links: { self: { href: `https://api.tvmaze.com/episodes/${id}` }, show: { href: `https://api.tvmaze.com/shows/${t.tvmaze!.id}`, name: t.title } },
