@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Info, Loader2, MinusSquare, PlusSquare, RefreshCw } from 'lucide-react';
 import { AppHeader } from '@/components/AppHeader';
 import { ResultsSection } from '@/components/ResultsSection';
+import { HardwareSection } from '@/components/uptime/HardwareSection';
 import type { BarLevel, ComponentStatus, DayBar } from '@/lib/uptime/history';
 import type { UptimeComponentView, UptimeGroupView, UptimeView } from '@/lib/uptime/monitor';
 
@@ -266,6 +267,8 @@ export default function UptimePage() {
             </ul>
           </div>
         )}
+
+        <HardwareSection />
 
         <ResultsSection />
 

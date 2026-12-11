@@ -9,7 +9,7 @@ export interface Tick { v: number; label: string }
 /** One line as a chart gets it: a name and its points, step first. */
 export interface RunLine { name: string; points: Pt[] }
 /** What a chart needs from MonitorChart. */
-export type ChartData = Pick<MonitorChart, 'title' | 'log' | 'good' | 'marks'> & {
+export type ChartData = Pick<MonitorChart, 'title' | 'log' | 'good' | 'marks' | 'clock'> & {
   series: RunLine[];
   base?: { label: string; series: RunLine[] };
 };
@@ -54,6 +54,29 @@ export function fmtTick(v: number, step: number): string {
 export function linTicks(a: number, b: number, parts = 4): Tick[] {
   const step = niceStep(b - a || 1, parts), out: Tick[] = [];
   for (let v = Math.ceil(a / step - 1e-9) * step; v <= b + step * 1e-9; v += step) { const r = +v.toPrecision(12); out.push({ v: r, label: fmtTick(r, step) }); }
+  return out;
+}
+// A clock axis: steps people read a day in, from five minutes to a week.
+const CLOCK_STEPS = [300, 900, 1800, 3600, 2 * 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86_400, 2 * 86_400, 7 * 86_400];
+const two = (n: number) => String(n).padStart(2, '0');
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** A time in seconds as a chart says it, in the reader's own time zone: "Dec 11" for a day, "15:35" for a time of day. */
+export const clockDay = (s: number): string => { const d = new Date(s * 1000); return `${MONTHS[d.getMonth()]} ${d.getDate()}`; };
+export const clockTime = (s: number): string => { const d = new Date(s * 1000); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
+/** A few ticks of a clock axis over [a, b] seconds, on round local times: a time of day, or the day at midnight and on steps of days. */
+export function clockTicks(a: number, b: number, parts = 6): Tick[] {
+  const step = CLOCK_STEPS.find((s) => (b - a) / s <= parts) ?? CLOCK_STEPS[CLOCK_STEPS.length - 1], out: Tick[] = [];
+  // Local midnight before a: every step is counted from a midnight, so ticks fall on round local times.
+  const start = new Date(a * 1000); start.setHours(0, 0, 0, 0);
+  if (step >= 86_400) {
+    const days = step / 86_400, first = Math.floor(start.getTime() / 86_400_000);
+    for (const d = new Date(start); d.getTime() / 1000 <= b; d.setDate(d.getDate() + 1)) {
+      const v = d.getTime() / 1000;
+      if (v >= a && (Math.round(d.getTime() / 86_400_000) - first) % days === 0) out.push({ v, label: clockDay(v) });
+    }
+    return out;
+  }
+  for (let v = start.getTime() / 1000; v <= b; v += step) if (v >= a) out.push({ v, label: new Date(v * 1000).getHours() === 0 && new Date(v * 1000).getMinutes() === 0 ? clockDay(v) : clockTime(v) });
   return out;
 }
 /** Which digits a log axis names: 1-2-5 over a short range, 1-3 over a few decades, the decades alone past that. */
@@ -230,7 +253,7 @@ export function traits(chart: ChartData): Traits {
   return {
     ref: chart.marks.find((m) => m.y > 0)?.y ?? null, positive, settings, groupable: settings < s.length,
     most: s.length ? Math.max(...s.map((line) => line.points.length)) : 0,
-    noisy, calm: noisy ? 0.9 : 0.6, factor: decidingFactor(s, chart.log && positive), flat: flatValues(s),
+    noisy, calm: noisy ? 0.9 : 0.6, factor: decidingFactor(s, chart.log && positive), flat: chart.clock ? null : flatValues(s),
   };
 }
 
@@ -247,6 +270,8 @@ export interface Settings {
 }
 /** The settings a chart starts in: what its own data calls for (see reason()). */
 export function bestSettings(chart: ChartData, t: Traits): Settings {
+  // A chart against the clock is drawn as it was read.
+  if (chart.clock) return { xlog: false, clip: false, y: 'lin', smooth: 0, group: false, by: null, band: false };
   const long = t.most >= 40, logy: YMode = chart.log && t.positive ? 'log' : 'lin';
   const group = !t.factor && t.groupable && t.settings >= 2;
   return {
@@ -258,6 +283,7 @@ export function bestSettings(chart: ChartData, t: Traits): Settings {
 }
 /** Why the chart starts the way it does, in a sentence or two. */
 export function reason(chart: ChartData, t: Traits, st: Settings): string {
+  if (chart.clock) return chart.clock.why;
   if (t.flat) return 'Constant at every step, so a number instead of a flat line.';
   const parts: string[] = [];
   if (t.noisy) parts.push('Noise around a level, so a long average.');
