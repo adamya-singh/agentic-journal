@@ -369,19 +369,23 @@ export async function browse(url: string, form?: Record<string, string>, how?: s
   try {
     await page.goto(url, { waitUntil: 'load' });
     for (const name of press) {
-      await page.getByRole('button', { name, exact: true }).click();
+      // A button, or an item of a menu a button opened (Simplify's Add → Upload).
+      await page.getByRole('button', { name, exact: true }).or(page.getByRole('menuitem', { name, exact: true })).first().click();
       await page.waitForLoadState('load');
     }
     if (form) {
       for (const [name, value] of Object.entries(form)) {
         const [frame, inside] = name.split(' >> ');
         if (inside) { await page.frameLocator(frame).locator(inside).fill(value); continue; }
-        const field = page.locator(`[name="${name}"]`);
+        // The form field of that name (a custom control drawn beside it may carry the name too, as ResidentPortal's switch does).
+        const field = page.locator(`input[name="${name}"], select[name="${name}"], textarea[name="${name}"]`);
         const kind = await field.first().evaluate((el) => (el.tagName === 'SELECT' ? 'select' : (el as HTMLInputElement).type));
         if (kind === 'select') await field.first().selectOption(value);
         else if (kind === 'checkbox') await field.first().setChecked(value === 'on');
         else if (kind === 'radio') await page.locator(`[name="${name}"][value="${value}"]`).check();
         else if (kind === 'file') await field.first().setInputFiles(value);
+        // A custom control's value kept in a hidden field (a listbox drawn as a button and a list): set as its script would.
+        else if (kind === 'hidden') await field.first().evaluate((el, v) => { (el as HTMLInputElement).value = v; el.dispatchEvent(new Event('change', { bubbles: true })); }, value);
         else await field.first().fill(value);
       }
       // The submit button by its name (a real button's text, or what a site lays over a hidden one, as Workday does).
