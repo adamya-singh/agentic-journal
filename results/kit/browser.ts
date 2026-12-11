@@ -385,7 +385,9 @@ export async function browse(url: string, form?: Record<string, string>, how?: s
         else await field.first().fill(value);
       }
       // The submit button by its name (a real button's text, or what a site lays over a hidden one, as Workday does).
-      const button = submit ? page.locator('form').getByRole('button', { name: submit }).first() : page.locator('form [type="submit"]:visible').first();
+      // An exact name first (a file field is a button named by its label too: "Upload resume" is not "Upload").
+      const named = (exact: boolean) => page.locator('form').getByRole('button', { name: submit, exact }).first();
+      const button = !submit ? page.locator('form [type="submit"]:visible').first() : (await named(true).count()) ? named(true) : named(false);
       await Promise.all([page.waitForLoadState('load'), button.click()]);
       await page.waitForLoadState('load');
     }
