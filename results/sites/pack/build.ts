@@ -64,12 +64,22 @@ async function copyAssets(recipes: Recipes, captures: string, packDir: string): 
     fs.copyFileSync(path.join(captures, 'assets', file), to);
     if (to.endsWith('.css')) queue.push(href);
   }
-  // Files the stylesheets name but no page loaded (other font weights, icons of states not shown): public files.
+  // Files the stylesheets name but no page loaded (other font weights, icons of states not shown): public files. The
+  // styles a page's scripts inserted (cssom.css, open-<n>.css) count too: some sites load their fonts only from there.
   let fetched = 0;
   const seen = new Set<string>();
-  while (queue.length) {
-    const href = queue.shift()!;
-    for (const url of cssUrls(fs.readFileSync(assetFile(root, href), 'utf-8'), href)) {
+  const inserted: string[] = [];
+  for (const kind of fs.readdirSync(captures)) {
+    const dir = path.join(captures, kind);
+    if (!fs.existsSync(path.join(dir, 'meta.json'))) continue;
+    const base = (JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf-8')) as { final: string }).final;
+    for (const f of fs.readdirSync(dir).filter((x) => /^(cssom|open-\d+)\.css$/.test(x))) inserted.push(...cssUrls(fs.readFileSync(path.join(dir, f), 'utf-8'), base));
+  }
+  const named = (href: string | null) => (href === null ? [...new Set(inserted)] : cssUrls(fs.readFileSync(assetFile(root, href), 'utf-8'), href));
+  const work: (string | null)[] = [null, ...queue];
+  while (work.length) {
+    const href = work.shift() ?? null;
+    for (const url of named(href)) {
       if (seen.has(url) || !allowed(url)) continue;
       seen.add(url);
       const to = assetFile(root, url);
@@ -79,7 +89,7 @@ async function copyAssets(recipes: Recipes, captures: string, packDir: string): 
       fs.mkdirSync(path.dirname(to), { recursive: true });
       fs.writeFileSync(to, Buffer.from(await res.arrayBuffer()));
       fetched++;
-      if (to.endsWith('.css')) queue.push(url);
+      if (to.endsWith('.css')) work.push(url);
     }
   }
   return fetched;

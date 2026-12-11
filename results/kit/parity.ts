@@ -25,11 +25,16 @@ const CHROME = path.join(import.meta.dirname, '../sites/pack/chrome.sh');
 /**
  * What a site's parity check opens (results/sites/<site>/parity.ts, its default export): the made-up state, and per
  * captured page kind the fake's address, the template its structure is judged by (default: the kind), and a change
- * to the state before it opens (signed out...).
+ * to the state before it opens (signed out...), or a state a capture opened (a dialog, a form shown by a button: its
+ * picture and snapshot only, no styles were read).
  */
 export interface ParityWorld<S = unknown> {
   state: S;
-  pages: Record<string, { url: string; template?: string; prepare?: (state: S) => void }>;
+  pages: Record<string, {
+    url: string; template?: string; prepare?: (state: S) => void;
+    /** A state the capture opened on the real page (its `open` list): the captured kind and the state's number. */
+    from?: string; open?: number;
+  }>;
 }
 
 // ------------------------------------------------------------------------------------------------ the snapshots
@@ -219,8 +224,9 @@ export async function parity(siteName: string, only: string[]): Promise<void> {
   try {
     for (const [kind, where] of Object.entries(world.pages)) {
       if (only.length && !only.includes(kind)) continue;
-      const realDir = path.join(captures, kind);
-      if (!fs.existsSync(path.join(realDir, 'aria.txt'))) {
+      const realDir = path.join(captures, where.from ?? kind);
+      const ariaFile = where.open === undefined ? 'aria.txt' : `open-${where.open}.aria.txt`;
+      if (!fs.existsSync(path.join(realDir, ariaFile))) {
         console.log(`${kind}: no capture of the real page`);
         continue;
       }
@@ -243,7 +249,7 @@ export async function parity(siteName: string, only: string[]): Promise<void> {
         await page.setViewportSize({ width: w, height: h });
         await new Promise((r) => setTimeout(r, 300));
         const fakeShot = await page.screenshot();
-        const real = path.join(realDir, `shot-${w}.png`);
+        const real = path.join(realDir, where.open === undefined ? `shot-${w}.png` : `open-${where.open}-${w}.png`);
         if (fs.existsSync(real)) {
           const pair = await sharp({ create: { width: w * 2 + 16, height: h, channels: 3, background: '#808080' } })
             .composite([{ input: real, left: 0, top: 0 }, { input: fakeShot, left: w + 16, top: 0 }]).png().toBuffer();
@@ -251,12 +257,12 @@ export async function parity(siteName: string, only: string[]): Promise<void> {
         }
         const fake = await page.evaluate(readProbes, probes);
         const realStyles = path.join(realDir, `styles-${w}.json`);
-        if (fs.existsSync(realStyles)) styles.push(...styleDiffs(JSON.parse(fs.readFileSync(realStyles, 'utf-8')), fake, w, fixedBox));
+        if (where.open === undefined && fs.existsSync(realStyles)) styles.push(...styleDiffs(JSON.parse(fs.readFileSync(realStyles, 'utf-8')), fake, w, fixedBox));
       }
       await context.close();
       const template = thePack.template(where.template ?? kind) ?? '';
       const fixed = fixedWords(template);
-      const a = masked(parseAria(fs.readFileSync(path.join(realDir, 'aria.txt'), 'utf-8')), fixed);
+      const a = masked(parseAria(fs.readFileSync(path.join(realDir, ariaFile), 'utf-8')), fixed);
       const b = masked(parseAria(aria), fixed);
       const structure = template ? alike(a, b) : 0;
       rows.push({ kind, structure, styles, onlyReal: missingLines(a, b), onlyFake: missingLines(b, a) });

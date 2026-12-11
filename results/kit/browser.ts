@@ -384,7 +384,8 @@ export async function browse(url: string, form?: Record<string, string>, how?: s
         else if (kind === 'file') await field.first().setInputFiles(value);
         else await field.first().fill(value);
       }
-      const button = submit ? page.locator('form button, form [type="submit"]').filter({ hasText: submit }).first() : page.locator('form [type="submit"]:visible').first();
+      // The submit button by its name (a real button's text, or what a site lays over a hidden one, as Workday does).
+      const button = submit ? page.locator('form').getByRole('button', { name: submit }).first() : page.locator('form [type="submit"]:visible').first();
       await Promise.all([page.waitForLoadState('load'), button.click()]);
       await page.waitForLoadState('load');
     }
