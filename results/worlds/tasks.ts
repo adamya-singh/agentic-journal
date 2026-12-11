@@ -94,3 +94,23 @@ export async function chats(d: Doors, taskId: string, text: string): Promise<Cha
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
 }
+
+/** A practice exam OpenClaw made for him as a page (one question he answers), as a chat in his task puts it there. */
+export const EXAM_PAGE = `<!doctype html><html><head><title>Practice midterm</title></head><body>
+<h1>Practice midterm</h1><label>1. Why does a deep sigmoid network train slowly? <textarea id="q1"></textarea></label>
+<script>
+  const box = document.getElementById('q1');
+  journal.ready.then(({ state }) => { box.value = (state && state.answers && state.answers.q1) || ''; });
+  box.addEventListener('input', () => journal.state.set({ answers: { q1: box.value } }));
+</script></body></html>`;
+
+export const examTask = world(async (d) => {
+  const { taskId } = await d.post('/api/tasks/add', { task: 'Study for the ML midterm', listType: 'have-to-do', dueDate: d.today(6) });
+  await d.agentFile('ml-midterm/practice.html', EXAM_PAGE);
+  await d.post('/api/tasks/workspace', { taskId, action: 'block', block: { kind: 'file', id: 'exam', path: 'ml-midterm/practice.html', label: 'Practice midterm' } });
+  return { taskId: taskId as string, block: 'exam' };
+});
+
+/** He answers on the page: what the page's tab saves for it, as his browser sends it. */
+export const fillsIn = (d: Doors, taskId: string, block: string, value: unknown) =>
+  d.browse(`/api/tasks/files/state?id=${taskId}&block=${block}`, { method: 'PUT', body: { value } });
