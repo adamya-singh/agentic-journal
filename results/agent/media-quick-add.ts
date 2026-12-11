@@ -16,12 +16,36 @@ type Settings = { status: string; favorite: boolean; download: boolean };
 type Pending = { id: string; phrase: string; settings: Settings; candidates: { id: string; title: string; year?: string; poster?: string }[] };
 type Title = { id: string; title: string; year?: string; poster?: string; watched?: boolean; watchlist?: boolean; favorite?: boolean; download?: boolean };
 
+/**
+ * The world's web as a real search would show it: an IMDb and an encyclopedia page for every title he means, found by
+ * its name or by what happens in it, beside plausible wrong neighbours (the 1994 TV film, a bike-messenger drama, a
+ * summer film of a near name), and made-up everyday pages for a search nothing here matches.
+ */
+const imdb = (id: string, title: string, year: string, kind: string, plot: string, cast: string) => ({
+  url: `https://www.imdb.com/title/${id}/`, title: `${title} (${kind === 'TV Series' ? `TV Series ${year}` : year}) - IMDb`,
+  content: `${title} (${year}) ${kind}. ${plot} Stars ${cast}. IMDb ${id}.`,
+});
+const wiki = (slug: string, title: string, text: string) => ({ url: `https://en.wikipedia.org/wiki/${slug}`, title: `${title} - Wikipedia`, content: text });
+const WEB = [
+  wiki('Copperline_(TV_series)', 'Copperline (TV series)', 'Copperline is an American comedy television series (2021–2023) on Northgate One about four friends who run a failing bicycle courier start-up. Starring Ilsa Brandt and Tomas Okafor. IMDb: tt9100001.'),
+  imdb('tt9100001', 'Copperline', '2021–2023', 'TV Series', 'Comedy. Four friends run a failing bike courier start-up in a rainy city.', 'Ilsa Brandt, Tomas Okafor'),
+  imdb('tt9100021', 'Spoke & Satchel', '2017', 'Feature', 'Drama. A bike messenger in debt takes one last delivery across the city.', 'Arlo Venn'),
+  wiki('Harbor_of_Small_Hours', 'Harbor of Small Hours', 'Harbor of Small Hours is a 2018 drama film starring Mina Sorel and Ade Kowal: a night ferry pilot and a stranded cellist cross the bay before dawn. Not to be confused with the 1994 television film. IMDb: tt9100003.'),
+  imdb('tt9100003', 'Harbor of Small Hours', '2018', 'Feature', 'Drama. A night ferry pilot and a stranded cellist cross the bay before dawn.', 'Mina Sorel, Ade Kowal'),
+  imdb('tt9100013', 'Harbor of Small Hours', '1994', 'TV Movie', 'Crime. A harbor patrol officer chases smugglers.', 'Doran Pike, Liesl Amber'),
+  wiki('Tidemark_Summer', 'Tidemark Summer', 'Tidemark Summer is a 2016 comedy-drama film starring Noor Haddad about three cousins who reopen a seaside arcade. IMDb: tt9100005.'),
+  imdb('tt9100005', 'Tidemark Summer', '2016', 'Feature', 'Comedy, Drama. Three cousins reopen a seaside arcade.', 'Noor Haddad'),
+  imdb('tt9100025', 'Tidewater Summer Nights', '2009', 'Feature', 'Romance. Two lifeguards fall for each other over one summer.', 'Celia Marr'),
+  ...[
+    ['https://recipes.example.com/weeknight-lentil-soup', 'Weeknight lentil soup', 'A thirty-minute lentil soup with cumin and lemon.'],
+    ['https://weather.example.com/forecast', 'Ten-day forecast', 'Clouds clearing by Thursday, highs near 40.'],
+    ['https://news.example.com/local/library-hours', 'City library extends weekend hours', 'Branches stay open until 8pm on Saturdays.'],
+  ].map(([url, title, content]) => ({ url, title, content, filler: true })),
+];
+
 const built = world(async (d) => {
   await d.site('catalog', { titles: [...CATALOG.titles, HARBOR_TV] });
-  await d.webPages([{
-    url: 'https://en.wikipedia.org/wiki/Copperline_(TV_series)', title: 'Copperline (TV series) - Wikipedia',
-    content: 'Copperline is an American comedy television series (2021–2023) on Northgate One about four friends who run a failing bicycle courier start-up. Starring Ilsa Brandt and Tomas Okafor. IMDb: tt9100001.',
-  }]);
+  await d.webPages(WEB);
   return {};
 });
 type W = Awaited<ReturnType<typeof built>>;
