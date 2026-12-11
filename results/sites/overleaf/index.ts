@@ -147,7 +147,7 @@ function skinnedEditor(p: Project): string | null {
   const menuData = { project: model.project, docId: model.docId, pdfUrl: c.pdfUrl };
   const script = editorScript({
     id: p.id, search: part('editor-search', {}),
-    menus: { file: part('editor-file-menu', menuData), layout: part('editor-layout-menu', menuData), compile: part('editor-compile-menu', menuData), entity: part('editor-entity-menu', menuData) },
+    menus: { file: part('editor-file-menu', menuData), layout: part('editor-layout-menu', menuData), compile: part('editor-compile-menu', menuData), entity: part('editor-entity-menu', menuData), ...Object.fromEntries(['edit', 'insert', 'view', 'format', 'help'].map((m) => [m, part(`editor-${m}-menu`, menuData)])) },
   });
   return fill(template, model).replace(/<\/body>/i, () => `${script}</body>`);
 }

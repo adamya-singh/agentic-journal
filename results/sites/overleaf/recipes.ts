@@ -94,6 +94,11 @@ const kinds: Recipes['kinds'] = {
     from: 'editor', open: 0,
     cut: String.raw`olClean(); olProject(url); const m = $('[aria-labelledby="toolbar-menu-bar-item-file"]'); return fragment(m);`,
   },
+  // The menu bar's other menus (their items do nothing here, as the File menu's that need a dialog).
+  ...Object.fromEntries(['edit', 'insert', 'view', 'format', 'help'].map((name, i) => [`editor-${name}-menu`, {
+    from: 'editor', open: 6 + i,
+    cut: String.raw`olClean(); olProject(url); return fragment($('[aria-labelledby="toolbar-menu-bar-item-${name}"]'));`,
+  }])),
   'editor-layout-menu': {
     from: 'editor', open: 1,
     cut: String.raw`olClean(); olProject(url); return fragment($('[aria-labelledby="layout-dropdown-btn"]'));`,

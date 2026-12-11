@@ -148,7 +148,7 @@ export const editorScript = (d: { id: string; menus: Record<string, string>; sea
       if(!h||h==='#'){e.preventDefault();close();}else setTimeout(close,0);});});
   }
   function bind(sel,key){var b=q(sel);if(b)b.addEventListener('click',function(e){e.preventDefault();e.stopPropagation();toggle(b,D.menus[key]);});}
-  bind('#toolbar-menu-bar-item-file','file');bind('#layout-dropdown-btn','layout');bind('#pdf-recompile-dropdown','compile');bind('button[aria-label="Open main.tex action menu"]','entity');
+  bind('#toolbar-menu-bar-item-file','file');bind('#layout-dropdown-btn','layout');bind('#pdf-recompile-dropdown','compile');bind('button[aria-label="Open main.tex action menu"]','entity');['edit','insert','view','format','help'].forEach(function(m){bind('#toolbar-menu-bar-item-'+m,m);});
   var title=q('#project-title-options');if(title){var tm=title.nextElementSibling;title.addEventListener('click',function(e){e.stopPropagation();close();var on=!tm.classList.contains('show');tm.classList.toggle('show',on);title.parentElement.classList.toggle('show',on);title.setAttribute('aria-expanded',String(on));});
     document.addEventListener('click',function(e){if(!title.parentElement.contains(e.target)){tm.classList.remove('show');title.parentElement.classList.remove('show');title.setAttribute('aria-expanded','false');}});}
   document.addEventListener('click',function(e){if(open&&!open.menu.contains(e.target))close();});
