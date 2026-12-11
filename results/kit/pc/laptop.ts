@@ -113,13 +113,13 @@ function chooseJobs(asked: number | null): number {
   ).trim().split('\n');
   const [gpuUse, gpuMb] = gpuLine.split(',').map((v) => Number(v.trim()) || 0);
   let jobs = Math.min(asked ?? DEFAULT_JOBS, MAX_JOBS);
-  const busy = Number(running) > 0 || gpuUse > 20; // memory held by an idle process is not an experiment
+  const busy = Number(running) > 0; // only a job in the GPU queue is an experiment: agent runs do not use the GPU (his call, Dec 10 2026)
   if (busy && jobs > 2) {
     say(`pc: an experiment is running (GPU ${gpuUse}% / ${gpuMb} MB, ${running} running in tsp): ${jobs} → 2 slots`);
     jobs = 2;
   }
   // Leave 6 GB for him beyond what the slots may take.
-  const fit = Math.max(1, Math.floor((Number(available) - 6000) / SLOT_MB));
+  const fit = Math.max(1, Math.floor((Number(available) - 4000) / SLOT_MB));
   if (jobs > fit) {
     say(`pc: ${available} MB available: ${jobs} → ${fit} slots`);
     jobs = fit;
