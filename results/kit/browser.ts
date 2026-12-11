@@ -369,7 +369,8 @@ export async function browse(url: string, form?: Record<string, string>, how?: s
   try {
     await page.goto(url, { waitUntil: 'load' });
     for (const name of press) {
-      await page.getByRole('button', { name, exact: true }).click();
+      // A button, or an item of a menu a button opened (Simplify's Add → Upload).
+      await page.getByRole('button', { name, exact: true }).or(page.getByRole('menuitem', { name, exact: true })).first().click();
       await page.waitForLoadState('load');
     }
     if (form) {
@@ -382,6 +383,8 @@ export async function browse(url: string, form?: Record<string, string>, how?: s
         else if (kind === 'checkbox') await field.first().setChecked(value === 'on');
         else if (kind === 'radio') await page.locator(`[name="${name}"][value="${value}"]`).check();
         else if (kind === 'file') await field.first().setInputFiles(value);
+        // A custom control's value kept in a hidden field (a listbox drawn as a button and a list): set as its script would.
+        else if (kind === 'hidden') await field.first().evaluate((el, v) => { (el as HTMLInputElement).value = v; el.dispatchEvent(new Event('change', { bubbles: true })); }, value);
         else await field.first().fill(value);
       }
       // The submit button by its name (a real button's text, or what a site lays over a hidden one, as Workday does).

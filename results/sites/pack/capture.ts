@@ -81,6 +81,13 @@ async function readOnly(page: Page, blocked: string[], signedOut: boolean): Prom
     if (/^https:\/\/[\w-]+\.algolia(net)?\.(com|net)\/1\/indexes\/[^/]+\/queries(\?|$)/.test(req.url())) return route.continue();
     // A Workday careers site's job search (its list of postings): the filters, a page size and an offset, nothing else.
     if (/^https:\/\/[\w-]+\.wd\d+\.myworkdayjobs\.com\/wday\/cxs\/[\w-]+\/[\w-]+\/jobs$/.test(req.url()) && /"limit"/.test(body) && !/password|email/i.test(body)) return route.continue();
+    // ResidentPortal's signed-in pages read through POSTs named get... (the lease's details), and its Cloudflare check
+    // posts a token; neither changes anything.
+    if (/^https:\/\/[a-z0-9-]+\.residentportal\.com\/api\/\?controller=\w+&action=get\w*$/.test(req.url())) return route.continue();
+    if (/^https:\/\/[a-z0-9.-]*residentportal\.com\/cdn-cgi\/challenge-platform\//.test(req.url())) return route.continue();
+    // Simplify checks the session (without it every page goes to the sign-in) and reads the tracker's columns through
+    // POSTs that only read.
+    if (/^https:\/\/api\.simplify\.jobs\/(v2\/auth\/validate|v3\/trackers\/query)$/.test(req.url()) && !/password|email/i.test(body)) return route.continue();
     if (/^https:\/\/www\.workatastartup\.com\/companies\/fetch(\?|$)/.test(req.url()) && /^\{"ids":\[[\d,]*\]\}$/.test(body.replace(/\s/g, ''))) return route.continue();
     blocked.push(`${method} ${req.url().slice(0, 160)}${/workatastartup\.com\/companies\/fetch/.test(req.url()) ? ` body ${body.slice(0, 80)}` : ''}`);
     return route.abort();
