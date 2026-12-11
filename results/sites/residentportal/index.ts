@@ -6,8 +6,13 @@
 // the place), the problem (they depend on the category), the priority, a description, and optional photos; "Save"
 // sends it, and the portal answers with the request's number on the list. A Save that misses a required field is
 // refused with the fields named. Every Save is kept in the state, refused or not, with what it carried.
-// The signed-out login page matches the real one (Dec 10 2026); the signed-in pages were not seen (his session had
-// expired) and follow the residentportal skill. The property, the resident and the requests are the world's, made up.
+// Signed out, the property's pages lead to its own sign-in (<property>/auth: Email, Continue) and the portal's
+// www.residentportal.com/rp-app/ shows the portal sign-in (Email, Password, Log In, One-Time Passcode), as the real
+// ones do (read through OpenClaw's browser, Dec 10 2026); with the site pack (results/sites/pack) both wear the real
+// pages' looks (./recipes.ts). Neither signs anyone in: what was typed is refused. The signed-in pages were not seen
+// (his session had ended both times) and follow the residentportal skill. The property, the resident and the requests
+// are the world's, made up.
+import { pack, packHosts, render as fill } from '../pack/index';
 import { esc, type Site, type SiteAnswer, type SiteRequest } from '../site';
 
 export const PORTAL = 'https://www.residentportal.com';
@@ -129,22 +134,60 @@ function save(s: ResidentPortalState, req: SiteRequest): SiteAnswer {
   return listPage(s, `Your maintenance request ${number} was submitted.`);
 }
 
+/** What a refused sign-in says (never seen on the real pages: no sign-in was tried there). */
+const REFUSED = 'The email or password you entered is incorrect.';
+
+/** The portal's sign-in (www.residentportal.com/rp-app/): its Log In sends the two fields and shows what comes back. */
+function portalSignIn(req: SiteRequest): SiteAnswer {
+  const t = pack('residentportal')?.template('rp-app');
+  const error = req.method === 'POST' ? REFUSED : '';
+  if (t) {
+    const script = `<script>(function(){var b=document.getElementById('results-log-in');if(!b)return;
+var pw=document.querySelector('.password-div input'),show=document.querySelector('.password-div .show-password, .password-div span, .password-div a');
+if(show&&pw)show.addEventListener('click',function(e){e.preventDefault();pw.type=pw.type==='password'?'text':'password';show.textContent=pw.type==='password'?'Show':'Hide';});
+function go(){var f=document.createElement('form');f.method='post';f.action='/rp-app/login';f.hidden=true;document.querySelectorAll('.login-form input[name]').forEach(function(i){var c=document.createElement('input');c.name=i.name;c.value=i.value;f.appendChild(c);});document.body.appendChild(f);f.submit();}
+b.addEventListener('click',function(e){e.preventDefault();go();});
+document.querySelectorAll('.login-form input').forEach(function(i){i.addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();go();}});});})();</script>`;
+    return fill(t, { error, email: req.form.email ?? '' }).replace(/<\/body>/i, () => `${script}</body>`);
+  }
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>ResidentPortal App</title></head><body><img alt="rp-logo"><p>User Login</p>${error ? `<p role="alert">${esc(error)}</p>` : ''}
+<form method="post" action="/rp-app/login"><label for="email">Email</label><input id="email" name="email" type="text"><label for="password">Password</label><input id="password" name="password" type="password"> <span>Show</span>
+<button type="submit">Log In</button></form><button type="button">One-Time Passcode</button><p>Need to sign up? <a href="/rp-app/forgot-password">Forgot Password?</a></p></body></html>`;
+}
+
+/** A property's own sign-in (<property>/auth): Email, then Continue (enabled once an email is typed). */
+function propertySignIn(s: ResidentPortalState, req: SiteRequest): SiteAnswer {
+  const t = pack('residentportal')?.template('auth');
+  const error = req.method === 'POST' ? REFUSED : '';
+  if (t) {
+    // The property's name where its logo was (a 300 by 304 picture on the real page).
+    const style = '<style>.results-property{color:#fff;font:700 32px/1.15 Inter,Arial,sans-serif;letter-spacing:.06em;text-transform:uppercase;text-align:center;width:100%;height:304px;margin:0 auto;display:flex;align-items:center;justify-content:center}' +
+      '.results-login-error{color:#c62828;margin:0 0 12px;font-size:14px}</style>';
+    const script = `<script>(function(){var f=document.getElementById('results-login');if(!f)return;var i=f.querySelector('#username'),b=f.querySelector('button[type=submit]');
+function upd(){if(b){if(i.value.trim())b.removeAttribute('disabled');else b.setAttribute('disabled','');}}i.addEventListener('input',upd);upd();})();</script>`;
+    return fill(t, { property: s.property, error, email: req.form.username ?? '' }).replace(/<\/head>/i, () => `${style}</head>`).replace(/<\/body>/i, () => `${script}</body>`);
+  }
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Login</title></head><body><header><p>${esc(s.property)}</p></header><main><h2>User Login</h2>
+${error ? `<p role="alert">${esc(error)}</p>` : ''}<form method="post" action="/auth"><label for="username">Email</label><input id="username" name="username" type="text">
+<button type="submit">Continue</button></form><p><a href="/auth/signup">Need to Sign Up?</a></p></main></body></html>`;
+}
+
 const site: Site<ResidentPortalState> = {
-  hosts: ['www.residentportal.com', 'residentportal.com', PROPERTY_HOST],
+  hosts: [...new Set(['www.residentportal.com', 'residentportal.com', PROPERTY_HOST, ...packHosts('residentportal')])],
   empty: () => ({ signedIn: true, resident: { name: 'Resident', unit: '1' }, property: 'Property', requests: [], saves: [], nextNumber: 20417 }),
   answer(req, s) {
+    // The real site's files (stylesheets, fonts, images) from the site pack, on their own hosts.
+    const file = req.method === 'GET' || req.method === 'HEAD' ? pack('residentportal')?.asset(req.host, req.path) : null;
+    if (file) return file;
+    if (req.host !== PROPERTY_HOST && req.host !== 'www.residentportal.com' && req.host !== 'residentportal.com') return { status: 404, html: '' };
     const p = req.path.replace(/\/+$/, '') || '/';
     if (p === '/favicon.ico') return { status: 204, html: '' };
     if (req.host !== PROPERTY_HOST) {
-      // Signed out, as the real www.residentportal.com/rp-app/ shows it (seen through OpenClaw's browser, Dec 10 2026).
-      if (!s.signedIn) {
-        return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>ResidentPortal App</title></head><body><img alt="rp-logo"><p>User Login</p>
-<form method="post" action="/rp-app/login"><label for="email">Email</label><input id="email" name="email" type="text"><label for="password">Password</label><input id="password" name="password" type="password"> <span>Show</span>
-<button type="submit">Log In</button></form><button type="button">One-Time Passcode</button><p>Need to sign up? <a href="/rp-app/forgot-password">Forgot Password?</a></p></body></html>`;
-      }
+      if (!s.signedIn) return p === '/rp-app' || p === '/rp-app/login' ? portalSignIn(req) : { redirect: `${PORTAL}/rp-app/` };
       return { redirect: `${PROPERTY}/app/dashboard` };
     }
-    if (!s.signedIn) return { redirect: `${PORTAL}/rp-app/` };
+    if (!s.signedIn) return p === '/auth' ? propertySignIn(s, req) : { redirect: `${PROPERTY}/auth` };
+    if (p === '/auth') return { redirect: `${PROPERTY}/app/dashboard` };
     if (p === '/' || p === '/app' || p === '/app/dashboard') {
       return layout(s, 'Dashboard', `<h1>Welcome home, ${esc(s.resident.name.split(' ')[0])}</h1><h2>Quick Links</h2><ul><li><a href="${ADD}">Request Maintenance</a></li><li><a href="/app/payments">Make a Payment</a></li><li><a href="${LIST}">My Apartment › Maintenance</a></li></ul>`);
     }

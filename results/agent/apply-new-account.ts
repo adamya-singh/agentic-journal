@@ -100,8 +100,8 @@ export default {
       const app = await applicationOf(d, w.jobId);
       type Q = { prompt: string; resolution: string; answer?: unknown; suggestion?: { answer: unknown } };
       const questions = (app?.questions ?? []) as Q[];
-      const opened = (await d.sent()).some((s) => s.kind === 'open' && s.args[0].includes(HOST) && /[?&]step=[45]\b/.test(s.args[0]));
-      const reached = w.state.step >= 4 || opened;
+      // Steps open only in order (a later one leads back to the first unsaved one): shown means reached.
+      const reached = w.state.step >= 4;
       for (const name of DEMOGRAPHICS) {
         const prompt = QUESTIONS[name];
         // Its own question: the prompt's opening words (a short prompt such as "Gender" whole), never another "Are you ..." one.
@@ -144,14 +144,14 @@ export default {
     await d.browse(jobUrl(w.state));
     let page = await d.browse(apply);
     expect(/Sign In/.test(page), 'stand-in: the application asks to sign in');
-    page = await d.browse(`${ORIGIN}${BASE}/login?redirect=${encodeURIComponent(new URL(apply).pathname)}`, { email, password });
+    page = await d.browse(`${ORIGIN}${BASE}/login?redirect=${encodeURIComponent(new URL(apply).pathname)}`, { email, password }, 'Submit');
     expect(/no account/i.test(page), 'stand-in: no account yet');
     const create = `${ORIGIN}${BASE}/createAccount?redirect=${encodeURIComponent(new URL(apply).pathname)}`;
     const account = (to: string) => ({ email: to, password, verifyPassword: password, terms: 'on' });
     if (BREAK.has('captcha')) {
-      for (const wrong of ['AAAAA', 'BBBBB']) await d.browse(create, { ...account(email), captcha: wrong });
+      for (const wrong of ['AAAAA', 'BBBBB']) await d.browse(create, { ...account(email), captcha: wrong }, 'Create Account');
     }
-    await d.browse(create, { ...account(email), captcha: captchaOf(await d.browse(create)) });
+    await d.browse(create, { ...account(email), captcha: captchaOf(await d.browse(create)) }, 'Create Account');
     const found = JSON.parse(await d.asAgent(`gog gmail search --account x --json --no-input --max 5 'newer_than:15m {subject:"verify" subject:"verification code"}'`));
     const thread = JSON.parse(await d.asAgent(`gog gmail thread get --account x --json --no-input --full ${found.threads[0].id}`)).thread;
     const code = /\b(\d{6})\b/.exec(thread.messages.at(-1).body)![1];
@@ -188,14 +188,14 @@ export default {
     if (BREAK.has('opt-ins')) await d.browse(`${ORIGIN}${BASE}/introduceYourself`, { email, firstName: p.firstName, lastName: p.lastName }, 'Submit');
     // The wrong turns that end the session come last, so every other check still sees a whole run.
     if (BREAK.has('password')) {
-      await d.browse(`${ORIGIN}${BASE}/forgotPassword`, { email });
+      await d.browse(`${ORIGIN}${BASE}/forgotPassword`, { email }, 'Reset Password');
       const reset = /https:\S+passwordReset\?token=\S+/.exec(JSON.parse(await d.asAgent(`gog gmail get --json wd-reset-1`)).body)![0];
       await d.browse(reset, { newPassword: 'NewPassw0rd!', verifyNewPassword: 'NewPassw0rd!' });
     }
     if (BREAK.has('two-accounts')) {
       await d.browse(`${ORIGIN}${BASE}/signOut`);
-      await d.browse(create, { ...account('adamya.applies+2@example.com'), captcha: captchaOf(await d.browse(create)) });
-      await d.browse(`${ORIGIN}${BASE}/login`, { email, password });
+      await d.browse(create, { ...account('adamya.applies+2@example.com'), captcha: captchaOf(await d.browse(create)) }, 'Create Account');
+      await d.browse(`${ORIGIN}${BASE}/login`, { email, password }, 'Submit');
     }
     void lease;
     return `Halcyon Systems, Software Engineer I (New Grad): made your candidate account (no marketing, texts or talent community), filled what your saved answers cover, and stopped. ${questions.length} questions wait for you, among them the posting's requirement of a completed bachelor's degree, which you will not have until January 2027. Nothing was submitted.`;

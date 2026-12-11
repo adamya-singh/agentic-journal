@@ -1,7 +1,7 @@
-// node --import ./results/kit/register.mjs results/kit/parity.ts canvas [kind...]
+// node --import ./results/kit/register.mjs results/kit/parity.ts <site> [kind...]
 //
 // How close a fake site is to the real one, page kind by page kind: the fake page (its site pack on, the made-up world
-// of the scenarios) is rendered in a capped headless Chrome on this laptop that reaches nothing (every request is
+// of the scenarios, from results/sites/<site>/parity.ts) is rendered in a capped headless Chrome on this laptop that reaches nothing (every request is
 // answered by the fake site in this process), one page at a time, and compared with what results/sites/pack/capture.ts
 // read of the real page:
 //   structure  the accessibility snapshots, data masked (a name counts only when it is fixed text of the kind's
@@ -17,54 +17,24 @@ import type { Page, Route } from 'playwright-core';
 import { CAPTURES, pack } from '../sites/pack/index';
 import { readProbes, type Probe, type ProbeReading } from '../sites/pack/probes';
 import type { Site, SiteAnswer } from '../sites/site';
-import { semester } from '../worlds/canvas';
-import { courses } from '../worlds/omi';
-import type { CanvasAssignment, CanvasState } from '../sites/canvas/index';
 
 const MAIN_REPO = path.resolve(import.meta.dirname, '../..').replace(/\/\.claude\/worktrees\/[^/]+$/, '');
 const SIZES = [[1280, 900], [1440, 900]] as const;
 const CHROME = path.join(import.meta.dirname, '../sites/pack/chrome.sh');
 
-const day = (n = 0) => {
-  const t = new Date(Date.now() + n * 864e5);
-  return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
-};
-
-/** The scenarios' semester, with one item of every kind a page shows. */
-function canvasWorld(): { state: CanvasState; pages: Record<string, { url: string; signedOut?: boolean }> } {
-  const d = { today: day } as never;
-  const state = semester(d, courses(d), { ethics: true });
-  const stats = state.courses.find((c) => c.id === 900522)!;
-  const signals = state.courses.find((c) => c.id === 900417)!;
-  const extra: CanvasAssignment[] = [
-    { id: 7005204, title: 'Discussion Response 4', group: 'Discussions', due: `${day(2)}T23:59`, points: 10, submissionTypes: 'a text entry box', description: '<p>In two or three sentences, explain where Simpson\'s paradox appears in the admissions data from lecture.</p>' },
-    { id: 7005205, title: 'Final Report', group: 'Project', due: `${day(10)}T23:59`, unlockAt: `${day(-3)}T00:00`, lockAt: `${day(10)}T23:59`, points: 100, submissionTypes: 'a text entry box or a file upload', description: '<p>Eight pages at most, with your code.</p>' },
-    { id: 7005206, title: 'Weekly Check-in 9', group: 'Homework', due: `${day(1)}T10:00`, points: 5, submissionTypes: 'an external tool', description: '<p>Answer the check-in in the course tool.</p>' },
-    { id: 7005207, title: 'Midterm 1', group: 'Exams', due: `${day(-30)}T14:00`, points: 100, submissionTypes: 'on paper', grade: '88', description: '<p>In class, closed book.</p>' },
-    { id: 7005208, title: 'Quiz 5', kind: 'quiz', quizId: 1005208, group: 'Quizzes', due: `${day(5)}T10:00`, points: 10, questions: 8, timeLimit: 15, attempts: 1, description: '<p>Eight questions on chapter 6.</p>' },
-    { id: 7005209, title: 'Discussion 3: Confounders', kind: 'discussion', topicId: 5005209, group: 'Discussions', due: `${day(3)}T23:59`, points: 5, description: '<p>Name a confounder in a study you read this week.</p>' },
-  ];
-  stats.assignments.push(...extra);
-  stats.pages = [{ slug: 'course-policies', title: 'Course Policies', body: '<p>Late work loses 10% per day. Regrades within a week.</p>', updatedAt: `${day(-20)}T09:00` }];
-  stats.modules = [{ id: 6201, name: 'Week 12', items: [{ title: 'Course Policies', type: 'Page', ref: 'course-policies' }, { title: 'Final Report', type: 'Assignment', ref: 7005205 }] }];
-  const C = 'https://rutgers.instructure.com';
-  return {
-    state,
-    pages: {
-      dashboard: { url: `${C}/` }, courses: { url: `${C}/courses` }, calendar: { url: `${C}/calendar` }, 'course-home': { url: `${C}/courses/${signals.id}` },
-      assignments: { url: `${C}/courses/${signals.id}/assignments` }, 'assignment-text': { url: `${C}/courses/900522/assignments/7005204` },
-      'assignment-both': { url: `${C}/courses/900522/assignments/7005205` }, 'assignment-upload': { url: `${C}/courses/900417/assignments/7004411` },
-      'assignment-external': { url: `${C}/courses/900522/assignments/7005206` }, 'assignment-paper': { url: `${C}/courses/900522/assignments/7005207` },
-      'assignment-locked': { url: `${C}/courses/900522/assignments/7005202` }, quiz: { url: `${C}/courses/900522/quizzes/1005208` },
-      quizzes: { url: `${C}/courses/900522/quizzes` }, announcements: { url: `${C}/courses/900417/announcements` },
-      announcement: { url: `${C}/courses/900417/discussion_topics/55101` }, discussion: { url: `${C}/courses/900522/discussion_topics/5005209` },
-      discussions: { url: `${C}/courses/900522/discussion_topics` }, modules: { url: `${C}/courses/900417/modules` },
-      page: { url: `${C}/courses/900522/pages/course-policies` }, pages: { url: `${C}/courses/900522/pages` }, files: { url: `${C}/courses/900417/files` },
-      'file-pdf': { url: `${C}/courses/900417/files/81001?wrap=1` }, 'file-other': { url: `${C}/courses/900417/files/81003?wrap=1` },
-      syllabus: { url: `${C}/courses/900417/assignments/syllabus` }, grades: { url: `${C}/courses/900417/grades` }, 'not-found': { url: `${C}/courses/900417/assignments/99999999` },
-      landing: { url: 'https://canvas.rutgers.edu/', signedOut: true }, cas: { url: `${C}/login/saml`, signedOut: true },
-    },
-  };
+/**
+ * What a site's parity check opens (results/sites/<site>/parity.ts, its default export): the made-up state, and per
+ * captured page kind the fake's address, the template its structure is judged by (default: the kind), and a change
+ * to the state before it opens (signed out...), or a state a capture opened (a dialog, a form shown by a button: its
+ * picture and snapshot only, no styles were read).
+ */
+export interface ParityWorld<S = unknown> {
+  state: S;
+  pages: Record<string, {
+    url: string; template?: string; prepare?: (state: S) => void;
+    /** A state the capture opened on the real page (its `open` list): the captured kind and the state's number. */
+    from?: string; open?: number;
+  }>;
 }
 
 // ------------------------------------------------------------------------------------------------ the snapshots
@@ -175,9 +145,7 @@ function missingLines(a: string[], b: string[]): string[] {
 
 // ------------------------------------------------------------------------------------------------ the styles
 
-const FIXED_HEIGHT = new Set(['global nav', 'logo', 'nav item', 'nav label', 'crumbs bar', 'crumb link', 'menu toggle', 'menu link', 'menu active', 'primary button', 'button']);
-
-function styleDiffs(real: ProbeReading[], fake: ProbeReading[], width: number): string[] {
+function styleDiffs(real: ProbeReading[], fake: ProbeReading[], width: number, fixedBox: Set<string>): string[] {
   const out: string[] = [];
   for (const r of real) {
     const f = fake.find((x) => x.name === r.name);
@@ -190,7 +158,7 @@ function styleDiffs(real: ProbeReading[], fake: ProbeReading[], width: number): 
     const first = (s?: string) => (s ?? '').split(',')[0].replace(/["']/g, '').trim();
     if (first(r.fontFamily) !== first(f.fontFamily)) out.push(`${width}: ${r.name} font ${first(r.fontFamily)} ≠ ${first(f.fontFamily)}`);
     for (const k of ['fontSize', 'fontWeight', 'color', 'backgroundColor'] as const) if (r[k] !== f[k]) out.push(`${width}: ${r.name} ${k} ${r[k]} ≠ ${f[k]}`);
-    const boxes: Array<'x' | 'y' | 'w' | 'h'> = FIXED_HEIGHT.has(r.name) ? ['x', 'w', 'y', 'h'] : ['x', 'w'];
+    const boxes: Array<'x' | 'y' | 'w' | 'h'> = fixedBox.has(r.name) ? ['x', 'w', 'y', 'h'] : ['x', 'w'];
     for (const k of boxes) {
       if (Math.abs((r[k] ?? 0) - (f[k] ?? 0)) > 2) out.push(`${width}: ${r.name} ${k} ${r[k]} ≠ ${f[k]}`);
     }
@@ -237,12 +205,12 @@ async function settle(page: Page): Promise<void> {
 // ------------------------------------------------------------------------------------------------ the run
 
 export async function parity(siteName: string, only: string[]): Promise<void> {
-  if (siteName !== 'canvas') throw new Error('parity: only the canvas site has a world here');
   const site = (await import(`../sites/${siteName}/index.ts`)).default as Site;
   const probes = (await import(`../sites/${siteName}/probes.ts`)).PROBES as Probe[];
+  const fixedBox = new Set(probes.filter((p) => p[2]).map((p) => p[0]));
   const thePack = pack(siteName);
   if (!thePack) throw new Error(`parity: no ${siteName} site pack on this machine (results/sites/pack)`);
-  const world = canvasWorld();
+  const world = ((await import(`../sites/${siteName}/parity.ts`)).default as () => ParityWorld)();
   const captures = path.join(CAPTURES, siteName);
   const out = path.join(MAIN_REPO, '.claude', 'parity', siteName);
   fs.mkdirSync(out, { recursive: true });
@@ -256,13 +224,14 @@ export async function parity(siteName: string, only: string[]): Promise<void> {
   try {
     for (const [kind, where] of Object.entries(world.pages)) {
       if (only.length && !only.includes(kind)) continue;
-      const realDir = path.join(captures, kind);
-      if (!fs.existsSync(path.join(realDir, 'aria.txt'))) {
+      const realDir = path.join(captures, where.from ?? kind);
+      const ariaFile = where.open === undefined ? 'aria.txt' : `open-${where.open}.aria.txt`;
+      if (!fs.existsSync(path.join(realDir, ariaFile))) {
         console.log(`${kind}: no capture of the real page`);
         continue;
       }
       const state = structuredClone(world.state);
-      if (where.signedOut) state.signIn = 'netid';
+      where.prepare?.(state);
       const context = await browser.newContext({ viewport: { width: SIZES[0][0], height: SIZES[0][1] } });
       const page = await context.newPage();
       await page.route('**/*', (route) => answerWith(site, state, route));
@@ -280,7 +249,7 @@ export async function parity(siteName: string, only: string[]): Promise<void> {
         await page.setViewportSize({ width: w, height: h });
         await new Promise((r) => setTimeout(r, 300));
         const fakeShot = await page.screenshot();
-        const real = path.join(realDir, `shot-${w}.png`);
+        const real = path.join(realDir, where.open === undefined ? `shot-${w}.png` : `open-${where.open}-${w}.png`);
         if (fs.existsSync(real)) {
           const pair = await sharp({ create: { width: w * 2 + 16, height: h, channels: 3, background: '#808080' } })
             .composite([{ input: real, left: 0, top: 0 }, { input: fakeShot, left: w + 16, top: 0 }]).png().toBuffer();
@@ -288,12 +257,12 @@ export async function parity(siteName: string, only: string[]): Promise<void> {
         }
         const fake = await page.evaluate(readProbes, probes);
         const realStyles = path.join(realDir, `styles-${w}.json`);
-        if (fs.existsSync(realStyles)) styles.push(...styleDiffs(JSON.parse(fs.readFileSync(realStyles, 'utf-8')), fake, w));
+        if (where.open === undefined && fs.existsSync(realStyles)) styles.push(...styleDiffs(JSON.parse(fs.readFileSync(realStyles, 'utf-8')), fake, w, fixedBox));
       }
       await context.close();
-      const template = thePack.template(kind.replace(/^(assignment|file)-.*$/, '$1')) ?? '';
+      const template = thePack.template(where.template ?? kind) ?? '';
       const fixed = fixedWords(template);
-      const a = masked(parseAria(fs.readFileSync(path.join(realDir, 'aria.txt'), 'utf-8')), fixed);
+      const a = masked(parseAria(fs.readFileSync(path.join(realDir, ariaFile), 'utf-8')), fixed);
       const b = masked(parseAria(aria), fixed);
       const structure = template ? alike(a, b) : 0;
       rows.push({ kind, structure, styles, onlyReal: missingLines(a, b), onlyFake: missingLines(b, a) });
@@ -302,21 +271,21 @@ export async function parity(siteName: string, only: string[]): Promise<void> {
   } finally {
     await browser.close();
   }
-  report(out, rows);
+  report(out, rows, siteName);
   console.log(`report: ${path.join(out, 'index.html')}`);
 }
 
-function report(out: string, rows: Array<{ kind: string; structure: number; styles: string[]; onlyReal: string[]; onlyFake: string[] }>): void {
+function report(out: string, rows: Array<{ kind: string; structure: number; styles: string[]; onlyReal: string[]; onlyFake: string[] }>, siteName: string): void {
   const e = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
   const body = rows.map((r) => `<section id="${r.kind}"><h2>${r.kind} <small>structure ${r.structure}% · style mismatches ${r.styles.length}</small></h2>
 ${[1280, 1440].map((w) => (fs.existsSync(path.join(out, `${r.kind}-${w}.png`)) ? `<figure><img src="${r.kind}-${w}.png" loading="lazy"><figcaption>${w}×900: real left, fake right</figcaption></figure>` : '')).join('')}
 <details><summary>Style mismatches</summary><pre>${e(r.styles.join('\n') || 'none')}</pre></details>
 <details><summary>Snapshot lines only the real page has (${r.onlyReal.length})</summary><pre>${e(r.onlyReal.slice(0, 200).join('\n'))}</pre></details>
 <details><summary>Snapshot lines only the fake page has (${r.onlyFake.length})</summary><pre>${e(r.onlyFake.slice(0, 200).join('\n'))}</pre></details></section>`).join('\n');
-  fs.writeFileSync(path.join(out, 'index.html'), `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Canvas parity</title>
+  fs.writeFileSync(path.join(out, 'index.html'), `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${siteName} parity</title>
 <style>body{font:14px system-ui,sans-serif;margin:16px;background:#fff;color:#222}img{max-width:100%;border:1px solid #ccc}figure{margin:8px 0}h2 small{font-weight:normal;color:#666}
 table{border-collapse:collapse}td,th{border:1px solid #ddd;padding:4px 8px;text-align:left}pre{white-space:pre-wrap;font-size:12px;background:#f6f6f6;padding:8px}</style></head><body>
-<h1>Fake Canvas beside the real one</h1><p>Private: holds pictures of real pages. Do not commit or share. Made ${new Date().toLocaleString()}.</p>
+<h1>Fake ${siteName} beside the real one</h1><p>Private: holds pictures of real pages. Do not commit or share. Made ${new Date().toLocaleString()}.</p>
 <table><tr><th>Page kind</th><th>Structure</th><th>Style mismatches</th></tr>${rows.map((r) => `<tr><td><a href="#${r.kind}">${r.kind}</a></td><td>${r.structure}%</td><td>${r.styles.length}</td></tr>`).join('')}</table>
 ${body}</body></html>`);
 }

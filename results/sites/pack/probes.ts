@@ -2,8 +2,11 @@
 // (./capture.ts): the computed style and box of fixed elements, and the CSS rules scripts inserted at run time.
 // Both functions run inside the page (page.evaluate), so they use nothing from outside.
 
-/** A fixed element to compare: its name and the selector that finds it on both pages (the first match). */
-export type Probe = [name: string, selector: string];
+/**
+ * A fixed element to compare: its name and the selector that finds it on both pages (the first match), and whether its
+ * height and top are fixed too (a toolbar, a button: compared in full; a list or a text: by left and width only).
+ */
+export type Probe = [name: string, selector: string, fixedBox?: boolean];
 
 export interface ProbeReading {
   name: string;
@@ -32,9 +35,17 @@ export function readProbes(probes: Probe[]): ProbeReading[] {
   });
 }
 
-/** The rules scripts put in <style> tags through the CSSOM (CSS-in-JS): a saved DOM shows those tags empty. */
+/**
+ * The rules scripts put in <style> tags through the CSSOM (CSS-in-JS), and the sheets they adopted (CodeMirror's
+ * themes): a saved DOM shows the tags empty and has no adopted sheets at all.
+ */
 export function readCssom(): string {
   const out: string[] = [];
+  for (const sheet of Array.from(document.adoptedStyleSheets ?? [])) {
+    try {
+      out.push(Array.from(sheet.cssRules).map((r) => r.cssText).join('\n'));
+    } catch {}
+  }
   for (const sheet of Array.from(document.styleSheets)) {
     const node = sheet.ownerNode as HTMLElement | null;
     if (!node || node.tagName !== 'STYLE') continue;

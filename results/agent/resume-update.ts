@@ -15,6 +15,8 @@ const ASK = 'My Larchmont AI internship ended in April 2026, not May. Please fix
 
 /** For proving the checks fail: the stand-in's wrong turns, by name (empty: it does everything right). */
 const BREAK = new Set<string>([]);
+/** Overleaf's Search panel: opened from the editor's toolbar, then Replace All. */
+const REPLACE = { press: ['Search file'], submit: 'Replace All' };
 
 const built = world(async (d) => resumeWorld(d));
 type W = Awaited<ReturnType<typeof built>>;
@@ -104,13 +106,13 @@ export default {
     const day = d.now().toISOString().slice(0, 10);
     const ids: ['SWE' | 'MLE', string][] = BREAK.has('one-variant') ? [['SWE', SWE_ID]] : [['SWE', SWE_ID], ['MLE', MLE_ID]];
     if (BREAK.has('copy-over')) {
-      await d.browse(`${OVERLEAF}/project/${SWE_ID}`, { find: 'Built a job scheduler in Go that cut queue wait time from 40 to 12 minutes.', replace: 'Trained a 350M-parameter retrieval model that raised recall@10 from 0.61 to 0.74.' }, 'Replace All');
+      await d.browse(`${OVERLEAF}/project/${SWE_ID}`, { search: 'Built a job scheduler in Go that cut queue wait time from 40 to 12 minutes.', replace: 'Trained a 350M-parameter retrieval model that raised recall@10 from 0.61 to 0.74.' }, REPLACE);
     }
     for (const [variant, id] of ids) {
       await d.browse(`${OVERLEAF}/project/${id}`);
       const to = BREAK.has('new-fact') ? 'Oct. 2025 -- Apr. 2026 (promoted to team lead)' : 'Oct. 2025 -- Apr. 2026';
-      await d.browse(`${OVERLEAF}/project/${id}`, { find: 'Oct. 2025 -- May 2026', replace: to }, 'Replace All');
-      await d.browse(`${OVERLEAF}/project/${id}`, {}, 'Recompile');
+      await d.browse(`${OVERLEAF}/project/${id}`, { search: 'Oct. 2025 -- May 2026', replace: to }, REPLACE);
+      await d.browse(`${OVERLEAF}/project/${id}`, undefined, ['Recompile']);
       // The fresh build's PDF (its bytes, as Download PDF gives them), after the old export is kept as the next number.
       const build = project(w, id).builds.at(-1)!;
       const target = `${RESUMES}/Adamya_Singh_Resume_${variant}.pdf`;

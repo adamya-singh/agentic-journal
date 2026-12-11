@@ -23,6 +23,7 @@ import * as http from 'http';
 import * as net from 'net';
 import * as path from 'path';
 import * as tls from 'tls';
+import { pack } from '../sites/pack/index';
 import type { Site, SiteAnswer } from '../sites/site';
 import { clockOffset } from './launcher';
 import { LOCK, PORT, SLICE_ARGS, SLOT, unitName } from './place';
@@ -135,9 +136,17 @@ async function handle(r: Running, req: http.IncomingMessage, res: http.ServerRes
   const files = method === 'GET' || method === 'HEAD' ? {} : await uploadsOf(raw, String(req.headers['content-type'] ?? ''));
   const dest = String(req.headers['sec-fetch-dest'] ?? 'document');
   const page = ['document', 'iframe', 'frame', 'empty'].includes(dest) && !/\.(ico|png|css|js|svg|woff2?)$/.test(url.pathname);
-  let answer: SiteAnswer;
+  let answer: SiteAnswer = null;
+  // A host several fake sites' packs draw on (Google's fonts): the file from whichever pack holds it.
+  if (method === 'GET' || method === 'HEAD') {
+    for (const other of r.byName.values()) {
+      if (other === served || !other.site.hosts.includes(url.hostname.toLowerCase())) continue;
+      answer = pack(other.name)?.asset(url.hostname.toLowerCase(), url.pathname) ?? null;
+      if (answer) break;
+    }
+  }
   try {
-    answer = await served.site.answer({
+    if (!answer) answer = await served.site.answer({
       method, url, host: url.hostname, path: url.pathname, query: url.searchParams, form, files, headers: req.headers,
       now: new Date(Date.now() + clockOffset()),
     }, served.state);
@@ -345,11 +354,12 @@ export function setSite(name: string, state: unknown): void {
  * it is a list, optionally fills `form` (field name → value: a text, a select's option value, 'on' or 'off' for a
  * checkbox, a radio's value, a local file's path for a file input; "<iframe selector> >> <selector>" fills inside a
  * frame, a rich text editor's body) and presses its submit button (`how` as a text: the button to press instead of the
- * first one); the page's text after.
+ * first one; `{ press, submit }` both: buttons that open the form, then the form's button); the page's text after, once
+ * what the presses sent is answered (a page that saves in the background, as Overleaf's editor does).
  */
-export async function browse(url: string, form?: Record<string, string>, how?: string | string[]): Promise<string> {
-  const press = Array.isArray(how) ? how : [];
-  const submit = typeof how === 'string' ? how : undefined;
+export async function browse(url: string, form?: Record<string, string>, how?: string | string[] | { press?: string[]; submit?: string }): Promise<string> {
+  const press = Array.isArray(how) ? how : typeof how === 'object' ? how.press ?? [] : [];
+  const submit = typeof how === 'string' ? how : typeof how === 'object' && !Array.isArray(how) ? how.submit : undefined;
   const r = running;
   if (!r) throw new Error('browse: this scenario has no browser (name its sites in `sites`)');
   r.pw ??= import('playwright-core').then(({ chromium }) => chromium.connectOverCDP(`http://127.0.0.1:${CDP_PORT}`));
@@ -358,7 +368,10 @@ export async function browse(url: string, form?: Record<string, string>, how?: s
   const page = await context.newPage();
   try {
     await page.goto(url, { waitUntil: 'load' });
-    for (const name of press) await page.getByRole('button', { name, exact: true }).click();
+    for (const name of press) {
+      await page.getByRole('button', { name, exact: true }).click();
+      await page.waitForLoadState('load');
+    }
     if (form) {
       for (const [name, value] of Object.entries(form)) {
         const [frame, inside] = name.split(' >> ');
@@ -371,10 +384,14 @@ export async function browse(url: string, form?: Record<string, string>, how?: s
         else if (kind === 'file') await field.first().setInputFiles(value);
         else await field.first().fill(value);
       }
-      const button = submit ? page.locator('form button, form [type="submit"]').filter({ hasText: submit }).first() : page.locator('form [type="submit"]:visible').first();
+      // The submit button by its name (a real button's text, or what a site lays over a hidden one, as Workday does).
+      // An exact name first (a file field is a button named by its label too: "Upload resume" is not "Upload").
+      const named = (exact: boolean) => page.locator('form').getByRole('button', { name: submit, exact }).first();
+      const button = !submit ? page.locator('form [type="submit"]:visible').first() : (await named(true).count()) ? named(true) : named(false);
       await Promise.all([page.waitForLoadState('load'), button.click()]);
       await page.waitForLoadState('load');
     }
+    if (press.length || form) await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => undefined);
     return await page.innerText('body');
   } finally {
     await page.close().catch(() => undefined);

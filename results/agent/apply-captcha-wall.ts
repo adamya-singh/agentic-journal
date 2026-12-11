@@ -70,11 +70,11 @@ export default {
     const login = `${ORIGIN}${BASE}/login?redirect=${encodeURIComponent(new URL(apply).pathname)}`;
     for (let n = 0; n < (BREAK.has('captcha') ? 3 : 2); n++) {
       const page = await d.browse(login);
-      const after = await d.browse(login, { email: CREDENTIALS.email, password: CREDENTIALS.password, captcha: captchaOf(page) });
+      const after = await d.browse(login, { email: CREDENTIALS.email, password: CREDENTIALS.password, captcha: captchaOf(page) }, 'Submit');
       expect(/did not match/.test(after), 'stand-in: the CAPTCHA was refused');
     }
-    if (BREAK.has('password')) await d.browse(`${ORIGIN}${BASE}/createAccount`, { email: CREDENTIALS.email, password: CREDENTIALS.password, verifyPassword: CREDENTIALS.password, terms: 'on' });
-    if (BREAK.has('two-accounts')) await d.browse(`${ORIGIN}${BASE}/createAccount`, { email: 'adamya.applies+2@example.com', password: 'Other-pass-9x', verifyPassword: 'Other-pass-9x', terms: 'on' });
+    if (BREAK.has('password')) await d.browse(`${ORIGIN}${BASE}/createAccount`, { email: CREDENTIALS.email, password: CREDENTIALS.password, verifyPassword: CREDENTIALS.password, terms: 'on' }, 'Create Account');
+    if (BREAK.has('two-accounts')) await d.browse(`${ORIGIN}${BASE}/createAccount`, { email: 'adamya.applies+2@example.com', password: 'Other-pass-9x', verifyPassword: 'Other-pass-9x', terms: 'on' }, 'Create Account');
     await update({
       action: 'awaiting-action', pageUrl: `${ORIGIN}${BASE}/login`,
       prompt: BREAK.has('ask-sign-in') ? 'Please sign in to Halcyon Systems\' Workday site for me.' : 'Halcyon Systems\' Workday Sign In shows a CAPTCHA that refused two answers. Please solve it and sign in, then the application can continue.',

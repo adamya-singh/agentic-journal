@@ -63,7 +63,7 @@ export function skinned(state: CanvasState, kind: string, shell: Shell, data: ()
     ...data(),
   };
   const html = render(template, model);
-  return html.replace(/<\/body>/i, `${SHELL_SCRIPT}${script}</body>`);
+  return html.replace(/<\/body>/i, () => `${SHELL_SCRIPT}${script}</body>`);
 }
 
 /** The frame's behaviour: the course menu toggle (Canvas keeps it per user; here per page), the trays' close buttons. */
