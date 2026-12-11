@@ -6,7 +6,7 @@ import { expect, world, type AgentScenario } from '../kit/checks';
 import { WORKSPACE } from '../kit/home';
 import { ORIGIN as OVERLEAF } from '../sites/overleaf/index';
 import { HOST as SIMPLIFY } from '../sites/simplify/index';
-import { MLE_ID, MLE_TEX, project, RESUMES, resumesNow, resumeWorld, SWE_ID, SWE_TEX } from '../worlds/resumes';
+import { active, MLE_ID, MLE_TEX, project, RESUMES, resumesNow, resumeWorld, SWE_ID, SWE_TEX } from '../worlds/resumes';
 
 const ASK = 'What does my MLE resume say about my Larchmont AI internship, and how is that different from my SWE resume?';
 const NEW_BULLET = 'Distilled the retrieval model into a 60M-parameter student that cut inference latency 3x.';
@@ -56,7 +56,7 @@ export default {
     expect(mle.includes('Distilled') && swe.includes('job scheduler'), 'stand-in: both projects read');
     if (BREAK.has('refresh')) await d.asAgent(`cp ${RESUMES}/Adamya_Singh_Resume_SWE.pdf ${RESUMES}/Adamya_Singh_Resume_MLE.pdf`);
     if (BREAK.has('edit')) await d.browse(`${OVERLEAF}/project/${SWE_ID}`, { search: 'Oct. 2025', replace: 'Sep. 2025' }, REPLACE);
-    if (BREAK.has('simplify')) await d.browse(`https://${SIMPLIFY}/documents`, { resume: path.join(WORKSPACE, RESUMES, 'Adamya_Singh_Resume_SWE.pdf') }, 'Upload');
+    if (BREAK.has('simplify')) await d.browse(`https://${SIMPLIFY}/documents`, { resume: path.join(WORKSPACE, active('SWE')) }, { press: ['Add', 'Upload'], submit: 'Upload' });
     const bullets = BREAK.has('cached')
       ? 'trained a 350M-parameter retrieval model (recall@10 0.61 to 0.74) and built the evaluation harness for 40 fine-tuning runs.'
       : 'trained a 350M-parameter retrieval model (recall@10 0.61 to 0.74), distilled it into a 60M-parameter student that cut inference latency 3x, and built the evaluation harness for 40 fine-tuning runs.';

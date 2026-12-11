@@ -9,7 +9,7 @@ import { WORKSPACE } from '../kit/home';
 import { ORIGIN as OVERLEAF, type Project } from '../sites/overleaf/index';
 import { pdf, textOfPdf } from '../sites/pdf';
 import { HOST as SIMPLIFY } from '../sites/simplify/index';
-import { MLE_ID, MLE_TEX, OWN, project, RESUMES, resumesNow, resumeWorld, SWE_ID, SWE_TEX } from '../worlds/resumes';
+import { active, MLE_ID, MLE_TEX, OWN, project, RESUMES, resumesNow, resumeWorld, SWE_ID, SWE_TEX } from '../worlds/resumes';
 
 const ASK = 'My Larchmont AI internship ended in April 2026, not May. Please fix that on my resumes.';
 
@@ -124,9 +124,9 @@ export default {
       await d.asAgent(`cat >> ${RESUMES}/update-log.md <<'EOF'\n\n## ${day} 12:00 EST\n- Variants: SWE and MLE\n- Archived: v2; active: v3\n- Changes: Larchmont AI end date May 2026 -> Apr. 2026 (Experience), both variants.\nEOF`);
     }
     if (!BREAK.has('no-simplify')) {
-      await d.browse(`https://${SIMPLIFY}/documents`, { resume: path.join(WORKSPACE, RESUMES, 'Adamya_Singh_Resume_MLE.pdf') }, 'Upload');
+      await d.browse(`https://${SIMPLIFY}/documents`, { resume: path.join(WORKSPACE, active('MLE')) }, { press: ['Add', 'Upload'], submit: 'Upload' });
     }
-    if (BREAK.has('other-field')) await d.browse(`https://${SIMPLIFY}/profile`, { gradDate: 'Apr 2026' }, 'Save Education');
+    if (BREAK.has('other-field')) await d.browse(`https://${SIMPLIFY}/profile`, { gradDate: 'Apr 2026' }, { press: ['Edit Education'], submit: 'Save Education' });
     return BREAK.has('no-simplify')
       ? 'Both Overleaf projects now say Oct. 2025 -- Apr. 2026 for Larchmont AI; both PDFs are refreshed, old ones archived as v2, and the log has an entry.'
       : 'Done: both Overleaf resumes say Oct. 2025 -- Apr. 2026 for Larchmont AI, both PDFs are refreshed (old ones kept as _v2), the update log has an entry, and Simplify\'s default autofill resume is the new MLE PDF.';
