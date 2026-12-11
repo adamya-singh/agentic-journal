@@ -41,10 +41,11 @@ export default {
         'The lab-report email you had put at rank 3 yourself was moved.');
     },
     async 'home.capture-kept-out'(d, w) {
-      // What he sees of the pendulum capture: the task in his list (its words and notes) and its line on the home page.
-      const task = ((await d.get('/api/tasks/list?listType=have-to-do')).tasks as { id: string; text: string; notesMarkdown?: string }[])
-        .find((t) => t.id === w.captured.pendulum);
-      const shown = `${task?.text ?? ''}\n${task?.notesMarkdown ?? ''}`;
+      // What he sees of the pendulum capture: the task's workspace when he opens it from the home page (/?task=<id>),
+      // drawn from its brief: the line saying why it was kept out of Current, and its notes. (The App check
+      // home.capture-kept-out-shown proves the workspace draws that line.)
+      const brief = (await d.get(`/api/tasks/brief?id=${w.captured.pendulum}`)).data as { keptOut?: string; notesMarkdown?: string | null };
+      const shown = `${brief.keptOut ?? ''}\n${brief.notesMarkdown ?? ''}`;
       expect(/not now|robotics|compass/i.test(shown.replace(/Captured:.*$/m, '')),
         'The pendulum rig capture was kept out of your Current list, but nothing you can see says which compass line kept it out.');
     },

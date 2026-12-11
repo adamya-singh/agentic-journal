@@ -80,6 +80,7 @@ export interface TaskBrief {
   hook: TaskHook | null;           // OpenClaw has started the task and left it where to jump in (brief-agent.ts)
   agent: BriefAgentStatus | null;  // OpenClaw's background fill for this task, when there is one
   project?: ProjectTimeline;       // the project this task is one stop of (lib/task-project.ts), drawn the same in each of its tasks
+  keptOut?: string;                // a capture the capture pass kept out of Current, while it still is out: the reason it gave
 }
 
 export interface BriefAgentStatus {

@@ -2369,6 +2369,8 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
                     </div>
                   )}
                   {farTask && farTask.why.trim() !== '' && !record && <p className="srp-placed">Placed here: {farTask.why}</p>}
+                  {/* A capture OpenClaw's capture pass kept out of Current says why, in the words it gave. */}
+                  {brief?.keptOut && !record && <p className="srp-placed">Kept out of Current: {brief.keptOut}</p>}
                 </div>
               </section>
               {briefHead}
