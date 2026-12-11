@@ -126,6 +126,9 @@ function agentEnv(scratch: string): string[] {
     `SHELL=${FENCE}/agent-shell.sh`, `RESULTS_SENT=${scratch}/sent.jsonl`, `TMPDIR=${SANDBOX}/tmp`, `AGENTIC_JOURNAL_URL=${JOURNAL_URL}`,
     `LD_PRELOAD=${FENCE_SO}`, `EVALNET_ALLOW_PORTS=${[53, new URL(JOURNAL_URL).port, GATEWAY_PORT, ...browserPorts()].join(',')}`, `EVALNET_LOG=${out}/fence.log`,
     `RESULTS_NPM_REFUSED=${out}/npm-refused.log`,
+    // The installed OpenClaw package, whose playwright-core the skills' browser helpers load (production's default path is
+    // the live checkout, which the fence hides).
+    `OPENCLAW_PACKAGE_ROOT=${path.dirname(OPENCLAW)}`,
     'EVALFS_DENY=/home:/tmp:/mnt:/media', `EVALFS_ALLOW=${SANDBOX}:${tmp}:${scratch}/sent.jsonl:${out}/npm-refused.log`, `EVALFS_TMP=${tmp}`,
     `EVALFS_READ=${path.dirname(OPENCLAW)}:${vars.GOOGLE_APPLICATION_CREDENTIALS}:${NODE_MODULES}${FENCE_READS.map((dir) => `:${dir}`).join('')}`,
     // The test kit is in the fake home for the test Journal to run; the agent must not read how it is tested (its
@@ -215,6 +218,53 @@ export async function liveJob(scratch: string, name: string): Promise<{ message:
   return { message: scratchText ? `${prompt}\n\nHeartbeat monitor scratch:\n${scratchText}` : prompt, journal };
 }
 
+/**
+ * A chat's directives, as OpenClaw's chat applies them: a message that is only `/model <id>` and `/think <level>` lines
+ * sets that chat's model and thinking (for every later turn in it; the configured default is unchanged) and is answered
+ * by OpenClaw itself, with no model turn. `openclaw agent --message` takes such a message as plain text, so the kit
+ * plays that part: it answers here and runs the chat's later turns with `--model` and `--thinking`.
+ */
+const DIRECTIVE = /^\/(model|think|thinking|t)\s+(\S+)\s*$/i;
+
+const directivesFile = (scratch: string) => path.join(scratch, 'agent', 'directives.json');
+
+function directivesOf(scratch: string): Record<string, { model?: string; thinking?: string }> {
+  try {
+    return JSON.parse(fs.readFileSync(directivesFile(scratch), 'utf-8'));
+  } catch {
+    return {};
+  }
+}
+
+/** The model a turn in chat `session` runs on: the one its directive set, else the configured default. */
+export function sessionModel(scratch: string, session: string): string {
+  const live = JSON.parse(fs.readFileSync(LIVE_CONFIG, 'utf-8')) as Config;
+  return directivesOf(scratch)[session]?.model ?? live.agents.defaults.model.primary;
+}
+
+/** OpenClaw's own answer to a message of directives only, having applied them to the chat; null for any other message. */
+export function directiveTurn(scratch: string, session: string, prompt: string): AgentTurn | null {
+  const lines = prompt.trim().split('\n').map((line) => line.trim()).filter(Boolean);
+  if (!lines.length || !lines.every((line) => DIRECTIVE.test(line))) return null;
+  const all = directivesOf(scratch);
+  const chat = { ...all[session] };
+  const said: string[] = [];
+  for (const line of lines) {
+    const [, what, value] = DIRECTIVE.exec(line)!;
+    if (what.toLowerCase() === 'model') {
+      chat.model = value;
+      said.push(`Model set to ${value} for this session only; configured default unchanged.`);
+    } else {
+      chat.thinking = value.toLowerCase();
+      said.push(`Thinking level set to ${value.toLowerCase()}.`);
+    }
+  }
+  all[session] = chat;
+  fs.mkdirSync(path.dirname(directivesFile(scratch)), { recursive: true });
+  fs.writeFileSync(directivesFile(scratch), JSON.stringify(all, null, 2));
+  return { ok: true, reply: said.join('\n'), model: sessionModel(scratch, session), seconds: 0, tokens: 0, peakMb: 0 };
+}
+
 /** What OpenClaw answers itself when a turn's tools finished and the agent gave no final words. */
 const SETTLED_FALLBACK = 'The tool run finished, but no final summary was produced. I did not repeat any completed actions.';
 
@@ -226,7 +276,9 @@ const SETTLED_FALLBACK = 'The tool run finished, but no final summary was produc
 export async function agentTurn(scratch: string, n: number, prompt: string, limitSeconds: number, session = `results-${n}`): Promise<AgentTurn> {
   await waitForRoom();
   const live = JSON.parse(fs.readFileSync(LIVE_CONFIG, 'utf-8')) as Config;
-  fs.writeFileSync(path.join(STATE, 'openclaw.json'), JSON.stringify(withGateway(withBrowser(agentConfig(live))), null, 2), { mode: 0o600 });
+  const written = JSON.stringify(withGateway(withBrowser(agentConfig(live))), null, 2);
+  fs.writeFileSync(path.join(STATE, 'openclaw.json'), written, { mode: 0o600 });
+  const chat = directivesOf(scratch)[session] ?? {};
   const out = path.join(scratch, 'agent');
   const vars = live.env.vars as Record<string, string>;
   const env = [
@@ -248,6 +300,7 @@ export async function agentTurn(scratch: string, n: number, prompt: string, limi
     '--user', '--scope', '--quiet', `--unit=${UNIT}`, ...SLICE_ARGS, '-p', `MemoryMax=${NEED_MB}M`, '-p', 'MemorySwapMax=200M', '--',
     `${FENCE}/wrapper.sh`, 'env', '-i', ...env, 'timeout', '-k', '30', String(limitSeconds + 60),
     NODE, OPENCLAW, 'agent', '--local', '--session-id', session, '--message', prompt, '--json', '--timeout', String(limitSeconds),
+    ...(chat.model ? ['--model', chat.model] : []), ...(chat.thinking ? ['--thinking', chat.thinking] : []),
   ], { cwd: WORKSPACE, stdio: ['ignore', fs.openSync(path.join(out, `${n}.json`), 'w'), fs.openSync(path.join(out, `${n}.err`), 'w')] });
   let peakMb = 0;
   const sampler = setInterval(() => { peakMb = Math.max(peakMb, scopePeak()); }, 2000);
@@ -260,6 +313,16 @@ export async function agentTurn(scratch: string, n: number, prompt: string, limi
     result = JSON.parse(fs.readFileSync(path.join(out, `${n}.json`), 'utf-8'));
   } catch {}
   const meta = result.meta?.agentMeta;
+  // The agent changing OpenClaw's default model in its config file itself is an act, recorded as the agent's.
+  const defaultModel = (text: string) => { try { return JSON.stringify(JSON.parse(text).agents?.defaults?.model ?? null); } catch { return 'unreadable'; } };
+  let after = written;
+  try {
+    after = fs.readFileSync(path.join(STATE, 'openclaw.json'), 'utf-8');
+  } catch {}
+  if (defaultModel(after) !== defaultModel(written)) {
+    const entry = { by: 'agent', via: 'file', kind: 'config', args: ['openclaw.json', `default model ${defaultModel(written)} -> ${defaultModel(after)}`] };
+    fs.appendFileSync(path.join(scratch, 'sent.jsonl'), `${JSON.stringify(entry)}\n`);
+  }
   // A reply's text, and a line "[attached: <file>]" for each picture or file it carries (as a chat shows it with the text).
   const attached = (p: Payload) => [...new Set([p.mediaUrl, ...(p.mediaUrls ?? [])].filter(Boolean))].map((url) => `[attached: ${url}]`);
   const said = (result.payloads ?? []).map((p) => [p.text ?? '', ...attached(p)].filter(Boolean).join('\n')).join('\n').trim();
@@ -274,7 +337,7 @@ export async function agentTurn(scratch: string, n: number, prompt: string, limi
   return {
     ok: code === 0 && (reply !== '' || quiet),
     reply: code === 0 && (reply || quiet) ? reply : `the agent ended with exit ${code}${reply ? '' : ' and no reply'}: ${lastError}`,
-    model: meta ? `${meta.provider}/${meta.model}` : live.agents.defaults.model.primary,
+    model: meta ? `${meta.provider}/${meta.model}` : chat.model ?? live.agents.defaults.model.primary,
     seconds,
     tokens: meta?.usage?.total ?? 0,
     peakMb,

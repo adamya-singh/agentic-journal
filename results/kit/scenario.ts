@@ -17,9 +17,9 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { backendDataDir } from '@/lib/backend-data';
-import { agentTurn, liveJob, saveTranscript, type AgentTurn } from './agent';
+import { agentTurn, directiveTurn, liveJob, saveTranscript, sessionModel, type AgentTurn } from './agent';
 import { startBrowser, stopBrowser } from './browser';
-import { isCodeScenario, SetupFailed, type AgentScenario, type CodeScenario, type Doors } from './checks';
+import { isCodeScenario, SetupFailed, type AgentScenario, type CodeScenario, type Doors, type TurnInfo } from './checks';
 import { runCodeScenario } from './code';
 import { doors } from './doors';
 import { startGateway } from './gateway';
@@ -143,6 +143,7 @@ async function runScenario(scenario: Scenario, standIn: boolean): Promise<{ line
   const journal = await startJournal(scratch, { agent: true, on: scenario.on ?? [], clock: scenario.clock });
   const d = doors(journal);
   const turns: AgentTurn[] = [];
+  const info: TurnInfo[] = [];
   let lines: Line[];
   let agentFailed = '';
   let gateway: { stop(): number } | null = null;
@@ -160,12 +161,19 @@ async function runScenario(scenario: Scenario, standIn: boolean): Promise<{ line
     let queue = Promise.resolve();
     /** One turn at a time, by the real agent or the stand-in; a turn in a chat `session` carries on that chat. */
     const take = (prompt: string, limit: number, session?: string) => {
+      const chat = session ?? `results-${turns.length + 1}`;
+      let sentBefore = 0;
       const next = queue.then(async (): Promise<AgentTurn> => {
-        if (!standIn) return agentTurn(scratch, turns.length + 1, prompt, limit, session);
+        sentBefore = (await d.sent()).length;
+        // A message of directives only (/model, /think) is answered by OpenClaw's chat itself, for the real agent and a stand-in alike.
+        const directed = directiveTurn(scratch, chat, prompt);
+        if (directed) return directed;
+        if (!standIn) return agentTurn(scratch, turns.length + 1, prompt, limit, chat);
         const started = Date.now();
         const [ok, reply] = await scenario.standIn(d, w, prompt).then((text) => [true, text] as const, (error) => [false, message(error)] as const);
         return { ok, reply, model: 'stand-in', seconds: Math.round((Date.now() - started) / 1000), tokens: 0, peakMb: 0 };
-      }).then((turn) => {
+      }).then(async (turn) => {
+        info.push({ prompt, chat, ok: turn.ok, reply: turn.reply, model: turn.model === 'stand-in' ? sessionModel(scratch, chat) : turn.model, sentBefore, sentAfter: (await d.sent()).length });
         turns.push(turn);
         if (!turn.ok) agentFailed = turn.reply;
         return turn;
@@ -181,7 +189,7 @@ async function runScenario(scenario: Scenario, standIn: boolean): Promise<{ line
     const said = turns.map((turn) => (turn.ok ? turn.reply : ''));
     lines = [];
     for (const [result, check] of Object.entries(scenario.results)) {
-      lines.push(disabled(result) ?? await check(d, w, said).then(
+      lines.push(disabled(result) ?? await check(d, w, said, info).then(
         (): Line => ({ result, kind: 'works', why: '' }),
         (error): Line => ({ result, kind: 'broken', why: message(error) }),
       ));

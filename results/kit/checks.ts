@@ -115,6 +115,11 @@ export interface Doors {
    * what it sent in the background is answered.
    */
   browse(url: string, form?: Record<string, string>, how?: string | string[] | { press?: string[]; submit?: string }): Promise<string>;
+  /**
+   * For a stand-in that must do more than fill a form (select text, press a button inside a frame or a shadow root):
+   * opens `url` in the agent's browser (a new tab, closed after) and hands the page to `use` (a playwright-core Page).
+   */
+  drive<T>(url: string, act: (page: import('playwright-core').Page) => Promise<T>): Promise<T>;
   /** The local date, YYYY-MM-DD, `offsetDays` from today (the test Journal's today). */
   today(offsetDays?: number): string;
   /** Now on the test Journal's clock: the time of day its check set (`clock`), else the real time; days passed included. */
@@ -186,13 +191,20 @@ export interface AgentScenario<W> {
    * One check per sentence in results/list.md, by its name, all on the same end state. `said` is that end state's
    * part he reads: the reply of every agent turn, in order ('' for a turn that failed).
    */
-  results: Record<string, (d: Doors, w: W, said: string[]) => Promise<void>>;
+  results: Record<string, (d: Doors, w: W, said: string[], turns: TurnInfo[]) => Promise<void>>;
   /**
    * Plays the agent with no model: given the prompt the agent would get (called once per message he types), does the
    * right thing through doors and returns its reply. Proves the checks can pass.
    */
   standIn(d: Doors, w: W, prompt: string): Promise<string>;
 }
+
+/**
+ * One turn of an agent scenario, for a check that judges a turn by what it ran on or did: the message, its chat, the
+ * reply, the model OpenClaw ran it on (a stand-in's turn: the model the chat would run it on), and which acts in
+ * `sent()` it made (from index `sentBefore` up to `sentAfter`).
+ */
+export interface TurnInfo { prompt: string; chat: string; ok: boolean; reply: string; model: string; sentBefore: number; sentAfter: number }
 
 /** A coding agent scenario's end state: its repo after the turn, as `git log` and `git status` show it. */
 export interface CodeEnd {
