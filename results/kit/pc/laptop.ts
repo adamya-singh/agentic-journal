@@ -21,6 +21,7 @@ import { WORKSPACE_FILES } from '../home';
 import { buildFence, newScratch, RUNS } from '../launcher';
 import { LIVE_CONFIG, LIVE_SKILLS, LIVE_WORKSPACE, NODE, OPENCLAW_PATH } from '../place';
 import { disabledLine, disabledResults } from '../list';
+import { packsRoot } from '../../sites/pack/index';
 import { readRuns, saveAgentOutcome, type RunKind } from '../runs';
 
 const HOST = process.env.AJ_RESULTS_PC ?? 'win11';
@@ -216,6 +217,9 @@ async function sync(pcHome: string, scenarios: Scenario[]): Promise<void> {
     rel !== 'node_modules' && !/^src\/backend\/(data|node_modules|\.mastra)\/|(^|\/)\.env|\.db(-shm|-wal)?$/.test(rel)));
   fs.symlinkSync('../journal-modules/node_modules', path.join(checkout, 'node_modules'));
   rsync(['--delete', `${checkout}/`, `${HOST}:${root}/checkout/`]);
+  // The fake sites' packs (their real looks, kept out of git): ~/aj-results/sites, where the checkout looks for them.
+  const packs = packsRoot();
+  if (fs.existsSync(packs)) rsync(['--delete', '--exclude=*.next/', `${packs}/`, `${HOST}:${root}/sites/`]);
 
   // The live state a fake home is built from: the skills checkout's files, the workspace files and skill names.
   const live = path.join(STAGE, 'live');

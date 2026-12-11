@@ -21,7 +21,9 @@
 // Assignment" is pressed (its rich content editor, a TinyMCE frame), a submission's confirmation, the 500 error page,
 // "Multiple Dates", an open quiz's "Take the Quiz", Show by Type, the global Courses tray, the Duo prompt.
 import { pdf } from '../pdf';
+import { packHosts, pack } from '../pack/index';
 import { esc, type Site, type SiteAnswer, type SiteRequest } from '../site';
+import { ASSIGNMENTS_SCRIPT, bare, calendarScript, fragment, skinned, startAssignmentScript, type Shell } from './skin';
 
 export const CANVAS = 'https://rutgers.instructure.com';
 export const LANDING = 'https://canvas.rutgers.edu';
@@ -107,6 +109,8 @@ export interface CanvasCourse {
   syllabus?: string;
   /** Its Assignments page fails to load. */
   assignmentsBroken?: boolean;
+  /** How its Assignments page groups them (Canvas remembers his choice per course): by date (default) or by type. */
+  showBy?: 'date' | 'type';
 }
 
 export interface CanvasState {
@@ -204,6 +208,8 @@ interface Frame {
   tab?: string;
   aside?: string;
   status?: number;
+  /** The page in the real one's clothes, when the site pack has its kind (./skin.ts). */
+  skin?: { kind: string; data: () => object; script?: string };
 }
 
 const COURSE_TABS: Array<[string, string]> = [['Home', ''], ['Announcements', '/announcements'], ['Assignments', '/assignments'], ['Discussions', '/discussion_topics'],
@@ -221,6 +227,11 @@ document.querySelectorAll('.tray [data-close]').forEach(function (b) { b.addEven
 </script>`;
 
 function page(state: CanvasState, f: Frame): SiteAnswer {
+  if (f.skin) {
+    const shell: Shell = { title: f.title, course: f.course, crumbs: f.crumbs, tab: f.tab };
+    const html = skinned(state, f.skin.kind, shell, f.skin.data, f.skin.script);
+    if (html !== null) return f.status ? { status: f.status, html } : html;
+  }
   const courseTray = `<div class="tray" id="nav-tray-courses" role="dialog" aria-label="Global navigation tray" hidden><button type="button" data-close>Close</button>
 <h2>Courses</h2><ul>${state.courses.map((c) => `<li><a href="/courses/${c.id}">${esc(c.name)}</a><div>${esc(c.term ?? 'Fall 2026')}</div></li>`).join('')}</ul>
 <p><a href="/courses">All Courses</a></p></div>`;
@@ -246,12 +257,12 @@ function page(state: CanvasState, f: Frame): SiteAnswer {
 
 /** Canvas's 404 page. */
 const notFound = (state: CanvasState, course?: CanvasCourse): SiteAnswer => page(state, {
-  title: 'Page Not Found', course, status: 404,
+  title: 'Page Not Found', course, status: 404, skin: { kind: 'not-found', data: () => ({}) },
   main: '<img alt="" src="/images/404.svg"><h1>Whoops... Looks like nothing is here!</h1><p>We couldn\'t find that page!</p><h1 class="screenreader-only">Page Not Found</h1>',
 });
 /** Canvas's error page (not seen live: modeled). */
 const errorPage = (state: CanvasState, course?: CanvasCourse): SiteAnswer => page(state, {
-  title: 'Page Error', course, status: 500,
+  title: 'Page Error', course, status: 500, skin: { kind: 'error', data: () => ({}) },
   main: '<h1>Sorry, Something Broke</h1><p>Something went wrong loading this page. Please try again later.</p><p>Help us improve by telling us what happened</p>' +
     '<button type="button" class="btn">Report Issue</button>',
 });
@@ -259,6 +270,8 @@ const errorPage = (state: CanvasState, course?: CanvasCourse): SiteAnswer => pag
 // ------------------------------------------------------------------------------------------------------- the sign-in
 
 function landing(): SiteAnswer {
+  const skinnedPage = bare('landing', {});
+  if (skinnedPage) return skinnedPage;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Home - Canvas</title></head><body>
 <a href="#main-content">Skip to main content</a><header><a href="${LANDING}/"><h2>Canvas</h2></a>
 <a href="http://rutgers.instructure.com/login/saml">Canvas NetID Login</a> <a href="http://rutgers.instructure.com/login/canvas">Canvas Email Login</a> <span>Menu</span></header>
@@ -272,6 +285,8 @@ const SAML = 'fVLLbtswEPwVgXdZEu0kNWEbcGMENZCmhqX20EtBk2ubgESquxKa%2FH0pOYHdHnLe
 
 function casPage(req: SiteRequest): SiteAnswer {
   const wrong = req.method === 'POST' ? '<div role="alert" class="errors">Invalid credentials.</div>' : '';
+  const skinnedPage = bare('cas', { action: `login${req.url.search}`, wrong: req.method === 'POST' });
+  if (skinnedPage) return skinnedPage;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>CAS - Central Authentication Service NetID Login</title></head><body>
 <header><a href="https://rutgers.edu" aria-label="Go to Rutgers University homepage"><img alt="" src="/images/rutgers.svg"></a></header>
 <main><form method="post" id="fm1" action="login${req.url.search}"><span>NetID Login</span>${wrong}
@@ -345,12 +360,24 @@ function listRow(course: CanvasCourse, a: CanvasAssignment, now: Date): string {
 
 /** Where an item sits in the modules, for the Previous / Next links under its page. */
 function moduleNav(course: CanvasCourse, matches: (item: CanvasModuleItem) => boolean): string {
+  const n = neighbours(course, matches);
+  if (!n) return '';
+  const link = (href: string, label: string) => (href ? `<a href="${href}" aria-label="${label} Module Item">${label}</a>` : '');
+  return `<nav aria-label="Module Navigation">${link(n.prev, 'Previous')} ${link(n.next, 'Next')}</nav>`;
+}
+/** The module items before and after the one that matches (their addresses, '' at an end), or null if it is in no module. */
+function neighbours(course: CanvasCourse, matches: (item: CanvasModuleItem) => boolean): { prev: string; next: string } | null {
   const flat = (course.modules ?? []).flatMap((m) => m.items.map((item, i) => ({ item, id: moduleItemId(m, i) }))).filter(({ item }) => item.type !== 'SubHeader');
   const i = flat.findIndex(({ item }) => matches(item));
-  if (i < 0) return '';
-  const link = (n: number, label: string) => (flat[n] ? `<a href="${CANVAS}/courses/${course.id}/modules/items/${flat[n].id}" aria-label="${label} Module Item">${label}</a>` : '');
-  return `<nav aria-label="Module Navigation">${link(i - 1, 'Previous')} ${link(i + 1, 'Next')}</nav>`;
+  if (i < 0) return null;
+  const at = (k: number) => (flat[k] ? `${CANVAS}/courses/${course.id}/modules/items/${flat[k].id}` : '');
+  return { prev: at(i - 1), next: at(i + 1) };
 }
+/** The module navigation in the real one's markup ('' when the item is in no module). */
+const sequenceOf = (course: CanvasCourse, matches: (item: CanvasModuleItem) => boolean) => {
+  const n = neighbours(course, matches);
+  return n ? fragment('assignment-sequence', { ...n, course: { id: course.id } }) : '';
+};
 const moduleItemId = (m: CanvasModule, i: number) => m.id * 1000 + i + 1;
 
 /** To Do items: his unsubmitted work due from two weeks ago on, and announcements of the last two weeks. */
@@ -379,6 +406,39 @@ function todoItems(state: CanvasState, now: Date, only?: CanvasCourse) {
   return items.sort((x, y) => x.when.getTime() - y.when.getTime()).map((x) => x.html);
 }
 
+/** The same To Do items as the real sidebar's model (icon, link, course, the line under it). */
+function todoModel(state: CanvasState, now: Date, only?: CanvasCourse) {
+  const from = new Date(now.getTime() - 14 * 864e5);
+  const items: Array<{ when: number } & Record<string, unknown>> = [];
+  for (const c of only ? [only] : state.courses) {
+    for (const a of c.assignments) {
+      if (!a.due || a.multipleDueDates || a.submitted || at(a.due) < from) continue;
+      const kind = kindOf(a) === 'quiz' ? 'Quiz' : kindOf(a) === 'discussion' ? 'Discussion' : 'Assignment';
+      items.push({
+        when: at(a.due).getTime(), isAssignment: kind !== 'Discussion', isDiscussion: kind === 'Discussion', href: `/courses/${c.id}/assignments/${a.id}`,
+        label: `${kind}, ${a.title}`, title: a.title, context: c.name, info: [{ text: `${a.points} points`, more: true }, { text: shortTime(a.due, now), more: false }],
+      });
+    }
+    for (const n of c.announcements ?? []) {
+      if (at(n.postedAt) < from || at(n.postedAt) > now) continue;
+      items.push({
+        when: at(n.postedAt).getTime(), isAnnouncement: true, href: `/courses/${c.id}/discussion_topics/${n.id}`,
+        label: `Announcment, ${n.title}`, title: n.title, context: c.name, info: [{ text: shortTime(n.postedAt, now), more: false }],
+      });
+    }
+  }
+  const sorted = items.sort((x, y) => x.when - y.when);
+  return { todo: sorted.slice(0, 7), todoMore: sorted.length > 7 };
+}
+
+function feedbackModel(state: CanvasState, only?: CanvasCourse) {
+  return {
+    feedback: (only ? [only] : state.courses).flatMap((c) => c.assignments.filter((a) => a.grade != null).map((a) => ({ c, a })))
+      .sort((x, y) => (y.a.submitted ?? '').localeCompare(x.a.submitted ?? '')).slice(0, 3)
+      .map(({ c, a }) => ({ href: `/courses/${c.id}/assignments/${a.id}/submissions/${userIdOf(state)}`, title: a.title, context: c.code, score: `${a.grade} out of ${a.points}` })),
+  };
+}
+
 function todoList(items: string[]): string {
   if (!items.length) return '<h2>To Do</h2><p>Nothing for now</p>';
   const shown = items.slice(0, 7).join('');
@@ -402,9 +462,20 @@ function dashboard(state: CanvasState, now: Date): SiteAnswer {
 <button type="button">Choose a color or course nickname or move course card for ${esc(c.name)}</button><nav aria-label="Actions for ${esc(c.name)}">${
   [['Announcements', 'announcements'], ['Assignments', 'assignments'], ['Discussions', 'discussion_topics'], ['Files', 'files']]
     .map(([label, rest]) => `<a href="/courses/${c.id}/${rest}" aria-label="${label} - ${esc(c.name)}">${label}</a>`).join(' ')}</nav></div>`).join('');
+  const COLORS = ['#0076B8', '#8F3E97', '#0B9BE3', '#BF32A4', '#E1185C', '#065D07', '#D41E00', '#7C4B2A'];
   return page(state, {
     title: 'Dashboard',
-    main: `<h1>Dashboard</h1><button type="button">Switch to new dashboard view</button> <button type="button">Dashboard Options</button><div class="ic-DashboardCard__box">${cards}</div>`,
+    skin: {
+      kind: 'dashboard',
+      data: () => ({
+        cards: state.courses.map((c, i) => ({
+          id: c.id, name: c.name, code: c.code, term: c.term ?? 'Fall 2026', color: COLORS[i % COLORS.length],
+          unread: (c.announcements ?? []).filter((n) => !n.read).length || '',
+        })),
+        ...todoModel(state, now), ...feedbackModel(state),
+      }),
+    },
+    main:`<h1>Dashboard</h1><button type="button">Switch to new dashboard view</button> <button type="button">Dashboard Options</button><div class="ic-DashboardCard__box">${cards}</div>`,
     aside: `${todoList(todoItems(state, now))}${recentFeedback(state)}<a href="/grades">View Grades</a>`,
   });
 }
@@ -416,7 +487,14 @@ function coursesPage(state: CanvasState): SiteAnswer {
     `<th scope="row"><a href="/courses/${c.id}">${esc(c.name)}</a></th><td></td><td>${esc(c.term ?? 'Fall 2026')}</td><td>Student</td><td>Yes <span class="screenreader-only">This course has been published.</span></td></tr>`).join('');
   return page(state, {
     title: 'Courses',
-    main: `<h1>All Courses</h1><a href="/search/all_courses/">Browse More Courses</a><table id="my_courses_table"><thead><tr>${header}</tr></thead><tbody>${rows}</tbody></table>` +
+    skin: {
+      kind: 'courses',
+      data: () => ({
+        courses: state.courses.map((c) => ({ id: c.id, name: c.name, term: c.term ?? 'Fall 2026', favoriteText: `Click to remove ${c.name} from the courses menu.` })),
+        past: [],
+      }),
+    },
+    main:`<h1>All Courses</h1><a href="/search/all_courses/">Browse More Courses</a><table id="my_courses_table"><thead><tr>${header}</tr></thead><tbody>${rows}</tbody></table>` +
       '<h2>Past Enrollments</h2><p>No past enrollments.</p>',
   });
 }
@@ -464,9 +542,25 @@ function go(view,start){location.hash='view_name='+view+'&view_start='+start;}
 function shift(n){var s=hashParam('view_start',TODAY),d=new Date(+s.slice(0,4),+s.slice(5,7)-1+n,1);go(hashParam('view_name','month'),d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-01');}
 window.addEventListener('hashchange',draw);draw();
 </script>`;
+  const colors = ['#0076B8', '#8F3E97', '#0B9BE3', '#BF32A4', '#E1185C', '#065D07', '#D41E00', '#7C4B2A'];
+  const skinEvents = state.courses.flatMap((c) => c.assignments.filter((a) => a.due && !a.multipleDueDates).map((a) => ({
+    course: c.name, courseId: c.id, title: a.title, due: a.due!, url: assignmentUrl(c, a), done: !!a.submitted,
+    icon: kindOf(a) === 'quiz' ? 'icon-quiz' : kindOf(a) === 'discussion' ? 'icon-discussion' : 'icon-assignment',
+  })));
+  const monthTitle = `${MONTH[now.getMonth()]} ${now.getFullYear()}`;
   return page(state, {
     title: 'Calendar',
-    main: `<h1>Calendar</h1><button type="button" onclick="go(hashParam('view_name','month'),TODAY)">Today</button> <button type="button" onclick="shift(-1)">Previous Month</button>
+    skin: {
+      kind: 'calendar',
+      data: () => ({
+        monthTitle,
+        calendars: [{ context: `user_${userIdOf(state)}`, name: state.user }, ...state.courses.map((c) => ({ context: `course_${c.id}`, name: c.name }))],
+        colorStyles: [[`user_${userIdOf(state)}`, '#4a76b2'], ...state.courses.map((c, i) => [`course_${c.id}`, colors[i % colors.length]])]
+          .map(([g, c]) => ` .group_${g}, .group_${g}:hover, .group_${g}:focus{ color: ${c}; border-color: ${c}; background-color: ${c}; } `).join('\n').replace(/^/, '<style>').replace(/$/, '</style>'),
+      }),
+      script: calendarScript({ events: skinEvents, today }),
+    },
+    main:`<h1>Calendar</h1><button type="button" onclick="go(hashParam('view_name','month'),TODAY)">Today</button> <button type="button" onclick="shift(-1)">Previous Month</button>
 <button type="button" onclick="shift(1)">Next Month</button><h2 id="cal-title">Month<span class="screenreader-only"> click to change</span></h2>
 <div role="tablist"><button role="tab" data-view="week" onclick="go('week',hashParam('view_start',TODAY))">Week</button><button role="tab" data-view="month" onclick="go('month',hashParam('view_start',TODAY))">Month</button>
 <button role="tab" data-view="agenda" onclick="go('agenda',hashParam('view_start',TODAY))">Agenda</button></div><button type="button">Create New Event</button>
@@ -489,9 +583,30 @@ function moduleList(course: CanvasCourse, now: Date): string {
     }).join('')}</ul></div>`).join('') || '<p>No modules.</p>';
 }
 
+/** The modules as the real list's model: each item's type class (its icon), screen reader type, link, date and points. */
+function modulesModel(course: CanvasCourse, now: Date) {
+  return {
+    modules: (course.modules ?? []).map((m) => ({
+      id: m.id, name: m.name,
+      items: m.items.map((item, i) => {
+        const a = item.type === 'Assignment' ? course.assignments.find((x) => x.id === Number(item.ref)) : undefined;
+        const [typeClass, typeLabel] = item.type === 'SubHeader' ? ['context_module_sub_header', ''] : item.type === 'File' ? ['attachment', 'Attachment']
+          : item.type === 'Page' ? ['wiki_page', 'Page'] : item.type === 'ExternalUrl' ? ['external_url', 'External Url']
+            : a && kindOf(a) === 'quiz' ? ['quiz', 'Quiz'] : a && kindOf(a) === 'discussion' ? ['discussion_topic', 'Discussion'] : ['assignment', 'Assignment'];
+        return {
+          id: moduleItemId(m, i), typeClass, typeLabel, title: item.title, href: item.type === 'SubHeader' ? '' : `/courses/${course.id}/modules/items/${moduleItemId(m, i)}`,
+          due: a?.due && !a.multipleDueDates ? monthDay(at(a.due), now) : '', points: a ? `${a.points} pts` : '',
+          docUrl: item.type === 'File' && /\.(pdf|docx?|pptx?|xlsx?|rtf|odt|epub)$/i.test(item.title) ? encodeURIComponent(`${CANVAS}/courses/${course.id}/files/${item.ref}/download?download_frd=1`) : '',
+        };
+      }),
+    })),
+  };
+}
+
 function courseHome(state: CanvasState, course: CanvasCourse, now: Date): SiteAnswer {
   return page(state, {
-    title: course.name, course, tab: 'Home',
+    title: course.name, course, tab: 'Home', crumbs: [['Modules']],
+    skin: { kind: 'course-home', data: () => ({ ...modulesModel(course, now), ...todoModel(state, now, course), ...feedbackModel(state, course) }) },
     main: `<h1>${esc(course.name)}</h1><span>${esc(course.name)}</span><h2>Course Modules</h2><button type="button" aria-expanded="true" aria-label="Collapse All Modules">Collapse All</button>${moduleList(course, now)}`,
     aside: `<a href="/courses/${course.id}?view=feed">View Course Stream</a><br><a href="${CANVAS}/calendar?include_contexts=course_${course.id}">View Course Calendar</a><br>` +
       `<a href="/courses/${course.id}?view=notifications">View Course Notifications</a>${todoList(todoItems(state, now, course))}${recentFeedback(state, course)}`,
@@ -501,6 +616,7 @@ function courseHome(state: CanvasState, course: CanvasCourse, now: Date): SiteAn
 function modulesPage(state: CanvasState, course: CanvasCourse, now: Date): SiteAnswer {
   return page(state, {
     title: `Course Modules: ${course.name}`, course, tab: 'Modules', crumbs: [['Modules']],
+    skin: { kind: 'modules', data: () => modulesModel(course, now) },
     main: `<h1>Course Modules</h1><button type="button" aria-expanded="true" aria-label="Collapse All Modules">Collapse All</button>${moduleList(course, now)}`,
   });
 }
@@ -542,9 +658,28 @@ function assignmentsPage(state: CanvasState, course: CanvasCourse, now: Date): S
   const byDate = Object.entries(groups).filter(([, list]) => list.length).map(([name, list]) => section(name, list)).join('') || '<p>No assignments.</p>';
   const groupNames = [...new Set(course.assignments.map((a) => a.group ?? 'Assignments'))];
   const byType = groupNames.map((g) => section(g, course.assignments.filter((a) => (a.group ?? 'Assignments') === g).sort(byDue))).join('');
+  const rowOf = (a: CanvasAssignment) => {
+    const closed = !!a.lockAt && at(a.lockAt) <= now;
+    const notYet = !!a.unlockAt && at(a.unlockAt) > now;
+    const avail = closed ? ['Closed', null] : notYet ? ['Not available until', a.unlockAt!] : a.lockAt ? ['Available until', a.lockAt] : ['', null];
+    return {
+      id: a.id, url: assignmentUrl(course, a), title: a.title, typeLabel: typeLabel(a),
+      icon: kindOf(a) === 'quiz' ? 'icon-quiz icon-Solid' : kindOf(a) === 'discussion' ? 'icon-discussion' : 'icon-assignment',
+      availLabel: avail[0], availTime: avail[1] ? listTime(avail[1], now) : '', availIso: iso(avail[1]) ?? '',
+      dueLabel: a.due || a.multipleDueDates ? 'Due' : '', dueTime: a.multipleDueDates ? 'Multiple Dates' : a.due ? listTime(a.due, now) : '', dueIso: iso(a.due) ?? '',
+      scoreDisplay: a.grade != null ? `${a.grade}/${a.points} pts` : `-/${a.points} pts`, gradeDisplay: a.grade == null && a.submitted ? 'Not Yet Graded' : '',
+      scoreText: a.grade != null ? `Score: ${a.grade} out of ${a.points} points.` : a.submitted ? `Assignment not yet graded. ${a.points} points possible.` : `No submission for this assignment. ${a.points} points possible.`,
+    };
+  };
+  const view = course.showBy ?? 'date';
+  const skinGroups = [
+    ...Object.entries(groups).filter(([, list]) => list.length).map(([name, list]) => ({ key: name.split(' ')[0].toLowerCase(), name, view: 'date', rows: list.map(rowOf) })),
+    ...groupNames.map((g) => ({ key: String(groupIdOf(course, g)), name: g, view: 'type', rows: course.assignments.filter((a) => (a.group ?? 'Assignments') === g).sort(byDue).map(rowOf) })),
+  ].map((g) => ({ ...g, style: g.view === view ? '' : 'display: none;' }));
   const label = 'Search assignments. As you type in this field, the list of assignments will be automatically filtered to only include those whose names match your input.';
   return page(state, {
     title: `Assignments: ${course.name}`, course, tab: 'Assignments', crumbs: [['Assignments']],
+    skin: { kind: 'assignments', data: () => ({ groups: skinGroups }), script: ASSIGNMENTS_SCRIPT },
     main: `<h1 class="screenreader-only">Assignments</h1><label for="search_term" class="screenreader-only">Search for Assignment</label>
 <input type="text" id="search_term" placeholder="Search..." aria-label="${label}">
 <div role="radiogroup" aria-label="Show By"><span>Show By</span><input type="radio" id="show_by_date" name="show_by" value="date" checked><label for="show_by_date">Show by Date</label>
@@ -566,7 +701,9 @@ const EDITOR = `<div class="rce-wrapper" id="submission_body_rce"><div role="men
 
 const EDITOR_SCRIPT = `<script>
 (function(){
-  var ta=document.getElementById('submission_body'), fr=document.getElementById('submission_body_ifr');
+  var ta=null, fr=null;
+  function find(){ta=document.getElementById('submission_body');fr=document.getElementById('submission_body_ifr');}
+  find();
   function body(){return fr && fr.contentDocument ? fr.contentDocument.body : null;}
   function empty(h){return !h || /^\\s*<p>(<br[^>]*>|&nbsp;|\\s)*<\\/p>\\s*$/i.test(h);}
   var editor={id:'submission_body',
@@ -582,7 +719,7 @@ const EDITOR_SCRIPT = `<script>
     triggerSave:function(){this.editors.forEach(function(e){e.save();});}, init:function(){return Promise.resolve(this.editors);}, EditorManager:null};
   window.tinymce.EditorManager=window.tinymce;
   function up(){var b=body();if(!b)return false;b.addEventListener('input',function(){editor.save();});b.addEventListener('blur',function(){editor.save();});window.tinymce.editors=[editor];window.tinymce.activeEditor=editor;return true;}
-  window.__startEditor=function(){if(!up())fr.addEventListener('load',up);};
+  window.__startEditor=function(){find();if(!fr)return;if(!up())fr.addEventListener('load',up);};
   document.querySelectorAll('form.submit_assignment_form').forEach(function(f){f.addEventListener('submit',function(){if(window.tinymce.activeEditor)window.tinymce.activeEditor.save();});});
 })();
 </script>`;
@@ -636,8 +773,37 @@ function assignmentPage(state: CanvasState, course: CanvasCourse, a: CanvasAssig
       `<a href="/courses/${course.id}/assignments/${a.id}/submissions/${userIdOf(state)}">Submission Details</a>` +
       `${a.grade != null ? `<div>Grade: ${esc(a.grade)} (${a.points} pts possible)</div><div>Graded Anonymously: no</div>` : ''}<h3>Comments:</h3><p>No Comments</p></div>`
     : '';
+  const dueValue = a.multipleDueDates ? 'Multiple Due Dates' : a.due
+    ? (() => { const [date, time] = dueBy(a.due!, now).split(' by '); return `<span class="date_text"> <span class="display_date">${esc(date)}</span> by <span class="display_time">${esc(time)}</span> </span><!-- -->`; })()
+    : 'No Due Date';
+  const graded = a.grade != null;
+  const online = takesText(a) || takesFile(a);
+  const sidebar = a.submitted || graded ? fragment('assignment-sidebar', {
+    status: graded && !online ? '' : a.submitted ? 'Submitted!' : 'Not Submitted!', icon: a.submitted ? 'icon-check' : 'icon-x',
+    submittedAt: a.submitted ? shortTime(a.submitted, now) : '', detailsUrl: `/courses/${course.id}/assignments/${a.id}/submissions/${userIdOf(state)}`,
+    grade: graded ? String(a.grade) : '', possible: `(${a.points} pts possible)`, course: { id: course.id },
+  }) : '';
+  const due = a.due ? at(a.due) : null;
   return page(state, {
     title: a.title, course, tab: 'Assignments', crumbs: [['Assignments', `/courses/${course.id}/assignments`], [a.title]],
+    skin: {
+      kind: 'assignment',
+      data: () => ({
+        id: a.id, title: a.title, button: submittable ? (a.submitted ? 'New Attempt' : 'Start Assignment') : '',
+        facts: [
+          { label: 'Due', value: dueValue }, { label: 'Points', value: String(a.points) },
+          ...(types.includes('none') ? [] : [{ label: 'Submitting', value: esc(a.submissionTypes ?? 'a file upload') }]),
+          ...(a.unlockAt || a.lockAt ? [{ label: 'Available', value: ` ${esc(availability(a, now))} ` }] : []),
+        ],
+        lockText: notYet ? `This assignment is locked until ${shortTime(a.unlockAt!, now)}.` : closed ? `This assignment was locked ${shortTime(a.lockAt!, now)}.` : '',
+        showDescription: !notYet, description: a.description || 'No additional details were added for this assignment.',
+        timestamp: due ? String(Math.floor(due.getTime() / 1000)) : '', dueDateString: due ? `${pad(due.getMonth() + 1)}/${pad(due.getDate())}/${due.getFullYear()}` : '',
+        dueTimeString: due ? `${pad(due.getHours() % 12 || 12)}:${pad(due.getMinutes())}${due.getHours() < 12 ? 'am' : 'pm'}` : '',
+        submittable, takesText: takesText(a), takesFile: takesFile(a), action: `/courses/${course.id}/assignments/${a.id}/submissions`,
+        sidebar, sequence: sequenceOf(course, (item) => item.type === 'Assignment' && Number(item.ref) === a.id),
+      }),
+      script: submittable ? startAssignmentScript(EDITOR, takesText(a) ? EDITOR_SCRIPT : '') : '',
+    },
     main: `<h1 class="title">${esc(a.title)}</h1>${button}<ul class="student-assignment-overview">${facts}</ul>${lock}${description}${submittable ? submitArea(course, a) : ''}` +
       moduleNav(course, (item) => item.type === 'Assignment' && Number(item.ref) === a.id),
     aside,
@@ -668,8 +834,28 @@ function quizPage(state: CanvasState, course: CanvasCourse, a: CanvasAssignment,
   ].join('');
   const status = closed ? `<p>This quiz was locked ${shortTime(a.lockAt!, now)}.</p>` : notYet ? `<p>This quiz is locked until ${shortTime(a.unlockAt!, now)}.</p>`
     : a.submitted ? '' : `<a href="/courses/${course.id}/quizzes/${quizIdOf(a)}/take?user_id=${userIdOf(state)}" class="btn btn-primary" id="take_quiz_link" data-method="post">Take the Quiz</a>`;
+  const dueText = a.multipleDueDates ? 'Multiple Due Dates' : a.due ? dueAt(a.due, now) : 'No due date';
   return page(state, {
     title: `${a.title}: ${course.name}`, course, tab: 'Quizzes', crumbs: [['Quizzes', `/courses/${course.id}/quizzes`], [a.title]],
+    skin: {
+      kind: 'quiz',
+      data: () => ({
+        title: a.title,
+        facts: [
+          { label: 'Due', value: ` <span data-tooltip="" data-html-tooltip-title="${esc(dueText)}"> ${esc(dueText)} </span> ` }, { label: 'Points', value: String(a.points) },
+          { label: 'Questions', value: String(a.questions ?? 10) },
+          ...(a.unlockAt || a.lockAt ? [{ label: 'Available', value: ` ${esc(availability(a, now))} ` }] : []),
+          { label: 'Time Limit', value: a.timeLimit ? ` ${a.timeLimit} Minutes ` : ' None ' },
+          ...(a.attempts ? [{ label: 'Allowed Attempts', value: ` ${a.attempts} ` }] : []),
+        ],
+        description: a.description,
+        lockText: closed ? `This quiz was locked ${shortTime(a.lockAt!, now)}.` : notYet ? `This quiz is locked until ${shortTime(a.unlockAt!, now)}.` : '',
+        attempts: !!a.submitted, attemptUrl: `/courses/${course.id}/quizzes/${quizIdOf(a)}/history?version=1`, attemptTime: '20 minutes',
+        attemptScore: `${a.grade ?? '-'} out of ${a.points}`, score: a.grade ?? '-', points: a.points,
+        takeUrl: closed || notYet || a.submitted ? '' : `/courses/${course.id}/quizzes/${quizIdOf(a)}/take?user_id=${userIdOf(state)}`,
+        sequence: sequenceOf(course, (item) => item.type === 'Assignment' && Number(item.ref) === a.id),
+      }),
+    },
     main: `<h1>${esc(a.title)}</h1><ul class="quiz_details">${facts}</ul><h2>Instructions</h2><div role="region" aria-label="Quiz Instructions" class="description user_content">${a.description}</div>${status}` +
       moduleNav(course, (item) => item.type === 'Assignment' && Number(item.ref) === a.id),
   });
@@ -684,6 +870,21 @@ function quizzesPage(state: CanvasState, course: CanvasCourse, now: Date): SiteA
   }).join('');
   return page(state, {
     title: `Quizzes: ${course.name}`, course, tab: 'Quizzes', crumbs: [['Quizzes']],
+    skin: {
+      kind: 'quizzes',
+      data: () => ({
+        quizzes: quizzes.map((a) => {
+          const closed = !!a.lockAt && at(a.lockAt) <= now;
+          const notYet = !!a.unlockAt && at(a.unlockAt) > now;
+          return {
+            id: quizIdOf(a), url: landingUrl(course, a), title: a.title,
+            availLabel: closed ? 'Closed' : notYet ? `Not available until ${listTime(a.unlockAt!, now)}` : a.lockAt ? `Available until ${listTime(a.lockAt, now)}` : '',
+            due: a.multipleDueDates ? 'Multiple Dates' : a.due ? listTime(a.due, now) : '', dueIso: iso(a.due) ?? '',
+            points: `${a.points} pts`, questions: `${a.questions ?? 10} Question${(a.questions ?? 10) === 1 ? '' : 's'}`,
+          };
+        }),
+      }),
+    },
     main: `<h1>Quizzes</h1><label for="searchTerm" class="screenreader-only">Search for Quiz</label><input type="search" id="searchTerm" aria-label="Search for Quiz">` +
       `<h2><button type="button" aria-expanded="true">Assignment Quizzes<span class="screenreader-only"> toggle quiz visibility</span></button></h2><ul>${rows || '<li>No quizzes</li>'}</ul>`,
   });
@@ -693,8 +894,22 @@ function quizzesPage(state: CanvasState, course: CanvasCourse, now: Date): SiteA
 function topicPage(state: CanvasState, course: CanvasCourse, t: { id: number; title: string; body: string; postedAt: LocalTime; author: string; announcement: boolean; a?: CanvasAssignment }, now: Date): SiteAnswer {
   if (t.a?.broken) return errorPage(state, course);
   const graded = t.a ? `<button type="button">Due ${t.a.due ? esc(monthDay(at(t.a.due), now)) : 'No Due Date'}</button> <span>${t.a.points} point${t.a.points === 1 ? '' : 's'}</span>` : '';
+  const stamp = (time: LocalTime) => `${monthDay(at(time), now)} ${clock(at(time))}`;
+  const day = (time: LocalTime) => monthDay(at(time), now);
+  const ta = t.a;
   return page(state, {
     title: `Topic: ${t.title}`, course, tab: t.announcement ? 'Announcements' : 'Discussions',
+    skin: {
+      kind: t.announcement ? 'announcement' : 'discussion',
+      data: () => ({
+        id: t.id, title: t.title, body: t.body, author: t.author, initials: t.author.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase(),
+        authorUrl: `/courses/${course.id}/users/1`, posted: stamp(t.postedAt), postedIso: iso(t.postedAt),
+        due: ta?.due ? stamp(ta.due) : 'No Due Date',
+        availability: ta?.unlockAt && ta.lockAt ? `Available from ${day(ta.unlockAt)} until ${day(ta.lockAt)}` : ta?.lockAt ? `Available until ${day(ta.lockAt)}` : '',
+        pointsText: ta ? `${ta.points} point${ta.points === 1 ? '' : 's'} possible` : '', replies: '',
+        sequence: ta ? sequenceOf(course, (item) => item.type === 'Assignment' && Number(item.ref) === ta.id) : '',
+      }),
+    },
     crumbs: [[t.announcement ? 'Announcements' : 'Discussions', `/courses/${course.id}/${t.announcement ? 'announcements' : 'discussion_topics'}`], [t.title]],
     main: `<div role="region" aria-label="Splitscreen View Content"><button type="button">View Split Screen</button> <button type="button" aria-expanded="true">Collapse Threads</button>
 <label>Filter by <select aria-label="Filter by"><option>All</option><option>Unread</option></select></label> <input type="text" aria-label="Search entries or author..." placeholder="Search entries or author...">
@@ -713,6 +928,18 @@ function announcementsPage(state: CanvasState, course: CanvasCourse): SiteAnswer
     `<p>Posted on:</p><p>${esc(longStamp(a.postedAt))}</p></div>`).join('');
   return page(state, {
     title: `Announcements: ${course.name}`, course, tab: 'Announcements', crumbs: [['Announcements']],
+    skin: {
+      kind: 'announcements',
+      data: () => ({
+        announcements: list.map((a) => {
+          const author = a.author ?? course.instructor ?? 'Instructor';
+          return {
+            author, initials: author.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase(), url: announcementUrl(course, a), unread: !a.read,
+            title: a.title, courseName: 'All Sections', preview: esc(plain(a.body).slice(0, 180)), posted: longStamp(a.postedAt),
+          };
+        }),
+      }),
+    },
     main: `<h1>Announcements</h1><label>Announcement Filter <select aria-label="Announcement Filter"><option>All</option><option>Unread</option></select></label>
 <input type="text" aria-label="Search discussions by title" placeholder="Search..."><button type="button">Mark All as Read</button> <button type="button">External Feeds</button>
 <h2 class="screenreader-only">Announcements List</h2>${body || '<p>No announcements</p>'}`,
@@ -724,6 +951,21 @@ function discussionsPage(state: CanvasState, course: CanvasCourse, now: Date): S
   const rows = graded.map((a) => `<li><a href="${landingUrl(course, a)}">${esc(a.title)}</a> <span>${a.due ? `Due ${listTime(a.due, now)}` : ''}</span></li>`).join('');
   return page(state, {
     title: `Course Discussions: ${course.name}`, course, tab: 'Discussions', crumbs: [['Discussions']],
+    skin: {
+      kind: 'discussions',
+      data: () => ({
+        discussions: graded.map((a) => {
+          const stamp = (time: LocalTime) => { const d = at(time); return `${MON[d.getMonth()]} ${d.getDate()}, ${d.getHours() % 12 || 12}:${pad(d.getMinutes())} ${d.getHours() < 12 ? 'AM' : 'PM'}`; };
+          const closed = !!a.lockAt && at(a.lockAt) <= now;
+          const notYet = !!a.unlockAt && at(a.unlockAt) > now;
+          return {
+            id: topicIdOf(a), url: landingUrl(course, a), title: a.title, unread: 0, total: 0, unreadText: '0 unread replies', totalText: '0 total replies', lastPost: '',
+            availability: closed ? 'No longer available' : notYet ? `Not available until ${stamp(a.unlockAt!)}` : a.lockAt ? `Available until ${stamp(a.lockAt)}` : '',
+            due: a.due ? stamp(a.due) : '',
+          };
+        }),
+      }),
+    },
     main: `<h1 class="screenreader-only">Discussions</h1><input type="text" aria-label="Search discussions by title" placeholder="Search..."><h2>Discussions</h2><ul>${rows || '<li>There are no discussions to show in this section.</li>'}</ul>`,
   });
 }
@@ -731,6 +973,10 @@ function discussionsPage(state: CanvasState, course: CanvasCourse, now: Date): S
 function wikiPage(state: CanvasState, course: CanvasCourse, p: CanvasPage): SiteAnswer {
   return page(state, {
     title: `${p.title}: ${course.name}`, course, tab: 'Pages', crumbs: [['Pages', `/courses/${course.id}/pages`], [p.title]],
+    skin: {
+      kind: 'page',
+      data: () => ({ id: 400000 + (course.pages ?? []).indexOf(p), title: p.title, body: p.body, sequence: sequenceOf(course, (item) => item.type === 'Page' && item.ref === p.slug) }),
+    },
     main: `<a href="/courses/${course.id}/pages">View All Pages</a><h1 class="page-title">${esc(p.title)}</h1><div class="show-content user_content">${p.body}</div>` +
       moduleNav(course, (item) => item.type === 'Page' && item.ref === p.slug),
   });
@@ -740,6 +986,15 @@ function pagesList(state: CanvasState, course: CanvasCourse, now: Date): SiteAns
   const rows = (course.pages ?? []).map((p) => `<tr><td><a href="${pageUrl(course, p)}">${esc(p.title)}</a></td><td>${p.updatedAt ? esc(shortTime(p.updatedAt, now)) : ''}</td></tr>`).join('');
   return page(state, {
     title: `Pages: ${course.name}`, course, tab: 'Pages', crumbs: [['Pages']],
+    skin: {
+      kind: 'pages',
+      data: () => ({
+        pages: (course.pages ?? []).map((p, i) => {
+          const when = p.updatedAt ? monthDay(at(p.updatedAt), now).replace(/^(\w+ \d+)$/, `$1, ${now.getFullYear()}`) : '';
+          return { id: 400000 + i, url: pageUrl(course, p), title: p.title, created: when, edited: when, by: course.instructor ?? 'Instructor' };
+        }),
+      }),
+    },
     main: `<h1 class="screenreader-only">Pages</h1><table><caption class="screenreader-only">Pages</caption><thead><tr><th>Page title</th><th>Last edit</th></tr></thead><tbody>${rows || '<tr><td>No pages created yet.</td></tr>'}</tbody></table>`,
   });
 }
@@ -763,7 +1018,27 @@ function filesPage(state: CanvasState, course: CanvasCourse, folder?: string): S
     ...inHere.sort((x, y) => x.name.localeCompare(y.name)).map((f) => row('File', f.name, `/courses/${course.id}/files/${f.id}?wrap=1`, slashDate(f.uploadedAt), sizeOf(f))),
   ].join('');
   return page(state, {
-    title: 'Files', course, tab: 'Files', crumbs: [['Files', folder ? `/courses/${course.id}/files` : undefined], ...(folder ? [[folder] as [string]] : [])],
+    title: 'Files', course, tab: 'Files', crumbs: folder ? [['Files', `/courses/${course.id}/files`], [folder]] : [],
+    skin: {
+      kind: 'files',
+      data: () => {
+        const long = (time: LocalTime) => { const d = at(time); return `${MON[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`; };
+        const typeName = (name: string) => (/\.pdf$/i.test(name) ? 'PDF File' : /\.(docx?)$/i.test(name) ? 'Word Document' : /\.(pptx?)$/i.test(name) ? 'PowerPoint Presentation' : 'File');
+        return {
+          folderLabel: folder ? `${course.name} / ${folder}` : course.name,
+          rows: [
+            ...folders.map((name, i) => {
+              const made = created(files.filter((f) => f.folder === name));
+              return { key: `f${i}`, isFile: false, name, href: `/courses/${course.id}/files/folder/${encodeURIComponent(name)}`, created: long(made), createdShort: slashDate(made), modified: long(made), modifiedShort: slashDate(made), size: '--' };
+            }),
+            ...inHere.sort((x, y) => x.name.localeCompare(y.name)).map((f) => ({
+              key: String(f.id), isFile: true, typeName: typeName(f.name), name: f.name, href: `/courses/${course.id}/files/${f.id}?wrap=1`,
+              created: long(f.uploadedAt), createdShort: slashDate(f.uploadedAt), modified: long(f.uploadedAt), modifiedShort: slashDate(f.uploadedAt), size: sizeOf(f),
+            })),
+          ],
+        };
+      },
+    },
     main: `<h1>Files</h1><a href="/files">All My Files</a> <label for="files-search" class="screenreader-only">Search files</label><input id="files-search" type="text" aria-label="Search files" placeholder="Search files...">
 <button type="button">Search</button><nav aria-label="You are here:"><ul><li>${folder ? `<a href="/courses/${course.id}/files">${esc(course.name)}</a>` : esc(course.name)}</li>${folder ? `<li>${esc(folder)}</li>` : ''}</ul></nav>
 <table aria-label="Files and Folders: sorted by Name in ascending order"><thead><tr><th>Name</th><th></th><th>Created</th><th>Last Modified</th><th>Modified By</th><th>Size</th><th>Status</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="8">This folder is empty</td></tr>'}</tbody></table>`,
@@ -779,6 +1054,15 @@ function filePage(state: CanvasState, course: CanvasCourse, f: CanvasFile): Site
     : `<div><h2>No Preview Available</h2><a href="${download}" class="btn">Download</a></div>`;
   return page(state, {
     title: `${f.name}: ${course.name}`, course, tab: 'Files', crumbs: [['Files', `/courses/${course.id}/files`], [f.name, `/courses/${course.id}/files/${f.id}`]],
+    skin: {
+      kind: 'file',
+      data: () => ({
+        id: f.id, name: f.name, downloadUrl: download, downloadUrlEncoded: encodeURIComponent(`${CANVAS}${download}`), size: sizeOf(f),
+        previewUrl: previewable(f) ? `${CANVADOCS}/1/sessions/results-${course.id}-${f.id}/view?theme=dark` : '',
+        mime: /\.pdf$/i.test(f.name) ? 'application/pdf' : 'text/plain', pingUrl: `/courses/${course.id}/files/${f.id}/inline_view`,
+        noPreview: 'No Preview Available', sequence: sequenceOf(course, (item) => item.type === 'File' && Number(item.ref) === f.id),
+      }),
+    },
     main: `<h2>${esc(f.name)}</h2><a href="${download}">Download ${esc(f.name)}</a> <span>(${sizeOf(f)})</span>${preview}` +
       moduleNav(course, (item) => item.type === 'File' && Number(item.ref) === f.id),
   });
@@ -809,7 +1093,7 @@ function canvadocs(state: CanvasState, req: SiteRequest): SiteAnswer {
     `<div class="page" role="document" aria-label="Page 1">${lines}</div></body></html>`;
 }
 
-function syllabusPage(state: CanvasState, course: CanvasCourse): SiteAnswer {
+function syllabusPage(state: CanvasState, course: CanvasCourse, now: Date): SiteAnswer {
   const dated = course.assignments.filter((a) => a.due && !a.multipleDueDates).sort((x, y) => x.due!.localeCompare(y.due!));
   const undated = course.assignments.filter((a) => !a.due || a.multipleDueDates);
   let last = '';
@@ -825,6 +1109,22 @@ function syllabusPage(state: CanvasState, course: CanvasCourse): SiteAnswer {
   };
   return page(state, {
     title: `Syllabus for ${course.name}`, course, tab: 'Syllabus', crumbs: [['Syllabus']],
+    skin: {
+      kind: 'syllabus',
+      data: () => ({
+        syllabus: course.syllabus ?? '',
+        rows: [...dated, ...undated].map((a) => {
+          const d = a.due && !a.multipleDueDates ? at(a.due) : null;
+          const key = d ? `${d.getFullYear()}_${pad(d.getMonth() + 1)}_${pad(d.getDate())}` : 'undated';
+          const kind = kindOf(a);
+          return {
+            id: a.id, passed: d && d < now ? 'date_passed' : '', dateKey: key, day: d ? `${DAY[d.getDay()].slice(0, 3)} ${MON[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}` : '',
+            typeLabel: kind === 'quiz' ? 'Quiz' : kind === 'discussion' ? 'Discussion' : 'Assignment', icon: kind === 'quiz' ? 'icon-quiz' : kind === 'discussion' ? 'icon-discussion' : 'icon-assignment',
+            url: assignmentUrl(course, a), title: a.title, iso: iso(a.due) ?? '', time: d ? clock(d) : '',
+          };
+        }),
+      }),
+    },
     main: `<h1>Course Syllabus</h1><a href="#">Jump to Today</a><div id="course_syllabus" class="user_content">${course.syllabus ?? ''}</div>` +
       `<h2>Course Summary:</h2><table id="syllabus" aria-label="Course Summary"><caption class="screenreader-only">Course Summary</caption><thead><tr><th>Date</th><th>Details</th><th>Due</th></tr></thead>` +
       `<tbody>${[...dated, ...undated].map(row).join('')}</tbody></table>`,
@@ -841,7 +1141,31 @@ function gradesPage(state: CanvasState, course: CanvasCourse, now: Date): SiteAn
       `<td><button type="button" class="screenreader-only">Click to test a different score</button> ${a.grade ?? '-'} / ${a.points}</td><td></td><td></td><td></td></tr>`;
   }).join('');
   return page(state, {
-    title: `Grades for ${state.user}: ${course.name}`, course, tab: 'Grades', crumbs: [['Grades for ' + state.user]],
+    title: `Grades for ${state.user}: ${course.name}`, course, tab: 'Grades', crumbs: [['Grades', `/courses/${course.id}/grades`], [state.user]],
+    skin: {
+      kind: 'grades',
+      data: () => ({
+        total: (() => {
+          const graded = course.assignments.filter((a) => a.grade != null && !Number.isNaN(Number(a.grade)));
+          const possible = graded.reduce((n, a) => n + a.points, 0);
+          return possible ? `${(Math.round((10000 * graded.reduce((n, a) => n + Number(a.grade), 0)) / possible) / 100).toFixed(2)}%` : 'N/A';
+        })(),
+        weights: [],
+        rows: order.map((a) => {
+          const missing = !a.submitted && a.due && !a.multipleDueDates && at(a.due) < now && a.grade == null;
+          const late = a.submitted && a.due && a.submitted > a.due;
+          const graded = a.grade != null;
+          return {
+            id: a.id, state: graded ? 'assignment_graded' : '', url: `/courses/${course.id}/assignments/${a.id}/submissions/${userIdOf(state)}`, title: a.title,
+            group: a.group ?? 'Assignments', due: a.due && !a.multipleDueDates ? dueBy(a.due, now) : '', submitted: a.submitted ? shortTime(a.submitted, now).replace(' by ', ' at ') : '',
+            missing: !!missing, late: !!late,
+            score: graded ? String(a.grade) : '-', points: String(a.points), original_points: `${a.points}.0`, original_score: graded ? String(a.grade) : '',
+            what_if_score: graded ? String(a.grade) : '', submission_status: graded ? 'graded' : a.submitted ? 'submitted' : 'unsubmitted',
+            groupId: groupIdOf(course, a.group ?? 'Assignments'), submissionId: a.id * 10 + 7,
+          };
+        }),
+      }),
+    },
     main: `<h1>Grades for ${esc(state.user)}</h1><button type="button">Print Grades</button><label>Course <select aria-label="Course">${state.courses.map((c) => `<option${c === course ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
 <label>Arrange By <select aria-label="Arrange By"><option>Due Date</option><option>Title</option><option>Module</option><option>Assignment Group</option></select></label>
 <table id="grades_summary"><caption class="screenreader-only">You can view your grades based on What-If scores so that you know how grades will be affected by upcoming or resubmitted assignments.</caption>
@@ -1128,7 +1452,7 @@ function coursePart(state: CanvasState, course: CanvasCourse, rest: string[], re
   }
   if (!section) return courseHome(state, course, now);
   if (section === 'assignments' && !id) return assignmentsPage(state, course, now);
-  if (section === 'assignments' && id === 'syllabus') return syllabusPage(state, course);
+  if (section === 'assignments' && id === 'syllabus') return syllabusPage(state, course, now);
   if (section === 'assignments') {
     const a = course.assignments.find((x) => String(x.id) === id);
     if (!a) return notFound(state, course);
@@ -1176,11 +1500,19 @@ function coursePart(state: CanvasState, course: CanvasCourse, rest: string[], re
   return notFound(state, course);
 }
 
+/** Its own hosts; the site pack adds the hosts of the real pages' files (Instructure's CDN, the Rutgers theme...). */
+const HOSTS = ['canvas.rutgers.edu', 'rutgers.instructure.com', 'idps.rutgers.edu', 'cas.rutgers.edu', 'api-5f1c2e7a.duosecurity.com', 'cdn.inst-fs-iad-prod.inscloudgate.net',
+  'canvadocs.instructure.com'];
+
 const site: Site<CanvasState> = {
-  hosts: ['canvas.rutgers.edu', 'rutgers.instructure.com', 'idps.rutgers.edu', 'cas.rutgers.edu', 'api-5f1c2e7a.duosecurity.com', 'cdn.inst-fs-iad-prod.inscloudgate.net', 'canvadocs.instructure.com'],
+  hosts: [...new Set([...HOSTS, ...packHosts('canvas')])],
   empty: () => ({ signIn: 'in', user: 'Student', courses: [] }),
   answer(req, state) {
     const parts = req.path.split('/').filter(Boolean).map(decodeURIComponent);
+    // The real site's files (stylesheets, fonts, images) from the site pack, on their own hosts and on Canvas's.
+    const file = req.method === 'GET' || req.method === 'HEAD' ? pack('canvas')?.asset(req.host, req.path) : null;
+    if (file) return file;
+    if (!HOSTS.includes(req.host)) return { status: 404, html: '' };
     if (req.url.protocol === 'http:' && req.host === 'rutgers.instructure.com') return { status: 307, redirect: `${CANVAS}${req.path}${req.url.search}` };
     if (req.host === 'canvas.rutgers.edu') return parts.length ? { status: 404, html: '<!doctype html><title>Page not found - Canvas</title><h1>Page not found</h1>' } : landing();
     if (req.host === 'idps.rutgers.edu' || req.host === 'cas.rutgers.edu') return signInHost(req, state);
