@@ -63,5 +63,7 @@ const parsed = /^node((?: --[\w-]+(?:=\S+)?)*) (scripts\/[\w.-]+\.(?:ts|mjs|js))
 if (!parsed) refuse(`"${name}" is not a node script of the Journal (${command || 'missing'})`);
 
 if (!silent) console.log(`\n> ${pkg.name}@${pkg.version} ${name}\n> ${command}\n`);
-const run = spawnSync('/usr/bin/node', [...parsed[1].trim().split(/\s+/).filter(Boolean), parsed[2], ...rest], { cwd: JOURNAL, stdio: 'inherit' });
+// The script's requests to the web reach the world's fake sites (../site-fetch.mjs), as the Journal's own do.
+const hook = ['--import', join(__dirname, '..', 'site-fetch.mjs')];
+const run = spawnSync('/usr/bin/node', [...hook, ...parsed[1].trim().split(/\s+/).filter(Boolean), parsed[2], ...rest], { cwd: JOURNAL, stdio: 'inherit' });
 process.exit(run.status ?? 1);

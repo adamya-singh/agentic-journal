@@ -35,6 +35,7 @@ export interface Doors {
   cli(skill: string, script: string, ...args: string[]): Promise<Answer>;
   /** A skill's CLI command that has no dry-run, run once as the skill text says: a read (find-tasks), or compass.py. Its answer. */
   cliOnce(skill: string, script: string, ...args: string[]): Promise<Answer>;
+  /** Five minutes pass: the Journal's five-minute pass runs, and its X bookmarks worker takes an import waiting for it. */
   fiveMinutesPass(): Promise<void>;
   /**
    * `n` days pass in the test Journal: its clock (every `new Date()` and `Date.now()` of its server) moves forward,
@@ -101,10 +102,13 @@ export interface Doors {
    */
   screen(path: string, options?: ScreenOptions): Promise<Screen>;
   /**
-   * A fake site the agent's browser reaches (results/sites/<name>, named in the scenario's `sites`) gets this state:
-   * what its pages show from now on. Every page the browser opens there and every form it sends is in `sent()` (via
-   * 'browser', kind 'open' with the address, 'submit' with the address, method and `form`, each with the `status` the
-   * site answered; a host it was refused: kind 'refused').
+   * A fake site (results/sites/<name>) gets this state: what it shows and answers from now on (the same object: a check
+   * that changes it later changes the site, as when he changes something on the real one). The agent's browser reaches
+   * it when the scenario names it in `sites`; the Journal's own requests to its hosts (its server's, and its CLIs')
+   * reach it in every check. Every page the browser opens there and every form it sends is in `sent()` (via 'browser',
+   * kind 'open' with the address, 'submit' with the address, method and `form`, each with the `status` the site
+   * answered; a host it was refused: kind 'refused'); every request of the Journal's too (via 'site', kind 'open' or
+   * 'submit', args [address, method], with `form` and `status`).
    */
   site(name: string, state: unknown): Promise<void>;
   /**
