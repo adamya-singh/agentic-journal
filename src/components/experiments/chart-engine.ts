@@ -13,7 +13,7 @@
 // No React here, and nothing touches window or document until a chart is made, except one keydown listener (below).
 import type { MonitorChart } from '@/lib/experiments/launches';
 import {
-  PICKED, SLOTS, WARM, at, bestSettings, compact, fitY, linTicks, logTicks, median, reason, remodel, say, shortNames, traits, yModes, yName,
+  PICKED, SLOTS, WARM, at, bestSettings, clockDay, clockTicks, clockTime, compact, fitY, linTicks, logTicks, median, reason, remodel, say, shortNames, traits, yModes, yName,
   type Line, type Model, type Settings, type Traits, type YMode,
 } from '@/lib/experiments/chart-view';
 
@@ -21,6 +21,10 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 const log10 = Math.log10;
 
 export interface CaptionLink { run: string; href: string; label: string }
+/** The plot's left and right margins inside its canvas, for what is drawn under it on the same axis. */
+export const PLOT_LEFT = 50, PLOT_RIGHT = 10;
+/** More rows for the box that reads the step pointed at: a heading, then a square swatch, a name and a value each. */
+export interface TipExtras { title: string; rows: { colour: string; name: string; value: string }[] }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string | null, text?: string): HTMLElementTagNameMap[K] {
   const n = document.createElement(tag);
@@ -41,7 +45,9 @@ function button(cls: string | null, text: string, title?: string): HTMLButtonEle
 export class ChartGroup {
   readonly engines = new Set<ChartEngine>();
   xr: [number, number] | null = null;
-  cursor: { from: ChartEngine; x: number } | null = null;
+  cursor: { from: ChartEngine | null; x: number } | null = null;   // `from` is null when something beside the charts points (HardwareBands)
+  /** What else is drawn with the band's charts and follows their view and the step pointed at. */
+  readonly watchers = new Set<() => void>();
   wheel: { at: number; owner: ChartEngine | 'page' | null } = { at: 0, owner: null };
   private watching = false;
 
@@ -55,7 +61,7 @@ export class ChartGroup {
     if (this.wheel.owner === engine) this.wheel.owner = null;
     if (this.engines.size === 0 && this.watching) { window.removeEventListener('wheel', this.onWheel, { capture: true }); this.watching = false; }
   }
-  drawAll(except?: ChartEngine): void { this.engines.forEach((c) => { if (c !== except) c.draw(); }); }
+  drawAll(except?: ChartEngine): void { this.engines.forEach((c) => { if (c !== except) c.draw(); }); this.watchers.forEach((fn) => fn()); }
   // One swipe is one owner: it ends a quarter of a second after its last wheel event. One that starts on a chart of
   // this band is decided by that chart; one that starts anywhere else is the page's until it ends.
   private onWheel = (e: WheelEvent) => {
@@ -154,12 +160,14 @@ export class ChartEngine {
   private yv: [number, number] | null = null;   // the y range in view on the axis' own scale; null fits what is in view
   private drag: Drag | null = null;
   private pointers = new Map<number, [number, number]>();
-  private geo: Geo = { l: 50, t: 10, r: 10, b: 26, w: 0, h: 0 };
+  private geo: Geo = { l: PLOT_LEFT, t: 10, r: PLOT_RIGHT, b: 26, w: 0, h: 0 };
   private syncs: (() => void)[] = [];
   private frame = 0;
   private toastTimer: ReturnType<typeof setTimeout> | undefined;
   private dead = false;
   over = false;                        // the pointer is over the plot
+  /** What else to say about the x pointed at, under the lines' values (a clock chart's "running then"). */
+  extras: ((x: number) => TipExtras | null) | null = null;
 
   constructor(host: HTMLElement, group: ChartGroup) {
     this.group = group;
@@ -309,8 +317,8 @@ export class ChartEngine {
     };
     const parts: HTMLElement[] = [
       pick<YMode>('Y axis', yModes(chart, t).map((m) => [m, ...names[m]] as [YMode, string, string?]), () => st().y, (v) => { st().y = v; this.yv = null; }),
-      pick('X axis', [[false, 'Linear'], [true, 'Log']], () => st().xlog, (v) => { st().xlog = v; this.yv = null; }),
     ];
+    if (!chart.clock) parts.push(pick('X axis', [[false, 'Linear'], [true, 'Log']], () => st().xlog, (v) => { st().xlog = v; this.yv = null; }));
     const f = t.factor;
     if (t.groupable || f) {
       const lines: [boolean | 'by', string, string?][] = [[false, 'Every run']];
@@ -391,14 +399,18 @@ export class ChartEngine {
 
   // ---- The view: which steps and which values are in sight
 
+  /** The whole chart: where its lines begin and end, or the stretch a clock chart says it shows. */
+  private whole(): [number, number] { const m = this.model!; return this.chart?.clock?.span ?? [m.u0, m.u1]; }
+  /** The x values in view, for what is drawn under the plot on the same axis; null while there is no plot. */
+  xView(): [number, number] | null { if (!this.movable()) return null; const [a, b] = this.ur(), sc = this.model!.scale; return [sc.ix(a), sc.ix(b)]; }
   private ur(): [number, number] {
-    const m = this.model!, xr = this.group.xr;
-    if (!xr) return [m.u0, m.u1];
+    const m = this.model!, xr = this.group.xr, [u0, u1] = this.whole();
+    if (!xr) return [u0, u1];
     const a = this.st!.xlog ? log10(Math.max(xr[0], 10 ** m.u0 / 10)) : xr[0], b = m.scale.fx(xr[1]);
-    return b > a ? [a, b] : [m.u0, m.u1];
+    return b > a ? [a, b] : [u0, u1];
   }
   private setUr(a: number, b: number): void {
-    const m = this.model!, full = m.u1 - m.u0, span = clamp(b - a, full * 1e-5, full * 3), mid = clamp((a + b) / 2, m.u0, m.u1);
+    const m = this.model!, [u0, u1] = this.whole(), full = u1 - u0, span = clamp(b - a, full * 1e-5, full * 3), mid = clamp((a + b) / 2, u0, u1);
     this.group.xr = [m.scale.ix(mid - span / 2), m.scale.ix(mid + span / 2)];
     this.group.drawAll();
   }
@@ -441,7 +453,7 @@ export class ChartEngine {
     if (width < 40 || !m || !chart || !st || this.plot.hidden) return;
     const cs = getComputedStyle(this.root), tok = (name: string) => cs.getPropertyValue(name).trim();
     const dpr = window.devicePixelRatio || 1, height = Math.round(clamp(width * 0.4, 220, 340));
-    const g = this.geo = { l: 50, t: 10, r: 10, b: 26, w: 0, h: 0 };
+    const g = this.geo = { l: PLOT_LEFT, t: 10, r: PLOT_RIGHT, b: 26, w: 0, h: 0 };
     g.w = width - g.l - g.r; g.h = height - g.t - g.b;
     const c = this.canvas, ctx = c.getContext('2d');
     if (!ctx) return;
@@ -454,7 +466,8 @@ export class ChartEngine {
     ctx.font = `11px ${tok('--mono') || 'ui-monospace, monospace'}`; ctx.textBaseline = 'middle';
     // A few gridlines and their numbers
     const yt = st.y === 'lin' ? linTicks(va, vb) : logTicks(va, vb, yName(st.y));
-    const xt = st.xlog ? logTicks(ua, ub, compact) : linTicks(ua, ub, 4);
+    const clock = chart.clock;
+    const xt = clock && !st.xlog ? clockTicks(ua, ub, width < 560 ? 4 : 6) : st.xlog ? logTicks(ua, ub, compact) : linTicks(ua, ub, 4);
     ctx.lineWidth = 1; ctx.strokeStyle = rule; ctx.fillStyle = dim; ctx.textAlign = 'right';
     let lastY = Infinity;
     for (const t of yt) {
@@ -474,7 +487,9 @@ export class ChartEngine {
     ctx.save(); ctx.beginPath(); ctx.rect(g.l, g.t, g.w, g.h); ctx.clip();
     const lit = this.pinned ?? this.hover?.near ?? this.keyHover ?? null;
     const edge = (v: number) => clamp(Y(v), g.t - 60, g.t + g.h + 60);
-    const path = (pts: [number, number][]) => { ctx.beginPath(); pts.forEach(([u, v], i) => { if (i) ctx.lineTo(X(u), edge(v)); else ctx.moveTo(X(u), edge(v)); }); };
+    // A clock chart's line breaks where nothing was read for a while.
+    const gap = clock && !st.xlog ? clock.gap : Infinity;
+    const path = (pts: [number, number][]) => { ctx.beginPath(); pts.forEach(([u, v], i) => { if (i && u - pts[i - 1][0] <= gap) ctx.lineTo(X(u), edge(v)); else ctx.moveTo(X(u), edge(v)); }); };
     const shown = this.shown(), coloured = shown.filter((l) => l.slot >= 0), many = coloured.length > SLOTS;
     const on = (l: Line) => lit !== null && (l.name === lit || (l.tag !== null && `tag:${l.tag}` === lit));
     ctx.lineJoin = 'round'; ctx.lineCap = 'round';
@@ -507,6 +522,21 @@ export class ChartEngine {
       ctx.strokeStyle = dim; ctx.lineWidth = 1; ctx.setLineDash([2, 4]); ctx.beginPath(); ctx.moveTo(g.l, Math.round(y) + 0.5); ctx.lineTo(g.l + g.w, Math.round(y) + 0.5); ctx.stroke(); ctx.setLineDash([]);
       halo(mark.label, markLeft ? g.l + 6 : g.l + g.w - 4, y - 8 < g.t + 6 ? y + 9 : y - 8);
     }
+    // A clock chart's events: the same dotted rule, upright, its word beside it low in the plot (stepping up when two are close).
+    if (clock && !st.xlog) {
+      ctx.textAlign = 'right';
+      let lastX = -Infinity, row = 0;
+      for (const event of clock.events) {
+        if (event.x < ua || event.x > ub) continue;
+        const x = Math.round(X(event.x)) + 0.5, w = ctx.measureText(event.label).width;
+        ctx.strokeStyle = dim; ctx.lineWidth = 1; ctx.setLineDash([2, 4]); ctx.beginPath(); ctx.moveTo(x, g.t); ctx.lineTo(x, g.t + g.h); ctx.stroke(); ctx.setLineDash([]);
+        row = x - w - 8 < lastX ? row + 1 : 0;
+        const left = x - w - 8 < g.l;
+        ctx.textAlign = left ? 'left' : 'right';
+        halo(event.label, left ? x + 5 : x - 5, g.t + g.h - 10 - (row % 4) * 14);
+        lastX = x;
+      }
+    }
     // What left the top of this view, said once, quietly
     const warm = m.u0 + WARM * (m.u1 - m.u0);
     let above = 0;
@@ -534,7 +564,7 @@ export class ChartEngine {
     this.resetBtn.hidden = !this.moved();
     this.plot.setAttribute('aria-label', `${chart.title}: ${m.lines.length} lines against ${this.xName()}. Arrow keys move, plus and minus zoom, zero resets.`);
   }
-  private xName(): string { return this.chart!.x.split('/').pop() || 'step'; }
+  private xName(): string { return this.chart!.clock ? 'time' : this.chart!.x.split('/').pop() || 'step'; }
 
   // ---- The pointer
 
@@ -692,7 +722,8 @@ export class ChartEngine {
     // The lines with a colour, and the one pointed at.
     const tagged = rows.some((r) => r.l.tag !== null);
     const list = tagged ? rows.filter((r) => r.l.base || r.l.name === lit) : rows.filter((r) => r.l.slot >= 0 || r.l.base || r.l.name === lit);
-    const nodes: HTMLElement[] = [el('div', 'xc-at', `${this.xName()} ${Math.round(m.scale.ix(u)).toLocaleString('en-US')}`)];
+    const clock = chart.clock, x = m.scale.ix(u), unit = clock ? ` ${clock.unit}` : '';
+    const nodes: HTMLElement[] = [el('div', 'xc-at', clock ? `${clockDay(x)}, ${clockTime(x)}` : `${this.xName()} ${Math.round(x).toLocaleString('en-US')}`)];
     const row = (swatch: string, name: string, value: string, cls = '', dash = false) => {
       const r = el('div', `xc-row${cls}`), sw = el('i', dash ? 'dash' : null);
       sw.style.setProperty('--c', swatch);
@@ -703,7 +734,17 @@ export class ChartEngine {
       const vs = rows.filter((r) => r.l.tag === value).map((r) => r.v).sort((a, b) => a - b);
       if (vs.length) row(`var(--xc-s${slot + 1})`, `${f.label(value)} · median of ${vs.length}`, say(st.y, m.scale, median(vs)));
     });
-    for (const r of list) row(r.l.slot >= 0 ? `var(--xc-s${r.l.slot + 1})` : 'var(--xc-ink)', r.l.short, say(st.y, m.scale, r.v), r.l.name === lit ? ' near' : '', r.l.base);
+    for (const r of list) row(r.l.slot >= 0 ? `var(--xc-s${r.l.slot + 1})` : 'var(--xc-ink)', r.l.short, `${say(st.y, m.scale, r.v)}${unit}`, r.l.name === lit ? ' near' : '', r.l.base);
+    const more = this.extras?.(x) ?? null;
+    if (more) {
+      nodes.push(el('div', 'xc-at xc-more', more.title));
+      for (const extra of more.rows) {
+        const r = el('div', 'xc-row'), sw = el('i', 'sq');
+        sw.style.setProperty('--c', extra.colour);
+        r.append(sw, el('span', null, extra.name), el('b', null, extra.value));
+        nodes.push(r);
+      }
+    }
     this.tip.replaceChildren(...nodes); this.tip.hidden = false;
     const tw = this.tip.offsetWidth, th = this.tip.offsetHeight, W = this.plot.clientWidth, H = this.plot.clientHeight;
     this.tip.style.left = `${px + 16 + tw > W ? Math.max(0, px - 16 - tw) : px + 16}px`;

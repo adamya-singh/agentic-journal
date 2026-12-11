@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { backendDataDir, writeJsonFileAtomic } from '@/lib/backend-data';
+import { keepRun } from '@/lib/hardware/history';
 import { parseJsonObjectOutput, runOpenClawCli } from '@/lib/openclaw-cron';
 import { lastOkFromRuns, recurringJobs, toCronJob, type CronJob, type RawCronJob } from './cron-jobs';
 import {
@@ -320,6 +321,11 @@ function readStore(): UptimeStore {
   }
 }
 
+/** Every scheduled job's name by its id, as the last check read them. */
+export function cronJobNames(): Map<string, string> {
+  return new Map(readStore().cronJobs.map((job) => [job.id, job.name]));
+}
+
 function cronComponentId(jobId: string): string {
   return `cron:${jobId}`;
 }
@@ -568,6 +574,8 @@ async function syncCronRuns(store: UptimeStore, job: RawCronJob): Promise<void> 
       newest = Math.max(newest, ts);
       const at = typeof entry.runAtMs === 'number' ? entry.runAtMs : ts;
       if (entry.status === 'ok') store.cronLastOk[job.id!] = Math.max(store.cronLastOk[job.id!] ?? 0, at);
+      // The Status page's hardware chart draws each run under the machine's heat (lib/hardware/history.ts).
+      if (typeof entry.durationMs === 'number') keepRun({ job: job.id!, at, durationMs: entry.durationMs, ok: entry.status === 'ok' });
       addCronRun(days, {
         at,
         status: String(entry.status ?? 'ok'),
