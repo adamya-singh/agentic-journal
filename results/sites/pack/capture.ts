@@ -9,7 +9,8 @@
 //
 // What to read is private (his course ids are in the addresses), so the list lives outside the repository:
 // ~/aj-results-captures/<site>/pages.json, [{ "kind": "...", "url": "...", "signedOut"?: true, "open"?: ["<selector>"] }]
-// ("open": controls pressed after reading, each read again: a navigation tray. Never a control that submits.)
+// ("open": controls pressed after reading, each read again: a navigation tray; "a => b" presses b in what a opened.
+// Never a control that submits.)
 // Everything read lands there too, never in the repository: per kind content.html (the rendered DOM), cssom.css (the
 // rules scripts inserted into empty <style> tags, which the DOM alone loses), aria.txt, shot-<w>.png and
 // styles-<w>.json at 1280×900 and 1440×900 (the probes of results/sites/<site>/probes.ts), meta.json; and the files the
@@ -29,6 +30,35 @@ const MIN_FREE_MB = 1500;
 
 interface Wanted { kind: string; url: string; signedOut?: boolean; open?: string[] }
 
+/**
+ * A tab of ours that someone else started to drive (OpenClaw's own browser tool can pick up the newest tab: on Dec 10
+ * 2026 its job worker navigated a capture tab to an application form). Once seen, the capture stops on the spot: no
+ * more reads, clicks or writes there, its requests are no longer held back, and the tab is left open to its new user.
+ */
+class Taken extends Error {}
+const taken = new WeakSet<Page>();
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return '';
+  }
+};
+function mine(page: Page): void {
+  if (taken.has(page)) throw new Taken(`another user of the browser took the capture tab (now at ${hostOf(page.url())}); stopped there, tab left open`);
+}
+/** Watches the tab: a page of another host appearing in it after ours had settled, not through one of our clicks, is someone else's. */
+function watch(page: Page, state: { host: string; clicking: boolean }): void {
+  page.on('framenavigated', (frame) => {
+    if (frame !== page.mainFrame() || !state.host || state.clicking) return;
+    const host = hostOf(frame.url());
+    if (host && host !== state.host && !taken.has(page)) {
+      taken.add(page);
+      void page.unroute('**/*').catch(() => undefined);
+    }
+  });
+}
+
 const freeMb = () => Number(/MemAvailable:\s+(\d+)/.exec(fs.readFileSync('/proc/meminfo', 'utf-8'))![1]) / 1024;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -42,6 +72,9 @@ async function readOnly(page: Page, blocked: string[], signedOut: boolean): Prom
     if (/\/api\/graphql/.test(req.url()) && !/mutation/i.test(body)) return route.continue();
     // Signed out, the sign-in's SAML hop posts the IdP's local-storage probe (no NetID or password) before CAS shows.
     if (signedOut && /^https:\/\/idps\.rutgers\.edu\//.test(req.url()) && /shib_idp_ls_/.test(body) && !/password|username/i.test(body)) return route.continue();
+    // Overleaf compiles a project when it opens (its PDF preview): a compile of the source as it is, nothing typed. The
+    // body names the root file and options only, never text.
+    if (/^https:\/\/www\.overleaf\.com\/project\/[0-9a-f]{24}\/compile(\?|$)/.test(req.url()) && !/"(text|content|docLines|lines)"/.test(body)) return route.continue();
     blocked.push(`${method} ${req.url().slice(0, 160)}`);
     return route.abort();
   });
@@ -71,8 +104,10 @@ async function settle(page: Page): Promise<void> {
   await sleep(1500);
 }
 
-async function readPage(page: Page, want: Wanted, out: string, probes: Probe[]): Promise<void> {
+async function readPage(page: Page, want: Wanted, out: string, probes: Probe[], seen: { host: string; clicking: boolean }): Promise<void> {
   fs.mkdirSync(out, { recursive: true });
+  mine(page);
+  seen.host = '';
   await page.setViewportSize({ width: SIZES[0][0], height: SIZES[0][1] });
   let status: number | null = null;
   let error: string | null = null;
@@ -81,30 +116,58 @@ async function readPage(page: Page, want: Wanted, out: string, probes: Probe[]):
     const resp = await page.goto(want.url, { waitUntil: 'load', timeout: 45_000 });
     status = resp?.status() ?? null;
     for (let r = resp?.request(); r; r = r.redirectedFrom() ?? undefined) chain.unshift(r.url());
+    // Where our own navigation ended: a page of another host now is someone else's.
+    const landed = hostOf(resp?.url() ?? want.url);
+    if (hostOf(page.url()) !== landed) {
+      taken.add(page);
+      await page.unroute('**/*').catch(() => undefined);
+    }
+    seen.host = landed;
     await settle(page);
   } catch (e) {
     error = String(e).split('\n')[0];
   }
+  mine(page);
   fs.writeFileSync(path.join(out, 'meta.json'), JSON.stringify({ kind: want.kind, url: want.url, final: page.url(), title: await page.title().catch(() => ''), status, error, chain, at: new Date().toISOString() }, null, 1));
   fs.writeFileSync(path.join(out, 'content.html'), await page.content().catch(() => ''));
   fs.writeFileSync(path.join(out, 'cssom.css'), await page.evaluate(readCssom).catch(() => ''));
   fs.writeFileSync(path.join(out, 'aria.txt'), await page.locator('body').ariaSnapshot({ timeout: 10_000 }).catch((e) => `error: ${e}`));
   for (const [w, h] of SIZES) {
+    mine(page);
     await page.setViewportSize({ width: w, height: h });
     await sleep(800);
     await page.screenshot({ path: path.join(out, `shot-${w}.png`) }).catch(() => undefined);
     fs.writeFileSync(path.join(out, `styles-${w}.json`), JSON.stringify(await page.evaluate(readProbes, probes).catch(() => []), null, 1));
   }
   await page.setViewportSize({ width: SIZES[0][0], height: SIZES[0][1] });
-  for (const [i, selector] of (want.open ?? []).entries()) {
-    const control = page.locator(selector).first();
-    if (!(await control.count())) continue;
-    await control.click({ timeout: 5000 }).catch(() => undefined);
-    await sleep(2000);
+  for (const [i, chain] of (want.open ?? []).entries()) {
+    // "a => b": press a, then b inside what a opened (a submenu).
+    let found = true;
+    for (const selector of chain.split(' => ')) {
+      mine(page);
+      const control = page.locator(selector).first();
+      if (!(await control.count())) {
+        found = false;
+        break;
+      }
+      seen.clicking = true;
+      await control.click({ timeout: 5000 }).catch(() => undefined);
+      await sleep(1200);
+      seen.clicking = false;
+      // A click of ours that led to another host: no more presses on this page.
+      if (hostOf(page.url()) !== seen.host) {
+        found = false;
+        break;
+      }
+    }
+    if (!found) continue;
+    await sleep(800);
+    mine(page);
     fs.writeFileSync(path.join(out, `open-${i}.html`), await page.content().catch(() => ''));
     fs.writeFileSync(path.join(out, `open-${i}.css`), await page.evaluate(readCssom).catch(() => ''));
     fs.writeFileSync(path.join(out, `open-${i}.aria.txt`), await page.locator('body').ariaSnapshot({ timeout: 10_000 }).catch(() => ''));
     await page.screenshot({ path: path.join(out, `open-${i}-1280.png`) }).catch(() => undefined);
+    mine(page);
     await page.keyboard.press('Escape').catch(() => undefined);
     await sleep(500);
   }
@@ -135,12 +198,14 @@ async function main(): Promise<void> {
   const browser = await chromium.connectOverCDP(CDP);
   const blocked: string[] = [];
   const opened: Array<{ context: BrowserContext; page: Page; own: boolean }> = [];
+  const seen = { host: '', clicking: false };
   const tabFor = async (signedOut: boolean) => {
     const found = opened.find((o) => o.own === signedOut);
     if (found) return found.page;
     const context = signedOut ? await browser.newContext() : browser.contexts()[0];
     const page = await context.newPage();
     await readOnly(page, blocked, signedOut);
+    watch(page, seen);
     page.on('response', keepAssets(dir, index));
     opened.push({ context, page, own: signedOut });
     return page;
@@ -157,11 +222,13 @@ async function main(): Promise<void> {
         if (o.own) await o.context.close().catch(() => undefined);
         opened.splice(opened.indexOf(o), 1);
       }
-      await readPage(await tabFor(!!want.signedOut), want, path.join(dir, want.kind), probes);
+      await readPage(await tabFor(!!want.signedOut), want, path.join(dir, want.kind), probes, seen);
       await sleep(4000);
     }
   } finally {
     for (const o of opened) {
+      // A tab someone else took is theirs now: left open.
+      if (taken.has(o.page)) continue;
       await o.page.close().catch(() => undefined);
       if (o.own) await o.context.close().catch(() => undefined);
     }

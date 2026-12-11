@@ -283,7 +283,9 @@ function report(outcome: Outcome, save: boolean): void {
 /** Runs the batch on the PC, printing each scenario's outcome as it ends. */
 function runRemote(names: string[], jobs: number, standIn: boolean, save: boolean): Promise<number> {
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const command = `cd ~/aj-results/checkout && TZ=${zone} AJ_RESULTS_LIVE_HOME=${os.homedir()} exec ~/aj-results/node/bin/node ` +
+  // AJ_RESULTS_PLAIN_SITES=1 here: the fake sites serve their plain pages there too (their packs left unused).
+  const plain = process.env.AJ_RESULTS_PLAIN_SITES === '1' ? ' AJ_RESULTS_PLAIN_SITES=1' : '';
+  const command = `cd ~/aj-results/checkout && TZ=${zone} AJ_RESULTS_LIVE_HOME=${os.homedir()}${plain} exec ~/aj-results/node/bin/node ` +
     '--disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./results/kit/register.mjs results/kit/pc/remote.ts ' +
     `--jobs ${jobs}${standIn ? ' --stand-in' : ''} ${names.join(' ')}`;
   // Its input stays open while this runs: when this ends, the PC's runner stops its slots.
