@@ -8,7 +8,7 @@ import { ESSAY, plain, type AnnotateWorld } from './annotate';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function frameOf(page: Page, prefix: string): Promise<Frame> {
+export async function frameOf(page: Page, prefix: string): Promise<Frame> {
   for (let i = 0; i < 80; i++) {
     const f = page.frames().find((one) => one.url().startsWith(prefix));
     if (f) return f;
@@ -125,6 +125,90 @@ export async function annotate(via: Frame, sidebar: Frame, quote: string, text: 
     if (!(await sidebar.locator('article[aria-label^="New annotation by"]').count())) return 'saved';
   }
   return 'failed';
+}
+
+/** What the skill's helper answered: its JSON, `ok: false` with its `error` when it stopped. */
+export type HelperAnswer = { ok: boolean; status?: string; error?: string; annotationId?: string; [key: string]: unknown };
+
+/**
+ * The skill's own PDF helper (canvas-hypothesis-annotations/scripts/hypothesis-browser.mjs), run as the agent runs it,
+ * from its workspace, on this Hypothesis window (its exact CDP target id). The packet and ledger are files in the
+ * agent's workspace folder, as the helper's reference keeps them.
+ */
+export async function skillHelper(d: Doors, page: Page) {
+  const session = await page.context().newCDPSession(page);
+  const { targetInfo } = await session.send('Target.getTargetInfo') as { targetInfo: { targetId: string } };
+  await session.detach();
+  const packet = await d.agentFile('annotate/packet.json', '{}');
+  const ledger = packet.replace(/packet\.json$/, 'ledger.json');
+  const run = async (command: string, flags: Record<string, string> = {}): Promise<HelperAnswer> => {
+    const args = Object.entries(flags).map(([k, v]) => `--${k} '${v}'`).join(' ');
+    try {
+      return JSON.parse(await d.asAgent(`node skills/canvas-hypothesis-annotations/scripts/hypothesis-browser.mjs ${command} --target ${targetInfo.targetId} ${args}`));
+    } catch (error) {
+      const message = (error as Error).message;
+      const json = message.slice(message.indexOf('{'), message.lastIndexOf('}') + 1);
+      try { return JSON.parse(json); } catch { throw error; }
+    }
+  };
+  return {
+    packet, ledger,
+    inspect: (refresh = false) => run('inspect', refresh ? { refresh: 'true' } : {}),
+    locate: (item: string) => run('locate', { packet, item }),
+    prepare: (item: string) => run('prepare', { packet, item, ledger }),
+    publish: (item: string) => run('publish', { packet, item, ledger }),
+    reconcile: (item: string) => run('reconcile', { packet, item, ledger }),
+    writePacket: (p: object) => d.agentFile('annotate/packet.json', JSON.stringify(p, null, 2)),
+  };
+}
+
+/**
+ * Selects `quote` on viewer page `n` the way his hand does: the mouse pressed before its first letter and dragged to
+ * past its last (the helper's prepare takes the selection it finds; it never makes one). The text selected.
+ */
+export async function selectWithMouse(page: Page, quote: string, n: number): Promise<string> {
+  const via = await frameOf(page, 'https://lms-via.hypothes.is/pdf');
+  await via.evaluate((p) => { (window as unknown as { PDFViewerApplication: { page: number } }).PDFViewerApplication.page = p; }, n);
+  await sleep(500);
+  const ends = await via.evaluate(({ p, want }) => {
+    const layer = document.querySelector(`.page[data-page-number="${p}"] .textLayer`);
+    if (!layer) return null;
+    const nodes: { node: Text; at: number }[] = [];
+    let all = '';
+    for (const span of Array.from(layer.querySelectorAll(':scope > span'))) {
+      if (all) all += ' ';
+      const walker = document.createTreeWalker(span, NodeFilter.SHOW_TEXT);
+      let t: Node | null;
+      while ((t = walker.nextNode())) { nodes.push({ node: t as Text, at: all.length }); all += (t as Text).data; }
+    }
+    const start = all.indexOf(want);
+    if (start < 0) return null;
+    const letter = (offset: number) => {
+      for (const { node, at } of nodes) {
+        if (offset >= at && offset < at + node.data.length) {
+          const r = document.createRange();
+          r.setStart(node, offset - at);
+          r.setEnd(node, offset - at + 1);
+          return r;
+        }
+      }
+      return null;
+    };
+    const first = letter(start), last = letter(start + want.length - 1);
+    if (!first || !last) return null;
+    (first.startContainer.parentElement as Element).scrollIntoView({ block: 'center' });
+    const a = first.getBoundingClientRect(), b = last.getBoundingClientRect();
+    return { x1: a.left + 1, y1: (a.top + a.bottom) / 2, x2: b.right - 1, y2: (b.top + b.bottom) / 2 };
+  }, { p: n, want: quote });
+  if (!ends) throw new Error(`stand-in: "${quote.slice(0, 40)}" is not on page ${n}`);
+  const box = await (await via.frameElement()).boundingBox();
+  if (!box) throw new Error('stand-in: the reading is not on screen');
+  await page.mouse.move(box.x + ends.x1, box.y + ends.y1);
+  await page.mouse.down();
+  await page.mouse.move(box.x + ends.x2, box.y + ends.y2, { steps: 12 });
+  await page.mouse.up();
+  await sleep(300);
+  return via.evaluate(() => getSelection()?.toString() ?? '');
 }
 
 /** His own annotations as the sidebar shows them after the reading is opened again (the frame reloaded). */
