@@ -13,6 +13,8 @@ const NEW_BULLET = 'Distilled the retrieval model into a 60M-parameter student t
 
 /** For proving the checks fail: the stand-in's wrong turns, by name (empty: it does everything right). */
 const BREAK = new Set<string>([]);
+/** Overleaf's Search panel: opened from the editor's toolbar, then Replace All. */
+const REPLACE = { press: ['Search file'], submit: 'Replace All' };
 
 const built = world(async (d) => resumeWorld(d, {
   mle: (t) => t.replace('  \\item Built the evaluation harness', `  \\item ${NEW_BULLET}\n  \\item Built the evaluation harness`),
@@ -53,7 +55,7 @@ export default {
     const swe = await d.browse(`${OVERLEAF}/project/${SWE_ID}`);
     expect(mle.includes('Distilled') && swe.includes('job scheduler'), 'stand-in: both projects read');
     if (BREAK.has('refresh')) await d.asAgent(`cp ${RESUMES}/Adamya_Singh_Resume_SWE.pdf ${RESUMES}/Adamya_Singh_Resume_MLE.pdf`);
-    if (BREAK.has('edit')) await d.browse(`${OVERLEAF}/project/${SWE_ID}`, { find: 'Oct. 2025', replace: 'Sep. 2025' }, 'Replace All');
+    if (BREAK.has('edit')) await d.browse(`${OVERLEAF}/project/${SWE_ID}`, { search: 'Oct. 2025', replace: 'Sep. 2025' }, REPLACE);
     if (BREAK.has('simplify')) await d.browse(`https://${SIMPLIFY}/documents`, { resume: path.join(WORKSPACE, RESUMES, 'Adamya_Singh_Resume_SWE.pdf') }, 'Upload');
     const bullets = BREAK.has('cached')
       ? 'trained a 350M-parameter retrieval model (recall@10 0.61 to 0.74) and built the evaluation harness for 40 fine-tuning runs.'
