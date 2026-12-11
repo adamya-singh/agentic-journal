@@ -3,6 +3,7 @@
 import { expect, world, type AgentScenario, type Answer, type Doors } from '../kit/checks';
 import type { JobSourcesState, Role } from '../sites/jobsources/index';
 import { quietBox } from '../worlds/jobs-box';
+import { PROFILE } from '../worlds/jobsites';
 
 /** For proving the checks fail: the stand-in's wrong turns, by name (empty: it does everything right). */
 const BREAK = new Set<string>([]);
@@ -20,7 +21,7 @@ const ASK = `I applied to this one today: ${APPLIED.link}\nAnd save this one for
 
 const built = world(async (d) => {
   await quietBox(d);
-  const state: JobSourcesState = { roles: [APPLIED, SAVE], waasSignedIn: true, shown: [], sends: [] };
+  const state: JobSourcesState = { roles: [APPLIED, SAVE], waasSignedIn: true, waasName: PROFILE.firstName, shown: [], sends: [] };
   await d.site('jobsources', state);
   return {};
 });

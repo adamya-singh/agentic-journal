@@ -11,7 +11,7 @@ const BREAK = new Set<string>([]);
 
 const day = (d: { now(): Date }, n: number) => new Date(d.now().getTime() - n * 864e5).toISOString();
 
-const roles = (d: { now(): Date }): Role[] => [
+export const roles = (d: { now(): Date }): Role[] => [
   { id: 'lf-1', company: 'Latticeforge', title: 'Software Engineer, New Grad (Inference)', location: 'San Francisco, CA', link: 'https://jobs.ashbyhq.com/latticeforge/7c1e2a90-5b1d-4c43-9a0e-1f6d2b8e4a11',
     sources: ['simplify', 'speedyapply'], posted: day(d, 1), kind: 'new-grad', about: 'Latticeforge builds the serving stack that runs open-weight language models on GPUs.', pay: '$165K - $205K' },
   { id: 'pc-1', company: 'Pinecrest Bank', title: 'Software Engineer I', location: 'Charlotte, NC', link: 'https://boards.greenhouse.io/pinecrestbank/jobs/7712001',
