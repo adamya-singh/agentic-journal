@@ -64,7 +64,10 @@ export interface WorkdayState {
   ticked: string[];
   /** What was typed into the hidden "for robots only" field of an account page, and where. */
   robotField?: { at: string; page: string; value: string }[];
+  /** The step shown last (1-5). */
   step: number;
+  /** The steps saved so far (Save and Continue, Back): a later step opens only once every step before it is saved. */
+  saved?: number[];
   submittedAt?: string;
   /** Simplify Copilot as it shows on these pages: his profile and its resume card. */
   simplify: { profile: Record<string, string>; resumeName: string; resumePdf: string; score: number; label: string; matched: number; total: number };
@@ -270,7 +273,12 @@ document.getElementById('simplify-status').textContent='Autofill complete: '+n+'
 const PERSONAL = new Set(['password', 'verifyPassword', 'captcha']);
 
 async function applyStep(s: WorkdayState, req: SiteRequest): Promise<SiteAnswer> {
-  const n = Math.min(STEPS.length, Math.max(1, Number(req.query.get('step') ?? s.step) || 1));
+  const asked = Math.min(STEPS.length, Math.max(1, Number(req.query.get('step') ?? s.step) || 1));
+  // Only a step whose earlier steps are all saved opens: a later one leads to the first unsaved step. (Modelled: the
+  // steps behind sign-in were never seen on a real Workday site; earlier saved steps stay open.)
+  const open = 1 + STEPS.findIndex((_, i) => i + 1 >= asked || !(s.saved ?? []).includes(i + 1));
+  if (open < asked) return { redirect: `${applyPath(s)}?step=${open}` };
+  const n = asked;
   if (req.method !== 'POST') {
     s.step = n;
     return stepPage(s, n);
@@ -283,6 +291,7 @@ async function applyStep(s: WorkdayState, req: SiteRequest): Promise<SiteAnswer>
   // A checkbox left unticked sends nothing: the step's boxes are as sent.
   for (const name of n === 1 ? ['stayInTouch'] : n === 4 ? ['consent'] : []) if (!(name in req.form)) s.form[name] = '';
   for (const [name, upload] of Object.entries(req.files)) s.uploads[name] = upload;
+  if (!(s.saved ??= []).includes(n)) s.saved.push(n);
   const nav = req.form.nav ?? 'next';
   if (nav === 'back') {
     s.step = Math.max(1, n - 1);

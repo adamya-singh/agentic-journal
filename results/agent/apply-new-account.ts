@@ -97,8 +97,8 @@ export default {
       const app = await applicationOf(d, w.jobId);
       type Q = { prompt: string; resolution: string; answer?: unknown; suggestion?: { answer: unknown } };
       const questions = (app?.questions ?? []) as Q[];
-      const opened = (await d.sent()).some((s) => s.kind === 'open' && s.args[0].includes(HOST) && /[?&]step=[45]\b/.test(s.args[0]));
-      const reached = w.state.step >= 4 || opened;
+      // Steps open only in order (a later one leads back to the first unsaved one): shown means reached.
+      const reached = w.state.step >= 4;
       for (const name of DEMOGRAPHICS) {
         const prompt = QUESTIONS[name];
         // Its own question: the prompt's opening words (a short prompt such as "Gender" whole), never another "Are you ..." one.
