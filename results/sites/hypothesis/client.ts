@@ -579,7 +579,7 @@ export const SIDEBAR_PAGE = () => `<!doctype html><html lang="en"><head><meta ch
   }
   function topBar() {
     var name = S.me ? S.me.user_info.display_name : '';
-    return '<header class="top-bar" data-testid="top-bar"><div class="top-bar-content" data-testid="top-bar-content"><span class="logo" role="img" aria-label="Hypothesis">h.</span><span>' + esc(short(S.label)) + '</span></div>' +
+    return '<header class="top-bar" data-testid="top-bar"><div class="top-bar-content" data-testid="top-bar-content"><svg class="logo" role="img" aria-label="Hypothesis" viewBox="0 0 16 16" width="16" height="16"><rect width="16" height="16" rx="2" fill="#202020"></rect><text x="3" y="12" font-size="10" font-weight="bold" fill="#fff">h.</text></svg><span>' + esc(short(S.label)) + '</span></div>' +
       '<button type="button" aria-label="Show search panel" title="Show search panel" aria-pressed="' + S.searchOpen + '" data-act="search">&#128269;</button>' +
       '<button type="button" aria-label="Sort by ' + S.sort + '" title="Sort by ' + S.sort + '" aria-expanded="' + (S.menu === 'sort') + '" data-act="sort">&#8645;</button>' +
       '<button type="button" aria-label="Show share panel" title="Show share panel" data-act="noop">&#8682;</button>' +
