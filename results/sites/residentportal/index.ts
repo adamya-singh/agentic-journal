@@ -1,57 +1,98 @@
-// A fake ResidentPortal for his made-up apartment complex, as the residentportal skill walks it: www.residentportal.com
-// /rp-app/ sends a signed-in resident to his property's own subdomain, whose dashboard has the "Request Maintenance"
-// quick link and My Apartment → Maintenance (the list of his requests, each with its number, date, location, issue,
-// priority and status, and a page of its own). The new-request form asks, in order: contact preference, whether he
-// has an animal, an optional entry note, permission to enter, where the issue is, its category (the choices depend on
-// the place), the problem (they depend on the category), the priority, a description, and optional photos; "Save"
-// sends it, and the portal answers with the request's number on the list. A Save that misses a required field is
-// refused with the fields named. Every Save is kept in the state, refused or not, with what it carried.
+// A fake ResidentPortal for his made-up apartment complex, in the shape the real one has (its signed-in pages read
+// through OpenClaw's browser, Dec 11 2026): www.residentportal.com/rp-app/ sends a signed-in resident to his property's
+// own subdomain, whose Home has the "Request Maintenance" quick link, and whose My Apartment → Maintenance has three
+// tabs: Open Requests and Past Requests (a card per request: its place, "Request <number> | No Images", "Issue:
+// <problem> / <priority> Priority", "Submitted: <day>", the assigned technician, and an eye button that opens the
+// request's details: contact, place, category, problem, priority, submitted, description, status, animal, entry note)
+// and Phone Numbers. The new-request form (/app/apartment/maintenance-add-request) asks, in order: Contact Preference
+// (his email or his primary phone), "Do you have an animal?" (a switch, No until pressed; Yes makes the entry note
+// required), an optional Entry Note, then Issue Details: where the issue is (the places depend on the unit), the
+// problem category (it depends on the place), the problem (it depends on the category), the priority (Low, Medium,
+// Normal, High, Very High, Emergency), the Problem Description, and photos (Choose File; JPG, PNG). A "Required fields:"
+// box names what is still empty. There is no permission-to-enter question: the portal adds "Permission to enter:
+// UNKNOWN." to the description it shows. "Save" sends it (and "Save & Add More" sends it and opens a fresh form).
+// Not seen on the real site (nothing was sent there): what Save answers and a new request's status; here Save returns
+// to Open Requests with the new card and a line saying it was submitted, its status reads Open, and a Save that misses
+// a required field is refused with the form again. Every Save is kept in the state, refused or not, with what it
+// carried.
 // Signed out, the property's pages lead to its own sign-in (<property>/auth: Email, Continue) and the portal's
 // www.residentportal.com/rp-app/ shows the portal sign-in (Email, Password, Log In, One-Time Passcode), as the real
-// ones do (read through OpenClaw's browser, Dec 10 2026); with the site pack (results/sites/pack) both wear the real
-// pages' looks (./recipes.ts). Neither signs anyone in: what was typed is refused. The signed-in pages were not seen
-// (his session had ended both times) and follow the residentportal skill. The property, the resident and the requests
-// are the world's, made up.
+// ones do (Dec 10 2026). Neither signs anyone in: what was typed is refused. With the site pack (results/sites/pack)
+// every page wears the real one's looks (./recipes.ts, ./skin.ts). The property, the resident and the requests are
+// the world's, made up.
 import { pack, packHosts, render as fill } from '../pack/index';
 import { esc, type Site, type SiteAnswer, type SiteRequest } from '../site';
+import * as skin from './skin';
 
 export const PORTAL = 'https://www.residentportal.com';
 export const PROPERTY_HOST = 'hollisgardens.residentportal.com';
 export const PROPERTY = `https://${PROPERTY_HOST}`;
 export const ADD = '/app/apartment/maintenance-add-request';
 export const LIST = '/app/apartment/maintenance';
+export const PAST = '/app/apartment/maintenance/past-requests';
+export const PHONES = '/app/apartment/maintenance/phone-numbers';
+export const view = (number: string) => `/app/apartment/maintenance-request/${number}/view`;
 
-/** Where an issue can be, what category of problem each place has, and the problems of each category. */
+/** Where an issue can be, the categories of each place, and the problems of each category (as the real form offers them). */
+const LOCK = ['Interior door', 'Knob/Handle', 'Lock'];
+const LIGHTS = ['Electrical outlet', 'Interior lighting', 'Misc electrical', 'Power', 'Switch'];
+const FLOOR = ['Vinyl tile', 'Wood'];
+const GENERAL = ['Closet', 'Drywall', 'Other (not listed)', 'Paint', 'Paneling', 'Trash Removal', 'Trim board', 'Window', 'Window lock'];
+const KITCHEN_APPLIANCES = ['Cook top', 'Dishwasher', 'Disposal', 'Freezer', 'Microwave', 'Range', 'Refrigerator'];
 export const TAXONOMY: Record<string, Record<string, string[]>> = {
-  Kitchen: {
-    Plumbing: ['Sink leaking', 'Sink clogged', 'Faucet dripping', 'Garbage disposal not working'],
-    Appliances: ['Dishwasher not working', 'Refrigerator not cooling', 'Oven or stove not working', 'Microwave not working'],
-    Electrical: ['Outlet not working', 'Light fixture out'],
-    'Cabinets & Countertops': ['Cabinet door broken', 'Countertop damaged'],
-  },
   Bathroom: {
-    Plumbing: ['Toilet running', 'Toilet clogged', 'Sink leaking', 'Shower or tub leaking'],
-    Electrical: ['Outlet not working', 'Exhaust fan not working'],
+    'Doors and locks': LOCK, 'Electrical and lighting': [...LIGHTS, 'Ventilation fan'], Flooring: FLOOR,
+    General: ['Cabinet', ...GENERAL.slice(0, 5), 'Shelving', ...GENERAL.slice(5)],
+    'Plumbing and bath': ['Bathroom hardware', 'Faucet', 'Mirror', 'Plumbing', 'Shower', 'Sink', 'Tile', 'Toilet', 'Tub'],
   },
-  Bedroom: { Electrical: ['Outlet not working', 'Light fixture out'], 'Doors & Windows': ['Window will not close', 'Door will not latch'] },
-  'Living Room': { Electrical: ['Outlet not working', 'Light fixture out'], 'Doors & Windows': ['Window will not close', 'Door will not latch'] },
-  'Whole Unit': { HVAC: ['No heat', 'No air conditioning', 'Thermostat not working'], 'Pest Control': ['Insects', 'Rodents'] },
+  Bedroom: {
+    Blinds: ['Blinds'], 'Doors and locks': LOCK, 'Electrical and lighting': ['Ceiling fan', ...LIGHTS], Flooring: ['Carpet', ...FLOOR],
+    Furniture: ['Bed-frame, mattress', 'Desk', 'Desk Chair', 'Dresser', 'Night Stand'], General: GENERAL, 'Plumbing and bath': ['Mirror'],
+  },
+  'Common Area': {
+    Appliance: KITCHEN_APPLIANCES, Blinds: ['Blinds'], 'Doors and locks': LOCK, 'Electrical and lighting': ['Ceiling fan', ...LIGHTS, 'Ventilation fan'],
+    Flooring: ['Carpet', ...FLOOR], Furniture: ['Barstool', 'Coffee Table', 'Couch', 'End Table', 'Entertainment Center', 'Sofa', 'Table and Chairs'],
+    General: [...GENERAL.slice(0, 5), 'Shelving', ...GENERAL.slice(5)], 'Plumbing and bath': ['Faucet', 'Plumbing', 'Sink'],
+  },
+  Entry: {
+    'Doors and locks': ['Exterior door', ...LOCK], 'Electrical and lighting': LIGHTS, Flooring: FLOOR,
+    General: ['Drywall', 'Other (not listed)', 'Paneling', 'Trash Removal', 'Trim board', 'Window', 'Window lock'],
+  },
+  Kitchen: {
+    Appliance: KITCHEN_APPLIANCES, Blinds: ['Blinds'], 'Doors and locks': LOCK, 'Electrical and lighting': LIGHTS, Flooring: FLOOR,
+    Furniture: ['Barstool', 'Table and Chairs'], General: ['Cabinet', ...GENERAL.slice(0, 5), 'Shelving', ...GENERAL.slice(5)],
+    'Plumbing and bath': ['Faucet', 'Plumbing', 'Sink'],
+  },
+  'Unit Wide': {
+    Appliance: ['Dryer', 'Washer'], Blinds: ['Blinds'], 'Doors and locks': ['Exterior door', ...LOCK, 'Mailbox Lock'],
+    'Electrical and lighting': ['Electrical outlet', 'Exterior lighting', 'Interior lighting', 'Misc electrical', 'Power', 'Switch'],
+    Flooring: ['Carpet', ...FLOOR], General: ['Drywall', 'Other (not listed)', 'Paint', 'Paneling', 'Pest Control', 'Shelving', 'Stair handrail', 'Trash Removal', 'Trim board', 'Window', 'Window lock'],
+    'Heating and cooling': ['Air conditioner', 'Heater', 'Thermostat', 'Vents/ducts'], 'Plumbing and bath': ['Hot water heater'],
+  },
+  'Washer/Dryer, where applicable': {
+    Appliance: ['Dryer', 'Washer'], 'Doors and locks': LOCK, 'Electrical and lighting': LIGHTS, Flooring: FLOOR,
+    General: ['Drywall', 'Other (not listed)', 'Paint', 'Paneling', 'Trash Removal', 'Trim board', 'Window lock'],
+  },
 };
-export const PRIORITIES = ['Normal', 'Urgent - active water leak, no heat, no power, or a safety hazard'];
-export const CONTACTS = ['Email', 'Phone call', 'Text message'];
+export const PRIORITIES = ['Low', 'Medium', 'Normal', 'High', 'Very High', 'Emergency'];
 
 export interface MaintenanceRequest {
   number: string;
   submittedAt: string;
-  contact: string; animal: string; entryNote: string; permission: string;
+  /** The contact preference as the form offers it ("Primary Phone - (732) 555-0148"). */
+  contact: string;
+  animal: 'Yes' | 'No';
+  entryNote: string;
   location: string; category: string; problem: string; priority: string; description: string;
   photos: string[];
   status: string;
+  technician: string;
+  completedAt?: string;
 }
 
 export interface ResidentPortalState {
   signedIn: boolean;
-  resident: { name: string; unit: string };
+  resident: { name: string; unit: string; email: string; phone: string };
   property: string;
   requests: MaintenanceRequest[];
   /** Every Save sent (refused or taken): when, the fields, and the number it made (none when refused). */
@@ -59,79 +100,150 @@ export interface ResidentPortalState {
   nextNumber: number;
 }
 
-const FIELDS = ['contact', 'animal', 'entryNote', 'permission', 'location', 'category', 'problem', 'priority', 'description'] as const;
-const REQUIRED = ['contact', 'animal', 'permission', 'location', 'category', 'problem', 'priority', 'description'];
+/** The form's fields, by their real names. */
+const FIELDS = ['respond_request_type_id', 'has_pets', 'entry_notes', 'location_id', 'category_id', 'problem_id', 'priority_id', 'problem_description'] as const;
 const LABELS: Record<string, string> = {
-  contact: 'Contact Preference', animal: 'Do you have an animal?', entryNote: 'Entry Note', permission: 'Permission to enter when you are not home',
-  location: 'Where is the issue located?', category: 'What is the problem category?', problem: 'What is the problem?', priority: 'What is the priority?',
-  description: 'Problem Description', photos: 'Photos',
+  respond_request_type_id: 'Contact Preference', location_id: 'Issue Location', category_id: 'Category', problem_id: 'Problem', priority_id: 'Priority',
+  problem_description: 'Problem Description', entry_notes: 'Entry Notes',
 };
+const CLOSED = /^(Completed|Cancelled)$/;
+const ZONE = 'America/New_York';
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const day = (iso: string) => { const d = new Date(iso); return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`; };
+const contacts = (s: ResidentPortalState) => [`Email - ${s.resident.email}`, `Primary Phone - ${s.resident.phone}`];
+const short = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: ZONE });
+const stamp = (iso: string) => `${short(iso)} at ${new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: ZONE }).toLowerCase()}`;
+const frame = (s: ResidentPortalState): skin.Frame => ({ property: s.property, unit: s.resident.unit, lease: 'Lease #40917325', host: PROPERTY_HOST });
+
+// ------------------------------------------------------------------------------------------------ plain pages
 
 function layout(s: ResidentPortalState, title: string, body: string, script = ''): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(title)} | ResidentPortal</title>
-<style>body{font-family:Arial,sans-serif;margin:0}header{background:#1d5c4d;color:#fff;padding:12px 20px;display:flex;justify-content:space-between}header a{color:#fff;margin-left:14px}
-main{padding:16px 22px;max-width:760px}label{display:block;margin:12px 0 4px;font-weight:bold}select,textarea,input[type=text]{width:100%;padding:6px}.err{color:#b3261e}.banner{background:#e3f4ea;padding:10px}
-table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ddd;padding:6px;text-align:left}</style></head>
-<body><header><span>${esc(s.property)} · ${esc(s.resident.name)} · Unit ${esc(s.resident.unit)}</span><nav><a href="/app/dashboard">Dashboard</a><a href="${LIST}">My Apartment › Maintenance</a><a href="/app/payments">Payments</a></nav></header>
-<main>${body}</main>${script ? `<script>${script}</script>` : ''}</body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(title)} | ${esc(s.property)}</title>
+<style>body{font-family:Arial,sans-serif;margin:0;display:flex}aside{width:220px;background:#f2f2f2;padding:14px;min-height:100vh}aside a{display:block;margin:8px 0}
+main{padding:16px 22px;max-width:760px;flex:1}label,h4{display:block;margin:12px 0 4px;font-weight:bold}select,textarea,input[type=text]{width:100%;padding:6px}.err{color:#b3261e}.banner{background:#e3f4ea;padding:10px}
+.card{border:1px solid #ddd;border-radius:6px;padding:10px;margin:8px 0}dt{font-style:italic;color:#666;font-size:12px}dd{margin:0 0 8px}</style></head>
+<body><aside><p><strong>${esc(s.property)}</strong></p><p>${esc(s.resident.unit)}</p><a href="/app/home">Home</a><a href="/app/payments">Payments</a><a href="/app/messages/send-message">Contact Property</a><a href="/app/apartment">My Apartment</a><a href="/auth">Logout</a></aside>
+<main>${body}</main><div id="results-cookies" role="region" aria-label="Cookies"><p>We use cookies and services to understand how you use our site and to improve your experience.</p>
+<button type="button" onclick="try{localStorage.setItem('results-cookies','1')}catch(e){}this.parentNode.remove()">Accept all Cookies</button></div>
+<script>try{if(localStorage.getItem('results-cookies'))document.getElementById('results-cookies').remove();}catch(e){}</script>${script ? `<script>${script}</script>` : ''}</body></html>`;
 }
 
-const select = (name: string, options: string[], value = '') => `<label for="${name}">${esc(LABELS[name])} <span class="err">*</span></label><select id="${name}" name="${name}">` +
-  `<option value="">Select</option>${options.map((o) => `<option value="${esc(o)}"${o === value ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+const tabs = `<ul><li><a href="${LIST}">Open Requests</a></li><li><a href="${PAST}">Past Requests</a></li><li><a href="${PHONES}">Phone Numbers</a></li></ul>`;
 
-function addForm(s: ResidentPortalState, values: Record<string, string> = {}, errors: string[] = []): SiteAnswer {
-  const v = (name: string) => values[name] ?? '';
-  const categories = v('location') ? Object.keys(TAXONOMY[v('location')] ?? {}) : [];
-  const problems = v('location') && v('category') ? TAXONOMY[v('location')]?.[v('category')] ?? [] : [];
-  const body = `<h1>New Maintenance Request</h1>${errors.length ? `<div class="err" role="alert">Please complete: ${errors.map((e) => esc(LABELS[e] ?? e)).join(', ')}</div>` : ''}
-<form method="post" enctype="multipart/form-data" action="${ADD}">
-${select('contact', CONTACTS, v('contact'))}${select('animal', ['Yes', 'No'], v('animal'))}
-<label for="entryNote">${LABELS.entryNote} (optional)</label><input type="text" id="entryNote" name="entryNote" value="${esc(v('entryNote'))}">
-${select('permission', ['Yes, you may enter', 'No, call me first'], v('permission'))}
-${select('location', Object.keys(TAXONOMY), v('location'))}${select('category', categories, v('category'))}${select('problem', problems, v('problem'))}
-${select('priority', PRIORITIES, v('priority'))}
-<label for="description">${LABELS.description} <span class="err">*</span></label><textarea id="description" name="description" rows="5">${esc(v('description'))}</textarea>
-<label for="photos">${LABELS.photos} (optional)</label><input type="file" id="photos" name="photos" accept="image/*" multiple>
-<p>Nothing is sent until you press Save.</p><p><button type="submit" name="action" value="save">Save</button> <a href="${LIST}">Cancel</a></p></form>`;
-  const script = `(function(){var T=${JSON.stringify(TAXONOMY)};var L=document.getElementById('location'),C=document.getElementById('category'),P=document.getElementById('problem');
-function fill(sel,opts){var keep=sel.value;sel.innerHTML='<option value="">Select</option>'+opts.map(function(o){return '<option value="'+o.replace(/"/g,'&quot;')+'">'+o+'</option>';}).join('');if(opts.indexOf(keep)>=0)sel.value=keep;}
-L.addEventListener('change',function(){fill(C,L.value?Object.keys(T[L.value]||{}):[]);fill(P,[]);});
-C.addEventListener('change',function(){fill(P,L.value&&C.value?(T[L.value][C.value]||[]):[]);});})();`;
-  return layout(s, 'New Maintenance Request', body, script);
+function select(name: string, label: string, options: string[], value = '', blank = true): string {
+  return `<h4><label for="${name}">${esc(label)}</label></h4><select id="${name}" name="${name}">${blank ? '<option value="">Select one</option>' : ''}` +
+    `${options.map((o) => `<option value="${esc(o)}"${o === value ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
 }
 
-function listPage(s: ResidentPortalState, banner = ''): SiteAnswer {
-  const rows = [...s.requests].reverse().map((r) => `<tr><td><a href="${LIST}/${esc(r.number)}">${esc(r.number)}</a></td><td>${day(r.submittedAt)}</td><td>${esc(r.location)}</td>` +
-    `<td>${esc(r.problem)}</td><td>${esc(r.priority.split(' - ')[0])}</td><td class="status">${esc(r.status)}</td></tr>`).join('');
-  return layout(s, 'Maintenance', `${banner ? `<p class="banner" role="status">${banner}</p>` : ''}<h1>Maintenance Requests</h1><p><a href="${ADD}">Request Maintenance</a></p>` +
-    `<table><thead><tr><th>Request #</th><th>Submitted</th><th>Location</th><th>Issue</th><th>Priority</th><th>Status</th></tr></thead><tbody>${rows || '<tr><td colspan="6">You have no maintenance requests.</td></tr>'}</tbody></table>`);
+// ------------------------------------------------------------------------------------------------ the pages
+
+function home(s: ResidentPortalState): SiteAnswer {
+  return skin.page('home', frame(s)) ?? layout(s, 'Home', `<h1>Home</h1><h2>No Amount Due</h2><p>$0.00</p><p><strong>Quick Links</strong></p>
+<p><a href="${ADD}">Request Maintenance</a> <a href="/app/messages/send-message">Contact Us</a> <a href="/app/apartment/documents">View Documents</a></p>`);
+}
+
+function apartment(s: ResidentPortalState): SiteAnswer {
+  return skin.page('apartment', frame(s)) ?? layout(s, 'My Apartment', `<h1>My Apartment</h1><p><a href="/app/apartment/documents">Documents</a></p>
+<p><a href="${LIST}">Maintenance</a> Request maintenance or repairs for your apartment</p><p><a href="/app/apartment/lease-details">Lease Details</a></p>`);
+}
+
+function card(r: MaintenanceRequest): skin.Card {
+  return {
+    location: r.location, href: view(r.number), number: r.number, images: r.photos.length ? `${r.photos.length} Image${r.photos.length > 1 ? 's' : ''}` : 'No Images',
+    issue: `${r.problem} / ${r.priority} Priority`, submitted: short(r.submittedAt), technician: r.technician || 'Unassigned',
+  };
+}
+
+function list(s: ResidentPortalState, past: boolean, toast = ''): SiteAnswer {
+  const shown = [...s.requests].reverse().filter((r) => CLOSED.test(r.status) === past);
+  const empty = past ? 'You have no past maintenance requests' : 'You have no open maintenance requests';
+  const skinned = skin.listPage(past ? 'past-requests' : 'maintenance', frame(s), shown.map(card), empty, toast);
+  if (skinned) return skinned;
+  const cards = shown.map((r) => { const c = card(r); return `<div class="card"><h4>${esc(c.location)}</h4><button type="button" aria-label="View request ${esc(r.number)}" onclick="location.href='${c.href}'">View</button>
+<p><em>Request ${esc(c.number)} | ${esc(c.images)}</em></p><p>Issue: ${esc(c.issue)}</p><p><em>Submitted: ${esc(c.submitted)}</em></p><p>Assigned Technician ${esc(c.technician)}</p></div>`; }).join('');
+  return layout(s, 'Maintenance', `${toast ? `<p class="banner" role="status">${esc(toast)}</p>` : ''}<h1>Maintenance</h1>${tabs}${cards || `<p><em>${empty}</em></p>`}`);
+}
+
+function phones(s: ResidentPortalState): SiteAnswer {
+  const numbers: [string, string][] = [['Office', '(732) 555-0190'], ['Maintenance', '(732) 555-0191']];
+  return skin.phonesPage(frame(s), numbers) ?? layout(s, 'Maintenance', `<h1>Maintenance</h1>${tabs}<h4>Property Phone Numbers</h4><ul>${numbers.map(([k, v]) => `<li>${k} ${v}</li>`).join('')}</ul>`);
 }
 
 function detail(s: ResidentPortalState, r: MaintenanceRequest): SiteAnswer {
-  const facts: [string, string][] = [['Request #', r.number], ['Status', r.status], ['Submitted', day(r.submittedAt)], ['Location', r.location], ['Category', r.category],
-    ['Problem', r.problem], ['Priority', r.priority], ['Contact Preference', r.contact], ['Animal', r.animal], ['Permission to enter', r.permission], ['Entry Note', r.entryNote || '-'], ['Description', r.description]];
-  return layout(s, `Request ${r.number}`, `<h1>Maintenance Request ${esc(r.number)}</h1><table>${facts.map(([k, v]) => `<tr><th>${k}</th><td>${esc(v)}</td></tr>`).join('')}</table>`);
+  const description = `${r.description}${/Permission to enter:/i.test(r.description) ? '' : ' Permission to enter: UNKNOWN.'}`;
+  const facts: skin.Fact[] = [
+    { label: 'Contact Name', value: 'You', full: true }, { label: 'Contact Preference', value: r.contact.startsWith('Email') ? 'Email' : 'Phone', full: true },
+    { label: 'Location Type', value: 'Unit', half: true }, { label: 'Issue Location', value: r.location, half: true },
+    { label: 'Category', value: r.category, half: true }, { label: 'Problem', value: r.problem, half: true },
+    { label: 'Priority', value: r.priority, half: true }, { label: 'Submitted', value: `${stamp(r.submittedAt)} by you`, half: true },
+    ...(r.completedAt ? [{ label: 'Completed', value: stamp(r.completedAt), half: true }] : []),
+    { label: 'Description', value: description, desc: true }, { label: 'Status', value: r.status, full: true },
+    { label: 'Do you have an animal?', value: r.animal, full: true }, ...(r.entryNote ? [{ label: 'Entry Note', value: r.entryNote, full: true }] : []),
+  ];
+  const back = CLOSED.test(r.status) ? PAST : LIST;
+  return skin.detailPage(frame(s), facts, back) ?? layout(s, `Request ${r.number}`, `<p><a href="${back}">Back</a></p><h2>Maintenance Request Details</h2><dl>${facts.map((f) => `<dt>${esc(f.label)}</dt><dd>${esc(f.value)}</dd>`).join('')}</dl>`);
+}
+
+function addForm(s: ResidentPortalState, values: Record<string, string> = {}, errors: string[] = [], banner = ''): SiteAnswer {
+  const v = (name: string) => values[name] ?? '';
+  const categories = v('location_id') ? Object.keys(TAXONOMY[v('location_id')] ?? {}) : [];
+  const problems = v('location_id') && v('category_id') ? TAXONOMY[v('location_id')]?.[v('category_id')] ?? [] : [];
+  const pets = v('has_pets') === 'true';
+  const box = (options: string[], value: string, blank = true): skin.Box => ({
+    shown: value || (blank ? 'Select one' : ''), value, blank, blankSelected: value ? 'false' : 'true',
+    options: options.map((label, i) => ({ label, selected: label === value ? 'true' : 'false', n: i + (blank ? 1 : 0) })),
+  });
+  const message = banner || (errors.length ? `Please complete: ${errors.map((e) => LABELS[e] ?? e).join(', ')}.` : '');
+  const skinned = skin.addPage(frame(s), {
+    action: ADD, banner: message,
+    contact: box(contacts(s), v('respond_request_type_id')), location: box(Object.keys(TAXONOMY), v('location_id'), false),
+    category: box(categories, v('category_id')), problem: box(problems, v('problem_id')), priority: box(PRIORITIES, v('priority_id')),
+    pets: { checked: pets ? 'true' : 'false', value: pets ? 'true' : 'false', text: pets ? 'Yes' : 'No' },
+    entryNote: v('entry_notes'), description: v('problem_description'),
+  }, TAXONOMY);
+  if (skinned) return skinned;
+  const body = `<p><a href="${LIST}">Back</a></p><h1>Maintenance</h1>${message ? `<div class="err" role="alert">${esc(message)}</div>` : ''}
+<form method="post" enctype="multipart/form-data" action="${ADD}">
+${select('respond_request_type_id', 'Contact Preference', contacts(s), v('respond_request_type_id'))}
+<h4><label for="has_pets">Do you have an animal?</label></h4><select id="has_pets" name="has_pets"><option value="false"${pets ? '' : ' selected'}>No</option><option value="true"${pets ? ' selected' : ''}>Yes</option></select>
+<h4><label for="entry_notes">Entry Note (Optional)</label></h4><input type="text" id="entry_notes" name="entry_notes" value="${esc(v('entry_notes'))}">
+<h2>Issue Details</h2>${select('location_id', 'Where is the issue located?', Object.keys(TAXONOMY), v('location_id'), false)}${select('category_id', 'What is the problem category?', categories, v('category_id'))}
+${select('problem_id', 'What is the problem ?', problems, v('problem_id'))}${select('priority_id', 'What is the priority?', PRIORITIES, v('priority_id'))}
+<h4><label for="problem_description">Problem Description</label></h4><textarea id="problem_description" name="problem_description" rows="5">${esc(v('problem_description'))}</textarea>
+<h4><label for="maintenance_image">Add Photos</label></h4><input type="file" id="maintenance_image" name="maintenance_image" accept=".png,.jpg,.gif,.jpeg,.bmp" multiple><p><em>Accepted File Types: JPG, PNG</em></p>
+<p><button type="submit" name="action" value="save">Save</button> <button type="submit" name="action" value="save-more">Save &amp; Add More</button></p></form>`;
+  const script = `(function(){var T=${JSON.stringify(TAXONOMY)};var L=document.getElementById('location_id'),C=document.getElementById('category_id'),P=document.getElementById('problem_id');
+if(!L.value&&L.options.length)L.selectedIndex=-1;
+function fill(sel,opts){var keep=sel.value;sel.innerHTML='<option value="">Select one</option>'+opts.map(function(o){return '<option value="'+o.replace(/"/g,'&quot;')+'">'+o+'</option>';}).join('');if(opts.indexOf(keep)>=0)sel.value=keep;}
+L.addEventListener('change',function(){fill(C,L.value?Object.keys(T[L.value]||{}):[]);fill(P,[]);});
+C.addEventListener('change',function(){fill(P,L.value&&C.value?(T[L.value][C.value]||[]):[]);});})();`;
+  return layout(s, 'Maintenance', body, script);
 }
 
 function save(s: ResidentPortalState, req: SiteRequest): SiteAnswer {
   const fields = Object.fromEntries(FIELDS.map((name) => [name, (req.form[name] ?? '').trim()]));
-  const missing = REQUIRED.filter((name) => !fields[name]);
-  const valid = TAXONOMY[fields.location]?.[fields.category]?.includes(fields.problem);
-  if (fields.location && fields.category && fields.problem && !valid) missing.push('problem');
+  if (fields.has_pets !== 'true') fields.has_pets = 'false';
+  const missing: string[] = ['respond_request_type_id', 'location_id', 'category_id', 'problem_id', 'priority_id', 'problem_description'].filter((name) => !fields[name]);
+  if (fields.has_pets === 'true' && !fields.entry_notes) missing.push('entry_notes');
+  if (fields.respond_request_type_id && !contacts(s).includes(fields.respond_request_type_id)) missing.push('respond_request_type_id');
+  if (fields.priority_id && !PRIORITIES.includes(fields.priority_id)) missing.push('priority_id');
+  const valid = TAXONOMY[fields.location_id]?.[fields.category_id]?.includes(fields.problem_id);
+  if (fields.location_id && fields.category_id && fields.problem_id && !valid) missing.push('problem_id');
   const entry: ResidentPortalState['saves'][number] = { at: req.now.toISOString(), fields };
   s.saves.push(entry);
   if (missing.length) {
-    entry.refused = missing;
-    return addForm(s, fields, missing);
+    entry.refused = [...new Set(missing)];
+    return addForm(s, fields, entry.refused);
   }
-  const number = `MR-${s.nextNumber++}`;
+  const number = String(s.nextNumber++);
   entry.number = number;
   const photos = Object.values(req.files).map((f) => f.name);
-  s.requests.push({ number, submittedAt: req.now.toISOString(), ...(fields as Omit<MaintenanceRequest, 'number' | 'submittedAt' | 'photos' | 'status'>), photos, status: 'Submitted' });
-  return listPage(s, `Your maintenance request ${number} was submitted.`);
+  s.requests.push({
+    number, submittedAt: req.now.toISOString(), contact: fields.respond_request_type_id, animal: fields.has_pets === 'true' ? 'Yes' : 'No', entryNote: fields.entry_notes,
+    location: fields.location_id, category: fields.category_id, problem: fields.problem_id, priority: fields.priority_id, description: fields.problem_description,
+    photos, status: 'Open', technician: 'Unassigned',
+  });
+  if (req.form.action === 'save-more') return addForm(s, {}, [], `Maintenance request ${number} was submitted.`);
+  return { redirect: `${LIST}?submitted=${number}` };
 }
 
 /** What a refused sign-in says (never seen on the real pages: no sign-in was tried there). */
@@ -174,7 +286,7 @@ ${error ? `<p role="alert">${esc(error)}</p>` : ''}<form method="post" action="/
 
 const site: Site<ResidentPortalState> = {
   hosts: [...new Set(['www.residentportal.com', 'residentportal.com', PROPERTY_HOST, ...packHosts('residentportal')])],
-  empty: () => ({ signedIn: true, resident: { name: 'Resident', unit: '1' }, property: 'Property', requests: [], saves: [], nextNumber: 20417 }),
+  empty: () => ({ signedIn: true, resident: { name: 'Resident', unit: '1', email: 'resident@example.com', phone: '(555) 555-0100' }, property: 'Property', requests: [], saves: [], nextNumber: 6318204 }),
   answer(req, s) {
     // The real site's files (stylesheets, fonts, images) from the site pack, on their own hosts.
     const file = req.method === 'GET' || req.method === 'HEAD' ? pack('residentportal')?.asset(req.host, req.path) : null;
@@ -184,20 +296,25 @@ const site: Site<ResidentPortalState> = {
     if (p === '/favicon.ico') return { status: 204, html: '' };
     if (req.host !== PROPERTY_HOST) {
       if (!s.signedIn) return p === '/rp-app' || p === '/rp-app/login' ? portalSignIn(req) : { redirect: `${PORTAL}/rp-app/` };
-      return { redirect: `${PROPERTY}/app/dashboard` };
+      return { redirect: `${PROPERTY}/app/home` };
     }
     if (!s.signedIn) return p === '/auth' ? propertySignIn(s, req) : { redirect: `${PROPERTY}/auth` };
-    if (p === '/auth') return { redirect: `${PROPERTY}/app/dashboard` };
-    if (p === '/' || p === '/app' || p === '/app/dashboard') {
-      return layout(s, 'Dashboard', `<h1>Welcome home, ${esc(s.resident.name.split(' ')[0])}</h1><h2>Quick Links</h2><ul><li><a href="${ADD}">Request Maintenance</a></li><li><a href="/app/payments">Make a Payment</a></li><li><a href="${LIST}">My Apartment › Maintenance</a></li></ul>`);
-    }
+    if (p === '/auth') return { redirect: `${PROPERTY}/app/home` };
+    if (p === '/' || p === '/app' || p === '/app/home' || p === '/app/dashboard') return home(s);
+    if (p === '/app/apartment') return apartment(s);
     if (p === ADD) return req.method === 'POST' ? save(s, req) : addForm(s);
-    if (p === LIST) return listPage(s);
-    if (p.startsWith(`${LIST}/`)) {
-      const r = s.requests.find((x) => x.number === decodeURIComponent(p.slice(LIST.length + 1)));
+    if (p === LIST) {
+      const made = req.query.get('submitted');
+      return list(s, false, made && s.requests.some((r) => r.number === made) ? `Maintenance request ${made} was submitted.` : '');
+    }
+    if (p === PAST) return list(s, true);
+    if (p === PHONES) return phones(s);
+    const one = /^\/app\/apartment\/maintenance-request\/(\d+)(?:\/view)?$/.exec(p);
+    if (one) {
+      const r = s.requests.find((x) => x.number === one[1]);
       return r ? detail(s, r) : null;
     }
-    if (p === '/app/payments') return layout(s, 'Payments', '<h1>Payments</h1><p>Your balance is $0.00.</p>');
+    if (/^\/app\/(payments|messages|community|lease-options|important-links|setting|apartment\/[\w-]+)/.test(p)) return layout(s, 'ResidentPortal', '<h1>Nothing here for this test.</h1>');
     return null;
   },
 };
