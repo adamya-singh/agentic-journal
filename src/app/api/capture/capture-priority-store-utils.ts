@@ -57,6 +57,26 @@ function readLedger(date: string): CapturePriorityLedger {
   }
 }
 
+/**
+ * Why the capture pass kept each capture out of Current: the reason it gave when it resolved the capture "skipped",
+ * by task id. Only a task whose latest capture request was skipped with a reason is in it.
+ */
+export function readKeptOutReasons(): Map<string, string> {
+  const out = new Map<string, string>();
+  const dir = ledgerDir();
+  if (!fs.existsSync(dir)) return out;
+  // Oldest day first, so a later request for the same task decides.
+  const days = fs.readdirSync(dir).filter((name) => /^\d{4}-\d{2}-\d{2}\.json$/.test(name)).sort();
+  for (const name of days) {
+    for (const [taskId, request] of Object.entries(readLedger(name.slice(0, 10)).requests)) {
+      const reason = typeof request?.reason === 'string' ? request.reason.trim() : '';
+      if (request?.status === 'skipped' && reason) out.set(taskId, reason);
+      else out.delete(taskId);
+    }
+  }
+  return out;
+}
+
 export function recordCapturePriorityRequest(params: {
   taskId: string;
   listType: ListType;

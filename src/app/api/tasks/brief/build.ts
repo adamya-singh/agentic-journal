@@ -21,6 +21,8 @@ import { getCompletedTaskFromIndex } from '../today/today-store-utils';
 import { waitingOnlyIds } from '../work/part-done';
 import { readMerges } from '../merge/store';
 import { RULE_FOLD_UNDO_MS, type MergeRecord } from '@/lib/task-merge';
+import { readKeptOutReasons } from '../../capture/capture-priority-store-utils';
+import { readCurrentTaskIds } from '../current/current-store-utils';
 
 const JOURNAL_WINDOW_DAYS = 45;
 
@@ -191,7 +193,22 @@ function standing(brief: TaskBrief, task: Task, record: AgentRecord | undefined,
   });
 }
 
-/** The brief as the Horizon shows it: the rules' brief with OpenClaw's layer merged in. */
+/**
+ * Why each capture the capture pass kept out of Current was kept out (the reason it gave in the capture ledger), by
+ * task id: only those still out of both Current lists. A capture he put in Current since has nothing to explain.
+ */
+function keptOutReasons(): Map<string, string> {
+  const reasons = readKeptOutReasons();
+  if (reasons.size) for (const id of [...readCurrentTaskIds('have-to-do'), ...readCurrentTaskIds('want-to-do')]) reasons.delete(id);
+  return reasons;
+}
+
+const withKeptOut = (brief: TaskBrief, reason: string | undefined): TaskBrief => (reason ? { ...brief, keptOut: reason } : brief);
+
+/**
+ * The brief as the Horizon shows it: the rules' brief with OpenClaw's layer merged in, and, for a capture kept out of
+ * Current, why (the sky's many briefs, loadTaskBriefs, leave that out: only the open task's workspace draws it).
+ */
 export function loadTaskBrief(taskId: string, now = new Date()): TaskBrief | null {
   // An experiment opens to the same workspace as a task; its brief comes from the experiment record.
   const experiment = experimentBrief(taskId, now);
@@ -213,7 +230,8 @@ export function loadTaskBrief(taskId: string, now = new Date()): TaskBrief | nul
   const record = readAgentRecord(taskId);
   const task = tasks.find((r) => r.task.id === taskId)!.task;
   const merged = mergeAgentLayer(brief, record, { tasks: new Map(tasks.map((r) => [r.task.id, r])), now });
-  return withFolds(standing(merged, task, record, readThreads(), readHookWorkRecords()[taskId]), ruleFolds(now).get(taskId));
+  const folded = withFolds(standing(merged, task, record, readThreads(), readHookWorkRecords()[taskId]), ruleFolds(now).get(taskId));
+  return withKeptOut(folded, keptOutReasons().get(taskId));
 }
 
 /** Several briefs as the Horizon shows them, by task id: one read of everything, however many tasks. */
