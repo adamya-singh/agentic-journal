@@ -216,7 +216,7 @@ export async function liveJob(scratch: string, name: string): Promise<{ message:
 }
 
 /** What OpenClaw answers itself when a turn's tools finished and the agent gave no final words. */
-const SETTLED_FALLBACK = 'The tool run finished, but no final summary was produced. I did not repeat any completed actions.';
+export const SETTLED_FALLBACK = 'The tool run finished, but no final summary was produced. I did not repeat any completed actions.';
 
 /**
  * One turn on `prompt` in the chat `session` (a later turn in the same session carries on that chat), stopped after

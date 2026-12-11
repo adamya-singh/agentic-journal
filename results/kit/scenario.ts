@@ -17,7 +17,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { backendDataDir } from '@/lib/backend-data';
-import { agentTurn, liveJob, saveTranscript, type AgentTurn } from './agent';
+import { agentTurn, liveJob, SETTLED_FALLBACK, saveTranscript, type AgentTurn } from './agent';
 import { startBrowser, stopBrowser } from './browser';
 import { isCodeScenario, SetupFailed, type AgentScenario, type CodeScenario, type Doors } from './checks';
 import { runCodeScenario } from './code';
@@ -174,7 +174,12 @@ async function runScenario(scenario: Scenario, standIn: boolean): Promise<{ line
       return next;
     };
     const { act } = scenario;
-    const acting = 'cron' in act ? cronMessage(d, scratch, act.cron).then((text) => take(cronPrompt(act.cron, text), TURN_LIMIT_SECONDS))
+    const acting = 'cron' in act ? cronMessage(d, scratch, act.cron).then((text) => take(cronPrompt(act.cron, text), TURN_LIMIT_SECONDS)).then((turn) => {
+        // A scheduled run that ends on NO_REPLY is quiet in OpenClaw (trigger cron or heartbeat). Played as a chat turn
+        // here, the same ending comes back as OpenClaw's fallback line: it is that quiet ending, not a message to him.
+        if (turn.reply === SETTLED_FALLBACK) turn.reply = '';
+        return turn;
+      })
       : 'ask' in act ? askInTurn(act.ask, d, w, scratch, take)
       : act.journal(d, w);
     await Promise.all([acting, serveTurns(scratch, acting, take)]);
