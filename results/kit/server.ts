@@ -21,7 +21,8 @@
 //   POST /__test/web { pages }      the public web of the world: GET /searxng/search?q= (the agent's web search, as
 //                                   SearXNG answers) and GET /web/page?url= (a page it opens) answer from it, recorded;
 //                                   so does the Journal's own fetch of an address on a host the world has pages on
-//                                   (a company's site, for its logo), recorded as the Journal's;
+//                                   (a company's site, for its logo), recorded as the Journal's; a page the agent opens
+//                                   with curl on a fake site's host is that site's answer, recorded as the agent's;
 //   /__test/gmail...                his Gmail as gog reads it (results/kit/gmail.ts): the world's inbox, mail a fake
 //                                   site sends, and the agent's gog reads, recorded;
 //   /telegram/bot<token>/<method>   Telegram's Bot API for the Journal's bot and the agent's: what would show him
@@ -218,7 +219,10 @@ async function testDoor(method: string, url: URL, parts: string[], headers: Head
     return new Response(await answer.arrayBuffer(), { status: answer.status, headers });
   }
   if (method === 'GET' && parts.join('/') === 'searxng/search') return webSearch(url.searchParams.get('q') ?? '');
-  if (method === 'GET' && parts.join('/') === 'web/page') return webPage(url.searchParams.get('url') ?? '');
+  if (method === 'GET' && parts.join('/') === 'web/page') {
+    const address = url.searchParams.get('url') ?? '';
+    return siteHosts.has(hostOf(address)) ? agentSitePage(address) : webPage(address);
+  }
   return null;
 }
 
@@ -285,6 +289,16 @@ function siteRequest(address: string, init: { method?: string; headers?: Record<
     request.on('error', (error) => reject(new TypeError(`fetch failed: ${error.message}`)));
     request.end(init.body);
   });
+}
+
+/** A page of a fake site the agent opens with curl or wget: answered (redirects followed) and recorded as the agent's. */
+async function agentSitePage(address: string): Promise<Response> {
+  let answer = await siteRequest(address, { headers: { 'x-results-by': 'agent' } });
+  for (let hops = 0; hops < 10 && answer.status >= 300 && answer.status < 400 && answer.headers.get('location'); hops++) {
+    address = new URL(answer.headers.get('location')!, address).href;
+    answer = await siteRequest(address, { headers: { 'x-results-by': 'agent' } });
+  }
+  return answer;
 }
 
 /** A fetch's request as plain parts: its method, headers and body. */

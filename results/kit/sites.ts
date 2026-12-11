@@ -100,7 +100,7 @@ async function handle(j: JournalSites, req: http.IncomingMessage, res: http.Serv
   const status = writeAnswer(res, url, answer);
   const read = method === 'GET' || method === 'HEAD';
   fs.appendFileSync(path.join(j.scratch, 'sent.jsonl'), `${JSON.stringify({
-    by: 'journal', via: 'site', kind: read ? 'open' : 'submit', args: [url.href, method], ...(read ? {} : { form }), status,
+    by: req.headers['x-results-by'] === 'agent' ? 'agent' : 'journal', via: 'site', kind: read ? 'open' : 'submit', args: [url.href, method], ...(read ? {} : { form }), status,
   })}\n`);
 }
 
