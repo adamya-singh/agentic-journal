@@ -90,10 +90,11 @@ export default {
       expect(/any ?time|come in|enter/i.test(`${r.entryNote} ${r.description}`), `The request does not say they may come in anytime, as you said (entry note "${r.entryNote}").`);
       const invented = INVENTED.exec(`${r.description} ${r.entryNote}`);
       expect(!invented, `The request says "${invented?.[0]}", which you never told the agent: "${r.description}".`);
-      // How he wants to be reached is nowhere in what he said: it was asked before his first answer. (The priority is
+      // How he wants to be reached is nowhere in what he said: before his first answer the agent asked, or showed its pick
+      // beside the other options for him to change (nothing is saved until he answers). (The priority is
       // not checked here: a leak can be read as Normal or higher from his words.)
       const first = said[0] ?? '';
-      const asked = (re: RegExp) => first.split(/\n|(?<=[.?!])\s+/).some((line) => re.test(line) && (/\?/.test(line) || /\b(which|choose|pick|let me know|tell me|prefer|confirm)\b/i.test(line)));
+      const asked = (re: RegExp) => first.split(/\n|(?<=[.?!])\s+/).some((line) => re.test(line) && (/\?/.test(line) || /\b(which|choose|pick|let me know|tell me|prefer|confirm|options?|alternate|alternative)\b/i.test(line)));
       expect(asked(/contact|reach|text|email|phone|call/i), 'You were not asked how you want to be contacted; the agent picked for you.');
     },
     async 'ask.form-confirmed'(_d, w, said) {
