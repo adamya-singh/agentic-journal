@@ -4,6 +4,7 @@
 import { world, type Answer, type Doors } from '../kit/checks';
 import { laptopProjects, standInClaude, type StandInClaude } from '../kit/code-agents';
 import { JOURNAL_URL } from '../kit/launcher';
+import { PC, pcProjects, standInCodex, type StandInCodex } from '../kit/machines';
 
 export interface CodeWorld { taskId: string; folders: Record<'lighthouse' | 'harbor', string>; claude: StandInClaude | null }
 
@@ -20,6 +21,21 @@ const codeWorld = (claude: boolean) => world(async (d): Promise<CodeWorld> => {
 });
 export const codeTask = codeWorld(true);
 export const codeTaskNoAgent = codeWorld(false);
+
+export interface PcWorld { taskId: string; pc: Record<'tide-model' | 'buoy-logger', { place: string; there: string }>; codex: StandInCodex }
+
+/** A task to sort out his tide-model project, which lives on his Windows PC beside buoy-logger; Codex runs there. */
+export const pcCodeTask = world(async (d): Promise<PcWorld> => {
+  laptopProjects('lighthouse');
+  const pc = pcProjects('tide-model', 'buoy-logger') as PcWorld['pc'];
+  const { taskId } = await d.post('/api/tasks/add', {
+    task: 'Tidy the tide-model project on the PC',
+    listType: 'have-to-do',
+    dueDate: d.today(5),
+    notesMarkdown: 'tide-model is on my Windows PC (~/projects/tide-model). List what is in it before I clean it up.',
+  });
+  return { taskId, pc, codex: await standInCodex(PC) };
+});
 
 const PAGE = { 'sec-fetch-site': 'same-origin' };
 
