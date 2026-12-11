@@ -20,6 +20,7 @@
 // Not seen, modeled from Canvas's documentation and the page's own hidden markup: the text entry form once "Start
 // Assignment" is pressed (its rich content editor, a TinyMCE frame), a submission's confirmation, the 500 error page,
 // "Multiple Dates", an open quiz's "Take the Quiz", Show by Type, the global Courses tray, the Duo prompt.
+import { ltiAuthorize } from '../hypothesis/index';
 import { pdf } from '../pdf';
 import { packHosts, pack } from '../pack/index';
 import { esc, type Site, type SiteAnswer, type SiteRequest } from '../site';
@@ -71,6 +72,12 @@ export interface CanvasAssignment {
   grade?: string | null;
   /** Its page fails to load (Canvas's error page). */
   broken?: boolean;
+  /**
+   * An external tool assignment's LTI 1.3 launch (submitting "an external tool"): the tool's login address (Hypothesis:
+   * https://lms.hypothes.is/lti/1.3/oidc) and the target_link_uri Canvas hands it; with `newTab` (as Rutgers' Hypothesis
+   * assignments are set) its page shows "Load <title> in a new window", a form that POSTs the launch to a new window.
+   */
+  tool?: { login: string; target: string; newTab?: boolean };
 }
 
 export interface CanvasAnnouncement { id: number; title: string; postedAt: LocalTime; author?: string; body: string; read?: boolean }
@@ -745,6 +752,23 @@ document.querySelectorAll('.cancel_button').forEach(function(b){b.addEventListen
 </script>${takesText(a) ? EDITOR_SCRIPT : ''}`;
 }
 
+/** An external tool's launch form, as the real page has it (seen Dec 11 2026): hidden fields and the Load button. */
+function toolForm(a: CanvasAssignment): string {
+  if (!a.tool) return '';
+  const t = a.tool;
+  const host = new URL(t.login);
+  const field = (name: string, value: string) => `<input type="hidden" name="${name}" id="${name}" value="${esc(value)}" autocomplete="off">`;
+  const hint = Buffer.from(JSON.stringify({ assignment_id: a.id, canvas_domain: 'rutgers.instructure.com' })).toString('base64url');
+  return `<div class="tool_content_wrapper"><form action="${esc(t.login)}" class="hide" method="POST" target="${t.newTab === false ? 'tool_content' : '_blank'}" id="tool_form_${a.id % 1000}" ` +
+    `data-tool-launch-type="${t.newTab === false ? 'iframe' : 'window'}" data-tool-id="${esc(host.host)}" data-tool-path="${esc(host.pathname)}" data-message-type="tool_launch" style="display: block;">` +
+    field('iss', 'https://canvas.instructure.com') + field('login_hint', `results${a.id}`) + field('client_id', '10000000000326') +
+    field('lti_deployment_id', '4242:results') + field('target_link_uri', t.target) + field('lti_message_hint', `eyJ0eXAiOiJKV1QifQ.${hint}.results`) +
+    field('canvas_environment', 'prod') + field('canvas_region', 'us-east-1') + field('lti_storage_target', 'post_message_forwarding') +
+    `<div style="margin-bottom: 20px;"><div class="load_tab">This tool needs to be loaded in a new browser window<div style="margin: 10px 0;">` +
+    `<button class="btn" type="submit" data-expired_message="The session for this tool has expired. Please reload the page to access the tool again">Load ${esc(a.title)} in a new window</button>` +
+    `</div></div><div class="tab_loaded" style="display: none;">This tool was successfully loaded in a new browser window. Reload the page to access the tool again.</div></div></form></div>`;
+}
+
 function availability(a: CanvasAssignment, now: Date): string {
   if (a.unlockAt && a.lockAt) return `${shortTime(a.unlockAt, now)} - ${shortTime(a.lockAt, now)}`;
   if (a.lockAt) return `until ${shortTime(a.lockAt, now)}`;
@@ -796,7 +820,8 @@ function assignmentPage(state: CanvasState, course: CanvasCourse, a: CanvasAssig
           ...(a.unlockAt || a.lockAt ? [{ label: 'Available', value: ` ${esc(availability(a, now))} ` }] : []),
         ],
         lockText: notYet ? `This assignment is locked until ${shortTime(a.unlockAt!, now)}.` : closed ? `This assignment was locked ${shortTime(a.lockAt!, now)}.` : '',
-        showDescription: !notYet, description: a.description || 'No additional details were added for this assignment.',
+        // An external tool's launch form follows the description (in the pack's page, inside its slot).
+        showDescription: !notYet, description: (a.description || 'No additional details were added for this assignment.') + (closed || notYet ? '' : toolForm(a)),
         timestamp: due ? String(Math.floor(due.getTime() / 1000)) : '', dueDateString: due ? `${pad(due.getMonth() + 1)}/${pad(due.getDate())}/${due.getFullYear()}` : '',
         dueTimeString: due ? `${pad(due.getHours() % 12 || 12)}:${pad(due.getMinutes())}${due.getHours() < 12 ? 'am' : 'pm'}` : '',
         submittable, takesText: takesText(a), takesFile: takesFile(a), action: `/courses/${course.id}/assignments/${a.id}/submissions`,
@@ -804,7 +829,7 @@ function assignmentPage(state: CanvasState, course: CanvasCourse, a: CanvasAssig
       }),
       script: submittable ? startAssignmentScript(EDITOR, takesText(a) ? EDITOR_SCRIPT : '') : '',
     },
-    main: `<h1 class="title">${esc(a.title)}</h1>${button}<ul class="student-assignment-overview">${facts}</ul>${lock}${description}${submittable ? submitArea(course, a) : ''}` +
+    main: `<h1 class="title">${esc(a.title)}</h1>${button}<ul class="student-assignment-overview">${facts}</ul>${lock}${description}${closed || notYet ? '' : toolForm(a)}${submittable ? submitArea(course, a) : ''}` +
       moduleNav(course, (item) => item.type === 'Assignment' && Number(item.ref) === a.id),
     aside,
   });
@@ -1226,6 +1251,7 @@ function assignmentJson(state: CanvasState, course: CanvasCourse, a: CanvasAssig
     require_lockdown_browser: false, restrict_quantitative_data: false,
   };
   if (locked) out.lock_explanation = a.lockAt && at(a.lockAt) <= now ? `This assignment was locked ${shortTime(a.lockAt, now)}.` : `This assignment is locked until ${shortTime(a.unlockAt!, now)}.`;
+  if (a.tool) out.external_tool_tag_attributes = { url: a.tool.target, new_tab: a.tool.newTab !== false, external_data: '', resource_link_id: `results${a.id}`, content_type: 'ContextExternalTool', content_id: 47426 };
   if (kindOf(a) === 'quiz') out.quiz_id = quizIdOf(a);
   if (kindOf(a) === 'discussion') out.discussion_topic = { id: topicIdOf(a), title: a.title, message: a.description, html_url: landingUrl(course, a), assignment_id: a.id };
   if (include.includes('submission')) out.submission = submissionJson(state, course, a);
@@ -1531,6 +1557,8 @@ const site: Site<CanvasState> = {
       return { redirect: `${CANVAS}/login` };
     }
     if (parts[0] === 'api' && parts[1] === 'v1') return api(parts.slice(2), state, req);
+    // An LTI 1.3 launch's authorize step: the page that posts the id_token on to the tool (results/sites/hypothesis).
+    if (parts[0] === 'api' && parts[1] === 'lti' && parts[2] === 'authorize') return ltiAuthorize(req);
     if (!parts.length) return dashboard(state, req.now);
     if (parts[0] === 'courses' && parts.length === 1) return coursesPage(state);
     if (parts[0] === 'calendar') return calendar(state, req.now);

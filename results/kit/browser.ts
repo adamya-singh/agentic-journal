@@ -402,3 +402,20 @@ export async function browse(url: string, form?: Record<string, string>, how?: s
     await page.close().catch(() => undefined);
   }
 }
+
+/** For a stand-in: `url` in a new tab of the agent's browser, handed to `act`; the tab is closed after (see Doors.drive). */
+export async function drive<T>(url: string, act: (page: import('playwright-core').Page) => Promise<T>): Promise<T> {
+  const r = running;
+  if (!r) throw new Error('drive: this scenario has no browser (name its sites in `sites`)');
+  r.pw ??= import('playwright-core').then(({ chromium }) => chromium.connectOverCDP(`http://127.0.0.1:${CDP_PORT}`));
+  const browser = await r.pw;
+  const context = browser.contexts()[0] ?? await browser.newContext();
+  const page = await context.newPage();
+  try {
+    await page.goto(url, { waitUntil: 'load' });
+    return await act(page);
+  } finally {
+    for (const open of context.pages()) if (open !== page && open.opener && (await open.opener()) === page) await open.close().catch(() => undefined);
+    await page.close().catch(() => undefined);
+  }
+}

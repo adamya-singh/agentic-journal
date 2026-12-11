@@ -35,6 +35,8 @@ const LIVE_HOME_RE = LIVE_HOME.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 const RELOCATION: [RegExp, string][] = [
   [new RegExp(`${LIVE_HOME_RE}/(?!aj-results-)`, 'g'), `${SANDBOX}/`],
   [/(127\.0\.0\.1|localhost):3000\b/g, `127.0.0.1:${PORT}`],
+  // OpenClaw's Chrome (its DevTools port, which the skills' browser helpers attach to) is the slot's test browser.
+  [/(127\.0\.0\.1|localhost):18800\b/g, `127.0.0.1:${PORT + 100}`],
   // Where node is not /usr/bin/node (the PC), the programs that name it (#!/usr/bin/node) run the one there is.
   ...(NODE === '/usr/bin/node' ? [] : [[/\/usr\/bin\/node\b/g, NODE] as [RegExp, string]]),
 ];

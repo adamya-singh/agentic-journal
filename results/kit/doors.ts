@@ -10,7 +10,7 @@ import * as http from 'http';
 import * as path from 'path';
 import { promisify } from 'util';
 import { asAgent } from './agent';
-import { browse, setSite } from './browser';
+import { browse, drive, setSite } from './browser';
 import { journalSiteHosts, JOURNAL_SITES_SOCK, resetJournalSites, setJournalSite } from './sites';
 import type { Answer, Doors } from './checks';
 import { DATA, JOURNAL, SANDBOX, WORKSPACE } from './home';
@@ -255,6 +255,7 @@ export function doors(journal: Journal): Doors & { worldBuilt(): void; closeScre
       await call('POST', '/__test/site-hosts', { hosts: journalSiteHosts(), socket: JOURNAL_SITES_SOCK });
     },
     browse,
+    drive,
     today: (offsetDays = 0) => localDate(now(), offsetDays),
     now,
   };
