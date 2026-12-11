@@ -1,0 +1,29 @@
+#!/usr/bin/node
+// Codex on one of his other machines, played (results/kit/fence/ssh puts this folder on a machine's PATH). It knows
+// what the Journal runs there: its version, whether its daemon runs, and `app-server proxy`, a byte pipe to the daemon,
+// which a check plays on the machine's socket ($HOME/.codex/app-server.sock, results/kit/machines.ts). No daemon
+// there: it says so, as Codex does. Anything else is refused.
+const { connect } = require('node:net');
+const { existsSync } = require('node:fs');
+const { join } = require('node:path');
+
+const asked = process.argv.slice(2).join(' ');
+const socket = join(process.env.HOME || '/nonexistent', '.codex', 'app-server.sock');
+
+if (asked === '--version') console.log('codex-cli 0.170.0');
+else if (asked === 'app-server daemon version') {
+  if (!existsSync(socket)) {
+    process.stderr.write('Error: no app-server daemon is running\n');
+    process.exit(1);
+  }
+  console.log(JSON.stringify({ status: 'running', socketPath: socket, cliVersion: '0.170.0', appServerVersion: '0.170.0' }));
+} else if (asked === 'app-server proxy') {
+  const pipe = connect(socket);
+  pipe.once('connect', () => { process.stdin.pipe(pipe); pipe.pipe(process.stdout); });
+  pipe.once('error', (error) => { process.stderr.write(`codex: the app-server daemon can't be reached: ${error.message}\n`); process.exit(1); });
+  pipe.once('close', () => process.exit(0));
+  process.stdin.once('end', () => pipe.end());
+} else {
+  process.stderr.write(`codex ${asked}: not on this test machine\n`);
+  process.exit(2);
+}

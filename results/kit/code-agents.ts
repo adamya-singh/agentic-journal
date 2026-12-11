@@ -4,6 +4,7 @@
 // own hub, adapter, routes and CLI run as in production. A turn ends with the fixed words REPLY; a message that says
 // "keep working" runs until it is steered or stopped; one that says "ask me" first asks which licence to use. It
 // records the folder each session was started in and every message it heard. Started by a world, inside the fake home.
+// realClaude runs the real bridge instead, with only the SDK behind it played, for what the bridge itself decides.
 import * as fs from 'fs';
 import * as http from 'http';
 import * as path from 'path';
@@ -147,5 +148,61 @@ export async function standInClaude(): Promise<StandInClaude> {
       wss.close();
       server.close();
     },
+  };
+}
+
+export interface RealClaude {
+  /** Every Claude Code process the bridge started for a session: its session, the folder, and whether it resumed one it had let go. */
+  started(): Promise<{ session: string; cwd: string; resumed: boolean }[]>;
+  /** `minutes` pass on the bridge's clock: every timer of its process that falls due fires. */
+  minutesPass(minutes: number): Promise<void>;
+  close(): void;
+}
+
+const BRIDGE_PARTS = path.join(import.meta.dirname, 'claude-bridge');
+
+/**
+ * Claude Code on his laptop with the real Claude bridge in front of it: bridge/claude-bridge.ts `serve`, as its service
+ * runs it, on the socket the test Journal looks for, in its own process. Only what is behind the bridge is played: the
+ * Claude Agent SDK (claude-bridge/sdk.ts: no Claude Code, no model; every turn ends `Done: <his message>`) and the
+ * `claude` CLI's version and sign-in. Its clock is the check's to move (claude-bridge/preload.ts). Until closed or the
+ * check's process ends.
+ */
+export async function realClaude(): Promise<RealClaude> {
+  const { fork } = await import('child_process');
+  fs.mkdirSync(path.dirname(CLAUDE_SOCKET), { recursive: true });
+  fs.rmSync(CLAUDE_SOCKET, { force: true });
+  const checkout = path.resolve(import.meta.dirname, '../..');
+  const child = fork(path.join(checkout, 'bridge', 'claude-bridge.ts'), ['serve'], {
+    cwd: checkout,
+    execArgv: ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', '--disable-warning=ExperimentalWarning', '--import', path.join(BRIDGE_PARTS, 'preload.ts')],
+    env: { HOME: SANDBOX, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', NODE_ENV: 'production', CLAUDE_BRIDGE_SOCKET: CLAUDE_SOCKET, CLAUDE_CLI_PATH: path.join(BRIDGE_PARTS, 'claude') },
+    stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+  });
+  let said = '';
+  child.stderr!.on('data', (chunk) => { said += String(chunk); });
+  const waiting = new Map<number, (m: { started: { session: string; cwd: string; resumed: boolean }[] }) => void>();
+  child.on('message', (m: { id: number; started: { session: string; cwd: string; resumed: boolean }[] }) => {
+    waiting.get(m.id)?.(m);
+    waiting.delete(m.id);
+    if (!waiting.size) child.channel?.unref();
+  });
+  let n = 0;
+  const ask = (m: object) => new Promise<{ started: { session: string; cwd: string; resumed: boolean }[] }>((resolve, reject) => {
+    if (child.exitCode !== null) { reject(new Error(`the Claude bridge stopped: ${said.trim()}`)); return; }
+    waiting.set(++n, resolve);
+    child.channel?.ref();
+    child.send({ id: n, ...m });
+  });
+  for (let tries = 0; !fs.existsSync(CLAUDE_SOCKET); tries++) {
+    if (child.exitCode !== null || tries > 100) { child.kill(); throw new Error(`the Claude bridge did not start: ${said.trim() || 'it said nothing'}`); }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  child.unref();
+  child.channel?.unref();
+  return {
+    started: async () => (await ask({})).started,
+    minutesPass: async (minutes) => { await ask({ pass: minutes * 60_000 }); },
+    close: () => { child.kill(); },
   };
 }

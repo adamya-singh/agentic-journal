@@ -11,6 +11,7 @@ import * as net from 'net';
 import * as path from 'path';
 import { codeAgentEnv } from './code-agents';
 import { buildHome, DATA, JOURNAL, PORT, SANDBOX, WORKSPACE } from './home';
+import { machineEnv } from './machines';
 import { FENCE_READS, LOCK, NODE, RUNS, SLICE_ARGS, slotEnv, unitName, withNode } from './place';
 
 export { RUNS };
@@ -186,7 +187,7 @@ function journalEnv(scratch: string, mode: JournalMode): string[] {
     `DEPLOY_QUEUE_DIR=${scratch}/deploy-queue`, `XDG_STATE_HOME=${scratch}/state`, `XDG_RUNTIME_DIR=${scratch}/runtime`,
     ...codeAgentEnv(), `MEDIA_STACK_CONFIG=${nowhere('media-stack.json')}`, `CODEX_APP_SERVER_SOCKET=${nowhere('codex.sock')}`,
     `CODEX_HOME=${nowhere('codex')}`, `CODEX_CLI_PATH=${nowhere('codex')}`, `SESSION_INDEX_CLI=${nowhere('session-index')}`,
-    `LAUNCH_ROOT=${nowhere('launch')}`, `MEDIA_LIBRARY_DIR=${nowhere('library')}`,
+    ...machineEnv(), `MEDIA_LIBRARY_DIR=${nowhere('library')}`,
     `AGENTIC_JOURNAL_URL=${JOURNAL_URL}`, `AGENTIC_JOURNAL_ORIGIN=${JOURNAL_URL}`,
     // Telegram goes to the server's own recorder, from a bot and to a chat that do not exist.
     `TELEGRAM_API_URL=${JOURNAL_URL}/telegram`, 'TASK_WORKER_TELEGRAM_BOT_TOKEN=results-test', 'TASK_WORKER_TELEGRAM_TARGET=results-test',

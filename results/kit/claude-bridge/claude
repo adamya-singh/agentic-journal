@@ -1,0 +1,7 @@
+#!/bin/sh
+# Claude Code's CLI as the real bridge asks it before any session: its version, and who is signed in (no one real).
+case "$*" in
+  --version) echo "2.1.326 (Claude Code)" ;;
+  "auth status") echo '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max"}' ;;
+  *) echo "claude $*: not in a test" >&2; exit 2 ;;
+esac
