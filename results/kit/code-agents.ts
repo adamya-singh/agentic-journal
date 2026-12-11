@@ -176,7 +176,7 @@ export async function realClaude(): Promise<RealClaude> {
   const child = fork(path.join(checkout, 'bridge', 'claude-bridge.ts'), ['serve'], {
     cwd: checkout,
     execArgv: ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', '--disable-warning=ExperimentalWarning', '--import', path.join(BRIDGE_PARTS, 'preload.ts')],
-    env: { HOME: SANDBOX, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', CLAUDE_BRIDGE_SOCKET: CLAUDE_SOCKET, CLAUDE_CLI_PATH: path.join(BRIDGE_PARTS, 'claude') },
+    env: { HOME: SANDBOX, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', NODE_ENV: 'production', CLAUDE_BRIDGE_SOCKET: CLAUDE_SOCKET, CLAUDE_CLI_PATH: path.join(BRIDGE_PARTS, 'claude') },
     stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
   });
   let said = '';
