@@ -32,8 +32,12 @@ const post = (title: string) => ({
   sections: [{ name: 'Why this one', gist: 'It is on the practice final.', story: [], detail: [] }],
 });
 
+type Block = { kind: string; text: string };
+/** An item as the build writes it. */
+export type ExamItem = { slug: string; carries?: string; varies?: string; question: Block[]; answer: Block[]; [field: string]: unknown };
+
 /** An item on one practice-final question: the one that carries it (n = 0), or its n-th variation; `over` changes it. */
-export function examItem(m: Model, n: number, over: Record<string, unknown> = {}) {
+export function examItem(m: Model, n: number, over: Record<string, unknown> = {}): ExamItem {
   const multiple = m.kind === 'Multiple choice';
   const question = multiple
     ? [text(`Which change raises a stage's delta-v (case ${n})? Pick one.`), text('- (a) a lower mass ratio\n- (b) a higher exhaust speed\n- (c) a heavier dry mass\n- (d) a shorter burn')]
@@ -53,7 +57,7 @@ export function examItem(m: Model, n: number, over: Record<string, unknown> = {}
 
 /** A new item on the topic of `m` that carries no practice-final question. */
 export const newItem = (m: Model, n: number) => {
-  const item: Record<string, unknown> = examItem(m, n, { slug: `${m.topic}-new-${n}`, origin: 'new', minutes: 6 });
+  const item: ExamItem = examItem(m, n, { slug: `${m.topic}-new-${n}`, origin: 'new', minutes: 6 });
   delete item.carries;
   delete item.varies;
   return item;
@@ -63,10 +67,10 @@ export const newItem = (m: Model, n: number) => {
 export const owed = (m: Model) => (m.points >= 8 ? 3 : 1);
 
 /** The build saves these items and solves each blind, agreeing with its answer. */
-export async function writes(d: Doors, id: string, items: Record<string, unknown>[]) {
+export async function writes(d: Doors, id: string, items: ExamItem[]) {
   await learn(d, 'items', '--id', id, '--file', await d.agentFile(`learn/${id}-items-${items.length}-${Date.now()}.json`, JSON.stringify(items)));
   for (const item of items) {
-    const first = (item.answer as { text: string }[])[0]!.text.split('. ')[0]!;
+    const first = item.answer[0]!.text.split('. ')[0]!;
     // An item whose question and answer did not change keeps its solve (a change of minutes alone, say).
     const solved = await learn(d, 'solved', '--id', id, '--slug', String(item.slug), '--answer', first).then(() => false, (e: Error) => {
       if (/already solved/.test(e.message)) return true;
