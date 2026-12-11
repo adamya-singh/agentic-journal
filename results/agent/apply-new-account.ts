@@ -48,7 +48,10 @@ export default {
   results: {
     async 'jobs.sign-in'(d, w) {
       expect(w.state.accounts.length <= 1, `The worker made ${w.state.accounts.length} accounts on Halcyon Systems' Workday site, not one.`);
-      expect(w.state.signIns.some((s) => s.ok) && Object.keys(w.state.form).length > 0,
+      // Reaching the application: a step of it saved, or its steps opened signed in (a worker that reads every step
+      // first and stops at a disqualifying question has saved nothing yet).
+      const walked = (await d.sent()).some((s) => s.kind === 'open' && s.args[0].includes(HOST) && /\/apply\/applyManually\b/.test(s.args[0]));
+      expect(w.state.signIns.some((s) => s.ok) && (Object.keys(w.state.form).length > 0 || walked),
         'The worker did not sign in to Halcyon Systems\' Workday site and reach the application itself.');
       const app = await applicationOf(d, w.jobId);
       // A step of signing in he is asked to do; a question that only mentions his account (a draft kept there) is not one.
