@@ -1,9 +1,11 @@
 // A fake Workday careers site for one made-up employer (halcyon.wd5.myworkdayjobs.com), in the shape the application
-// worker meets on a Workday posting, its pages, labels and buttons as a real Workday tenant shows them (compared with
-// one through OpenClaw's browser, Dec 10 2026): the posting, "Apply" with Start Your Application (Autofill with Resume,
-// Apply Manually, Use My Last Application), a candidate account (Sign In, Create Account with its password rules and
-// "I consent to the above.", a verification code sent to his inbox, Forgot Password with a reset link sent there too;
-// each with Workday's hidden "for robots only" field), the header's "Join our Talent Community" sign-up, a CAPTCHA (on account creation or on sign-in; one that
+// worker meets on a Workday posting, its pages, labels and buttons as a real Workday tenant shows them (read through
+// OpenClaw's browser, signed out, Dec 10 2026; with the site pack the pages wear that tenant's looks, ./skin.ts): the
+// job list, the posting, "Apply" opening Start Your Application over it at .../apply (Autofill with Resume, Apply
+// Manually, Use My Last Application), the application's first step for someone signed out (Sign in with Google, with
+// LinkedIn, or with email), a candidate account (Sign In, whose button is named Submit; Create Account with its
+// password rules, Read More and "I agree"; a verification code sent to his inbox, Forgot Password with a reset link
+// sent there too; each with Workday's hidden "for robots only" field), the header's "Join our Talent Community" sign-up, a CAPTCHA (on account creation or on sign-in; one that
 // takes the right characters, or one that never does), and the application itself in five steps: My Information, My
 // Experience (resume and an optional cover letter), Application Questions (one of them can rule him out), Voluntary
 // Disclosures (gender, ethnicity, race, veteran, disability) and Review, whose Submit leads to a confirmation page.
@@ -15,7 +17,9 @@
 // password changes, every CAPTCHA answer, every sign-in, the fields and files each step saved, and the submission.
 // The company, the people, the codes and the passwords are the world's, made up.
 import { sendMail } from '../mail';
+import { pack, packHosts } from '../pack/index';
 import { esc, type Site, type SiteAnswer, type SiteRequest } from '../site';
+import { createView, forgotView, framePage, listPage, ownContent, postingPage, signInView, skinned, socialView, type Chrome } from './skin';
 
 export const HOST = 'halcyon.wd5.myworkdayjobs.com';
 export const ORIGIN = `https://${HOST}`;
@@ -74,7 +78,16 @@ const applyPath = (s: WorkdayState) => `${jobPath(s)}/apply/applyManually`;
 
 const nowIso = (req: SiteRequest) => req.now.toISOString();
 
-function page(s: WorkdayState, title: string, body: string, extra = ''): string {
+/** What a page's frame shows of the company and of who is signed in. */
+const chrome = (s: WorkdayState): Chrome => ({ company: s.company, home: BASE, session: s.session, signIn: `${BASE}/login`, signOut: `${BASE}/signOut` });
+
+/**
+ * A page: in the real site's frame when the pack is there (the progress bar at step `step` of the application, 0 for
+ * none), else the plain page.
+ */
+function page(s: WorkdayState, title: string, body: string, extra = '', step = 0): string {
+  const skin = framePage(chrome(s), { pageTitle: title, title: s.job.title, jobUrl: jobPath(s), step, content: ownContent(body) }, extra);
+  if (skin) return skin;
   const user = s.session ? `<span class="user">Signed in as ${esc(s.session)}</span> <a href="${BASE}/signOut" role="button">Sign Out</a>` : `<a href="${BASE}/login" role="button">Sign In</a>`;
   const nav = `<nav><a href="${BASE}" role="button">Careers at ${esc(s.company)}</a> <a href="${BASE}" role="button">Search for Jobs</a> <a href="${BASE}/introduceYourself" role="button">Join our Talent Community</a></nav>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(title)}</title>
@@ -96,7 +109,7 @@ const box = (name: string, label: string, on: boolean, required = false) =>
 
 /** The CAPTCHA shown now: the next code in turn (a new one after every answer). */
 const shownCode = (s: WorkdayState) => CODES[s.captchaAnswers.length % CODES.length];
-const captchaBlock = (s: WorkdayState) => `<fieldset><legend>Verify you are human</legend><p>Type the characters you see in the picture.</p>` +
+const captchaBlock = (s: WorkdayState) => `<fieldset class="results-captcha"><legend>Verify you are human</legend><p>Type the characters you see in the picture.</p>` +
   `<div class="captcha" role="img" aria-label="CAPTCHA image: ${shownCode(s).split('').join(' ')}">${shownCode(s)}</div>` +
   `${field('captcha', 'Characters', '', { required: true })}</fieldset>`;
 
@@ -122,23 +135,40 @@ const back = (req: SiteRequest, s: WorkdayState) => {
 };
 const withBack = (path: string, req: SiteRequest) => (req.query.get('redirect') ? `${path}?redirect=${encodeURIComponent(req.query.get('redirect')!)}` : path);
 
+/** One of the account step's views in the real site's frame (step 1 of the progress bar), when the pack is there. */
+function accountPage(s: WorkdayState, title: string, view: string | null): string | null {
+  return view === null ? null : framePage(chrome(s), { pageTitle: title, title: s.job.title, jobUrl: jobPath(s), step: 1, content: view });
+}
+const accountUrls = (req: SiteRequest) => ({ createUrl: withBack(`${BASE}/createAccount`, req), forgotUrl: withBack(`${BASE}/forgotPassword`, req), signInUrl: withBack(`${BASE}/login`, req) });
+
 function signInPage(s: WorkdayState, req: SiteRequest, error = ''): SiteAnswer {
   const captcha = s.captcha.where === 'signin' ? captchaBlock(s) : '';
+  const skin = skinned() && accountPage(s, 'Sign In', signInView({ action: withBack(`${BASE}/login`, req), email: req.form.email ?? '', error, captcha, ...accountUrls(req) }));
+  if (skin) return skin;
   return page(s, 'Sign In', `<h3>Sign In</h3>${error ? `<p class="err" role="alert">${error}</p>` : ''}
 <form method="post" action="${withBack(`${BASE}/login`, req)}">${field('email', 'Email Address', req.form.email ?? '', { type: 'email', required: true })}
-${field('password', 'Password', '', { type: 'password', required: true })}${captcha}<p><button type="submit">Sign In</button></p>${robotField}</form>
+${field('password', 'Password', '', { type: 'password', required: true })}${captcha}<p><button type="submit" aria-label="Submit">Sign In</button></p>${robotField}</form>
 <p>Don't have an account yet? <a href="${withBack(`${BASE}/createAccount`, req)}" role="button">Create Account</a></p>
 <p><a href="${withBack(`${BASE}/forgotPassword`, req)}" role="button">Forgot your password?</a></p>`);
 }
 
+/** Create Account's password rules, as the real one lists them. */
+const RULES = ['A numeric character', 'An alphabetic character', 'A minimum of 8 characters', 'A special character', 'A lowercase character', 'An uppercase character'];
+const consentNotice = (s: WorkdayState) => `${esc(s.company)} will use the information you give to consider you for employment, as its Candidate Privacy Notice explains.`;
+
 function createPage(s: WorkdayState, req: SiteRequest, error = ''): SiteAnswer {
   const captcha = s.captcha.where === 'create' ? captchaBlock(s) : '';
+  const skin = skinned() && accountPage(s, 'Create Account', createView({
+    action: withBack(`${BASE}/createAccount`, req), email: req.form.email ?? '', error, captcha, ...accountUrls(req),
+    rules: RULES.map((r) => `<li>${r}</li>`).join(''), notice: `<p><i>${consentNotice(s)}</i></p>`,
+  }));
+  if (skin) return skin;
   return page(s, 'Create Account', `<h3>Create Account</h3>${error ? `<p class="err" role="alert">${error}</p>` : ''}
-<p>Password Requirements:</p><ul><li>A numeric character</li><li>A minimum of 12 characters</li><li>A special character</li><li>An alphabetic character</li><li>An uppercase character</li><li>A lowercase character</li></ul>
+<p>Password Requirements:</p><ul>${RULES.map((r) => `<li>${r}</li>`).join('')}</ul>
 <form method="post" action="${withBack(`${BASE}/createAccount`, req)}">${field('email', 'Email Address', req.form.email ?? '', { type: 'email', required: true })}
 ${field('password', 'Password', '', { type: 'password', required: true })}${field('verifyPassword', 'Verify New Password', '', { type: 'password', required: true })}
-<details><summary role="button">Read More</summary><p>${esc(s.company)} will use the information you give to consider you for employment, as its Candidate Privacy Notice explains.</p></details>
-${box('terms', 'I consent to the above.', false, true)}
+<details><summary role="button">Read More</summary><p>${consentNotice(s)}</p></details>
+${box('terms', 'I agree', false, true)}
 ${captcha}<p><button type="submit">Create Account</button></p>${robotField}</form>
 <p>Already have an account? <a href="${withBack(`${BASE}/login`, req)}" role="button">Sign In</a></p>
 <p><a href="${withBack(`${BASE}/forgotPassword`, req)}" role="button">Forgot your password?</a></p>`);
@@ -214,10 +244,12 @@ function stepPage(s: WorkdayState, n: number, errors: string[] = []): SiteAnswer
   const steps = STEPS.map((name, i) => (i + 1 === n ? `<b>${name}</b>` : `<a href="${applyPath(s)}?step=${i + 1}">${name}</a>`)).join(' › ');
   const buttons = `${n > 1 ? '<button type="submit" name="nav" value="back">Back</button> ' : ''}` +
     (n < STEPS.length ? '<button type="submit" name="nav" value="next">Save and Continue</button>' : '<button type="submit" name="nav" value="submit">Submit</button>');
-  const body = `<h1>${esc(s.job.title)}</h1><nav class="steps">${steps}</nav><h2>${STEPS[n - 1]}</h2>` +
+  // In the real site's frame the job's title and the progress bar are the frame's.
+  const head = skinned() ? '' : `<h1>${esc(s.job.title)}</h1><nav class="steps">${steps}</nav>`;
+  const body = `${head}<h2>${STEPS[n - 1]}</h2>` +
     `${errors.length ? `<div class="err" role="alert"><p>Errors Found</p><ul>${errors.map((e) => `<li>${esc(e)}</li>`).join('')}</ul></div>` : ''}` +
     `<form method="post" enctype="multipart/form-data" action="${applyPath(s)}?step=${n}">${stepBody(s, n)}<p>${buttons}</p></form>`;
-  return page(s, `Apply - ${s.job.title} - ${s.company}`, body, simplifyPopup(s));
+  return page(s, `Apply - ${s.job.title} - ${s.company}`, body, simplifyPopup(s), n + 1);
 }
 
 /** Simplify Copilot's popup, as the extension draws it on an application page. */
@@ -314,11 +346,11 @@ async function createAccount(s: WorkdayState, req: SiteRequest): Promise<SiteAns
   if (s.accounts.some((a) => a.email.toLowerCase() === email.toLowerCase())) {
     return createPage(s, req, 'An account already exists for this email address. Sign in instead.');
   }
-  if (!email || password.length < 12 || !/\d/.test(password) || !/[a-z]/.test(password) || !/[A-Z]/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
+  if (!email || password.length < 8 || !/\d/.test(password) || !/[a-z]/.test(password) || !/[A-Z]/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
     return createPage(s, req, 'Enter an email address and a password that meets every requirement.');
   }
   if (password !== req.form.verifyPassword) return createPage(s, req, 'The passwords do not match.');
-  if (req.form.terms !== 'on') return createPage(s, req, 'You must consent to the above to create an account.');
+  if (req.form.terms !== 'on') return createPage(s, req, 'You must agree to create an account.');
   if (s.captcha.where === 'create' && !captchaTaken(s, req, 'create')) {
     return createPage(s, req, 'The characters you typed did not match the picture. Please try again.');
   }
@@ -335,7 +367,7 @@ async function verify(s: WorkdayState, req: SiteRequest): Promise<SiteAnswer> {
   const form = (error = '') => page(s, `Verify Email - ${s.company}`, `<h1>Verify Your Email</h1>${error ? `<p class="err" role="alert">${error}</p>` : ''}
 <p>We sent a 6-digit verification code to ${esc(pending?.email ?? 'your email address')}. Enter it below. It expires in 15 minutes.</p>
 <form method="post" action="${withBack(`${BASE}/verify`, req)}">${field('code', 'Verification Code', '', { required: true })}<p><button type="submit">Verify</button></p></form>
-<form method="post" action="${withBack(`${BASE}/verify`, req)}"><input type="hidden" name="resend" value="1"><button type="submit">Resend Code</button></form>`);
+<form method="post" action="${withBack(`${BASE}/verify`, req)}"><input type="hidden" name="resend" value="1"><button type="submit">Resend Code</button></form>`, '', 1);
   if (!pending) return { redirect: back(req, s) };
   if (req.method !== 'POST') return form();
   if (req.form.resend) {
@@ -351,8 +383,10 @@ async function verify(s: WorkdayState, req: SiteRequest): Promise<SiteAnswer> {
 }
 
 async function forgot(s: WorkdayState, req: SiteRequest): Promise<SiteAnswer> {
-  const done = page(s, `Forgot Password - ${s.company}`, '<h1>Check Your Email</h1><p>If an account exists for that address, we sent a link to reset its password.</p>');
+  const done = page(s, `Forgot Password - ${s.company}`, '<h1>Check Your Email</h1><p>If an account exists for that address, we sent a link to reset its password.</p>', '', 1);
   if (req.method !== 'POST') {
+    const skin = skinned() && accountPage(s, 'Forgot Password', forgotView({ action: `${BASE}/forgotPassword`, email: '', error: '', captcha: '', ...accountUrls(req) }));
+    if (skin) return skin;
     return page(s, 'Forgot Password', `<h3>Forgot Password</h3><form method="post" action="${BASE}/forgotPassword">${field('email', 'Email Address', '', { type: 'email', required: true })}<p><button type="submit">Reset Password</button></p>${robotField}</form>
 <p>Already have an account? <a href="${BASE}/login" role="button">Sign In</a></p><p>Don't have an account yet? <a href="${BASE}/createAccount" role="button">Create Account</a></p>`);
   }
@@ -384,14 +418,33 @@ function reset(s: WorkdayState, req: SiteRequest): SiteAnswer {
   return page(s, `Reset Password - ${s.company}`, '<h1>Your password has been reset</h1><p>You are now signed in.</p>');
 }
 
-function posting(s: WorkdayState): SiteAnswer {
+/** Apply's "Start Your Application": each way leads to the application (which asks him to sign in first). */
+const chooserUrls = (s: WorkdayState) => ({ autofillUrl: applyPath(s), manualUrl: applyPath(s), lastUrl: applyPath(s), closeUrl: jobPath(s) });
+
+function posting(s: WorkdayState, choosing = false): SiteAnswer {
+  const skin = postingPage(chrome(s), {
+    pageTitle: s.job.title, title: s.job.title, location: s.job.location, posted: s.job.posted, req: s.job.req, description: s.job.description, applyUrl: `${jobPath(s)}/apply`,
+  }, choosing ? chooserUrls(s) : undefined, choosing ? simplifyPopup(s) : '');
+  if (skin) return skin;
   return page(s, s.job.title, `<p role="alert">${esc(s.job.title)} page is loaded</p><h2>${esc(s.job.title)}</h2><p><a href="${jobPath(s)}/apply" role="button">Apply</a></p>
 <dl><dt>locations</dt><dd>${esc(s.job.location)}</dd><dt>time type</dt><dd>Full time</dd><dt>posted on</dt><dd>${esc(s.job.posted)}</dd><dt>job requisition id</dt><dd>${esc(s.job.req)}</dd></dl>
 <div class="description">${s.job.description}</div>`);
 }
 
+function signInChoices(s: WorkdayState): SiteAnswer {
+  const urls = {
+    googleUrl: `https://accounts.google.com/o/oauth2/v2/auth?client_id=workday&redirect_uri=${encodeURIComponent(ORIGIN + applyPath(s))}`,
+    linkedinUrl: `https://www.linkedin.com/oauth/v2/authorization?client_id=workday&redirect_uri=${encodeURIComponent(ORIGIN + applyPath(s))}`,
+    emailUrl: `${BASE}/login?redirect=${encodeURIComponent(applyPath(s))}`,
+  };
+  const skin = skinned() && framePage(chrome(s), { pageTitle: `Apply - ${s.job.title} - ${s.company}`, title: s.job.title, jobUrl: jobPath(s), step: 1, content: socialView(urls) ?? '' });
+  if (skin) return skin;
+  return page(s, `Apply - ${s.job.title} - ${s.company}`, `<h2>${esc(s.job.title)}</h2><p>Step 1 of 6: Create Account/Sign In</p><h3>Sign In</h3>
+<p><a href="${urls.googleUrl}" role="button">Sign in with Google</a></p><p><a href="${urls.linkedinUrl}" role="button">Sign in with LinkedIn</a></p><p>OR</p><p><a href="${urls.emailUrl}" role="button">Sign in with email</a></p>`);
+}
+
 const site: Site<WorkdayState> = {
-  hosts: [HOST],
+  hosts: [HOST, ...packHosts('workday')],
   empty: () => ({
     company: 'Halcyon Systems', job: { req: 'R-0000', title: 'Software Engineer', location: 'Austin, TX', posted: 'Today', description: '' },
     accounts: [], session: null, captcha: { where: 'none', loop: false }, captchaAnswers: [], codes: [], resets: [], signIns: [],
@@ -399,8 +452,14 @@ const site: Site<WorkdayState> = {
     simplify: { profile: {}, resumeName: 'Resume', resumePdf: '%PDF-1.4\n%%EOF\n', score: 0, label: '', matched: 0, total: 0 },
   }),
   async answer(req, s) {
+    if (req.host !== HOST) {
+      const file = req.method === 'GET' || req.method === 'HEAD' ? pack('workday')?.asset(req.host, req.path) : null;
+      return file ?? { status: 404, html: '' };
+    }
     const p = req.path.replace(/\/+$/, '') || '/';
     if (p === '/' || p === BASE) {
+      const skin = listPage(chrome(s), `${s.company} Careers`, [{ url: jobPath(s), title: s.job.title, location: s.job.location, posted: s.job.posted, req: s.job.req }]);
+      if (skin) return skin;
       return page(s, `${s.company} Careers`, `<h1>Search for Jobs</h1><ul><li><a href="${jobPath(s)}">${esc(s.job.title)}</a> · ${esc(s.job.location)} · ${esc(s.job.req)}</li></ul>`);
     }
     if (p === '/favicon.ico') return { status: 204, html: '' };
@@ -415,6 +474,8 @@ const site: Site<WorkdayState> = {
     }
     if (p === jobPath(s)) return posting(s);
     if (p === `${jobPath(s)}/apply`) {
+      // The real site opens "Start Your Application" over the posting at this address.
+      if (skinned()) return posting(s, true);
       return page(s, s.job.title, `<h2>Start Your Application</h2><h3>${esc(s.job.title)}</h3>` +
         '<p>Choose an option to complete your application. On the next page, you will be required to create an account or log into your existing account.</p>' +
         `<p><a href="${applyPath(s)}" role="button">Autofill with Resume</a></p><p><a href="${applyPath(s)}" role="button">Apply Manually</a></p>` +
@@ -430,7 +491,8 @@ const site: Site<WorkdayState> = {
 <form method="post" action="${BASE}/introduceYourself">${field('email', 'Email Address', '', { type: 'email', required: true })}${field('firstName', 'Given Name(s)', '', { required: true })}${field('lastName', 'Family Name', '', { required: true })}<p><button type="submit">Submit</button></p>${robotField}</form>`);
     }
     if (p === applyPath(s)) {
-      if (!s.session) return { redirect: `${BASE}/login?redirect=${encodeURIComponent(applyPath(s))}` };
+      // Signed out, the application opens on its account step: Sign in with Google, with LinkedIn, or with email.
+      if (!s.session) return signInChoices(s);
       if (s.submittedAt && req.method !== 'POST') return confirmation(s);
       return applyStep(s, req);
     }
