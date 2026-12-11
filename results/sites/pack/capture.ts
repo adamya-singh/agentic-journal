@@ -8,7 +8,8 @@
 // (flock ~/aj-results-runs/real-browser.lock), one page at a time, and only with 1500 MB of memory available.
 //
 // What to read is private (his course ids are in the addresses), so the list lives outside the repository:
-// ~/aj-results-captures/<site>/pages.json, [{ "kind": "...", "url": "...", "signedOut"?: true, "open"?: ["<selector>"] }]
+// ~/aj-results-captures/<site>/pages.json, [{ "kind": "...", "url": "...", "signedOut"?: true, "open"?: ["<selector>"],
+// "wait"?: "<selector of what shows once the page has filled itself in>" }]
 // ("open": controls pressed after reading, each read again: a navigation tray; "a => b" presses b in what a opened.
 // Never a control that submits.)
 // Everything read lands there too, never in the repository: per kind content.html (the rendered DOM), cssom.css (the
@@ -28,7 +29,7 @@ const CDP = 'http://127.0.0.1:18800';
 const SIZES = [[1280, 900], [1440, 900]] as const;
 const MIN_FREE_MB = 1500;
 
-interface Wanted { kind: string; url: string; signedOut?: boolean; open?: string[] }
+interface Wanted { kind: string; url: string; signedOut?: boolean; open?: string[]; wait?: string }
 
 /**
  * A tab of ours that someone else started to drive (OpenClaw's own browser tool can pick up the newest tab: on Dec 10
@@ -75,7 +76,13 @@ async function readOnly(page: Page, blocked: string[], signedOut: boolean): Prom
     // Overleaf compiles a project when it opens (its PDF preview): a compile of the source as it is, nothing typed. The
     // body names the root file and options only, never text.
     if (/^https:\/\/www\.overleaf\.com\/project\/[0-9a-f]{24}\/compile(\?|$)/.test(req.url()) && !/"(text|content|docLines|lines)"/.test(body)) return route.continue();
-    blocked.push(`${method} ${req.url().slice(0, 160)}`);
+    // Searches that only read: Algolia's query endpoint (Work at a Startup's list) and Work at a Startup's company
+    // details for the ids the search found.
+    if (/^https:\/\/[\w-]+\.algolia(net)?\.(com|net)\/1\/indexes\/[^/]+\/queries(\?|$)/.test(req.url())) return route.continue();
+    // A Workday careers site's job search (its list of postings): the filters, a page size and an offset, nothing else.
+    if (/^https:\/\/[\w-]+\.wd\d+\.myworkdayjobs\.com\/wday\/cxs\/[\w-]+\/[\w-]+\/jobs$/.test(req.url()) && /"limit"/.test(body) && !/password|email/i.test(body)) return route.continue();
+    if (/^https:\/\/www\.workatastartup\.com\/companies\/fetch(\?|$)/.test(req.url()) && /^\{"ids":\[[\d,]*\]\}$/.test(body.replace(/\s/g, ''))) return route.continue();
+    blocked.push(`${method} ${req.url().slice(0, 160)}${/workatastartup\.com\/companies\/fetch/.test(req.url()) ? ` body ${body.slice(0, 80)}` : ''}`);
     return route.abort();
   });
 }
@@ -124,10 +131,20 @@ async function readPage(page: Page, want: Wanted, out: string, probes: Probe[], 
     }
     seen.host = landed;
     await settle(page);
+    // A page that fills itself in after load: what shows once it has.
+    if (want.wait) {
+      await page.locator(want.wait).first().waitFor({ timeout: 30_000 }).catch(() => undefined);
+      await settle(page);
+    }
   } catch (e) {
     error = String(e).split('\n')[0];
   }
   mine(page);
+  // A page that did not load keeps the capture it had (a timeout on a slow day is no reason to lose a good one).
+  if (error && fs.existsSync(path.join(out, 'meta.json')) && !JSON.parse(fs.readFileSync(path.join(out, 'meta.json'), 'utf-8')).error) {
+    console.error(`${want.kind}: ${error}; the earlier capture is kept`);
+    return;
+  }
   fs.writeFileSync(path.join(out, 'meta.json'), JSON.stringify({ kind: want.kind, url: want.url, final: page.url(), title: await page.title().catch(() => ''), status, error, chain, at: new Date().toISOString() }, null, 1));
   fs.writeFileSync(path.join(out, 'content.html'), await page.content().catch(() => ''));
   fs.writeFileSync(path.join(out, 'cssom.css'), await page.evaluate(readCssom).catch(() => ''));

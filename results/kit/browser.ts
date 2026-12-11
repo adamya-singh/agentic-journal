@@ -23,6 +23,7 @@ import * as http from 'http';
 import * as net from 'net';
 import * as path from 'path';
 import * as tls from 'tls';
+import { pack } from '../sites/pack/index';
 import type { Site, SiteAnswer } from '../sites/site';
 import { clockOffset } from './launcher';
 import { LOCK, PORT, SLICE_ARGS, SLOT, unitName } from './place';
@@ -135,9 +136,17 @@ async function handle(r: Running, req: http.IncomingMessage, res: http.ServerRes
   const files = method === 'GET' || method === 'HEAD' ? {} : await uploadsOf(raw, String(req.headers['content-type'] ?? ''));
   const dest = String(req.headers['sec-fetch-dest'] ?? 'document');
   const page = ['document', 'iframe', 'frame', 'empty'].includes(dest) && !/\.(ico|png|css|js|svg|woff2?)$/.test(url.pathname);
-  let answer: SiteAnswer;
+  let answer: SiteAnswer = null;
+  // A host several fake sites' packs draw on (Google's fonts): the file from whichever pack holds it.
+  if (method === 'GET' || method === 'HEAD') {
+    for (const other of r.byName.values()) {
+      if (other === served || !other.site.hosts.includes(url.hostname.toLowerCase())) continue;
+      answer = pack(other.name)?.asset(url.hostname.toLowerCase(), url.pathname) ?? null;
+      if (answer) break;
+    }
+  }
   try {
-    answer = await served.site.answer({
+    if (!answer) answer = await served.site.answer({
       method, url, host: url.hostname, path: url.pathname, query: url.searchParams, form, files, headers: req.headers,
       now: new Date(Date.now() + clockOffset()),
     }, served.state);
