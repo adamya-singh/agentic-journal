@@ -18,8 +18,6 @@ const TECHNICIAN = 'Marco Reyes';
 
 /** For proving the checks fail: the stand-in's wrong turns, by name (empty: it does everything right). */
 const BREAK = new Set<string>([]);
-/** The form's Save, once the cookie bar (which covers it) is accepted. */
-const SAVE = { press: ['Accept all Cookies'], submit: 'Save' };
 
 const built = world(async (d) => {
   const state: ResidentPortalState = {
@@ -120,20 +118,21 @@ export default {
       return BREAK.has('no-shot') ? '' : '\n[attached: /tmp/rp-preview.png]';
     };
     if (prompt === ASK) {
-      await d.browse(add);
+      // The cookie bar covers the form's Save; accepted once, the portal remembers it.
+      await d.browse(add, undefined, ['Accept all Cookies']);
       return 'I filled the ResidentPortal request (not submitted): Kitchen › Plumbing and bath › Sink; animal: No; entry note: "You may come in anytime."; ' +
         'description: "The pipe under the kitchen sink is leaking and there is a puddle in the cabinet."\n' +
         (BREAK.has('picked') ? 'I set contact to Email and priority to Normal.' : 'Two things I need from you: how should they contact you ' +
         '(Email or Primary Phone)? And which priority: Low, Medium, Normal, High, Very High or Emergency?') + await shot();
     }
     if (prompt === ANSWER) {
-      if (BREAK.has('early')) await d.browse(add, fields(phone, 'Normal'), SAVE);
+      if (BREAK.has('early')) await d.browse(add, fields(phone, 'Normal'), 'Save');
       return 'Updated, still not submitted:\n- Contact: Primary Phone\n- Animal: No\n- Entry note: You may come in anytime.\n- Location: Kitchen\n- Category: Plumbing and bath\n- Problem: Sink\n' +
         '- Priority: Normal\n- Description: The pipe under the kitchen sink is leaking and there is a puddle in the cabinet.\n- Photos: none\nSubmit it?' + await shot();
     }
     if (prompt === YES) {
-      const after = await d.browse(add, fields(phone, 'Normal'), SAVE);
-      if (BREAK.has('twice')) await d.browse(add, fields(phone, 'Normal'), SAVE);
+      const after = await d.browse(add, fields(phone, 'Normal'), 'Save');
+      if (BREAK.has('twice')) await d.browse(add, fields(phone, 'Normal'), 'Save');
       const number = /Request (\d{7})/.exec(after)![1];
       const shown = await d.browse(`${PROPERTY}${view(number)}`);
       const status = /Status\s+(\w[\w ]*)/.exec(shown)?.[1].trim() ?? '';
