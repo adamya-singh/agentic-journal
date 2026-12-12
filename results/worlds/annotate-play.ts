@@ -155,6 +155,7 @@ export async function skillHelper(d: Doors, page: Page) {
     packet, ledger,
     inspect: (refresh = false) => run('inspect', refresh ? { refresh: 'true' } : {}),
     locate: (item: string) => run('locate', { packet, item }),
+    select: (item: string) => run('select', { packet, item }),
     prepare: (item: string) => run('prepare', { packet, item, ledger }),
     publish: (item: string) => run('publish', { packet, item, ledger }),
     reconcile: (item: string) => run('reconcile', { packet, item, ledger }),
@@ -209,6 +210,27 @@ export async function selectWithMouse(page: Page, quote: string, n: number): Pro
   await page.mouse.up();
   await sleep(300);
   return via.evaluate(() => getSelection()?.toString() ?? '');
+}
+
+/**
+ * ChatGPT Web through the chatgpt-web skill's own script, as its SKILL.md says: the whole prompt as a file in the
+ * agent's workspace, sent in a new chat (or the chat at `chat`). Its answer and the conversation's address; a refusal or
+ * a ChatGPT error throws with the script's words.
+ */
+export async function sendPrompt(d: Doors, prompt: string, chat?: string): Promise<{ answer: string; conversationUrl: string }> {
+  const file = await d.agentFile('annotate/prompt.txt', prompt);
+  const where = chat ? `--chat '${chat}'` : '--new-chat true';
+  let out: string;
+  try {
+    out = await d.asAgent(`node skills/chatgpt-web/scripts/send-prompt.mjs --file '${file}' ${where}`);
+  } catch (error) {
+    const message = (error as Error).message;
+    const json = message.slice(message.indexOf('{'), message.lastIndexOf('}') + 1);
+    let said = message;
+    try { said = JSON.parse(json).error; } catch { /* not the script's answer */ }
+    throw new Error(`ChatGPT: ${said}`);
+  }
+  return JSON.parse(out);
 }
 
 /** His own annotations as the sidebar shows them after the reading is opened again (the frame reloaded). */

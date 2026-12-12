@@ -144,6 +144,14 @@ export function CHAT_PAGE(s: ChatGptState, chat: ChatGptChat | null, error?: str
       '<div class="disclaimer">ChatGPT can make mistakes. Check important info.</div>';
     editor = document.getElementById('prompt-editor');
     editor.addEventListener('input', sync);
+    // As ProseMirror does: a paste's plain text goes in as paragraphs at the caret (an empty editor is replaced).
+    editor.addEventListener('paste', function (e) {
+      var text = e.clipboardData && e.clipboardData.getData('text/plain'); if (!text) return;
+      e.preventDefault();
+      var html = text.split(/\\r?\\n+/).map(function (line) { return '<p>' + (esc(line) || '<br>') + '</p>'; }).join('');
+      if (!promptText().trim()) editor.innerHTML = html; else editor.insertAdjacentHTML('beforeend', html);
+      sync();
+    });
     editor.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } });
     document.querySelector('form.composer').addEventListener('submit', function (e) { e.preventDefault(); submit(); });
     document.getElementById('model-picker').onclick = function (e) { e.stopPropagation(); S.menu = S.menu === 'model' ? null : 'model'; S.list = false; menus(); composerButtons(); };
