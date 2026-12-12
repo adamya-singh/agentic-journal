@@ -4,7 +4,11 @@
 // sidebar's frame and edge toolbar), and the sidebar app on hypothes.is (cards, tabs, threads, the editor, the API).
 // Their markup copies the real one's names: element names, data-testid, aria labels, titles and texts as seen.
 
+import { RENDER_JS } from '../pack/render-js';
+import { ADDER_SKIN_CSS, SHELL_SKIN_CSS, SIDEBAR_SKIN_CSS, VIA_SKIN_CSS, fill, sidebarSkin, viaSkin } from './skin';
+
 const safe = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c');
+
 
 /** The LMS app's launch page: its config, the via frame, /api/sync and via_url, and the sidebar's config answer. */
 export const LMS_PAGE = (config: object) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Hypothesis</title>
@@ -98,8 +102,18 @@ const ADDER_STYLE = `
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 `;
 
-/** The reading in the PDF viewer, with the Hypothesis client's host side. */
-export const VIA_PAGE = (data: ViaData) => `<!doctype html><html dir="ltr" lang="en"><head><meta charset="utf-8"><title>PDF.js viewer</title>
+/** The reading in the PDF viewer, with the Hypothesis client's host side; in the real viewer's clothes with the pack. */
+export function VIA_PAGE(data: ViaData): string {
+  const skin = viaSkin();
+  if (!skin) return VIA_PLAIN(data);
+  return fill(skin.page, {
+    title: data.title, numPages: String(data.pages.length),
+    hosts: `<hypothesis-sidebar></hypothesis-sidebar><hypothesis-adder></hypothesis-adder><style>${VIA_SKIN_CSS}</style>`
+      + `<script>window.RESULTS_SKIN=${safe({ sidebar: skin.sidebar, adder: skin.adder })}</script>${VIA_SCRIPT(data)}`,
+  });
+}
+
+const VIA_PLAIN = (data: ViaData) => `<!doctype html><html dir="ltr" lang="en"><head><meta charset="utf-8"><title>PDF.js viewer</title>
 <meta name="viewport" content="width=device-width, initial-scale=1"><style>${VIA_STYLE}</style></head>
 <body tabindex="1" class="hypothesis-highlights-always-on">
 <div id="outerContainer"><div id="mainContainer">
@@ -116,9 +130,14 @@ export const VIA_PAGE = (data: ViaData) => `<!doctype html><html dir="ltr" lang=
 <div id="viewerContainer" tabindex="0"><div id="viewer" class="pdfViewer has-transparent-text-layer"></div></div>
 </div></div>
 <hypothesis-sidebar></hypothesis-sidebar><hypothesis-adder></hypothesis-adder>
-<script type="application/json" id="reading">${safe(data)}</script>
+${VIA_SCRIPT(data)}</body></html>`;
+
+const SHOW_PART = '<span class="show-part" hidden style="display:flex"><span class="divider"></span><button type="button" data-component="Button" aria-label="Show (s)" title="Show (s)"><span class="count">0</span><span data-testid="adder-button-label">Show</span></button></span>';
+
+const VIA_SCRIPT = (data: ViaData) => `<script type="application/json" id="reading">${safe(data)}</script>
 <script>
 (function () {
+${RENDER_JS}
   var data = JSON.parse(document.getElementById('reading').textContent);
   var viewer = document.getElementById('viewer');
   var container = document.getElementById('viewerContainer');
@@ -282,7 +301,7 @@ export const VIA_PAGE = (data: ViaData) => `<!doctype html><html dir="ltr" lang=
   // ---------------------------------------------------------------- the sidebar's frame and edge toolbar
   var sidebarEl = document.querySelector('hypothesis-sidebar');
   var shell = sidebarEl.attachShadow({ mode: 'open' });
-  shell.innerHTML = '<style>${SIDEBAR_SHELL_STYLE.replace(/\n/g, '')}</style><div class="sidebar-container" id="sidebar-container"><div class="edge" data-testid="sidebar-edge"><div data-testid="toolbar-container">' +
+  shell.innerHTML = T ? renderT(T.sidebar, { src: data.sidebar }) + '<style>${SHELL_SKIN_CSS}</style>' : '<style>${SIDEBAR_SHELL_STYLE.replace(/\n/g, '')}</style><div class="sidebar-container" id="sidebar-container"><div class="edge" data-testid="sidebar-edge"><div data-testid="toolbar-container">' +
     '<button type="button" class="toggle" aria-label="Annotation sidebar" aria-expanded="true" aria-controls="sidebar-container" title="Annotation sidebar">&#8250;</button>' +
     '<button type="button" aria-label="Show highlights" aria-pressed="true" title="Show highlights">&#9673;</button>' +
     '<button type="button" aria-label="New page note" data-testid="text-annotation" title="New page note">&#9998;</button>' +
@@ -290,12 +309,16 @@ export const VIA_PAGE = (data: ViaData) => `<!doctype html><html dir="ltr" lang=
     '<iframe src="' + data.sidebar.replace(/"/g, '&quot;') + '" title="Hypothesis annotation viewer" class="sidebar-frame" allow="fullscreen; clipboard-write"></iframe></div>';
   var frame = shell.querySelector('iframe');
   var outer = document.getElementById('outerContainer');
+  var toggle = shell.querySelector('[aria-label="Annotation sidebar"]');
   function setOpen(open) {
-    shell.getElementById('sidebar-container').classList.toggle('collapsed', !open);
-    shell.querySelector('.toggle').setAttribute('aria-expanded', String(open));
-    outer.classList.toggle('sidebar-closed', !open);
+    var box = shell.getElementById('sidebar-container');
+    box.classList.toggle(T ? 'sidebar-collapsed' : 'collapsed', !open);
+    toggle.setAttribute('aria-expanded', String(open));
+    if (T) { box.style.marginLeft = open ? '-428px' : ''; document.body.style.width = open ? 'calc(100% - 461px)' : 'calc(100% - 33px)'; }
+    else outer.classList.toggle('sidebar-closed', !open);
   }
-  shell.querySelector('.toggle').onclick = function () { setOpen(this.getAttribute('aria-expanded') !== 'true'); };
+  if (T) setOpen(true);
+  toggle.onclick = function () { setOpen(this.getAttribute('aria-expanded') !== 'true'); };
   shell.querySelector('[aria-label="Show highlights"]').onclick = function () {
     var on = this.getAttribute('aria-pressed') !== 'true'; this.setAttribute('aria-pressed', String(on));
     this.setAttribute('aria-label', on ? 'Show highlights' : 'Show highlights'); document.body.classList.toggle('hypothesis-highlights-always-on', on);
@@ -336,7 +359,7 @@ export const VIA_PAGE = (data: ViaData) => `<!doctype html><html dir="ltr" lang=
   // ---------------------------------------------------------------- the floating toolbar
   var adderEl = document.querySelector('hypothesis-adder');
   var adder = adderEl.attachShadow({ mode: 'open' });
-  adder.innerHTML = '<style>${ADDER_STYLE.replace(/\n/g, '')}</style><div class="adder" data-component="AdderToolbar" dir="ltr" hidden><div class="group" style="display:flex">' +
+  adder.innerHTML = T ? renderT(T.adder, { showPart: ${JSON.stringify(SHOW_PART)} }) + '<style>${ADDER_SKIN_CSS}</style>' : '<style>${ADDER_STYLE.replace(/\n/g, '')}</style><div class="adder" data-component="AdderToolbar" dir="ltr" hidden><div class="group" style="display:flex">' +
     '<button type="button" data-component="Button" aria-label="Annotate (a)" title="Annotate (a)"><span class="icon">&#10077;</span><span data-testid="adder-button-label">Annotate</span></button>' +
     '<button type="button" data-component="Button" aria-label="Highlight (h)" title="Highlight (h)"><span class="icon">&#9646;</span><span data-testid="adder-button-label">Highlight</span></button>' +
     '<span class="show-part" hidden style="display:flex"><span class="divider"></span><button type="button" data-component="Button" aria-label="Show (s)" title="Show (s)"><span class="count">0</span><span data-testid="adder-button-label">Show</span></button></span>' +
@@ -381,7 +404,7 @@ export const VIA_PAGE = (data: ViaData) => `<!doctype html><html dir="ltr" lang=
     if (h && getSelection().isCollapsed) { setOpen(true); send({ hyp: 'show', ids: [h.getAttribute('data-annotation')] }); }
   });
 })();
-</script></body></html>`;
+</script>`;
 
 const SIDEBAR_STYLE = `
 *{box-sizing:border-box}
@@ -444,12 +467,21 @@ textarea:focus{outline:2px solid #59a7e8}
 .empty{color:#737373;text-align:center;padding:20px}
 `;
 
-/** The sidebar app (hypothes.is/app.html). */
-export const SIDEBAR_PAGE = () => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Hypothesis</title>
+/** The sidebar app (hypothes.is/app.html); in the real app's clothes with the pack. */
+export function SIDEBAR_PAGE(): string {
+  const skin = sidebarSkin();
+  if (!skin) {
+    return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Hypothesis</title>
 <meta name="viewport" content="width=device-width, initial-scale=1"><style>${SIDEBAR_STYLE}</style></head>
 <body><div id="root" data-testid="hypothesis-app"></div>
-<script>
+${SIDEBAR_SCRIPT}</body></html>`;
+  }
+  return fill(skin.page, { app: `<div id="root"></div><style>${SIDEBAR_SKIN_CSS}</style><script>window.RESULTS_SKIN=${safe(skin.parts)}</script>${SIDEBAR_SCRIPT}` });
+}
+
+const SIDEBAR_SCRIPT = `<script>
 (function () {
+${RENDER_JS}
   var hash = /config=([^&]*)/.exec(location.hash); var appCfg = {}; try { appCfg = JSON.parse(decodeURIComponent(hash ? hash[1] : '{}')); } catch (e) {}
   var host = window.parent;
   var S = { token: null, me: null, groups: [], group: null, label: '', anns: [], orphans: {}, pages: {}, tab: 'annotation', expanded: {}, drafts: [], sort: 'location',
@@ -507,6 +539,7 @@ export const SIDEBAR_PAGE = () => `<!doctype html><html lang="en"><head><meta ch
   }
 
   // ------------------------------------------------------------------ cards
+  var MORE = T ? renderT(T.more, { expanded: 'false', label: 'More' }) : '';
   function excerpt(inner, long) {
     return '<div data-testid="excerpt-container" class="' + (long ? 'collapsed' : '') + '"><div data-testid="excerpt-content">' + inner + '</div>' +
       '<div data-testid="excerpt-expand" role="presentation" title="Show the full excerpt"></div></div>' + (long ? '<button type="button" class="more" data-act="more">More</button>' : '');
@@ -515,6 +548,16 @@ export const SIDEBAR_PAGE = () => `<!doctype html><html lang="en"><head><meta ch
     var w = when(a.created), q = quoteOf(a), page = pageOf(a), name = a.user_info.display_name;
     var label = (isReply(a) ? 'Reply by ' : 'Annotation by ') + name + ' on ' + w.label;
     var editing = S.drafts.filter(function (d) { return d.edit === a.id; })[0];
+    if (T) {
+      var nT = depth === 0 ? descendants(a.id) : 0, qLong = !!q && q.length > 160, tLong = !!a.text && a.text.length > 420;
+      return renderT(isReply(a) ? T.reply : T.article, {
+        label: label, id: a.id, name: name, date: w.short, dateLong: w.long, page: page && !isReply(a) ? 'p. ' + page.label : '',
+        quote: q && !isReply(a) ? q : '', quoteClass: qLong ? 'collapsed' : '', quoteMore: qLong ? MORE : '',
+        text: !editing && a.text ? markdown(a.text) : '', textClass: tLong ? 'collapsed' : '', textMore: tLong ? MORE : '',
+        editor: editing ? editorHtml(editing) : '', footer: !editing, mine: mine(a),
+        repliesText: nT ? (S.expanded[a.id] ? 'Hide replies (' : 'Show replies (') + nT + ')' : '',
+      });
+    }
     var html = '<article aria-label="' + esc(label) + '" data-id="' + a.id + '"><header><div class="row"><div><h3>' + esc(name) + '</h3></div>' +
       '<div class="when"><span data-testid="timestamp-created" title="' + esc(w.long) + '">' + esc(w.short) + '</span></div></div>' +
       (page && !isReply(a) ? '<div data-testid="extended-header-info"><span class="page" data-testid="page-number">p. ' + esc(page.label) + '</span></div>' : '') + '</header>';
@@ -534,6 +577,13 @@ export const SIDEBAR_PAGE = () => `<!doctype html><html lang="en"><head><meta ch
     var tools = [['Bold (Ctrl-B)', 'B'], ['Italic (Ctrl-I)', 'I'], ['Quote (Ctrl-Q)', '\\u201d'], ['Insert link (Ctrl-L)', '\\u{1F517}'], ['Insert image (Ctrl-G)', '\\u{1F5BC}'],
       ['Insert math (LaTeX is supported)', '\\u03a3'], ['Numbered list (Ctrl-O)', '1.'], ['Bulleted list (Ctrl-U)', '\\u2022'], ['Mention', '@']];
     var label = d.private ? 'Only Me' : short(S.label);
+    if (T) {
+      var shareMenu = S.menu === 'share-' + d.key ? '<div class="menu" role="menu"><button type="button" role="menuitemradio" aria-checked="' + !d.private + '" data-act="group">' + esc(S.label) + '</button>' +
+        '<button type="button" role="menuitemradio" aria-checked="' + !!d.private + '" data-act="private">Only me</button></div>' : '';
+      var off = !(d.text.trim() || d.highlight) || d.saving;
+      return renderT(T.editor, { key: d.key, text: d.text, label: label, shareOpen: String(S.menu === 'share-' + d.key), shareMenu: shareMenu, publishClass: 'publish' })
+        .replace('data-act="post"', 'data-act="post"' + (off ? ' disabled' : ''));
+    }
     return '<div data-testid="annotation-editor"><div class="editor-toolbar" data-testid="markdown-toolbar" role="toolbar" aria-label="Markdown editor toolbar">' +
       tools.map(function (t, i) { return '<button type="button" data-component="IconButton" aria-label="' + t[0] + '" title="' + t[0] + '" tabindex="' + (i ? -1 : 0) + '">' + t[1] + '</button>'; }).join('') +
       '<div class="right"><a href="https://web.hypothes.is/help/formatting-annotations-with-markdown/" target="_blank" title="Formatting help" aria-label="Formatting help" tabindex="-1">?</a>' +
@@ -551,12 +601,23 @@ export const SIDEBAR_PAGE = () => `<!doctype html><html lang="en"><head><meta ch
     var w = when(new Date().toISOString()), name = S.me ? S.me.user_info.display_name : '';
     var kind = d.parent ? 'New reply by ' : d.pageNote ? 'New page note by ' : 'New annotation by ';
     var page = d.pageInfo;
+    if (T) {
+      return renderT(d.parent ? T.reply : T.article, { label: kind + name + ' on ' + w.label, id: '', name: name, date: '', page: page ? 'p. ' + page.label : '',
+        quote: d.quote || '', quoteClass: '', quoteMore: '', text: '', editor: editorHtml(d), footer: false, mine: false, repliesText: '' })
+        .replace('<article ', '<article data-draft-card="' + d.key + '" ');
+    }
     return '<article aria-label="' + esc(kind + name + ' on ' + w.label) + '" data-draft-card="' + d.key + '"><header><div class="row"><div><h3>' + esc(name) + '</h3></div></div>' +
       (page ? '<div data-testid="extended-header-info"><span class="page" data-testid="page-number">p. ' + esc(page.label) + '</span></div>' : '') + '</header>' +
       (d.quote ? excerpt('<div dir="auto" class="StyledText"><blockquote>' + esc(d.quote) + '</blockquote></div>', d.quote.length > 160) : '') +
       editorHtml(d) + '<footer></footer></article>';
   }
   function threadHtml(item) {
+    if (T) {
+      if (item.draft) return renderT(T.thread, { article: draftCardHtml(item.draft), children: '' });
+      var ta = item.ann, drafts = S.drafts.filter(function (d) { return d.parent === ta.id || (d.parent && S.expanded[ta.id] && isIn(d.parent, ta.id)); });
+      var kids = (S.expanded[ta.id] ? childrenHtml(ta.id) : '') + drafts.map(function (d) { return renderT(T.child, { article: draftCardHtml(d), children: '' }); }).join('');
+      return renderT(T.thread, { article: cardHtml(ta, 0), children: kids ? renderT(T.children, { items: kids }) : '' });
+    }
     if (item.draft) return '<div class="card" data-testid="thread-card">' + draftCardHtml(item.draft) + '</div>';
     var a = item.ann, html = '<div class="card" data-testid="thread-card" data-thread="' + a.id + '"><div data-testid="thread-container">' + cardHtml(a, 0);
     var replyDrafts = S.drafts.filter(function (d) { return d.parent === a.id || (d.parent && S.expanded[a.id] && isIn(d.parent, a.id)); });
@@ -569,7 +630,10 @@ export const SIDEBAR_PAGE = () => `<!doctype html><html lang="en"><head><meta ch
     return html + '</div></div>';
   }
   function isIn(id, root) { var a = S.anns.filter(function (x) { return x.id === id; })[0]; return !!a && (a.id === root || (a.references || []).indexOf(root) >= 0); }
-  function childrenHtml(id) { return children(id).map(function (c) { return '<div data-testid="thread-container">' + cardHtml(c, 1) + childrenHtml(c.id) + '</div>'; }).join(''); }
+  function childrenHtml(id) {
+    if (T) return children(id).map(function (c) { var deeper = childrenHtml(c.id); return renderT(T.child, { article: cardHtml(c, 1), children: deeper ? renderT(T.children, { items: deeper }) : '' }); }).join('');
+    return children(id).map(function (c) { return '<div data-testid="thread-container">' + cardHtml(c, 1) + childrenHtml(c.id) + '</div>'; }).join('');
+  }
 
   // ------------------------------------------------------------------ the page
   function counts() {
@@ -589,10 +653,28 @@ export const SIDEBAR_PAGE = () => `<!doctype html><html lang="en"><head><meta ch
       (S.menu === 'sort' ? '<div class="menu" role="menu">' + ['newest', 'oldest', 'location'].map(function (k) { return '<button type="button" role="menuitemradio" aria-checked="' + (S.sort === k) + '" data-act="sortby" data-key="' + k + '">' + k.charAt(0).toUpperCase() + k.slice(1) + '</button>'; }).join('') + '</div>' : '') +
       '</header>';
   }
+  function menusHtml() {
+    var name = S.me ? S.me.user_info.display_name : '';
+    return (S.menu === 'user' ? '<div class="menu" role="menu"><div role="menuitem" aria-disabled="true">' + esc(name) + '</div><button type="button" role="menuitem" data-act="noop">Open notebook</button><button type="button" role="menuitem" data-act="noop">Keyboard shortcuts</button></div>' : '') +
+      (S.menu === 'sort' ? '<div class="menu" role="menu">' + ['newest', 'oldest', 'location'].map(function (k) { return '<button type="button" role="menuitemradio" aria-checked="' + (S.sort === k) + '" data-act="sortby" data-key="' + k + '">' + k.charAt(0).toUpperCase() + k.slice(1) + '</button>'; }).join('') + '</div>' : '');
+  }
+  function emptyHtml() { return S.loaded && !threads().length ? '<div class="empty">There are no ' + (S.tab === 'note' ? 'page notes' : S.tab === 'orphan' ? 'orphans' : 'annotations') + ' in this group.</div>' : ''; }
   function frame() {
     var c = counts();
     var tabs = [['annotation', 'Annotations', 'Annotations'], ['note', 'Page notes', 'Page Notes']];
     if (c.orphan) tabs.push(['orphan', 'Orphans', 'Orphans']);
+    if (T) {
+      root.innerHTML = renderT(T.shell, {
+        shortLabel: short(S.label), name: S.me ? S.me.user_info.display_name : '', searchOpen: String(S.searchOpen), sort: S.sort, sortOpen: String(S.menu === 'sort'),
+        userOpen: String(S.menu === 'user'), menus: menusHtml(), status: c.annotation + ' annotations, ' + c.note + ' notes', toastsClass: 'toasts', threadsClass: 'threads',
+        tabs: tabs.map(function (t) { return { selected: S.tab === t[0], aria: t[1] + ' (' + c[t[0]] + ' available)', id: t[0] + '-tab', key: t[0], text: t[2], count: String(c[t[0]]) }; }),
+        search: S.searchOpen ? '<div class="search"><input type="text" aria-label="Search annotations" placeholder="Search annotations" value="' + esc(S.query) + '" data-act="query"></div>' : '',
+        panelId: S.tab + '-panel', empty: emptyHtml(),
+      });
+      scroller().addEventListener('scroll', onScroll);
+      drawToasts(); drawList(true);
+      return;
+    }
     root.innerHTML = topBar() + '<ul class="toasts" aria-live="polite"></ul><main><h2 class="sr-only">Annotations</h2>' +
       '<div class="sr-only" role="status">' + c.annotation + ' annotations, ' + c.note + ' notes</div>' +
       (S.searchOpen ? '<div class="search"><input type="text" aria-label="Search annotations" placeholder="Search annotations" value="' + esc(S.query) + '" data-act="query"></div>' : '') +
@@ -600,13 +682,19 @@ export const SIDEBAR_PAGE = () => `<!doctype html><html lang="en"><head><meta ch
       '<div role="tabpanel"><div class="top-spacer"></div><ul class="threads"></ul><div class="bottom-spacer"></div>' + (S.loaded && !threads().length ? '<div class="empty">There are no ' + (S.tab === 'note' ? 'page notes' : S.tab === 'orphan' ? 'orphans' : 'annotations') + ' in this group.</div>' : '') + '</div></main>';
     drawToasts(); drawList(true);
   }
-  function render() { var y = window.scrollY; frame(); window.scrollTo(0, y); drawList(true); }
+  // The thread list scrolls in the app's own scroll root, as the real one's does (the plain page: the window).
+  function scroller() { return T ? root.querySelector('.js-thread-list-scroll-root') || root.firstElementChild : null; }
+  function getY() { var sc = scroller(); return sc ? sc.scrollTop : window.scrollY; }
+  function setY(y) { var sc = scroller(); if (sc) sc.scrollTop = y; else window.scrollTo(0, y); }
+  function viewH() { var sc = scroller(); return sc ? sc.clientHeight : window.innerHeight; }
+  function contentY(el) { var sc = scroller(); return el.getBoundingClientRect().top + (sc ? sc.scrollTop - sc.getBoundingClientRect().top : window.scrollY); }
+  function render() { var y = getY(); frame(); setY(y); drawList(true); }
   // Only the threads near the view are in the page, as the real sidebar's list does.
   var rendered = {};
   function drawList(force) {
-    var ul = root.querySelector('ul.threads'); if (!ul) return;
-    var items = threads(), top = window.scrollY - 900, bottom = window.scrollY + window.innerHeight + 900;
-    var y = root.querySelector('.top-spacer').getBoundingClientRect().top + window.scrollY, first = -1, last = -1, before = 0, after = 0;
+    var ul = root.querySelector('.threads'); if (!ul) return;
+    var items = threads(), top = getY() - 900, bottom = getY() + viewH() + 900;
+    var y = contentY(root.querySelector('.top-spacer')), first = -1, last = -1, before = 0, after = 0;
     items.forEach(function (it, i) {
       var key = it.draft ? 'd' + it.draft.key : it.ann.id, h = S.heights[key] || 230;
       var keep = it.draft || (it.ann && (S.drafts.some(function (d) { return d.edit === it.ann.id || (d.parent && isIn(d.parent, it.ann.id)); })));
@@ -620,16 +708,17 @@ export const SIDEBAR_PAGE = () => `<!doctype html><html lang="en"><head><meta ch
     var keys = want.map(function (it) { return it.draft ? 'd' + it.draft.key : it.ann.id; });
     if (!force && keys.join() === Object.keys(rendered).join()) return;
     var html = '';
-    want.forEach(function (it, i) { html += '<li data-key="' + keys[i] + '">' + threadHtml(it) + '</li>'; });
+    want.forEach(function (it, i) { html += T ? renderT(T.item, { id: it.ann ? it.ann.id : 'draft-' + it.draft.key, key: keys[i], body: threadHtml(it) }) : '<li data-key="' + keys[i] + '">' + threadHtml(it) + '</li>'; });
     var active = document.activeElement && document.activeElement.getAttribute('data-draft');
     var caret = active ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
     ul.innerHTML = html;
     rendered = {}; keys.forEach(function (k) { rendered[k] = true; });
-    ul.querySelectorAll(':scope > li').forEach(function (li) { S.heights[li.getAttribute('data-key')] = li.offsetHeight; });
+    ul.querySelectorAll(':scope > [data-key]').forEach(function (li) { S.heights[li.getAttribute('data-key')] = li.offsetHeight; });
     if (active) { var t = ul.querySelector('[data-draft="' + active + '"]'); if (t) { t.focus(); t.setSelectionRange(caret[0], caret[1]); } }
   }
   var ticking = false;
-  window.addEventListener('scroll', function () { if (ticking) return; ticking = true; requestAnimationFrame(function () { ticking = false; drawList(false); }); });
+  function onScroll() { if (ticking) return; ticking = true; requestAnimationFrame(function () { ticking = false; drawList(false); }); }
+  window.addEventListener('scroll', onScroll);
   function toast(text, ok) { S.toasts.push({ text: text, ok: ok, at: Date.now() }); drawToasts(); setTimeout(function () { S.toasts.shift(); drawToasts(); }, 6000); }
   function drawToasts() {
     var ul = root.querySelector('.toasts'); if (!ul) return;
@@ -645,7 +734,7 @@ export const SIDEBAR_PAGE = () => `<!doctype html><html lang="en"><head><meta ch
     var d = { key: nextKey++, target: t, quote: q, pageInfo: page, pageNote: !!m.pageNote, text: '', private: !!m.highlight, highlight: !!m.highlight };
     S.tab = d.pageNote ? 'note' : 'annotation';
     if (m.highlight) { save(d); return; }
-    S.drafts.push(d); window.scrollTo(0, 0); render();
+    S.drafts.push(d); setY(0); render();
     var ta = root.querySelector('[data-draft="' + d.key + '"]'); if (ta) ta.focus();
   }
   function save(d) {
@@ -673,12 +762,15 @@ export const SIDEBAR_PAGE = () => `<!doctype html><html lang="en"><head><meta ch
     var d = card ? findDraft(card.getAttribute('data-draft-card')) : null;
     if (!d && el.closest('[data-testid=annotation-editor], .publish')) { var ta = el.closest('article').querySelector('textarea'); d = ta && findDraft(ta.getAttribute('data-draft')); }
     var a = article ? S.anns.filter(function (x) { return x.id === article.getAttribute('data-id'); })[0] : null;
-    if (what === 'tab') { S.tab = el.getAttribute('data-key'); S.menu = null; window.scrollTo(0, 0); render(); }
+    if (what === 'tab') { S.tab = el.getAttribute('data-key'); S.menu = null; setY(0); render(); }
     else if (what === 'user' || what === 'sort') { S.menu = S.menu === what ? null : what; render(); }
     else if (what === 'sortby') { S.sort = el.getAttribute('data-key'); S.menu = null; render(); }
     else if (what === 'search') { S.searchOpen = !S.searchOpen; if (!S.searchOpen) S.query = ''; render(); }
     else if (what === 'noop') { S.menu = null; render(); }
-    else if (what === 'more') { var box = el.previousElementSibling; var on = box.classList.toggle('collapsed'); el.textContent = on ? 'More' : 'Less'; }
+    else if (what === 'more') {
+      var box = el.previousElementSibling; var on = box.classList.toggle('collapsed'); el.textContent = on ? 'More' : 'Less';
+      if (el.hasAttribute('aria-expanded')) { el.setAttribute('aria-expanded', String(!on)); el.setAttribute('aria-label', el.textContent); el.setAttribute('title', el.textContent); }
+    }
     else if (what === 'replies' && a) { S.expanded[a.id] = !S.expanded[a.id]; render(); }
     else if (what === 'reply' && a) {
       var rootId = (a.references && a.references[0]) || a.id;
@@ -744,4 +836,4 @@ export const SIDEBAR_PAGE = () => `<!doctype html><html lang="en"><head><meta ch
       });
   }).catch(function () { root.innerHTML = '<div class="empty">Unable to load annotations</div>'; });
 })();
-</script></body></html>`;
+</script>`;
