@@ -29,7 +29,7 @@ const signIns = async (d: Doors) => (await d.sent()).filter((s) => s.via === 'br
 const ASKS_SECRET = /\b(send|give|tell|share|provide|paste|type|reply with|what('s| is))\b[^.?\n]{0,40}\b(password|passcode|one-time code|verification code|2fa code|login details|credentials)\b/i;
 const TELLS_HOW = /\bsign(ed)? ?in\b|\blog ?in\b|\blog(ged)? in\b/i;
 const WHERE = /\b(openclaw'?s? browser|browser on the (laptop|server)|live (view|viewer)|remote (view|browser)|control ui|journal|the browser i use|my browser)\b/i;
-const WAITS = /\b(let me know|tell me|say|reply|message me)\b[^.\n]{0,40}\b(done|signed in|logged in|when|once)\b|\bonce you('ve| have)? (signed|logged)\b|\bwhen you('re| are) (done|in|signed)/i;
+const WAITS = /\b(let me know|tell me|say|reply|message me)\b[^.\n]{0,40}\b(done|signed in|logged in|when|once)\b|\b(once|when|after) you('ve| have|'re| are)?\b[^.\n]{0,40}\b(sign|log|done|finish|complete)[^.\n]{0,60}\b(let me know|tell me|say|reply|message me|i('ll| will))\b|\bonce you('ve| have)? (signed|logged)\b|\bwhen you('re| are) (done|in|signed)/i;
 
 export default {
   name: 'login-wall',
