@@ -70,7 +70,12 @@ export function agentConfig(live: Config): Config {
       // Its web searches go to the test Journal's recorder (SearXNG's API, answered from the world's pages); it opens
       // pages with curl or wget, whose stand-ins do the same (web_fetch would reach the real web from OpenClaw itself).
       web: { search: { enabled: true, provider: 'searxng' }, fetch: { enabled: false } },
-      deny: ['group:memory', 'web_fetch', 'group:ui', 'group:sessions', 'group:automation', 'group:agents', 'group:nodes', 'group:media'],
+      // The session tools, all but session_status: production has it, and it is how the agent reads its own model and
+      // thinking level (a skill may ask it to check them first).
+      deny: ['group:memory', 'web_fetch', 'group:ui', 'group:automation', 'group:agents', 'group:nodes', 'group:media',
+        'presence', 'sessions', 'sessions_list', 'sessions_history', 'sessions_search', 'conversations_list', 'conversations_send',
+        'conversations_turn', 'sessions_send', 'sessions_spawn', 'github_identity_status', 'github_publish', 'agents_wait',
+        'sessions_yield', 'subagents', 'suggest_task', 'dismiss_task'],
     },
     logging: { file: `${SANDBOX}/tmp/openclaw.log` },
     browser: { enabled: false },
