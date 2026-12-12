@@ -43,6 +43,9 @@ export async function register(): Promise<void> {
     // OpenClaw's twice-daily pass that writes the action cards on Horizon Dawn's far side.
     const { ensureActionCardsCron } = await import('./lib/action-cards/cron');
     ensureActionCardsCron().catch((error) => console.error('Action cards cron:', error));
+    // OpenClaw's early-morning pass that writes the stories under the phone clock.
+    const { ensureClockStoriesCron } = await import('./lib/clock-stories/cron');
+    ensureClockStoriesCron().catch((error) => console.error('Clock stories cron:', error));
 
     const {
       ensureJobApplicationWorkerCron, reconcileAndWakeJobApplicationWorker, syncJobEmailUpdatesCron,
