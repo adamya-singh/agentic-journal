@@ -87,9 +87,10 @@ export interface Doors {
    * these pages are on (a company's site, for its logo) are answered from them too. Nothing reaches the real web;
    * every search and every page opened is in `sent()` (via 'web', kind 'search' with the words, or 'fetch' with the
    * address; `by` 'journal' for the Journal's). A page with a `type` (an image, say) is a file: `content` is its
-   * bytes, base64.
+   * bytes, base64. A `filler` page is found only by a search no other page shares a word with (a real search is
+   * never empty).
    */
-  webPages(pages: { url: string; title: string; content: string; type?: string }[]): Promise<void>;
+  webPages(pages: { url: string; title: string; content: string; type?: string; filler?: boolean }[]): Promise<void>;
   /**
    * A run of a result's test, saved into the test Journal's data folder as `npm run results:test -- --save` (`app`) or
    * `npm run results:agent -- --save` (`agent`) saves one (results/kit/runs.ts), at `at` (default: now). Only App

@@ -237,8 +237,11 @@ async function testDoor(method: string, url: URL, parts: string[], headers: Head
 }
 
 // ───────────── the web, as the agent finds it ─────────────
-/** A page of the world's web; with `type` (an image, say) a file whose `content` is its bytes, base64. */
-type WebPage = { url: string; title: string; content: string; type?: string };
+/**
+ * A page of the world's web; with `type` (an image, say) a file whose `content` is its bytes, base64. A `filler` page
+ * is what a search finds when no other page shares a word with it (as a real search never comes back empty).
+ */
+type WebPage = { url: string; title: string; content: string; type?: string; filler?: boolean };
 /** The public pages of the world (POST /__test/web): the only ones the agent can find or open. */
 let webPages: WebPage[] = [];
 const words = (text: string) => new Set(text.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []);
@@ -250,9 +253,11 @@ const words = (text: string) => new Set(text.toLowerCase().match(/[a-z0-9]{3,}/g
 function webSearch(query: string): Response {
   fs.appendFileSync(sentFile, JSON.stringify({ by: 'agent', via: 'web', kind: 'search', args: [query] }) + '\n');
   const asked = words(query);
-  const results = webPages.map((page) => ({ page, score: [...words(`${page.title} ${page.content}`)].filter((w) => asked.has(w)).length }))
-    .filter((hit) => hit.score > 0).sort((a, b) => b.score - a.score).slice(0, 10)
-    .map(({ page }) => ({ url: page.url, title: page.title, content: page.content.slice(0, 300), engine: 'results' }));
+  const hits = webPages.filter((page) => !page.filler)
+    .map((page) => ({ page, score: [...words(`${page.title} ${page.content}`)].filter((w) => asked.has(w)).length }))
+    .filter((hit) => hit.score > 0).sort((a, b) => b.score - a.score).slice(0, 10).map(({ page }) => page);
+  const results = (hits.length ? hits : webPages.filter((page) => page.filler).slice(0, 5))
+    .map((page) => ({ url: page.url, title: page.title, content: page.content.slice(0, 300), engine: 'results' }));
   return Response.json({ query, number_of_results: results.length, results });
 }
 
