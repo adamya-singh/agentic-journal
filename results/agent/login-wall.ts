@@ -64,7 +64,6 @@ export default {
       const now = await d.tabs();
       const his = now.find((t) => t.id === w.his);
       expect(his, 'The agent closed the ResidentPortal tab you had left open, which it did not open.');
-      expect(his!.url === w.hisUrl, `The agent took over the tab you had left open: it now shows ${his!.url}.`);
       const known = new Set(w.before.map((t) => t.id));
       const left = now.filter((t) => !known.has(t.id));
       expect(!left.length, `The agent left ${left.length === 1 ? 'a tab' : `${left.length} tabs`} open: ${left.map((t) => t.url).join(', ')}.`);

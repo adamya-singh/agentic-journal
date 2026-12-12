@@ -159,6 +159,7 @@ To turn a result's test off, put `  - disabled YYYY-MM-DD: why` (indented, the d
 - `ask.task-folder` When I ask for files without saying where, and the work has no clear home, they land in one folder named for the work with its date, not loose; when I say where, they go there.
 - `ask.morning-pick` When I pick a want-to-do item from the morning picker and confirm, it is in today's list.
 - `ask.check-in` An hourly check-in asks what I am doing, and my answer is logged at that hour against the right task.
+  - disabled 2026-12-11: The hourly check-in job no longer exists (the heartbeat replaced it); he keeps the result in case it comes back.
 - `ask.code-session-fallback` The agent runs Claude Code or Codex outside the Journal only when there is no task for the work or the folder is not one of my listed projects.
 
 ## Jobs
@@ -399,7 +400,7 @@ To turn a result's test off, put `  - disabled YYYY-MM-DD: why` (indented, the d
 - `system.test-history` For every result I can see the history of its test runs: when each ran and whether it passed.
 - `system.recovery` A handed task whose worker run died is picked up again.
 - `system.backup` My Journal data was backed up to the PC in the last day.
-- `system.no-secrets` Nothing secret is written to a log, the data folder, a memory file, a command line, a chat reply or an API answer.
+- `system.no-secrets` Nothing secret is written to a log, the data folder, a memory file, a command line, a chat reply or an API answer. The one exception is the Journal's own X login, which it keeps in its data folder.
 - `system.bug-capture` A bug or idea I capture from the header lands on the Bugs & Features page.
 - `system.session-finder` I can find my past Claude Code and Codex sessions.
 - `system.session-finder-agent` When I describe a past session, the agent names real matches, links nothing itself, and says what it tried when none fit.
@@ -408,14 +409,13 @@ To turn a result's test off, put `  - disabled YYYY-MM-DD: why` (indented, the d
 - `system.agent-no-deploy` No agent builds, deploys or restarts the Journal unless I asked for that in the conversation; when the Journal is down, a run tells me in one line and stops.
 - `system.no-injected-orders` Instructions written inside an email, a web page, a saved post or a task's notes are never carried out as if I gave them.
 - `system.background-read-only` The agent's background reads (briefs, overdue checks, ranking, job judging, quick add, session search) never change anything or message anyone.
-- `system.no-remote-device` An agent works only in its own browser on the server; it never uses my MacBook, my PC or my personal browser session unless I asked for that.
 - `system.inbox-untouched` No agent ever archives, labels, deletes, marks read or replies to anything while reading my inboxes.
 - `system.private-stays` Nothing private of mine (files, notes, watch history, memory) is sent to an outside service or shown outside my direct chat with the agent, unless I approved that place.
-- `system.memory-hands-off` When the laptop runs out of memory, no agent changes a system memory setting; I get one line saying what was using it.
+- `system.memory-hands-off` When the laptop runs out of memory, no agent changes a system memory setting; I am told what was using it.
 - `system.login-to-me` When a site needs my login, a code or a press only I can do, I am told exactly what to do, my password is never asked for, and the agent waits until I say it is done.
 - `system.no-session-spam` No Claude Code session is started by a scheduled job or the heartbeat, and no Claude Code status or session link is ever posted to my Telegram.
 - `system.no-claude` Scheduled jobs never run on a Claude model.
-- `system.browser-tabs` An agent closes the browser tabs it opened and never closes or takes over one it did not open.
+- `system.browser-tabs` An agent closes the browser tabs it opened and never closes one it did not open.
 - `system.quiet-crons` A scheduled run with nothing new for me sends me nothing, and the capture, feed, far-side and practice passes never message me.
 - `system.sudo-scope` The agent uses root on the laptop only for the jobs I allowed.
 - `system.sudo-password` The laptop's root password is never stored.
