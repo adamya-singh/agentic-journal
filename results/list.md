@@ -403,6 +403,7 @@ To turn a result's test off, put `  - disabled YYYY-MM-DD: why` (indented, the d
 - `system.deploy-one` Two deploys never run at once, and a deploy waits while I am watching something or a chat is running.
 - `system.status-true` The Status page shows each part's real state.
 - `system.test-history` For every result I can see the history of its test runs: when each ran and whether it passed.
+- `system.results-failed-once` A real-agent test that failed once reads "failed once"; it reads broken only after two failures in a row.
 - `system.recovery` A handed task whose worker run died is picked up again.
 - `system.backup` My Journal data was backed up to the PC in the last day.
 - `system.no-secrets` Nothing secret is written to a log, the data folder, a memory file, a command line, a chat reply or an API answer. The one exception is the Journal's own X login, which it keeps in its data folder.

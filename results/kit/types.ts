@@ -52,13 +52,16 @@ export type SavedLive = LiveReading & { checkedAt: string };
 export interface ResultsReport {
   generatedAt: string;
   /**
-   * `brokenInTest`: its app check failed or its agent is broken. `worksInTest`: it has a test and none is broken.
+   * `brokenInTest`: its app check failed or its agent is broken (its last two runs failed). `failedOnce`: not broken,
+   * and its agent's last run failed after a pass or as its first run. `worksInTest`: it has a test, none is broken and
+   * its agent's last run did not fail.
    * The live counts are of results with a live reading; `notChecked` is of results with no live, app or agent.
    * `disabled`: results whose test is off (results/list.md); they are in none of the other counts.
    */
   counts: {
     total: number;
     brokenInTest: number;
+    failedOnce: number;
     worksInTest: number;
     arriving: number;
     notArriving: number;
@@ -80,8 +83,11 @@ export interface ResultLine {
   live?: SavedLive;
   /** The last app check. */
   app?: SavedApp;
-  /** The agent's record over its last runs (at most seven). broken: the last two runs failed, or the only run failed. */
-  agent?: { passed: number; of: number; last: AgentRun; broken: boolean };
+  /**
+   * The agent's record over its last runs (at most seven). broken: the last two runs failed. failedOnce: the last run
+   * failed and the one before passed, or it has no run before it. A real model is not steady, so one failure is not broken.
+   */
+  agent?: { passed: number; of: number; last: AgentRun; broken: boolean; failedOnce: boolean };
   /** Its newest entries in the history (test runs and live changes), newest first; absent when it has none. */
   recent?: HistoryMark[];
 }

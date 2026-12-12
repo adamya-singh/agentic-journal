@@ -15,7 +15,7 @@ import type { DayMap } from '@/lib/uptime/history';
 import { readList, type ListedResult } from './list';
 import { liveContext, runLiveChecks } from './live';
 import { readHistory, type HistoryEntry } from './history';
-import { brokenInTest, buildReport, failedRecord, mornings, worksInTest } from './report';
+import { brokenInTest, buildReport, failedOnceInTest, failedOnceRecord, failedRecord, mornings, worksInTest } from './report';
 import { readRuns } from './runs';
 import { readState, withReadings } from './state';
 import type { LiveState, ResultLine, ResultsReport } from './types';
@@ -55,20 +55,29 @@ const HEADINGS: [LiveState, string][] = [
   ['unknown', 'Unknown'],
 ];
 
-/** The test lines of one result: "Broken in test · detail", "Failed the last 2 mornings; …", "6 of the last 7 mornings". */
+/** "Dec 10 2026, 7:17 AM". */
+const whenWords = (iso: string) =>
+  new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+/**
+ * The test lines of one result: "Broken in test · detail", "Failed the last 2 mornings; …",
+ * "Failed once · Dec 10 2026, 7:17 AM · detail", "6 of the last 7 mornings".
+ */
 function testLines(result: ResultLine): string[] {
   const lines: string[] = [];
   if (result.app) lines.push(result.app.passed ? 'Works in test' : `Broken in test · ${result.app.detail}`);
-  if (result.agent) {
-    lines.push(result.agent.broken ? `${failedRecord(result.agent)} ${result.agent.last.detail}` : mornings(result.agent));
-  }
+  const { agent } = result;
+  if (agent?.broken) lines.push(`${failedRecord(agent)} ${agent.last.detail}`);
+  else if (agent?.failedOnce) lines.push(`Failed once · ${whenWords(agent.last.at)} · ${agent.last.detail}`, failedOnceRecord(agent));
+  else if (agent) lines.push(mornings(agent));
   return lines;
 }
 
 function text(report: ResultsReport): string {
   const { counts } = report;
   const lines = [
-    `${counts.total} results: ${counts.brokenInTest} broken in test, ${counts.worksInTest} work in test, ` +
+    `${counts.total} results: ${counts.brokenInTest} broken in test, ${counts.failedOnce} failed once, ` +
+      `${counts.worksInTest} work in test, ` +
       `${counts.arriving} arriving, ${counts.notArriving} not arriving, ${counts.waitingOnYou} waiting on you, ` +
       `${counts.switchedOff} switched off, ${counts.unknown} unknown, ${counts.notChecked} not checked yet, ` +
       `${counts.disabled} test off`,
@@ -76,6 +85,7 @@ function text(report: ResultsReport): string {
   const all = report.areas.flatMap((area) => area.results);
   for (const [heading, here] of [
     ['Broken in test', all.filter(brokenInTest)],
+    ['Failed once', all.filter(failedOnceInTest)],
     ['Works in test', all.filter(worksInTest)],
   ] as const) {
     if (here.length === 0) continue;
@@ -118,7 +128,7 @@ const KIND_WORDS: Record<HistoryEntry['kind'], string> = { app: 'App check', age
 /** "Dec 10 2026, 7:17 AM  App check  passed  3ae1891", then the reason, indented, when it did not pass. */
 function historyLines(entries: HistoryEntry[]): string[] {
   return entries.flatMap((entry) => {
-    const when = new Date(entry.at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+    const when = whenWords(entry.at);
     const facts = [
       entry.model, entry.commit, entry.seconds !== undefined ? `${num(entry.seconds)} s` : '',
       entry.tokens !== undefined ? `${num(entry.tokens)} tokens` : '', entry.scenario ? `scenario ${entry.scenario}` : '',

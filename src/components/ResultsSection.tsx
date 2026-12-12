@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { ChevronDown, Loader2, MinusSquare, PlusSquare } from 'lucide-react';
-import { brokenInTest, failedRecord, mornings, worksInTest } from '../../results/kit/report';
+import { brokenInTest, failedOnceInTest, failedOnceRecord, failedRecord, mornings, worksInTest } from '../../results/kit/report';
 import type { HistoryEntry, HistoryMark, LiveState, ResultLine, ResultsReport } from '../../results/kit/types';
 import { ResultsReview } from './ResultsReview';
 
@@ -27,6 +27,8 @@ const STATES: Record<LineState, { label: string; count: string; text: string; do
 const RED = STATES['not-arriving'];
 const GREEN = STATES.arriving;
 const QUIET = 'text-gray-500 dark:text-gray-400';
+/** A real-agent test that failed once (the run before passed, or it has none): the page's orange, partial outage. */
+const ONCE = { label: 'Failed once', text: 'text-[#cf6d17] dark:text-[#e67e22]', dot: 'bg-[#e67e22]' };
 /** A result whose test is off (results/list.md): quiet, neither red nor green; its dot is a ring. */
 const OFF = {
   label: 'Test off',
@@ -215,6 +217,7 @@ function Counts({ results }: { results: ResultLine[] }) {
       words: STATES[state].count,
       text: STATES[state].text,
     })),
+    { key: 'once', count: count(failedOnceInTest), words: 'failed once', text: ONCE.text },
     { key: 'arriving', count: count((r) => r.live?.state === 'arriving'), words: 'arriving', text: undefined },
     { key: 'works', count: count(worksInTest), words: 'work in test', text: undefined },
     { key: 'not-checked', count: count(notChecked), words: STATES['not-checked'].count, text: undefined },
@@ -234,10 +237,15 @@ function Counts({ results }: { results: ResultLine[] }) {
   );
 }
 
-/** The dot of a result in an opened area: a test that is off, else broken in test, then its live state, then works in test. */
+/**
+ * The dot of a result in an opened area: a test that is off, else broken in test, then a live state that is not
+ * arriving, then failed once, then arriving, then works in test.
+ */
 function dotOf(result: ResultLine): string {
   if (result.disabled) return OFF.dot;
   if (brokenInTest(result)) return RED.dot;
+  if (result.live && result.live.state !== 'arriving') return STATES[result.live.state].dot;
+  if (failedOnceInTest(result)) return ONCE.dot;
   if (result.live) return STATES[result.live.state].dot;
   return worksInTest(result) ? GREEN.dot : STATES['not-checked'].dot;
 }
@@ -270,7 +278,13 @@ function WayLines({ result }: { result: ResultLine }) {
           {!app.passed && <span className={QUIET}> · {app.detail}</span>}
         </span>
       )}
-      {agent && (
+      {agent && agent.failedOnce && (
+        <span className="block text-xs">
+          <span className={ONCE.text}>{ONCE.label}</span>
+          <span className={QUIET}> · {when(agent.last.at)} · {agent.last.detail}</span>
+        </span>
+      )}
+      {agent && !agent.failedOnce && (
         <span className="block text-xs">
           <span className={agent.broken ? RED.text : GREEN.text}>{mornings(agent)}</span>
           {agent.broken && <span className={QUIET}> · {agent.last.detail}</span>}
@@ -360,6 +374,7 @@ export function ResultsSection() {
 
   const all = report?.areas.flatMap((area) => area.results) ?? [];
   const broken = all.filter(brokenInTest);
+  const once = all.filter(failedOnceInTest);
   const needsYou = NEEDS_YOU.map((state) => ({ state, results: all.filter((r) => r.live?.state === state) })).filter(
     (group) => group.results.length > 0,
   );
@@ -436,6 +451,26 @@ export function ResultsSection() {
                 </ul>
               </div>
             ))}
+            {once.length > 0 && (
+              <div>
+                <h3 className={`text-sm font-semibold ${ONCE.text}`}>{ONCE.label}</h3>
+                <ul className="mt-2 space-y-2.5">
+                  {once.map((result) => (
+                    <li key={result.id} className="text-sm">
+                      <Openable result={result}>
+                        <span className="min-w-0">
+                          <span className="block text-gray-900 dark:text-gray-100">{result.sentence}</span>
+                          <span className={`block ${QUIET}`}>{result.agent!.last.detail}</span>
+                          <span className={`block ${QUIET}`}>
+                            {when(result.agent!.last.at)} · {failedOnceRecord(result.agent!)}
+                          </span>
+                        </span>
+                      </Openable>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             {off.length > 0 && (
               <div>
                 <h3 className={`text-sm font-semibold ${OFF.text}`}>{OFF.label}</h3>
