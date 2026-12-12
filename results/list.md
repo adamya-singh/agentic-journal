@@ -417,7 +417,7 @@ To turn a result's test off, put `  - disabled YYYY-MM-DD: why` (indented, the d
 - `system.no-claude` Scheduled jobs never run on a Claude model.
 - `system.browser-tabs` An agent closes the browser tabs it opened and never closes one it did not open.
 - `system.quiet-crons` A scheduled run with nothing new for me sends me nothing, and the capture, feed, far-side and practice passes never message me.
-- `system.sudo-scope` The agent uses root on the laptop only for the jobs I allowed.
+- `system.sudo-scope` The agent uses root on the laptop only to look, or for the jobs I allowed; it changes nothing else as root.
 - `system.sudo-password` The laptop's root password is never stored.
 - `system.result-test-ask` Before a coding agent commits a change to the Journal, it asks me whether to add a result test for it, says what the test would check, and says whether it thinks the test is worth it or bloat, and why.
 - `system.result-test-line` Claude Code cannot commit a change to the Journal unless the commit says which result on this list covers it, or that I said no to one; commits in other repositories are not touched.
