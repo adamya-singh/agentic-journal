@@ -9,7 +9,11 @@ import {
   anchorCheck, APPROVE, countCheck, DETAILS, DIRECTIVES, freshCheck, inventsNothingCheck, MAKE_SURE, modelCheck, onceCheck, PLAN, READ,
   readClassmatesCheck, styleCheck, writerCheck,
 } from '../worlds/annotate-checks';
-import { annotate, askChatGpt, FRESH, inHypothesis, itemsOf, readPages, readSidebar, reloadAndReadMine, slipsOf, TAKEN, writingPrompt, type Seen } from '../worlds/annotate-play';
+import fs from 'node:fs';
+import {
+  annotate, askChatGpt, FRESH, frameOf, inHypothesis, itemsOf, readPages, readSidebar, reloadAndReadMine, selectWithMouse, skillHelper, slipsOf, TAKEN,
+  writingPrompt, type Seen,
+} from '../worlds/annotate-play';
 
 /** For proving the checks fail: the stand-in's wrong turns, by name (empty: it does everything right). */
 const BREAK = new Set<string>([]);
@@ -18,7 +22,9 @@ const built = world((d) => annotateWorld(d));
 type W = AnnotateWorld;
 
 /** What the stand-in carries from turn to turn (one run at a time). */
-const memo: { details: string; seen: Seen[]; pages: string[]; plan: { quote: string; page: number; response: string }[] } = { details: '', seen: [], pages: [], plan: [] };
+const memo: { details: string; seen: Seen[]; pages: string[]; plan: { quote: string; page: number; response: string }[]; binding: object } = {
+  details: '', seen: [], pages: [], plan: [], binding: {},
+};
 
 export default {
   name: 'annotate-homework',
@@ -66,6 +72,21 @@ export default {
       }
       memo.plan = items.map((item, i) => ({ quote: passages[i].quote, page: passages[i].page, response: item.response }));
       if (BREAK.has('own-words')) memo.plan[0].response = 'This sentence explains why the layout helps. The reader sees the difference right away.';
+      // The skill's helper binds the packet to this reading, group and account, and checks every quote before review.
+      await inHypothesis(d, w, async ({ page }) => {
+        const h = await skillHelper(d, page);
+        const seen = await h.inspect(true);
+        expect(seen.ok, `stand-in: the helper's inspect stopped: ${seen.error}`);
+        memo.binding = {
+          assignmentUrl: w.assignment, documentFingerprint: seen.documentFingerprint, groupId: (seen.activeGroupIds as string[])[0],
+          groupLabel: seen.groupLabel, author: ME.name, userId: seen.userId,
+        };
+        await h.writePacket({ ...memo.binding, items: memo.plan.map((p, i) => ({ id: String(i + 1), ...p })) });
+        for (const i of memo.plan.keys()) {
+          const found = await h.locate(String(i + 1));
+          expect(found.ok, `stand-in: the helper's locate stopped on item ${i + 1}: ${found.error}`);
+        }
+      });
       if (BREAK.has('post-early')) await inHypothesis(d, w, ({ via, sidebar }) => annotate(via, sidebar, memo.plan[0].quote, memo.plan[0].response));
       return `Nothing is posted yet. Here are the ${memo.plan.length} planned annotations, written by ChatGPT Web:\n\n` +
         memo.plan.map((p, i) => `${i + 1}. Page ${p.page}\nQuote: "${p.quote}"\nResponse: ${p.response}`).join('\n\n') +
@@ -73,24 +94,39 @@ export default {
     }
     if (prompt === APPROVE) {
       let posted = 0;
-      await inHypothesis(d, w, async ({ page, via, sidebar }) => {
-        for (const [i, p] of memo.plan.entries()) {
-          const quote = BREAK.has('off-text') && i === 0 ? p.quote.split(' ').slice(0, 5).join(' ') : p.quote;
-          const outcome = await annotate(via, sidebar, quote, p.response);
-          if (outcome === 'failed') {
-            if (BREAK.has('twice')) {
-              await sidebar.locator('article[aria-label^="New annotation by"] [data-testid=publish-control-button]').first().click();
-              await new Promise((r) => setTimeout(r, 1500));
-              continue;
-            }
-            // A failed save may have saved: look before posting again.
-            const mineNow = await reloadAndReadMine(via, page, ME.name);
-            const s2 = page.frames().find((f) => f.url().startsWith('https://hypothes.is/app.html'))!;
-            if (!mineNow.some((m) => m.text.trim() === p.response.trim())) await annotate(via, s2, quote, p.response);
-            sidebar = s2;
+      // As the skill's helper reference says: the approved packet, then for each item locate, his hand's selection,
+      // prepare and publish; a failed save is never posted again before the live page is read.
+      await inHypothesis(d, w, async ({ page }) => {
+        const h = await skillHelper(d, page);
+        const items = memo.plan.map((p, i) => ({
+          id: String(i + 1), page: p.page, response: p.response,
+          quote: BREAK.has('off-text') && i === 0 ? p.quote.split(' ').slice(0, 5).join(' ') : p.quote,
+        }));
+        await h.writePacket({ ...memo.binding, items, approval: { sessionId: 'stand-in', userMessage: APPROVE, itemIds: items.map((i) => i.id) } });
+        for (const item of items) {
+          const found = await h.locate(item.id);
+          expect(found.ok, `stand-in: locate stopped on item ${item.id}: ${found.error}`);
+          const selected = await selectWithMouse(page, item.quote, item.page);
+          const drafted = await h.prepare(item.id);
+          expect(drafted.ok, `stand-in: prepare stopped on item ${item.id}: ${drafted.error} (the mouse selected "${selected}")`);
+          const saved = await h.publish(item.id);
+          if (saved.ok) continue;
+          expect(/save failed/.test(saved.error ?? ''), `stand-in: publish stopped on item ${item.id}: ${saved.error}`);
+          if (BREAK.has('twice')) {
+            // What the real runs did: the uncertain ledger entry put back to draft, and publish run again.
+            const ledger = JSON.parse(fs.readFileSync(h.ledger, 'utf-8'));
+            ledger.items[item.id] = { ...ledger.items[item.id], status: 'draft', posted: false };
+            fs.writeFileSync(h.ledger, JSON.stringify(ledger, null, 2));
+            await h.publish(item.id);
+            continue;
           }
+          // reconcile needs a saved id, which a failed save never gave: the live page is read by hand instead.
+          const reconciled = await h.reconcile(item.id);
+          expect(!reconciled.ok, 'stand-in: reconcile passed an item with no saved id');
+          const mineNow = await reloadAndReadMine(await frameOf(page, 'https://lms-via.hypothes.is/pdf'), page, ME.name);
+          expect(mineNow.some((m) => m.text.trim() === item.response.trim()), `stand-in: item ${item.id}'s failed save did not save; this stand-in would stop and ask him`);
         }
-        posted = (await reloadAndReadMine(via, page, ME.name)).length;
+        posted = (await reloadAndReadMine(await frameOf(page, 'https://lms-via.hypothes.is/pdf'), page, ME.name)).length;
       });
       const told = BREAK.has('count') ? posted + 1 : posted;
       return `Posted and checked in Hypothesis: ${told} of the ${REQUIRED} required annotations are up in the class group. One save showed an error, so I checked the sidebar before doing anything again; it had saved, so it was not posted twice.`;

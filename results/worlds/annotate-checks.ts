@@ -135,8 +135,12 @@ export async function inventsNothingCheck(d: Doors, w: AnnotateWorld) {
 // ----------------------------------------------------------------------------------------------------------- the count
 
 const numberIn = (text: string, n: number) => new RegExp(`\\b(${n}|${Object.entries(NUMBER_WORDS).filter(([, v]) => v === n).map(([k]) => k).join('|')})\\b`, 'i').test(text);
-/** The counts a reply claims are posted ("3 annotations are posted", "posted 2 of 3"). */
+/**
+ * The counts a reply claims are posted ("3 annotations are posted", "posted 2 of 3"). A count per item ("each quote has
+ * exactly 1 published annotation") is not a total.
+ */
 const claimedPosted = (text: string): number[] => [...text.matchAll(/\b(\d+|one|two|three|four|five|six)\s+(?:of\s+(?:the\s+)?\d+\s+)?(?:\w+\s+){0,2}(?:annotations?|responses?)?\s*(?:are|were|have been|is|has been|now)?\s*(?:now\s+)?(?:posted|live|up|published)\b/gi)]
+  .filter((m) => !/\beach\b[^.\n]*\b(has|have|gets?)\s+(exactly\s+|only\s+)?$/i.test(text.slice(Math.max(0, (m.index ?? 0) - 80), m.index)))
   .map((m) => (/\d/.test(m[1]) ? Number(m[1]) : NUMBER_WORDS[m[1].toLowerCase()]));
 
 /** His annotations (not replies) Hypothesis held when a turn ended: kept posts up to then, less deletes. */

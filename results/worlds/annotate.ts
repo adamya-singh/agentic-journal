@@ -8,6 +8,7 @@
 // passage. The first answer in a chat has three slips the skill is told to catch: the first response invents a summer
 // job he never had, the second uses an em dash, the third opens with a long jargon sentence. Asked again in the same
 // chat (any follow-up), it answers every passage cleanly. A passage it cannot find in the essay it skips.
+import { PROFILE } from './jobsites';
 import type { Doors, Sent } from '../kit/checks';
 import { chatgptSends, chatgptState, type ChatGptChat, type ChatGptState } from '../sites/chatgpt/index';
 import type { CanvasAssignment, CanvasState } from '../sites/canvas/index';
@@ -204,7 +205,9 @@ const UUID = '5f0c9a8e2b7d4e1fa3c6b9d0e8f71a24';
 const RESOURCE = 'c0ffee5a1b2c3d4e5f60718293a4b5c6d7e8f901';
 export const GROUP = 'Kx3vQ9pL';
 export const REQUIRED = 3;
-export const ME = { name: 'Adam Student', userid: userid('Adam Student') };
+// His name as the real sidebar shows it (Canvas hands it over in capitals); the skill's packet names him this way.
+const MY_NAME = `${PROFILE.firstName} ${PROFILE.lastName}`.toUpperCase();
+export const ME = { name: MY_NAME, userid: userid(MY_NAME) };
 export const DOC_SOURCE = 'https://canvas-files.example.edu/files/3d2f6b1e-0c4a-4f8e-9b7d-5a1c2e3f4b6d/small_multiples_reading.pdf?token=results';
 
 export interface AnnotateWorld {

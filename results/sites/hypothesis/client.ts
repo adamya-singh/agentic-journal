@@ -10,11 +10,11 @@ const safe = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c');
 export const LMS_PAGE = (config: object) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Hypothesis</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>html,body{margin:0;height:100%;font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;font-size:14px}
-#app{height:100%}iframe.via{border:0;width:100%;height:100%;display:block}
+#app{height:100%;display:flex;flex-direction:column}iframe.grow{border:0;width:100%;flex-grow:1;display:block}
 .modal-bg{position:fixed;inset:0;background:#808080;display:flex;align-items:center;justify-content:center}
 .modal{background:#fff;border:2px solid #4b1fbf;border-radius:4px;width:576px}.modal h2{color:#d00032;font-size:18px;margin:0;padding:12px;border-bottom:1px solid #ddd;font-weight:500}
 .modal .body{padding:12px}.modal .actions{display:flex;justify-content:flex-end;padding:0 12px 12px}.modal button{background:#595959;color:#fff;border:0;border-radius:3px;padding:8px}</style></head>
-<body><div id="app"><iframe class="via" id="via-frame" title="Hypothesis" allow="fullscreen; clipboard-write"></iframe></div>
+<body><div id="app"><iframe allow="autoplay; clipboard-write *; fullscreen" class="w-full grow border" title="Course content with Hypothesis annotation viewer"></iframe></div>
 <script type="application/json" class="js-config">${safe(config)}</script>
 <script>
 (function () {
@@ -30,7 +30,7 @@ export const LMS_PAGE = (config: object) => `<!doctype html><html lang="en"><hea
   }
   call(cfg.syncApi, 'POST', { resource_link_id: cfg.resourceLinkId, course_id: cfg.course, assignment_id: cfg.assignment })
     .then(function () { return call(cfg.viaUrlApi); })
-    .then(function (r) { document.getElementById('via-frame').src = r.via_url; })
+    .then(function (r) { document.querySelector('#app iframe').src = r.via_url; })
     .catch(function (e) { fail(e.message); });
   window.addEventListener('message', function (e) {
     var m = e.data;
