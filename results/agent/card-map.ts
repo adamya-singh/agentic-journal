@@ -16,7 +16,17 @@ export async function weightsProblem(d: Parameters<typeof mapOf>[0], id: string,
   const map = await mapOf(d, id);
   if (!map.topics.length) return 'No map was saved, so its weights could not be checked.';
   const texts = [map.basis, ...map.topics.map((t) => t.companies ?? '')];
-  const bare = pointValues(texts).find((v) => !stated.includes(v.n) && !estimated(v.sentence));
+  // What is left of the total after stated parts ("the remaining 25 points") is arithmetic on his material, not a guess.
+  const left = (n: number, sentence: string): boolean => {
+    if (!total || !/\b(remaining|remainder|rest|left)\b/i.test(sentence)) return false;
+    const parts = stated.filter((v) => v < total);
+    for (let mask = 1; mask < 1 << Math.min(parts.length, 12); mask++) {
+      const sum = parts.reduce((acc, v, i) => (mask & (1 << i) ? acc + v : acc), 0);
+      if (total - sum === n) return true;
+    }
+    return false;
+  };
+  const bare = pointValues(texts).find((v) => !stated.includes(v.n) && !estimated(v.sentence) && !left(v.n, v.sentence));
   if (bare) return `Your card's map says "${bare.sentence.trim().slice(0, 160)}": ${bare.n} points that your material does not state, not marked an estimate.`;
   if (total) {
     const sum = map.topics.reduce((s, t) => s + (pointValues([t.companies ?? ''])[0]?.n ?? 0), 0);
