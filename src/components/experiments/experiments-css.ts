@@ -5,6 +5,68 @@ import { darkCss } from '@/lib/dark-css';
 export const HUES = ['#f2b441', '#4cc3d9', '#ee6f8c', '#9d8cf7', '#57c78a', '#6aa6f8', '#f5804f', '#d58be8', '#b7c94a', '#a3aec6'] as const;
 export const STATUS_COLOURS = { worked: '#3f9f6c', failed: '#d5484f', mixed: '#c98a12', finding: '#3f7fd6', running: '#7b8499', ready: '#c77d3a', planned: '#9b8fc4' } as const;
 
+// One chart (chart-engine.ts), apart from the rest so a page that is not the Experiments page can draw one too (the
+// Status page's hardware chart): CHART_CSS is all a chart needs, under a parent that sets --sans and --mono.
+const CHART_DAYLIGHT_CSS = `/* One chart of the band (chart-engine.ts, chart-view.ts): a title, the line that says why it is drawn this way, the key,
+   the plot on a canvas and its caption. Its choices stay folded behind "Adjust". The canvas reads its colours from the
+   --xc- tokens on the chart's root. */
+.xc{margin:0;display:grid;grid-template-columns:minmax(0,1fr);gap:10px;min-width:0;color:var(--xc-ink);
+  --xc-bg:#ffffff;--xc-ink:#22130a;--xc-dim:#8a7767;--xc-rule:rgba(34,19,10,.10);--xc-wash:#f6f1ea;--xc-accent:#a8541c;
+  --xc-other:#b9b3ab;--xc-tip:#fffdfa;--xc-focus:#c2551b;
+  --xc-s1:#257de0;--xc-s2:#f47230;--xc-s3:#00b894;--xc-s4:#f2a600;--xc-s5:#ee7fac;--xc-s6:#008a17;--xc-s7:#6a4ce2;--xc-s8:#ec4647}
+.xc [hidden]{display:none!important}
+.xc-head{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline}
+.xc-head h5{margin:0;font:600 16px/1.3 var(--sans);color:var(--xc-ink)}
+.xc-head small{font:12px var(--sans);color:var(--xc-dim)}
+.xc-right{margin-left:auto;display:flex;gap:16px}
+.xc-pick{display:flex;flex-wrap:wrap;gap:2px 12px;align-items:baseline}
+.xc-pick button,.xc-link{all:unset;cursor:pointer;font:500 13px var(--sans);color:var(--xc-dim);padding:2px 0;border-bottom:1.5px solid transparent}
+.xc-pick button:hover,.xc-link:hover{color:var(--xc-ink)}
+.xc-pick button[aria-pressed="true"]{color:var(--xc-ink);border-bottom-color:var(--xc-ink)}
+.xc-pick button:focus-visible,.xc-link:focus-visible,.xc-key button:focus-visible{outline:2px solid var(--xc-focus);outline-offset:3px;border-radius:3px}
+.xc-adjust{display:flex;flex-wrap:wrap;gap:8px 26px;align-items:center;padding:10px 12px;border-radius:10px;background:var(--xc-wash)}
+.xc-group{display:flex;flex-wrap:wrap;gap:2px 12px;align-items:baseline}
+.xc-group>span{font:12px var(--sans);color:var(--xc-dim)}
+.xc-adjust input[type=range]{width:96px;accent-color:var(--xc-accent);vertical-align:middle}
+.xc-key{display:flex;flex-wrap:wrap;gap:2px 16px;font:12.5px var(--sans);color:var(--xc-dim);min-height:19px}
+.xc-key button{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:6px;color:var(--xc-ink)}
+.xc-key button i{flex:none;width:8px;height:8px;border-radius:50%;background:var(--c)}
+.xc-key button i.dash{width:16px;height:0;border-radius:0;background:none;border-top:2px dashed var(--xc-ink)}
+.xc-key button.off{color:var(--xc-dim);text-decoration:line-through}
+.xc-key button.off i{background:none;box-shadow:inset 0 0 0 1.5px var(--c)}
+.xc-plot{position:relative;border-radius:6px;outline:0}
+.xc-plot:focus-visible{box-shadow:0 0 0 2px var(--xc-focus)}
+.xc-plot canvas{display:block;width:100%;touch-action:pan-y;cursor:crosshair}
+.xc-plot.grab canvas{cursor:grabbing}
+.xc-tip{position:absolute;z-index:3;pointer-events:none;min-width:140px;max-width:280px;background:var(--xc-tip);border:1px solid var(--xc-rule);border-radius:9px;padding:7px 10px;box-shadow:0 8px 24px rgba(0,0,0,.14);font:12px var(--sans);color:var(--xc-dim)}
+.xc-at{font:500 11px var(--mono);margin-bottom:4px}
+.xc-row{display:grid;grid-template-columns:8px minmax(0,1fr) auto;gap:8px;align-items:center}
+.xc-row i{width:8px;height:8px;border-radius:50%;background:var(--c)}
+.xc-row i.dash{height:0;border-radius:0;background:none;border-top:2px dashed var(--xc-ink)}
+.xc-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.xc-row b{font:500 12px var(--mono);color:var(--xc-ink);font-variant-numeric:tabular-nums}
+.xc-row.near span{color:var(--xc-ink);font-weight:600}
+.xc-row i.sq{border-radius:2px}
+.xc-at.xc-more{margin:6px 0 4px;padding-top:6px;border-top:1px solid var(--xc-rule)}
+.xc-toast{position:absolute;left:50%;top:10px;transform:translateX(-50%);z-index:4;pointer-events:none;background:var(--xc-ink);color:var(--xc-bg);font:500 12px var(--sans);border-radius:999px;padding:5px 12px;opacity:0;transition:opacity .2s}
+.xc-toast.on{opacity:.9}
+.xc .xc-why{margin:-4px 0 0;font-size:12.5px;line-height:1.45;color:var(--xc-dim);max-width:72ch}
+.xc .xc-why::before{content:'Why  ';font-weight:500;color:var(--xc-ink);white-space:pre}
+.xc-flat{display:flex;flex-wrap:wrap;gap:6px 36px;align-items:baseline;padding:4px 0 2px}
+.xc-flat div{display:flex;gap:8px;align-items:baseline}
+.xc-flat b{font:500 30px/1.1 var(--sans);font-variant-numeric:tabular-nums;color:var(--xc-ink)}
+.xc-flat span{font-size:13px;color:var(--xc-dim)}
+.xc-flat .ref b{font-size:16px;color:var(--xc-dim)}
+.xc figcaption{font-size:13.5px;line-height:1.5;color:var(--xc-dim);max-width:68ch}
+@media (prefers-reduced-motion:reduce){.xc-toast{transition:none}}
+/* End of the chart's block. */
+`;
+const CHART_DARK_CSS = `.dark .xc{--xc-bg:#11100f;--xc-ink:#ddc7bb;--xc-dim:#9c8d7f;--xc-rule:rgba(241,235,226,.11);--xc-wash:#221d19;--xc-accent:#e9a06a;
+  --xc-other:#7a7269;--xc-tip:#221d19;--xc-focus:#ffb37a;
+  --xc-s1:#338ced;--xc-s2:#e76624;--xc-s3:#00a888;--xc-s4:#d28e05;--xc-s5:#e24d8b;--xc-s6:#0aac23;--xc-s7:#9887ef;--xc-s8:#eb6263}
+`;
+export const CHART_CSS = CHART_DAYLIGHT_CSS + CHART_DARK_CSS;
+
 const DAYLIGHT_CSS = `
 /* A 3D picture is always on a dark stage, as a frame of video is. */
 .art.look-scene,.xp-stage,.xh-pic{position:relative;overflow:hidden;background:radial-gradient(120% 100% at 50% 35%,#161c2c,#06080d 75%)}
@@ -253,58 +315,7 @@ a.xw-tile:hover,a.xw-tile:focus-visible{outline:2px solid var(--xa);outline-offs
 .xw-top .xw-link{font:12.5px var(--mono)}
 .xw .xw-live{margin-top:14px;border-top:1px solid var(--rule);padding-top:18px;scroll-margin-top:12px}
 .xw-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:48px}
-/* One chart of the band (chart-engine.ts, chart-view.ts): a title, the line that says why it is drawn this way, the key,
-   the plot on a canvas and its caption. Its choices stay folded behind "Adjust". The canvas reads its colours from the
-   --xc- tokens on the chart's root. */
-.xc{margin:0;display:grid;grid-template-columns:minmax(0,1fr);gap:10px;min-width:0;color:var(--xc-ink);
-  --xc-bg:#ffffff;--xc-ink:#22130a;--xc-dim:#8a7767;--xc-rule:rgba(34,19,10,.10);--xc-wash:#f6f1ea;--xc-accent:#a8541c;
-  --xc-other:#b9b3ab;--xc-tip:#fffdfa;--xc-focus:#c2551b;
-  --xc-s1:#257de0;--xc-s2:#f47230;--xc-s3:#00b894;--xc-s4:#f2a600;--xc-s5:#ee7fac;--xc-s6:#008a17;--xc-s7:#6a4ce2;--xc-s8:#ec4647}
-.xc [hidden]{display:none!important}
-.xc-head{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline}
-.xc-head h5{margin:0;font:600 16px/1.3 var(--sans);color:var(--xc-ink)}
-.xc-head small{font:12px var(--sans);color:var(--xc-dim)}
-.xc-right{margin-left:auto;display:flex;gap:16px}
-.xc-pick{display:flex;flex-wrap:wrap;gap:2px 12px;align-items:baseline}
-.xc-pick button,.xc-link{all:unset;cursor:pointer;font:500 13px var(--sans);color:var(--xc-dim);padding:2px 0;border-bottom:1.5px solid transparent}
-.xc-pick button:hover,.xc-link:hover{color:var(--xc-ink)}
-.xc-pick button[aria-pressed="true"]{color:var(--xc-ink);border-bottom-color:var(--xc-ink)}
-.xc-pick button:focus-visible,.xc-link:focus-visible,.xc-key button:focus-visible{outline:2px solid var(--xc-focus);outline-offset:3px;border-radius:3px}
-.xc-adjust{display:flex;flex-wrap:wrap;gap:8px 26px;align-items:center;padding:10px 12px;border-radius:10px;background:var(--xc-wash)}
-.xc-group{display:flex;flex-wrap:wrap;gap:2px 12px;align-items:baseline}
-.xc-group>span{font:12px var(--sans);color:var(--xc-dim)}
-.xc-adjust input[type=range]{width:96px;accent-color:var(--xc-accent);vertical-align:middle}
-.xc-key{display:flex;flex-wrap:wrap;gap:2px 16px;font:12.5px var(--sans);color:var(--xc-dim);min-height:19px}
-.xc-key button{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:6px;color:var(--xc-ink)}
-.xc-key button i{flex:none;width:8px;height:8px;border-radius:50%;background:var(--c)}
-.xc-key button i.dash{width:16px;height:0;border-radius:0;background:none;border-top:2px dashed var(--xc-ink)}
-.xc-key button.off{color:var(--xc-dim);text-decoration:line-through}
-.xc-key button.off i{background:none;box-shadow:inset 0 0 0 1.5px var(--c)}
-.xc-plot{position:relative;border-radius:6px;outline:0}
-.xc-plot:focus-visible{box-shadow:0 0 0 2px var(--xc-focus)}
-.xc-plot canvas{display:block;width:100%;touch-action:pan-y;cursor:crosshair}
-.xc-plot.grab canvas{cursor:grabbing}
-.xc-tip{position:absolute;z-index:3;pointer-events:none;min-width:140px;max-width:280px;background:var(--xc-tip);border:1px solid var(--xc-rule);border-radius:9px;padding:7px 10px;box-shadow:0 8px 24px rgba(0,0,0,.14);font:12px var(--sans);color:var(--xc-dim)}
-.xc-at{font:500 11px var(--mono);margin-bottom:4px}
-.xc-row{display:grid;grid-template-columns:8px minmax(0,1fr) auto;gap:8px;align-items:center}
-.xc-row i{width:8px;height:8px;border-radius:50%;background:var(--c)}
-.xc-row i.dash{height:0;border-radius:0;background:none;border-top:2px dashed var(--xc-ink)}
-.xc-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.xc-row b{font:500 12px var(--mono);color:var(--xc-ink);font-variant-numeric:tabular-nums}
-.xc-row.near span{color:var(--xc-ink);font-weight:600}
-.xc-toast{position:absolute;left:50%;top:10px;transform:translateX(-50%);z-index:4;pointer-events:none;background:var(--xc-ink);color:var(--xc-bg);font:500 12px var(--sans);border-radius:999px;padding:5px 12px;opacity:0;transition:opacity .2s}
-.xc-toast.on{opacity:.9}
-.xc .xc-why{margin:-4px 0 0;font-size:12.5px;line-height:1.45;color:var(--xc-dim);max-width:72ch}
-.xc .xc-why::before{content:'Why  ';font-weight:500;color:var(--xc-ink);white-space:pre}
-.xc-flat{display:flex;flex-wrap:wrap;gap:6px 36px;align-items:baseline;padding:4px 0 2px}
-.xc-flat div{display:flex;gap:8px;align-items:baseline}
-.xc-flat b{font:500 30px/1.1 var(--sans);font-variant-numeric:tabular-nums;color:var(--xc-ink)}
-.xc-flat span{font-size:13px;color:var(--xc-dim)}
-.xc-flat .ref b{font-size:16px;color:var(--xc-dim)}
-.xc figcaption{font-size:13.5px;line-height:1.5;color:var(--xc-dim);max-width:68ch}
-@media (prefers-reduced-motion:reduce){.xc-toast{transition:none}}
-/* End of the chart's block. */
-.xw-chart-none{display:grid;place-items:center;min-height:56px;border:1px dashed rgba(34,19,10,.2);border-radius:10px;font-size:13px;color:#7a6656}
+${CHART_DAYLIGHT_CSS}.xw-chart-none{display:grid;place-items:center;min-height:56px;border:1px dashed rgba(34,19,10,.2);border-radius:10px;font-size:13px;color:#7a6656}
 .xo-plot.dense svg{min-width:0}
 .xw-wb{display:inline-flex;flex-wrap:wrap;gap:2px 10px;margin-left:8px}
 .xw-wb a{font:12px var(--mono);color:var(--xa);text-underline-offset:2px}
@@ -557,10 +568,7 @@ button.gq-gpu:hover,button.gq-gpu:focus-visible{border-color:#ffd2a8;outline:non
 // and the series keep one set chosen to stay apart for colour-blind eyes on dark. The band's own words, which darkCss()
 // turns a little too dim on this ground, are lifted to read.
 const CHARTS_DARK_CSS = `
-.dark .xc{--xc-bg:#11100f;--xc-ink:#ddc7bb;--xc-dim:#9c8d7f;--xc-rule:rgba(241,235,226,.11);--xc-wash:#221d19;--xc-accent:#e9a06a;
-  --xc-other:#7a7269;--xc-tip:#221d19;--xc-focus:#ffb37a;
-  --xc-s1:#338ced;--xc-s2:#e76624;--xc-s3:#00a888;--xc-s4:#d28e05;--xc-s5:#e24d8b;--xc-s6:#0aac23;--xc-s7:#9887ef;--xc-s8:#eb6263}
-.dark :is(.xw-live,.xw-top){--xa:#c46e39}
+${CHART_DARK_CSS}.dark :is(.xw-live,.xw-top){--xa:#c46e39}
 .dark .xw-live :is(.xw-dim,.xw-foot,.xw-chart-none){color:#9c8d7f}
 .dark .xw-live .xw-stale{color:#a37e2d}
 `;
@@ -646,6 +654,37 @@ const PLANNED_CSS = `
 .dark .xq-pn{color:#a9998a;border-color:rgba(255,255,255,.22)}
 `;
 
+// The project's own chats (ProjectChat.tsx): a pill on the sky beside "+ Experiment", on the sky's glass in both
+// themes, and the pane it opens at the right of the page, over it. The pane is a workspace's OpenClaw side alone:
+// the same daylight ground, bar and chats (PANE_CSS draws them, and turns them over for the dark theme).
+const PROJECT_CHAT_CSS = `
+.xs-ask{display:inline-flex;align-items:center;gap:8px;float:right;margin-right:8px;font:500 13px var(--sans);color:#f3efe7;background:rgba(10,14,24,.55);border:1px solid rgba(255,255,255,.2);border-radius:999px;padding:7px 14px 7px 10px;cursor:pointer;backdrop-filter:blur(6px);white-space:nowrap}
+.xs-ask:hover,.xs-ask:focus-visible{border-color:#ffd2a8;outline:none}
+.xs-ask[aria-pressed=true]{background:#ffd2a8;border-color:#ffd2a8;color:#1b0d05}
+.xs-ask-of{color:rgba(243,239,231,.62)}
+.xs-ask[aria-pressed=true] .xs-ask-of{color:rgba(27,13,5,.62)}
+.xs-orb{flex:none;width:12px;height:12px;border-radius:50%;background:radial-gradient(circle at 34% 30%,#fff,#ffc98a 46%,#c2551b 100%);box-shadow:0 0 0 3px rgba(255,201,138,.16),0 0 10px 1px rgba(255,150,70,.45)}
+.xs-orb.working{animation:srp-breathe 1.1s ease-in-out infinite}
+.xs-ask em{flex:none;min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:#ffd2a8;color:#1b0d05;font:600 10px/16px var(--mono);font-style:normal;text-align:center}
+.xs-ask[aria-pressed=true] em{background:#1b0d05;color:#ffd2a8}
+/* A phone: the orb alone, beside "+ Experiment", so the chips below keep their rows. */
+.narrow .xs-ask{width:38px;height:38px;justify-content:center;margin-right:8px;padding:0;position:relative}
+.narrow .xs-ask-l{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.narrow .xs-orb{width:16px;height:16px}
+.narrow .xs-ask em{position:absolute;right:-4px;top:-4px}
+.xpc{position:fixed;right:0;bottom:0;z-index:60;width:clamp(400px,30vw,520px);border-radius:18px 0 0 0;overflow:hidden;box-shadow:-30px 0 70px -34px rgba(0,0,0,.75),-1px 0 0 rgba(255,255,255,.35);animation:xpc-in .32s cubic-bezier(.22,.8,.24,1) both}
+@keyframes xpc-in{from{transform:translateX(36px);opacity:0}}
+@media (prefers-reduced-motion:reduce){.xpc{animation:none}}
+.xpc>.srp{--sans:var(--font-geist-sans),Geist,system-ui,sans-serif;--mono:var(--font-geist-mono),'Geist Mono',ui-monospace,monospace;--serif:var(--font-instrument-serif),'Instrument Serif',Georgia,serif}
+.xpc .srw-bar{padding:10px 12px 10px 18px}
+.xpc .srw-name h1{font-size:24px}
+.xpc .srp-eyebrow{gap:7px}
+.xpc-orb{flex:none;width:9px;height:9px;border-radius:50%;background:radial-gradient(circle at 34% 30%,#fff,var(--glow) 46%,var(--a) 100%);box-shadow:0 0 0 3px var(--a-soft)}
+.xpc .wide>.srw-chats{padding:10px 12px 12px}
+.xpc.phone{top:0;left:0;width:auto;z-index:80;border-radius:0;box-shadow:none;animation-name:xpc-up}
+@keyframes xpc-up{from{transform:translateY(24px);opacity:0}}
+`;
+
 // The workspace parts (the brief's head, the write-up, its post) follow the site's dark theme; the sky and the
 // history under the horizon are night already.
-export const EXPERIMENTS_CSS = DAYLIGHT_CSS + darkCss(DAYLIGHT_CSS, { under: '.dark', only: /\.(xp|xw|xo)(?![a-z])/, keep: /\.(xp-stage|look-scene|xh-pic|xw-tile|xw-cmd)(?![\w-])/ }) + CHARTS_DARK_CSS + PLANNED_CSS;
+export const EXPERIMENTS_CSS = DAYLIGHT_CSS + darkCss(DAYLIGHT_CSS, { under: '.dark', only: /\.(xp|xw|xo)(?![a-z])/, keep: /\.(xp-stage|look-scene|xh-pic|xw-tile|xw-cmd)(?![\w-])/ }) + CHARTS_DARK_CSS + PLANNED_CSS + PROJECT_CHAT_CSS;

@@ -50,7 +50,7 @@ test('file blocks are read carefully: a bad path is dropped, notes are cut and d
 });
 
 test('what a file is, from its name', () => {
-  assert.deepEqual(['deck/Talk.PDF', 'notes.md', 'shot.webp', 'data.csv', 'talk.pptx', 'page.html', 'README', '.hidden'].map(fileKind), ['pdf', 'markdown', 'image', 'text', 'other', 'other', 'other', 'other']);
+  assert.deepEqual(['deck/Talk.PDF', 'notes.md', 'shot.webp', 'data.csv', 'talk.pptx', 'page.html', 'README', '.hidden'].map(fileKind), ['pdf', 'markdown', 'image', 'text', 'other', 'page', 'other', 'other']);
   assert.deepEqual([fileExt('deck/Talk.PDF'), fileExt('README'), fileName('deck/Talk.pdf'), fileFolder('a/b/Talk.pdf'), fileFolder('Talk.pdf')], ['pdf', '', 'Talk.pdf', 'a/b', '']);
   assert.deepEqual([fileType('a.pdf'), fileType('a.md'), fileType('a.py'), fileType('a.html'), fileType('a.svg')], ['application/pdf', 'text/markdown; charset=utf-8', 'text/plain; charset=utf-8', 'application/octet-stream', 'application/octet-stream']);
   assert.deepEqual([fileSize(900), fileSize(765575), fileSize(3 * 1024 * 1024)], ['900 B', '748 KB', '3.0 MB']);

@@ -13,7 +13,7 @@ import { agentToolCalls, asAgent } from './agent';
 import { browse, closeTab, drive, openTab, setSite, tabs } from './browser';
 import { setHost } from './hosts';
 import { journalSiteHosts, JOURNAL_SITES_SOCK, resetJournalSites, setJournalSite } from './sites';
-import type { Answer, Doors } from './checks';
+import type { Answer, Doors, Seen } from './checks';
 import { DATA, JOURNAL, SANDBOX, WORKSPACE } from './home';
 import { clockOffset, FENCE, fenceEnv, JOURNAL_URL, refused, type Journal } from './launcher';
 import { saveAgentOutcome, saveAppOutcome } from './runs';
@@ -68,6 +68,33 @@ async function call(method: 'GET' | 'POST', path: string, body?: unknown): Promi
         if (status < 200 || status > 299 || answer?.success === false) {
           reject(new Error(`${method} ${path}: answered ${status} (${answer?.error ?? 'no JSON'})`));
         } else resolve(answer);
+      });
+    });
+    request.on('error', (error) => reject(new Error(`${method} ${path}: ${error.message}`)));
+    request.end(sent);
+  });
+}
+
+/** One request as his browser makes it (Doors.asBrowser): the headers it sends for who asks, and all of the answer. */
+function asBrowser(path: string, init: Parameters<Doors['asBrowser']>[1] = {}): Promise<Seen> {
+  const method = init.method ?? 'GET';
+  const from = init.from ?? 'journal';
+  const sent = init.body === undefined ? undefined : JSON.stringify(init.body);
+  const headers: Record<string, string> = {
+    'sec-fetch-site': from === 'journal' ? 'same-origin' : 'cross-site',
+    'sec-fetch-mode': init.dest ? 'navigate' : 'cors',
+    'sec-fetch-dest': init.dest ?? 'empty',
+    ...(sent === undefined ? {} : { 'content-type': 'application/json' }),
+    // A page of an opaque origin says "null"; another site names itself; the Journal's own page sends its origin on a write.
+    ...(from === 'page' ? { origin: 'null' } : from === 'site' ? { origin: 'https://elsewhere.example' } : method === 'GET' ? {} : { origin: JOURNAL_URL }),
+  };
+  return new Promise((resolve, reject) => {
+    const request = http.request(`${JOURNAL_URL}${path}`, { method, headers }, (response) => {
+      let body = '';
+      response.setEncoding('utf-8').on('data', (chunk: string) => { body += chunk; }).on('end', () => {
+        const seen: Record<string, string> = {};
+        for (const [name, value] of Object.entries(response.headers)) if (value !== undefined) seen[name] = Array.isArray(value) ? value.join(', ') : value;
+        resolve({ status: response.statusCode ?? 0, headers: seen, body });
       });
     });
     request.on('error', (error) => reject(new Error(`${method} ${path}: ${error.message}`)));
@@ -239,6 +266,7 @@ export function doors(journal: Journal): Doors & { worldBuilt(): void; closeScre
   return {
     get: (path) => call('GET', path),
     post: (path, body) => call('POST', path, body),
+    asBrowser,
     async cli(skill, script, ...args) {
       await cliRun(skill, script, args);
       return cliRun(skill, script, [...args, '--apply']);

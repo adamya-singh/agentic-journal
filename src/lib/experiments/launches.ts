@@ -73,7 +73,16 @@ export interface MonitorSeries { run: string; metric: string; points: [number, n
 export type MonitorChart = LiveChart & {
   series: { name: string; run: string; metric: string; points: [number, number][] }[];
   base?: { label: string; series: { name: string; points: [number, number][] }[] };
+  clock?: ChartClock;
 };
+/**
+ * A chart against the clock instead of training steps (the Status page's hardware chart): x is a time in seconds.
+ * It is drawn as it is (a linear axis, nothing averaged), its ticks and the step pointed at read as times, `unit`
+ * follows every value, a line breaks where two points are more than `gap` seconds apart, `why` is its "Why" line,
+ * `events` are moments marked with an upright dotted line and a word, and `span` is the stretch it shows until moved
+ * (its points may begin later).
+ */
+export interface ChartClock { unit: string; gap: number; why: string; events: { x: number; label: string }[]; span: [number, number] }
 /** The jobs of a launch as the task spooler lists them. `analysis` is 'gone' when the list no longer has it. */
 export interface LaunchJobs { total: number; done: number; failed: number; failedLabels: string[]; analysis: 'waiting' | 'running' | 'done' | 'failed' | 'gone' }
 export interface MonitorView {

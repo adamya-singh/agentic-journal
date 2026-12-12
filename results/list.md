@@ -54,6 +54,9 @@ To turn a result's test off, put `  - disabled YYYY-MM-DD: why` (indented, the d
 - `tasks.work-tab-kept` What I type in a task's Work tab is still there after a reload, a chat's change, a brief refill or a merge.
 - `tasks.workspace-model` The model and effort I pick in a task chat are used for its next turn.
 - `tasks.workspace-zoom` Zooming a workspace tab zooms only that tab.
+- `tasks.page-tab` A page a chat makes for me opens as a tab I can use, and what I fill in is still there after a reload.
+- `tasks.page-fenced` A page in a tab cannot read or change anything else in the Journal, or send anything out.
+- `tasks.page-read` When I ask a task chat about a page I filled in, it has what I filled in.
 - `tasks.merge-combine` A merged task keeps every fact, link and Canvas assignment of both tasks, their chats and work, and adds nothing that was in neither.
 - `tasks.project` Related tasks I group show as one project with one timeline.
 - `tasks.agent-project` A project the agent makes is named to me and never holds a single task or a job.
@@ -353,6 +356,7 @@ To turn a result's test off, put `  - disabled YYYY-MM-DD: why` (indented, the d
 - `media.tbpn` The TBPN page plays my oldest unfinished episode from the last 60 days.
 - `media.layout` On Media nothing overlaps.
 - `media.playback` A library title plays directly, with subtitles.
+- `media.subtitles-text` Nothing on disk plays with picture subtitles on the PS4: a download whose English subtitles are pictures gets English text subtitles as its default.
 - `media.drive-gone` When the media drive disappears the downloads stop, and they come back with it.
 - `media.bookmarks-sync` My X bookmarks have synced in the last few days.
 - `media.bookmarks-keep-old` A bookmark import keeps the folder's older posts.
@@ -389,6 +393,7 @@ To turn a result's test off, put `  - disabled YYYY-MM-DD: why` (indented, the d
 - `exp.launch` Send starts the experiment once and shows the training machine's real answer.
 - `exp.writeup-approve` A research-log entry is shown to me in full and committed only after I approve it.
 - `exp.writeup-facts` Every number in an experiment's write-up matches that experiment's own record.
+- `exp.project-chat` On a project's Experiments page I can open an OpenClaw chat with the whole project, and it is told that project's experiments, planned ones, GPU line and my notes.
 
 ## System
 

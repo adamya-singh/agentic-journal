@@ -167,6 +167,37 @@ gone when one starts, and that API calls send the key (the routes take "P13" too
 experiment gets its number when it starts, how to change one or plan a new one, and as much of each one's details
 ("- P13: …") as fits in the 1,500 characters a chat's first turn carries.
 
+### Asking OpenClaw about the whole project
+
+On the sky, left of "+ Experiment", a quiet pill says **Ask OpenClaw about this project** (on a phone, its orb alone).
+It opens the project's own chats with OpenClaw (`ProjectChat.tsx`): only the chats a workspace has (the list, one chat
+open, the composer with its model and thinking pickers: `ChatsPanel`, `useTaskChats` and `ChatComposer` of
+`WorkspaceChats.tsx`), in a pane at the right of the page, over it, under the site's header and the window's height
+once the page is scrolled; on a phone the pane is the whole screen. The page stays as it is and usable beside it.
+✕, Escape (a field gives Escape up first, so a draft is never lost to it) or the pill again close it; opening an
+experiment's, the Planned or the GPU's workspace closes it, as showing another project does (each project's chats are
+their own: the pill and pane are keyed by the project, so nothing of one is carried to the next). While OpenClaw
+answers the orb breathes; while an answer waits on him the pill shows how many. The panel says "this project" where a
+task's says "this task" (`ChatsPanel`'s `subject`), and offers project questions to start with.
+
+The chats are kept like the Planned box's, under an id in no record: `exp-project` for SO-ARM-101 and
+`exp-<project>-project` for another (`exp-qwen-project`; `projectChatId` and `projectChatOf` in `types.ts`), so no
+project's id can be `project`. `experimentRef` and `experimentBrief` in `lib/experiments/brief.ts` know it, so the chat
+route, its stores, the model picks and the history sync take it as they take the Planned box's. It has no Work or tabs:
+the chat route tells it nothing about a workspace.
+
+A chat there is told the whole project in its first turn (`projectBrief`): the project and its checkout; each
+direction with how many ran, are running and are planned, and whether it is on the sky; how many experiments ran
+(their numbers, how many run, new results he has not reviewed, flagged); every one that ran as "81 · Dec 9 · direction
+· outcome: question → answer", the running ones and new results first, then the newest, as many as fit in 4,500
+characters, the older ones counted with the calls that read them; every planned one as "P13: question (direction; key
+9013)" (the box's order, then the ones ready to queue), with what a P number is; the GPU's line (what is on it now and
+what of the project waits, from the server's last read of the queue when it is under ten minutes old, else the newest
+kept reading); the calls that read more (a write-up, charts, a launch plan, his notes, the queue, the GPU's history)
+and how to change or plan one; and, as its notes, his own notes on the project, newest first, as many as fit in the
+1,500 characters a first turn carries of notes. SO-ARM-101's first turn is about 9,000 characters. It reads only the
+Journal's own files: nothing of the project's checkout (Qwen's ChatGPT export is never read) beyond what the record says.
+
 ## Projects
 
 The page serves several projects, one at a time. Each is its own record: its directions, experiments, write-ups,
@@ -190,7 +221,7 @@ first project), and **Qwen Feature Playground** (id `qwen`), his LLM project on 
   `experiments/projects/<id>/`. `projectDir` in `lib/experiments/projects.ts` decides this for every part of the page.
 - **Workspace ids.** An SO-ARM-101 experiment keeps the id it always had, `exp-62`, so every chat, tab and piece of
   work kept before projects still opens. Another project's is `exp-<project>-<key>` (`exp-qwen-00`). `exp-gpu`
-  is still the GPU's, and `exp-planned` (`exp-<project>-planned`) a Planned box's. `workspaceId`,
+  is still the GPU's, `exp-planned` (`exp-<project>-planned`) a Planned box's and `exp-project` (`exp-<project>-project`) the project's own chats'. `workspaceId`,
   `experimentOfWorkspace`, `plannedWorkspaceId` and `plannedWorkspaceOf` in `lib/experiments/types.ts` make and read
   them.
 - **The `project` parameter.** Every route takes the project: as `?project=qwen` on a GET, as a `project` field in a
@@ -198,7 +229,7 @@ first project), and **Qwen Feature Playground** (id `qwen`), his LLM project on 
   experiment numbers or keys, work as they always did. A project there is none of is a 404 that says
   `There is no project "<id>".` `GET /api/experiments` answers with `projects` beside `data`: every project in
   order, `{id, name, count, running, fresh}` (`fresh` is how many new results wait). A new project is
-  `POST /api/experiments` `{op: 'add-project', name, root?}`: its id is its name as a slug (never `gpu` or `planned`: "Planned" becomes `planned-2`), a name
+  `POST /api/experiments` `{op: 'add-project', name, root?}`: its id is its name as a slug (never `gpu`, `planned` or `project`: "Planned" becomes `planned-2`), a name
   already used is refused, and the answer has the new id as `project` and its empty record as `data`.
 - **One GPU for every project.** The line "On the GPU" is the same whichever project shows. A place in it belongs to
   a project when its jobs' commands run in that project's checkout (the path is in the `tsp` command); then only

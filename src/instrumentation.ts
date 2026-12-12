@@ -26,6 +26,10 @@ export async function register(): Promise<void> {
     const { startGpuSampler } = await import('./lib/experiments/queue-read');
     startGpuSampler();
 
+    // The history of the machine the Journal runs on, for the Status page: a reading every minute.
+    const { startHardwareSampler } = await import('./lib/hardware/sampler');
+    startHardwareSampler();
+
     // OpenClaw's morning pass that keeps the Media feed stocked.
     const { ensureFeedCuratorCron } = await import('./lib/media/feed-cron');
     ensureFeedCuratorCron().catch((error) => console.error('Feed curator cron:', error));

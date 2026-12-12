@@ -3,7 +3,7 @@
 // task has, shown in OpenClaw's own browser. Nothing here is made up: a task with no files has no file surfaces,
 // and one with no links has no web surfaces until he pastes an address himself.
 // Pure: the page, the browser route and the tests share it.
-import { fileExt, fileName } from '@/lib/task-files';
+import { fileExt, fileKind, fileName } from '@/lib/task-files';
 
 export interface WorkSurface { id: 'work'; kind: 'work'; label: string }
 export interface WebSurface {
@@ -20,7 +20,7 @@ export interface FileSurface {
   block: string;                 // the id of the work's `file` block
   label: string;
   path: string;                  // inside OpenClaw's workspace folder
-  tag: string;                   // its extension: "pdf", "md"
+  tag: string;                   // its extension: "pdf", "md"; "page" for a page OpenClaw made
 }
 export type Surface = WorkSurface | WebSurface | FileSurface;
 
@@ -92,7 +92,7 @@ export function deriveSurfaces(input: SurfaceInputs): Surface[] {
   for (const link of input.links) add(link.href, link.label, link.kind === 'app' ? 'journal' : link.kind);
   for (const url of input.pasted ?? []) add(url, hostLabel(url), 'page', true);
   const files: FileSurface[] = (input.files ?? []).map((file) => ({
-    id: fileSurfaceId(file.id), kind: 'file', block: file.id, label: file.label?.trim() || fileName(file.path), path: file.path, tag: fileExt(file.path) || 'file',
+    id: fileSurfaceId(file.id), kind: 'file', block: file.id, label: file.label?.trim() || fileName(file.path), path: file.path, tag: fileKind(file.path) === 'page' ? 'page' : fileExt(file.path) || 'file',
   }));
   const work: WorkSurface[] = files.length > 0 && (input.work?.blocks ?? 0) === 0 ? [] : [{ id: 'work', kind: 'work', label: input.work?.title.trim() || 'Work' }];
   return [...files, ...work, ...web];

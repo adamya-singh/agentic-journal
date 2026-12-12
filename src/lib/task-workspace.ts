@@ -5,8 +5,12 @@
 // Pure: no filesystem. Server only (it hashes), so the page never imports it.
 import { workHash, type ResolvedWork, type WorkWriter } from '@/lib/hook-work';
 import { fileLimits, parseBlocks, workLimits, type WorkBlock } from '@/lib/shapes/work';
+import { fileKind, fileName } from '@/lib/task-files';
+import { pageStateLines, type PageStateRecord, type WorkspacePage } from '@/lib/task-page';
 import type { Surface } from '@/lib/task-surfaces';
 import type { ChatSurfaceRef } from '@/lib/task-chat';
+
+export type { WorkspacePage };
 
 export interface WorkspaceTab { label: string; url: string; tag: string; pasted: boolean }
 
@@ -22,10 +26,16 @@ export interface WorkspaceView {
     briefBlocks: WorkBlock[] | null;   // the brief's own newer blocks, when they differ from what the tab shows
   } | null;                            // null: nothing has been started in the Work tab
   tabs: WorkspaceTab[];                // the web pages of the workspace
+  pages: WorkspacePage[];              // the pages OpenClaw made (file blocks of .html files), with what he filled in on each
 }
 
-export function workspaceView(input: { taskId: string; title: string; work: ResolvedWork | null; surfaces: Surface[] }): WorkspaceView {
+export function workspaceView(input: { taskId: string; title: string; work: ResolvedWork | null; surfaces: Surface[]; pageStates?: Record<string, PageStateRecord> }): WorkspaceView {
   const { work } = input;
+  const pages = (work?.blocks ?? []).flatMap((block): WorkspacePage[] => {
+    if (block.kind !== 'file' || fileKind(block.path) !== 'page') return [];
+    const state = input.pageStates?.[block.id] ?? null;
+    return [{ block: block.id, path: block.path, label: block.label || fileName(block.path), state: state?.value ?? null, savedAt: state?.at ?? null, by: state?.by ?? null }];
+  });
   return {
     taskId: input.taskId,
     title: input.title,
@@ -33,10 +43,15 @@ export function workspaceView(input: { taskId: string; title: string; work: Reso
       ? { title: work.title, href: work.href, blocks: work.blocks, rev: work.rev, by: work.by, briefBlocks: work.newer }
       : null,
     tabs: input.surfaces.flatMap((s) => (s.kind === 'web' ? [{ label: s.label, url: s.url, tag: s.tag, pasted: s.pasted === true }] : [])),
+    pages,
   };
 }
 
-/** One value that changes whenever what the workspace holds changes: the blocks on show and the tabs. */
+/**
+ * One value that changes whenever what the workspace holds changes: the blocks on show and the tabs. Not what he
+ * fills in on a page: each answer he ticks would tell the chat the whole workspace again. A chat hears of a page's
+ * state when he is on that page (workspaceState).
+ */
 export function workspaceSignature(view: WorkspaceView): string {
   return workHash(JSON.stringify([view.work?.blocks ?? null, view.tabs.map((tab) => tab.url)]));
 }
@@ -66,8 +81,10 @@ export function workspaceApiHelp(taskId: string, origin = 'http://127.0.0.1:3000
     `{"taskId":"${taskId}","action":"remove-block","id":"<block id>"}`,
     `{"taskId":"${taskId}","action":"open-tab","url":"https://..."}  add a web page as a tab of the workspace`,
     `{"taskId":"${taskId}","action":"close-tab","url":"https://..."} take off a tab that was added (the task’s own links stay)`,
+    `{"taskId":"${taskId}","action":"page-state","id":"<file block id of a page>","state":{...}}  replace what he filled in on a page (put marks back, or reset when he asks); his state is under "pages" in the read`,
   ];
 }
+
 
 /** How the workspace works and how to read and change it. Said once per chat. */
 function workspaceRules(taskId: string): string[] {
@@ -80,20 +97,35 @@ function workspaceRules(taskId: string): string[] {
     'The answer is the workspace after the change; "problems" names anything that was dropped or cut, so read it. Keep what he wrote unless he asks you to change it: change the block you are working on ("block") rather than rewriting all of them, and keep a block’s id when you change it.',
     `Blocks, each {"kind":"...","id":"<short stable name>",...}, at most ${blocks}: doc (label?, body: markdown, at most ${body} characters) · checklist (label?, body: "- [ ]" / "- [x]" lines) · letter (to, subject, body) · problem (label?, prompt, given?, work) · fields (label?, items: [{label, value, needs?, hint?}]) · choices (prompt, options: [{title, detail?, points?}], picked?) · slides (items: [{title, body?, notes?}], at: the slide to show) · timer (label, seconds, steps?) · reading (title, by?, href?, excerpt?). A slide’s body and notes, a problem’s prompt and a field’s value hold at most ${text} characters each. No bracketed fill-in slots like [Insert quote]: write the real thing or leave the line open.`,
     `- file (path: inside ~/.openclaw/workspace, label?, notes?: what he will say, one string per page, at most ${fileLimits.note} characters each): a real file, shown as it is.`,
+    `A file block whose path ends in .html is a page of your own making (any HTML, CSS, JavaScript) run for him in a tab: right for something he DOES there (a practice exam to take, a quiz, a calculator, something to explore), not for something he only reads. Before you write one, read the rules: curl -s 'http://127.0.0.1:3000/api/tasks/workspace/page-help?id=${taskId}'`,
     'When the work is a file (a deck exported to PDF, a document to upload), the file is the work. Make or change the file itself in your workspace folder, keep its path, and have a "file" block for it: he then sees the real pages, and a file you write again is shown again within a few seconds. Do not copy a file’s content into slides, a doc or any other block, and remove a block that only repeats a file. What he will say on each page goes in the file block’s "notes", not in a second file he cannot see. Give the file’s full path in your answer and in the task’s Progress too.',
   ];
 }
 
+const ON_FILE = 'He is on the tab of this file';
+const ON_PAGE = 'He is on the tab of a page';
+
 const who = (by: WorkWriter | null) => (by === 'openclaw' ? 'last written by you, from a chat' : by === 'you' ? 'last written by him' : 'still as the brief started it');
+
+/** Where he is in the workspace, in words: the tab he is on and what "this" means there. */
+function whereLines(view: WorkspaceView, on: ChatSurfaceRef | null): string[] {
+  const file = on?.kind === 'file' ? view.work?.blocks.find((block) => block.kind === 'file' && block.id === on.block) : undefined;
+  const page = file ? view.pages.find((each) => each.block === file.id) : undefined;
+  if (on?.kind === 'web' && on.url) return [`He is on the tab of this page, open in your browser: ${on.label && on.label !== on.url ? `"${on.label}" ` : ''}${on.url} . When he says "this page", he means that tab: use your browser tool on it.`];
+  if (on?.kind === 'file' && file?.kind === 'file' && page) {
+    return [
+      `${ON_PAGE} you made, running in the tab: ~/.openclaw/workspace/${file.path} (file block "${file.id}"). When he says "this page" or "this", he means that page: to change it, rewrite the file itself and keep its path (what he filled in is kept apart from the file, and stays).`,
+      ...pageStateLines(page, `http://127.0.0.1:3000/api/tasks/workspace?id=${view.taskId}`),
+    ];
+  }
+  if (on?.kind === 'file' && file?.kind === 'file') return [`${ON_FILE}, shown as it is: ~/.openclaw/workspace/${file.path}${on.page ? `, page ${on.page}` : ''} (file block "${file.id}"). When he says "this page", "this slide" or "this", he means ${on.page ? 'that page of ' : ''}that file: change the file itself and keep its path.`];
+  if (view.work) return [`He is on the Work tab ("${view.work.title}"). When he says "this", "the slides", "the doc" or "the draft", he means what is in it.`];
+  return ['He is on the Work tab, and nothing has been started in it yet. A "write" starts it.'];
+}
 
 /** The workspace as it stands, in words and JSON. */
 function workspaceState(view: WorkspaceView, on: ChatSurfaceRef | null): string[] {
-  const lines: string[] = [];
-  const file = on?.kind === 'file' ? view.work?.blocks.find((block) => block.kind === 'file' && block.id === on.block) : undefined;
-  if (on?.kind === 'web' && on.url) lines.push(`He is on the tab of this page, open in your browser: ${on.label && on.label !== on.url ? `"${on.label}" ` : ''}${on.url} . When he says "this page", he means that tab: use your browser tool on it.`);
-  else if (on?.kind === 'file' && file?.kind === 'file') lines.push(`He is on the tab of this file, shown as it is: ~/.openclaw/workspace/${file.path}${on.page ? `, page ${on.page}` : ''} (file block "${file.id}"). When he says "this page", "this slide" or "this", he means ${on.page ? 'that page of ' : ''}that file: change the file itself and keep its path.`);
-  else if (view.work) lines.push(`He is on the Work tab ("${view.work.title}"). When he says "this", "the slides", "the doc" or "the draft", he means what is in it.`);
-  else lines.push('He is on the Work tab, and nothing has been started in it yet. A "write" starts it.');
+  const lines = whereLines(view, on);
   if (view.tabs.length > 0) lines.push('Web tabs:', ...view.tabs.map((tab) => `- ${tab.label}: ${tab.url}${tab.pasted ? ' (added)' : ''}`));
   if (view.work) {
     lines.push(`Work tab blocks now (version ${view.work.rev}, ${who(view.work.by)}):`, JSON.stringify(view.work.blocks));
@@ -105,16 +137,18 @@ function workspaceState(view: WorkspaceView, on: ChatSurfaceRef | null): string[
 /**
  * What goes in front of a chat turn about the workspace. `tell` is how much: 'rules' the first time a chat hears
  * of the workspace (how it works, then how it stands), 'state' when it has changed since the chat's last turn,
- * 'where' when nothing changed (only the tab he is on, when that is a web page).
+ * 'where' when nothing changed (only the tab he is on, when that is a web page, a file or a page OpenClaw made, and
+ * for a page what he has filled in on it).
  */
 export function workspaceBrief(view: WorkspaceView, tell: 'rules' | 'state' | 'where', on: ChatSurfaceRef | null): string {
   if (tell === 'where') {
+    const unchanged = `${WORKSPACE_MARK}: nothing in it changed since your last turn.`;
     if (on?.kind === 'file') {
-      const here = workspaceState({ ...view, tabs: [] }, on)[0] ?? '';
-      return here.startsWith('He is on the tab of this file') ? `${WORKSPACE_MARK}: nothing in it changed since your last turn. ${here}]` : '';
+      const here = whereLines(view, on);
+      return here[0]?.startsWith(ON_PAGE) || here[0]?.startsWith(ON_FILE) ? `${unchanged} ${here.join('\n')}]` : '';
     }
     if (on?.kind !== 'web' || !on.url) return '';
-    return `${WORKSPACE_MARK}: nothing in it changed since your last turn. ${workspaceState({ ...view, work: null, tabs: [] }, on)[0]}]`;
+    return `${unchanged} ${whereLines(view, on)[0]}]`;
   }
   const head = tell === 'rules' ? `${WORKSPACE_MARK}, in the Journal.` : `${WORKSPACE_MARK}: it changed since your last turn (he worked in it, or its tabs changed). As it stands now:`;
   return [head, ...(tell === 'rules' ? workspaceRules(view.taskId) : []), ...workspaceState(view, on)].join('\n') + ']';

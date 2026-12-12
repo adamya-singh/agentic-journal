@@ -95,7 +95,7 @@ export function ExperimentHistory({ view, onOpen, onChange }: {
   return (
     <section className="xh" aria-label="The experiment history, newest first">
       <div className="xh-head">
-        <h2>Under the horizon. <em>{layout.count} experiments back to {first ? monthName(first.when.slice(0, 7)) : 'the start'}.</em></h2>
+        <h2>Under the horizon. <em>{layout.count} experiment{layout.count === 1 ? '' : 's'} back to {first ? monthName(first.when.slice(0, 7)) : 'the start'}.</em></h2>
         <p>{layout.sky > 0 ? `The ${layout.sky} on the sky come first, above the bar. Under it, newest` : 'Newest'} at the top, the project&rsquo;s start at the bottom. Press a direction to put it on the sky or take it off; press an experiment to open it.</p>
         <div className="xh-dirs">
           {view.directions.map((d) => (

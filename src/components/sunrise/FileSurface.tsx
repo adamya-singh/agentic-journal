@@ -4,13 +4,16 @@
 // file is read from OpenClaw's workspace folder by /api/tasks/files). A PDF is laid out the way slideshow apps
 // lay out a deck: its pages down the left, the page he is on in the middle exactly as the file draws it, and what
 // he will say on that page in a notes pane under it, which he types in. A document is its text, an image is the
-// image, and anything else is a card to download it from. The file is looked at again every few seconds, so a
+// image, a page OpenClaw made (an .html file) runs as a page he uses (PageSurface.tsx), and anything else is a card
+// to download it from. The file is looked at again every few seconds, so a
 // version OpenClaw writes shows by itself. Nothing in a file is edited here: changes go to OpenClaw, by chat.
 import React from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { FileBlock } from '@/lib/shapes/work';
 import { fileExt, fileFolder, fileName, fileSize, fileUrl, type FileMeta } from '@/lib/task-files';
+import { PAGE_MAX_BYTES } from '@/lib/task-page';
+import { PAGE_SURFACE_CSS, PageView } from './PageSurface';
 
 export const FILE_SURFACE_CSS = `
 .srf{position:absolute;inset:0;display:flex;flex-direction:column;min-height:0}
@@ -26,6 +29,7 @@ export const FILE_SURFACE_CSS = `
 .srf-head{flex:none;display:flex;align-items:center;gap:10px;min-width:0;padding:8px 12px 8px 14px;border-bottom:1px solid rgba(0,0,0,.4);font:12.5px var(--sans);color:rgba(255,255,255,.76)}
 .srf-tag{flex:none;padding:2px 6px;border-radius:4px;background:rgba(255,255,255,.16);color:#fff;font:600 9px var(--mono);letter-spacing:.06em;text-transform:uppercase}
 .srf-tag.pdf{background:#b3261e}
+.srf-tag.page{background:#1f6f5c}
 .srf-head b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 13px var(--sans);color:#fff}
 .srf-where{flex:0 5 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .srf-head .sp{flex:1 1 0;min-width:0}
@@ -102,7 +106,7 @@ export const FILE_SURFACE_CSS = `
 .cols-1 .srf-notes{flex:1 0 auto;height:auto!important;min-height:132px;margin:10px}
 .cols-1 .srf-notes textarea{font-size:16px}
 .cols-1 .srf-doc{padding:18px 16px 32px}
-`;
+` + PAGE_SURFACE_CSS;
 
 /** "just now", "12m ago", "today at 12:20 PM", "Sat Nov 14 at 11:58 PM". */
 function savedWhen(mtime: number, now = Date.now()): string {
@@ -264,10 +268,11 @@ function DeckView({ taskId, block, meta, page, onPage, onNote, saving, show, zoo
 
 /**
  * One file of the task. `head` is what sits above it (the task's next step, its checklist's tally). `onAsk` opens
- * the chat to ask OpenClaw for a change to what is showing. `zoom` is how much bigger or smaller than fitted he
- * has made this tab (1: as it fits).
+ * the chat to ask OpenClaw for a change to what is showing; `onAskText` opens it with words in its message box (a
+ * page's journal.ask), never sending them. `zoom` is how much bigger or smaller than fitted he has made this tab
+ * (1: as it fits).
  */
-export function FileSurface({ taskId, block, page, onPage, onNote, saving, onAsk, head, zoom = 1 }: {
+export function FileSurface({ taskId, block, page, onPage, onNote, saving, onAsk, onAskText, head, zoom = 1 }: {
   taskId: string;
   block: FileBlock;
   page: number;
@@ -275,6 +280,7 @@ export function FileSurface({ taskId, block, page, onPage, onNote, saving, onAsk
   onNote: (index: number, text: string) => void;
   saving: 'idle' | 'saving' | 'saved' | 'failed';
   onAsk: () => void;
+  onAskText?: (text: string) => void;
   head?: React.ReactNode;
   zoom?: number;
 }) {
@@ -290,7 +296,7 @@ export function FileSurface({ taskId, block, page, onPage, onNote, saving, onAsk
         if (cancelled) return;
         if (json?.success) {
           const now = json.data as FileMeta;
-          setMeta((was) => (was && was.mtime === now.mtime && was.size === now.size && was.pages === now.pages ? was : now));
+          setMeta((was) => (was && was.mtime === now.mtime && was.size === now.size && was.pages === now.pages && was.stateRev === now.stateRev && was.stateBy === now.stateBy ? was : now));
           setProblem(null);
         } else {
           setMeta(null);
@@ -312,6 +318,9 @@ export function FileSurface({ taskId, block, page, onPage, onNote, saving, onAsk
   const ext = fileExt(block.path);
   const folder = fileFolder(block.path);
   const deck = meta?.kind === 'pdf' && meta.pages !== null;
+  // A page OpenClaw made, small enough to run here.
+  const runs = meta?.kind === 'page' && meta.size <= PAGE_MAX_BYTES;
+  const [canFull] = React.useState(() => typeof document !== 'undefined' && document.fullscreenEnabled === true);
   const pages = meta?.pages ?? 0;
   const at = Math.max(1, Math.min(Math.max(1, pages), page));
   const download = fileUrl(taskId, block.id, { raw: true, download: true });
@@ -321,12 +330,13 @@ export function FileSurface({ taskId, block, page, onPage, onNote, saving, onAsk
       <div className="srf-strip">{head}</div>
       <div className="srf-win" style={{ '--zoom': String(zoom) } as React.CSSProperties}>
         <div className="srf-head">
-          <span className={`srf-tag${ext === 'pdf' ? ' pdf' : ''}`}>{ext || 'file'}</span>
+          <span className={`srf-tag${ext === 'pdf' ? ' pdf' : meta?.kind === 'page' ? ' page' : ''}`}>{meta?.kind === 'page' ? 'page' : ext || 'file'}</span>
           <b title={`~/.openclaw/workspace/${block.path}`}>{name}</b>
           {meta && <span className="srf-where">{deck ? `${pages} page${pages === 1 ? '' : 's'} · ` : ''}{fileSize(meta.size)} · saved {savedWhen(meta.mtime)}{folder ? ` · in ${folder}` : ''}</span>}
           <span className="sp" />
           {meta && <button type="button" className="srf-btn" onClick={onAsk} title="Opens the chat, with this file and page named in your message">Ask OpenClaw<span className="lbl">{deck ? 'to change this page' : 'to change this'}</span></button>}
           {deck && <button type="button" className="srf-btn" onClick={present} title="The page alone on the whole screen. Arrows or a press turn the pages; Escape leaves.">Present</button>}
+          {runs && canFull && <button type="button" className="srf-btn" onClick={present} title="The page alone on the whole screen. Escape leaves.">Full screen</button>}
           {meta && <a className="srf-btn" href={download} download={meta.name}>Download</a>}
           {deck && (
             <>
@@ -343,7 +353,8 @@ export function FileSurface({ taskId, block, page, onPage, onNote, saving, onAsk
               <p>{problem ?? 'The file could not be read just now.'}</p>
               <button type="button" className="srf-btn" onClick={onAsk}>Ask OpenClaw about it</button>
             </div>
-          ) : deck ? <DeckView taskId={taskId} block={block} meta={meta} page={at} onPage={onPage} onNote={onNote} saving={saving} show={show} zoom={zoom} />
+          ) : runs ? <PageView key={block.id} taskId={taskId} block={block} meta={meta} zoom={zoom} show={show} onAsk={onAskText ?? (() => onAsk())} />
+          : deck ? <DeckView taskId={taskId} block={block} meta={meta} page={at} onPage={onPage} onNote={onNote} saving={saving} show={show} zoom={zoom} />
             : meta.kind === 'markdown' || meta.kind === 'text' ? <TextView url={fileUrl(taskId, block.id, { raw: true, v: meta.mtime })} markdown={meta.kind === 'markdown'} />
               : meta.kind === 'image' ? (
                 // eslint-disable-next-line @next/next/no-img-element
@@ -351,7 +362,7 @@ export function FileSurface({ taskId, block, page, onPage, onNote, saving, onAsk
               ) : (
                 <div className="srf-card">
                   <b>{meta.name}</b>
-                  <p>{meta.kind === 'pdf' ? 'This PDF’s pages could not be drawn here.' : `A .${ext || 'file'} file cannot be shown here as it is.`} Download it to open it, or ask OpenClaw for a PDF of it.</p>
+                  <p>{meta.kind === 'pdf' ? 'This PDF’s pages could not be drawn here.' : meta.kind === 'page' ? `This page is over ${PAGE_MAX_BYTES / (1024 * 1024)} MB, too big to run here.` : `A .${ext || 'file'} file cannot be shown here as it is.`} Download it to open it, or ask OpenClaw {meta.kind === 'page' ? 'for a smaller one' : 'for a PDF of it'}.</p>
                   <a className="srf-btn" href={download} download={meta.name}>Download · {fileSize(meta.size)}</a>
                 </div>
               )}

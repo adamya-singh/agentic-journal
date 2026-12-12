@@ -582,8 +582,9 @@ const DAYLIGHT_CSS = BRIEF_AND_WORK_CSS + WORKSPACE_CSS + TASK_WORK_CSS + BROWSE
 // The pane was drawn in daylight. Under the site's dark theme it is the same pane with every colour turned over
 // (lib/dark-css.ts), and so are the brief and the chat inside it, whose styles the cards on the sky also use.
 export const PANE_CSS = DAYLIGHT_CSS
-  // What is a window, a slide or a terminal keeps its own colours: it is not the pane's paper.
-  + darkCss(DAYLIGHT_CSS, { under: '.dark', root: '.srp', keep: /\.(win-deck|srp-slides|srb-top|srf-win|srf-show|srs-app|srk-out)(?![\w-])|(^|\s)pre\b/ })
+  // What is a window, a slide or a terminal keeps its own colours: it is not the pane's paper. A file's window
+  // (srf-win) is dark in both themes, and so is what sits on it: its head, buttons, tag, page list and cards.
+  + darkCss(DAYLIGHT_CSS, { under: '.dark', root: '.srp', keep: /\.(win-deck|srp-slides|srb-top|srf-win|srf-show|srf-head|srf-tag|srf-btn|srf-count|srf-nav|srf-split|srf-card|srs-app|srk-out)(?![\w-])|(^|\s)pre\b/ })
   + darkCss(BRIEF_CSS + CHAT_CSS, { under: '.dark .srp', keep: /(^|\s)pre\b/ })
   // The ground is night with a trace of the pane's two glows, which would wash it out at daylight strength.
   + `.dark .srp{color-scheme:dark;background:radial-gradient(90% 70% at 14% 112%,color-mix(in srgb,var(--glow) 16%,transparent) 0%,transparent 60%),radial-gradient(70% 60% at 96% -8%,color-mix(in srgb,var(--sky) 12%,transparent) 0%,transparent 68%),linear-gradient(180deg,#151311 0%,#15120f 55%,#18130e 100%)}
@@ -1176,9 +1177,9 @@ function WorkCard({ taskId, work, next, focusJump, narrow, quiet, again, sync, o
 }
 
 /** A file of the task, in its own tab: the file as it is, and (a deck) what he will say on each page, saved with the work. */
-function FileTab({ taskId, work, blockId, sync, onWork, page, onPage, onAsk, head, zoom }: {
+function FileTab({ taskId, work, blockId, sync, onWork, page, onPage, onAsk, onAskText, head, zoom }: {
   taskId: string; work: ResolvedWork; blockId: string; sync: React.RefObject<WorkSync>; onWork: (work: ResolvedWork | null) => void;
-  page: number; onPage: (page: number) => void; onAsk: () => void; head: React.ReactNode; zoom: number;
+  page: number; onPage: (page: number) => void; onAsk: () => void; onAskText: (text: string) => void; head: React.ReactNode; zoom: number;
 }) {
   const { blocks, state, change } = useWorkSaver(taskId, work, sync, onWork);
   const block = blocks.find((each): each is FileBlock => each.kind === 'file' && each.id === blockId);
@@ -1189,7 +1190,7 @@ function FileTab({ taskId, work, blockId, sync, onWork, page, onPage, onAsk, hea
     notes[index] = text;
     change({ ...block, notes });
   };
-  return <FileSurface taskId={taskId} block={block} page={page} onPage={onPage} onNote={note} saving={state} onAsk={onAsk} head={head} zoom={zoom} />;
+  return <FileSurface taskId={taskId} block={block} page={page} onPage={onPage} onNote={note} saving={state} onAsk={onAsk} onAskText={onAskText} head={head} zoom={zoom} />;
 }
 
 /**
@@ -1995,6 +1996,14 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
   // Only when the chat asked for changes: chats.open is a new function on every draw.
   const openers = React.useRef({ chat: chats.open, session: code.open, closeSession: code.close });
   openers.current = { chat: chats.open, session: code.open, closeSession: code.close };
+  // A page OpenClaw made asks for something (journal.ask): the OpenClaw chat opens with the words in its message box,
+  // after anything he had typed there, for him to read and send. Nothing is sent.
+  const askFromPage = (text: string) => {
+    openers.current.closeSession();
+    showChats(true);
+    chats.setDraft(chats.draft.trim() ? `${chats.draft.trimEnd()}\n\n${text}` : text);
+    window.setTimeout(() => root.current?.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message OpenClaw about this task"]')?.focus(), 60);
+  };
   React.useEffect(() => {
     if (!startThread) return;
     const linkId = codeLinkOf(startThread);
@@ -2467,6 +2476,7 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
               page={filePage[selected.id] ?? 1}
               onPage={(page) => setFilePage((was) => ({ ...was, [selected.id]: page }))}
               onAsk={() => showChats(true)}
+              onAskText={askFromPage}
               zoom={zoom}
               head={(
                 <>
