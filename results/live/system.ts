@@ -5,8 +5,9 @@ import * as path from 'path';
 import { deployStateDir } from '@/lib/deploy-hold';
 import type { LastRun, Queued } from '@/lib/deploy-queue';
 import type { ComponentStatus } from '@/lib/uptime/history';
+import { BACKUP_READING, type BackupReading } from '../kit/backup';
 import type { CronJob, LiveCheck } from '../kit/types';
-import { after, clock, DAY_MS, day, HOUR_MS, latest, names, plural } from '../kit/words';
+import { after, clip, clock, DAY_MS, day, HOUR_MS, latest, names, plural } from '../kit/words';
 
 /** As many failed runs in a row as the Status page calls a major outage (src/lib/uptime/monitor.ts). */
 const FAILS_IN_A_ROW = 3;
@@ -153,6 +154,29 @@ export const checks: LiveCheck[] = [
         return { state: 'not-arriving', detail: `The session index has not been refreshed since ${day(last)} at ${clock(last)}.`, since: after(last, HOUR_MS), lastArrivedAt: last };
       }
       return { state: 'arriving', detail: `The session index was refreshed at ${clock(last)}.${away}`, lastArrivedAt: last };
+    },
+  },
+  {
+    // The PC pulls the data folder every hour (~/backups on WSL); the results tick reads its status line and whether its
+    // copy holds a file changed in the last day (results/kit/backup.ts), at most once an hour.
+    result: 'system.backup',
+    check(ctx) {
+      const r = ctx.json<BackupReading>(BACKUP_READING);
+      if (!r) return { state: 'unknown', detail: 'The PC\'s backup has not been read yet.' };
+      const now = ctx.now.getTime();
+      const unreachable = r.error ? ' The PC cannot be reached.' : '';
+      if (!r.lastOkAt) {
+        return r.readAt ? { state: 'not-arriving', detail: `The PC's last backup did not finish: ${clip(r.status ?? '')}`.slice(0, 100) } : { state: 'unknown', detail: `Could not read the PC's backup: ${clip(r.error ?? 'no answer')}`.slice(0, 100) };
+      }
+      if (now - Date.parse(r.lastOkAt) > DAY_MS) {
+        return { state: 'not-arriving', detail: `The last backup to the PC was ${day(r.lastOkAt)} at ${clock(r.lastOkAt)}.${unreachable}`, since: after(r.lastOkAt, DAY_MS), lastArrivedAt: r.lastOkAt };
+      }
+      const p = r.probe;
+      if (p && r.readAt && (!p.copy || (p.copy.size !== p.size && p.copy.mtime < p.mtime))) {
+        const changed = new Date(p.mtime * 1000).toISOString();
+        return { state: 'not-arriving', detail: `The PC's copy lacks ${p.name} as changed ${day(changed)} at ${clock(changed)}.`, lastArrivedAt: r.lastOkAt };
+      }
+      return { state: 'arriving', detail: `The Journal's data was backed up to the PC ${day(r.lastOkAt)} at ${clock(r.lastOkAt)}.${unreachable}`, lastArrivedAt: r.lastOkAt };
     },
   },
   {
