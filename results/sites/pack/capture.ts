@@ -9,9 +9,13 @@
 //
 // What to read is private (his course ids are in the addresses), so the list lives outside the repository:
 // ~/aj-results-captures/<site>/pages.json, [{ "kind": "...", "url": "...", "signedOut"?: true, "open"?: ["<selector>"],
-// "wait"?: "<selector of what shows once the page has filled itself in>" }]
+// "wait"?: "<selector of what shows once the page has filled itself in>", "launch"?: "<control>", "frame"?: "<url prefix>" }]
 // ("open": controls pressed after reading, each read again: a navigation tray; "a => b" presses b in what a opened.
-// Never a control that submits.)
+// Never a control that submits. A step "@<url prefix> <selector>" is pressed inside that frame, "drag <selector>"
+// selects text by dragging the mouse over the element, and steps after "||" are pressed once that state is read, to undo
+// it: "drag .textLayer span => @https://x/ button[aria-label=Annotate] || @https://x/ button:text-is('Cancel')".
+// "launch": a tool the page starts by posting a form (an LTI launch) is opened in this same tab and read there;
+// "frame": the frame of that address is what is read, its open shadow roots written out as declarative ones.)
 // Everything read lands there too, never in the repository: per kind content.html (the rendered DOM), cssom.css (the
 // rules scripts inserted into empty <style> tags, which the DOM alone loses), aria.txt, shot-<w>.png and
 // styles-<w>.json at 1280×900 and 1440×900 (the probes of results/sites/<site>/probes.ts), meta.json; and the files the
@@ -29,7 +33,7 @@ const CDP = 'http://127.0.0.1:18800';
 const SIZES = [[1280, 900], [1440, 900]] as const;
 const MIN_FREE_MB = 1500;
 
-interface Wanted { kind: string; url: string; signedOut?: boolean; open?: string[]; wait?: string }
+interface Wanted { kind: string; url: string; signedOut?: boolean; open?: string[]; wait?: string; launch?: string; frame?: string }
 
 /**
  * A tab of ours that someone else started to drive (OpenClaw's own browser tool can pick up the newest tab: on Dec 10
@@ -92,6 +96,12 @@ async function readOnly(page: Page, blocked: string[], signedOut: boolean): Prom
     // A bot check that stands before the page (AWS WAF's challenge on IMDb): its token request carries the browser's
     // proof of work, nothing of the account; without it the page never shows.
     if (/^https:\/\/[\w.-]+\.token\.awswaf\.com\//.test(req.url()) && !/password|email/i.test(body)) return route.continue();
+    // Opening a Hypothesis reading from Canvas: the LTI launch (Canvas's form to Hypothesis, its sign-in hop back to
+    // Canvas and the signed launch), the sidebar's grant-token exchange, the launch's roster sync and its Canvas token refresh. Nothing is
+    // annotated or graded by them.
+    if (/^https:\/\/lms\.hypothes\.is\/(lti_launches|lti\/1\.3\/oidc|lti\/1\.3\/login|login|api\/sync|api\/canvas\/oauth\/refresh)/.test(req.url())) return route.continue();
+    if (/^https:\/\/[\w.-]*instructure\.com\/api\/lti\/authorize(_redirect)?(\?|$)/.test(req.url())) return route.continue();
+    if (/^https:\/\/hypothes\.is\/api\/token(\?|$)/.test(req.url()) && !/password|email/i.test(body)) return route.continue();
     // IMDb's pages ask its GraphQL API for their signed-in parts (your rating, watched, Watchlist) with POSTed queries;
     // a mutation (a rating, a watched mark, a list change) is held back like any other write.
     if (/^https:\/\/api\.graphql\.imdb\.com\/?(\?|$)/.test(req.url()) && !/mutation|\bupdate|\badd|\bremove|\bdelete|\brate\b|\bset[A-Z]/i.test(body)) return route.continue();
@@ -119,6 +129,61 @@ function keepAssets(dir: string, index: Record<string, { file: string; type: str
   };
 }
 
+/** A frame's DOM with its open shadow roots written out as declarative ones (scripts left empty). */
+function serialize(): string {
+  const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const ser = (n: Node): string => {
+    if (n.nodeType === 3) return esc(n.textContent ?? '');
+    if (n.nodeType === 8) return '';
+    if (n.nodeType !== 1) return '';
+    const el = n as Element;
+    const tag = el.tagName.toLowerCase();
+    const attrs = [...el.attributes].map((a) => ` ${a.name}="${a.value.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"`).join('');
+    if (/^(area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/.test(tag)) return `<${tag}${attrs}>`;
+    let inner = el.shadowRoot ? `<template shadowrootmode="open">${[...el.shadowRoot.childNodes].map(ser).join('')}</template>` : '';
+    if (tag === 'style') inner += esc(el.textContent ?? '').replace(/&gt;/g, '>');
+    else if (tag !== 'script') inner += [...(tag === 'template' ? (el as HTMLTemplateElement).content.childNodes : el.childNodes)].map(ser).join('');
+    return `<${tag}${attrs}>${inner}</${tag}>`;
+  };
+  return `<!doctype html>${ser(document.documentElement)}`;
+}
+
+async function frameAt(page: Page, prefix: string, timeout = 30_000) {
+  for (const end = Date.now() + timeout; Date.now() < end; await sleep(500)) {
+    const f = page.frames().find((one) => one.url().startsWith(prefix));
+    if (f) return f;
+  }
+  return null;
+}
+
+/** One step of an "open" chain: a press (in a frame when it starts "@<prefix> "), or a mouse drag over text. */
+async function step(page: Page, spec: string): Promise<boolean> {
+  let rest = spec.trim();
+  let scope: Page | import('playwright-core').Frame = page;
+  const at = /^@(\S+)\s+(.*)$/.exec(rest);
+  if (at) {
+    const f = await frameAt(page, at[1], 10_000);
+    if (!f) return false;
+    scope = f;
+    rest = at[2];
+  }
+  const drag = /^drag\s+(.*)$/.exec(rest);
+  const control = scope.locator(drag ? drag[1] : rest).first();
+  if (!(await control.count())) return false;
+  if (!drag) {
+    await control.click({ timeout: 5000 }).catch(() => undefined);
+    return true;
+  }
+  await control.scrollIntoViewIfNeeded().catch(() => undefined);
+  const b = await control.boundingBox();
+  if (!b) return false;
+  await page.mouse.move(b.x + 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + Math.min(b.width - 2, 320), b.y + b.height / 2, { steps: 12 });
+  await page.mouse.up();
+  return true;
+}
+
 async function settle(page: Page): Promise<void> {
   await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => undefined);
   await sleep(1500);
@@ -144,6 +209,21 @@ async function readPage(page: Page, want: Wanted, out: string, probes: Probe[], 
     }
     seen.host = landed;
     await settle(page);
+    if (want.launch) {
+      // The tool opens in this tab: its form's target dropped, the launch followed to the tool's own host.
+      await page.evaluate(() => document.querySelectorAll('form, [target]').forEach((e) => e.removeAttribute('target')));
+      seen.clicking = true;
+      await Promise.all([page.waitForLoadState('load').catch(() => undefined), page.locator(want.launch).first().click({ timeout: 10_000 })]);
+      await page.waitForURL((u) => hostOf(u.href) !== landed, { timeout: 45_000 }).catch(() => undefined);
+      seen.host = hostOf(page.url());
+      seen.clicking = false;
+      await settle(page);
+    }
+    if (want.frame) {
+      await frameAt(page, want.frame);
+      await sleep(5000);
+      await settle(page);
+    }
     // A page that fills itself in after load: what shows once it has.
     if (want.wait) {
       await page.locator(want.wait).first().waitFor({ timeout: 30_000 }).catch(() => undefined);
@@ -158,32 +238,36 @@ async function readPage(page: Page, want: Wanted, out: string, probes: Probe[], 
     console.error(`${want.kind}: ${error}; the earlier capture is kept`);
     return;
   }
-  fs.writeFileSync(path.join(out, 'meta.json'), JSON.stringify({ kind: want.kind, url: want.url, final: page.url(), title: await page.title().catch(() => ''), status, error, chain, at: new Date().toISOString() }, null, 1));
-  fs.writeFileSync(path.join(out, 'content.html'), await page.content().catch(() => ''));
-  fs.writeFileSync(path.join(out, 'cssom.css'), await page.evaluate(readCssom).catch(() => ''));
-  fs.writeFileSync(path.join(out, 'aria.txt'), await page.locator('body').ariaSnapshot({ timeout: 10_000 }).catch((e) => `error: ${e}`));
+  // What is read: the page, or the frame the kind names.
+  const target = async () => (want.frame ? (await frameAt(page, want.frame, 10_000)) ?? page.mainFrame() : page.mainFrame());
+  const content = async () => { const t = await target(); return want.frame ? t.evaluate(serialize).catch(() => '') : page.content().catch(() => ''); };
+  fs.writeFileSync(path.join(out, 'meta.json'), JSON.stringify({ kind: want.kind, url: want.url, final: page.url(), frame: want.frame ? (await target()).url().replace(/[?#].*/, '') : undefined, title: await page.title().catch(() => ''), status, error, chain, at: new Date().toISOString() }, null, 1));
+  fs.writeFileSync(path.join(out, 'content.html'), await content());
+  fs.writeFileSync(path.join(out, 'cssom.css'), await (await target()).evaluate(readCssom).catch(() => ''));
+  fs.writeFileSync(path.join(out, 'aria.txt'), await (await target()).locator('body').ariaSnapshot({ timeout: 10_000 }).catch((e) => `error: ${e}`));
   for (const [w, h] of SIZES) {
     mine(page);
     await page.setViewportSize({ width: w, height: h });
     await sleep(800);
     await page.screenshot({ path: path.join(out, `shot-${w}.png`) }).catch(() => undefined);
-    fs.writeFileSync(path.join(out, `styles-${w}.json`), JSON.stringify(await page.evaluate(readProbes, probes).catch(() => []), null, 1));
+    fs.writeFileSync(path.join(out, `styles-${w}.json`), JSON.stringify(await (await target()).evaluate(readProbes, probes).catch(() => []), null, 1));
   }
   await page.setViewportSize({ width: SIZES[0][0], height: SIZES[0][1] });
   for (const [i, chain] of (want.open ?? []).entries()) {
     // "a => b": press a, then b inside what a opened (a submenu).
     let found = true;
-    for (const selector of chain.split(' => ')) {
+    const [doing, undoing = ''] = chain.split(' || ');
+    for (const selector of doing.split(' => ')) {
       mine(page);
-      const control = page.locator(selector).first();
-      if (!(await control.count())) {
+      seen.clicking = true;
+      const pressed = await step(page, selector);
+      await sleep(1200);
+      seen.clicking = false;
+      if (!pressed) {
+        console.log(`${want.kind}: open ${i}: nothing to press for ${selector.replace(/^@\S+\s+/, '')}`);
         found = false;
         break;
       }
-      seen.clicking = true;
-      await control.click({ timeout: 5000 }).catch(() => undefined);
-      await sleep(1200);
-      seen.clicking = false;
       // A click of ours that led to another host: no more presses on this page.
       if (hostOf(page.url()) !== seen.host) {
         found = false;
@@ -193,11 +277,17 @@ async function readPage(page: Page, want: Wanted, out: string, probes: Probe[], 
     if (!found) continue;
     await sleep(800);
     mine(page);
-    fs.writeFileSync(path.join(out, `open-${i}.html`), await page.content().catch(() => ''));
-    fs.writeFileSync(path.join(out, `open-${i}.css`), await page.evaluate(readCssom).catch(() => ''));
-    fs.writeFileSync(path.join(out, `open-${i}.aria.txt`), await page.locator('body').ariaSnapshot({ timeout: 10_000 }).catch(() => ''));
+    fs.writeFileSync(path.join(out, `open-${i}.html`), await content());
+    fs.writeFileSync(path.join(out, `open-${i}.css`), await (await target()).evaluate(readCssom).catch(() => ''));
+    fs.writeFileSync(path.join(out, `open-${i}.aria.txt`), await (await target()).locator('body').ariaSnapshot({ timeout: 10_000 }).catch(() => ''));
     await page.screenshot({ path: path.join(out, `open-${i}-1280.png`) }).catch(() => undefined);
     mine(page);
+    for (const selector of undoing ? undoing.split(' => ') : []) {
+      seen.clicking = true;
+      await step(page, selector);
+      await sleep(1000);
+      seen.clicking = false;
+    }
     await page.keyboard.press('Escape').catch(() => undefined);
     await sleep(500);
   }
