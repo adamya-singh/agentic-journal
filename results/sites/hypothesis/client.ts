@@ -671,7 +671,6 @@ ${RENDER_JS}
         search: S.searchOpen ? '<div class="search"><input type="text" aria-label="Search annotations" placeholder="Search annotations" value="' + esc(S.query) + '" data-act="query"></div>' : '',
         panelId: S.tab + '-panel', empty: emptyHtml(),
       });
-      scroller().addEventListener('scroll', onScroll);
       drawToasts(); drawList(true);
       return;
     }
@@ -682,12 +681,12 @@ ${RENDER_JS}
       '<div role="tabpanel"><div class="top-spacer"></div><ul class="threads"></ul><div class="bottom-spacer"></div>' + (S.loaded && !threads().length ? '<div class="empty">There are no ' + (S.tab === 'note' ? 'page notes' : S.tab === 'orphan' ? 'orphans' : 'annotations') + ' in this group.</div>' : '') + '</div></main>';
     drawToasts(); drawList(true);
   }
-  // The thread list scrolls in the app's own scroll root, as the real one's does (the plain page: the window).
-  function scroller() { return T ? root.querySelector('.js-thread-list-scroll-root') || root.firstElementChild : null; }
-  function getY() { var sc = scroller(); return sc ? sc.scrollTop : window.scrollY; }
-  function setY(y) { var sc = scroller(); if (sc) sc.scrollTop = y; else window.scrollTo(0, y); }
-  function viewH() { var sc = scroller(); return sc ? sc.clientHeight : window.innerHeight; }
-  function contentY(el) { var sc = scroller(); return el.getBoundingClientRect().top + (sc ? sc.scrollTop - sc.getBoundingClientRect().top : window.scrollY); }
+  // The window scrolls in both looks (the skin keeps the real scroll root from scrolling on its own): the fake's
+  // readers scroll the window.
+  function getY() { return window.scrollY; }
+  function setY(y) { window.scrollTo(0, y); }
+  function viewH() { return window.innerHeight; }
+  function contentY(el) { return el.getBoundingClientRect().top + window.scrollY; }
   function render() { var y = getY(); frame(); setY(y); drawList(true); }
   // Only the threads near the view are in the page, as the real sidebar's list does.
   var rendered = {};

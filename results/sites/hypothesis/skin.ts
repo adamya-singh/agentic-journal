@@ -35,6 +35,9 @@ export const fill = (template: string, data: object) => render(template, data);
 /** The sidebar's own rules where the real app's code does the work. */
 export const SIDEBAR_SKIN_CSS = `
 html,body,hypothesis-app,#root{height:100%;margin:0}hypothesis-app{display:block}
+/* The page scrolls (the fake's list and every reader of it scroll the window); the top bar stays, as the real one's does over its list. */
+.js-thread-list-scroll-root{height:auto!important;min-height:100%;overflow:visible!important}
+[data-testid=top-bar]{position:fixed!important}
 .toasts{position:fixed;top:48px;left:9px;right:9px;z-index:30;list-style:none;margin:0;padding:0}
 .toasts li{background:#fff;border:1px solid #d7373a;border-left:28px solid #d7373a;border-radius:3px;padding:10px;margin-bottom:6px;color:#d7373a;font-weight:bold;box-shadow:0 1px 4px rgba(0,0,0,.2)}
 .toasts li.ok{border-color:#00a36d;color:#202020}
