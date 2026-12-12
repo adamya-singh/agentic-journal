@@ -187,6 +187,7 @@ async function testDoor(method: string, url: URL, parts: string[], headers: Head
       ['LeetCode', async () => (await import('@/lib/leetcode/cron')).ensureLeetCodeCron()],
       ['TensorTonic', async () => (await import('@/lib/tensortonic/cron')).ensureTensorTonicCron()],
       ['action cards', async () => (await import('@/lib/action-cards/cron')).ensureActionCardsCron()],
+      ['clock stories', async () => (await import('@/lib/clock-stories/cron')).ensureClockStoriesCron()],
       ['job applications', async () => (await import('@/app/api/jobs/application-worker-utils')).ensureJobApplicationWorkerCron()],
       ['job email updates', async () => (await import('@/app/api/jobs/application-worker-utils')).syncJobEmailUpdatesCron()],
       ['task worker', async () => (await import('@/app/api/tasks/work/cron')).ensureTaskWorkerCron()],

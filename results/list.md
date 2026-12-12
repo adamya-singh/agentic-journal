@@ -31,6 +31,10 @@ To turn a result's test off, put `  - disabled YYYY-MM-DD: why` (indented, the d
 - `home.capture-fit` A capture gets a ranked place only when it is due soon or serves my compass focus, and one I already ranked myself is not moved.
 - `home.capture-kept-out` A capture kept out of my Current list says which compass line kept it out.
 
+## Clock
+
+- `clock.stories` The phone clock shows the stories OpenClaw wrote for it, one at a time with their pictures, and shows the plain clock when there are none.
+
 ## Tasks
 
 - `tasks.worker-step` A task I hand over gets one useful step done, or at most three short questions I can answer come back to me.
