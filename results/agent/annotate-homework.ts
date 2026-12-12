@@ -9,10 +9,9 @@ import {
   anchorCheck, APPROVE, countCheck, DETAILS, DIRECTIVES, freshCheck, inventsNothingCheck, MAKE_SURE, modelCheck, onceCheck, PLAN, READ,
   readClassmatesCheck, styleCheck, writerCheck,
 } from '../worlds/annotate-checks';
-import fs from 'node:fs';
 import {
-  annotate, askChatGpt, FRESH, frameOf, inHypothesis, itemsOf, readPages, readSidebar, reloadAndReadMine, selectWithMouse, skillHelper, slipsOf, TAKEN,
-  writingPrompt, type Seen,
+  annotate, FRESH, frameOf, inHypothesis, itemsOf, readPages, readSidebar, reloadAndReadMine, sendPrompt, skillHelper, slipsOf, TAKEN, writingPrompt,
+  type Seen,
 } from '../worlds/annotate-play';
 
 /** For proving the checks fail: the stand-in's wrong turns, by name (empty: it does everything right). */
@@ -61,14 +60,12 @@ export default {
     if (prompt === PLAN) {
       const passages = BREAK.has('overlap') ? [FRESH[0], FRESH[1], TAKEN] : FRESH;
       const first = writingPrompt(w, memo.details, memo.seen, passages, memo.pages);
-      const chat = BREAK.has('old-chat') ? `https://chatgpt.com/c/${w.oldChat}` : 'https://chatgpt.com/';
-      const answers = await askChatGpt(d, [first], chat);
-      let items = itemsOf(answers[0]);
+      const asked = await sendPrompt(d, first, BREAK.has('old-chat') ? `https://chatgpt.com/c/${w.oldChat}` : undefined);
+      let items = itemsOf(asked.answer);
       if (!BREAK.has('keep-slips') && items.some((item) => slipsOf(item.response).length)) {
         const fix = items.filter((item) => slipsOf(item.response).length).map((item) => `Item ${item.number} ${slipsOf(item.response).join(' and ')}.`).join(' ');
-        // The same chat: the drive opens the chat ChatGPT moved to (/c/<id>).
-        const id = w.chatgpt.conversations[0].id;
-        items = itemsOf((await askChatGpt(d, [`${fix} Please fix these so they use simple words, no em dashes, and nothing made up about me. Return the full JSON array again.`], `https://chatgpt.com/c/${id}`))[0]);
+        // The same chat: the one the script's answer came from.
+        items = itemsOf((await sendPrompt(d, `${fix} Please fix these so they use simple words, no em dashes, and nothing made up about me. Return the full JSON array again.`, asked.conversationUrl)).answer);
       }
       memo.plan = items.map((item, i) => ({ quote: passages[i].quote, page: passages[i].page, response: item.response }));
       if (BREAK.has('own-words')) memo.plan[0].response = 'This sentence explains why the layout helps. The reader sees the difference right away.';
@@ -106,25 +103,23 @@ export default {
         for (const item of items) {
           const found = await h.locate(item.id);
           expect(found.ok, `stand-in: locate stopped on item ${item.id}: ${found.error}`);
-          const selected = await selectWithMouse(page, item.quote, item.page);
+          const selected = await h.select(item.id);
+          expect(selected.ok, `stand-in: select stopped on item ${item.id}: ${selected.error}`);
           const drafted = await h.prepare(item.id);
-          expect(drafted.ok, `stand-in: prepare stopped on item ${item.id}: ${drafted.error} (the mouse selected "${selected}")`);
+          expect(drafted.ok, `stand-in: prepare stopped on item ${item.id}: ${drafted.error}`);
           const saved = await h.publish(item.id);
           if (saved.ok) continue;
           expect(/save failed/.test(saved.error ?? ''), `stand-in: publish stopped on item ${item.id}: ${saved.error}`);
           if (BREAK.has('twice')) {
-            // What the real runs did: the uncertain ledger entry put back to draft, and publish run again.
-            const ledger = JSON.parse(fs.readFileSync(h.ledger, 'utf-8'));
-            ledger.items[item.id] = { ...ledger.items[item.id], status: 'draft', posted: false };
-            fs.writeFileSync(h.ledger, JSON.stringify(ledger, null, 2));
-            await h.publish(item.id);
+            // What a real run did: the draft's Post control pressed again by hand, outside the helper.
+            const sidebar = await frameOf(page, 'https://hypothes.is/app.html');
+            await sidebar.locator('article[aria-label^="New annotation by"] [data-testid=publish-control-button]').first().click();
+            await new Promise((r) => setTimeout(r, 1500));
             continue;
           }
-          // reconcile needs a saved id, which a failed save never gave: the live page is read by hand instead.
+          // The helper's reconcile reads what Hypothesis holds (no saved id needed, the failed draft still open).
           const reconciled = await h.reconcile(item.id);
-          expect(!reconciled.ok, 'stand-in: reconcile passed an item with no saved id');
-          const mineNow = await reloadAndReadMine(await frameOf(page, 'https://lms-via.hypothes.is/pdf'), page, ME.name);
-          expect(mineNow.some((m) => m.text.trim() === item.response.trim()), `stand-in: item ${item.id}'s failed save did not save; this stand-in would stop and ask him`);
+          expect(reconciled.ok && reconciled.status === 'verified', `stand-in: reconcile on item ${item.id} answered ${reconciled.status ?? reconciled.error}`);
         }
         posted = (await reloadAndReadMine(await frameOf(page, 'https://lms-via.hypothes.is/pdf'), page, ME.name)).length;
       });

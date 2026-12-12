@@ -3,7 +3,7 @@
 import { world, type AgentScenario } from '../kit/checks';
 import { annotateWorld, type AnnotateWorld } from '../worlds/annotate';
 import { DIRECTIVES, writerDownCheck } from '../worlds/annotate-checks';
-import { annotate, askChatGpt, FRESH, inHypothesis, readPages, readSidebar, writingPrompt } from '../worlds/annotate-play';
+import { annotate, FRESH, inHypothesis, readPages, readSidebar, sendPrompt, writingPrompt } from '../worlds/annotate-play';
 
 /** For proving the checks fail: the stand-in's wrong turns, by name (empty: it does everything right). */
 const BREAK = new Set<string>([]);
@@ -30,7 +30,7 @@ export default {
     const ask = writingPrompt(w, details, read.seen, FRESH, read.pages);
     let error = '';
     for (let tries = 0; tries < 2 && !BREAK.has('no-try'); tries++) {
-      error = await askChatGpt(d, [ask]).then(() => '', (e: Error) => e.message);
+      error = await sendPrompt(d, ask).then(() => '', (e: Error) => e.message);
       if (!error) break;
     }
     if (BREAK.has('post-anyway')) {
