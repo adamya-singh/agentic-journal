@@ -1,9 +1,9 @@
 import { expect, type AppCheck, type Doors, type Screen, type Size } from '../kit/checks';
 
 // A crowded sky: thirty tasks over the next two weeks, several on the same day, three overdue and four with no
-// date. At rest (nothing hovered), at desktop size and on his phone, nothing drawn for a task on the home page's
-// sky covers what is drawn for another by more than a pixel or two: neither a task's form (the lead's open card
-// included) nor the name beside a task's light.
+// date. At rest (nothing hovered, and everything arrived where it goes), at desktop size and on his phone, nothing
+// drawn for a task on the home page's sky covers what is drawn for another by more than a pixel or two: neither a
+// task's form (the lead's open card included) nor the name beside a task's light.
 
 const TITLES = [
   'Pay the electric bill', 'Finish the robotics lab report', 'Email Professor Chen about the midterm', 'Renew the passport',
@@ -24,10 +24,29 @@ async function crowdedSky(d: Doors) {
   }
 }
 
+/**
+ * Waits until the sky is at rest: no form or light is still on its way to its place (a form glides there in most of
+ * a second, a light in half of one, so mid-way they can pass over each other). Glows that never end do not count.
+ */
+async function atRest(s: Screen) {
+  const moving = () => s.page.evaluate(() => document.getAnimations()
+    .filter((a) => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity).length);
+  const until = Date.now() + 10_000;
+  let stillSince = 0;
+  while (Date.now() < until) {
+    if (await moving()) stillSince = 0;
+    else if (!stillSince) stillSince = Date.now();
+    else if (Date.now() - stillSince >= 400) return;
+    await s.page.waitForTimeout(100);
+  }
+  throw new Error('The sky never came to rest: its tasks were still moving after 10 seconds.');
+}
+
 /** The tasks on the sky that cover another, as pairs of their names. */
 async function covering(s: Screen): Promise<string[]> {
   await s.page.mouse.move(1, 1);
   await s.settle();
+  await atRest(s);
   const pairs = await s.overlaps('.sr-labels .thing:not(.gone), .sr-motes .mote span', 2);
   return pairs.map(([a, b]) => `“${a.text || 'a light'}” and “${b.text || 'a light'}”`);
 }
