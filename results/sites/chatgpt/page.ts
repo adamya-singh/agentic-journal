@@ -1,8 +1,10 @@
 // The fake ChatGPT's one page (home at /, a chat at /c/<id>) and the script that makes it behave as the real web app
 // does: the composer, the model picker, sending, the streamed answer with its Stop button, then the finished turn.
 // Markup names follow the real page as seen (Dec 11 2026): aria labels, data-testid and data-* attributes, texts.
+import { RENDER_JS } from '../pack/render-js';
 import { esc } from '../site';
 import type { ChatGptChat, ChatGptState } from './index';
+import { SKIN_CSS, avatar, chatgptSkin, fill } from './skin';
 
 const safe = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c');
 
@@ -68,6 +70,17 @@ export function CHAT_PAGE(s: ChatGptState, chat: ChatGptChat | null, error?: str
     chat: chat ? { id: chat.id, title: chat.title, turns: chat.turns } : null, draft: chat ? '' : (s.draft ?? ''), delayMs: s.delayMs ?? 2500, error: error ?? null,
     recents: s.conversations.map((c) => ({ id: c.id, title: c.title, pinned: !!c.pinned })),
   };
+  const skin = chatgptSkin();
+  if (skin) {
+    // In the real page's clothes: its head, and the parts the script below fills.
+    return fill(skin.page, {
+      title: chat ? chat.title : 'ChatGPT',
+      app: `<div class="results-app"><div id="stage-sidebar-mount"></div>
+<main id="main"><div id="page-header"></div><div id="thread"></div><div class="composer-wrap" id="composer-wrap"></div></main></div>
+<div id="menus"></div><style>${SKIN_CSS}</style>
+<script>window.RESULTS_SKIN=${safe({ ...skin.parts, avatar: avatar(s.user.name) })}</script>${SCRIPT(boot)}`,
+    });
+  }
   return `<!doctype html><html lang="en-US" data-build="results"><head><meta charset="utf-8"><title>${esc(chat ? chat.title : 'ChatGPT')}</title>
 <meta name="viewport" content="width=device-width, initial-scale=1"><style>${STYLE}</style></head>
 <body><div class="app">
@@ -75,9 +88,14 @@ export function CHAT_PAGE(s: ChatGptState, chat: ChatGptChat | null, error?: str
 <main id="main"><div class="page-header" id="page-header"></div><div id="thread"></div>
 <div class="composer-wrap" id="composer-wrap"></div></main></div>
 <div id="menus"></div>
-<script type="application/json" id="boot">${safe(boot)}</script>
+${SCRIPT(boot)}</body></html>`;
+}
+
+/** The page's script: the same with or without the pack (T, the pack's parts, when it is there). */
+const SCRIPT = (boot: object) => `<script type="application/json" id="boot">${safe(boot)}</script>
 <script>
 (function () {
+${RENDER_JS}
   var B = JSON.parse(document.getElementById('boot').textContent);
   var S = { chat: B.chat, model: B.model, effort: B.effort, recents: B.recents, streaming: null, menu: null, list: false };
   var EFFORTS = ['low', 'medium', 'high'];
@@ -97,6 +115,37 @@ export function CHAT_PAGE(s: ChatGptState, chat: ChatGptChat | null, error?: str
   // ---------------------------------------------------------------- the sidebar
   function sidebar() {
     var active = S.chat && S.chat.id;
+    if (T) {
+      var row = function (c) { return { href: '/c/' + c.id, title: c.title, active: c.id === active ? 'true' : '' }; };
+      var mount = document.getElementById('stage-sidebar-mount');
+      var pins = S.recents.filter(function (c) { return c.pinned; });
+      mount.innerHTML = renderT(T.sidebar, { pinned: pins.map(row), hasPinned: pins.length > 0, recents: S.recents.filter(function (c) { return !c.pinned; }).map(row), user: { name: B.user.name, avatar: T.avatar } })
+        .replace(/data-results-active="true"/g, 'data-active="" aria-current="page"');
+      var aside = mount.querySelector('[data-results=aside]'), rail = mount.querySelector('[data-results=rail]'), panel = mount.querySelector('[data-results=panel]');
+      // The sidebar's collapse, as the real one's: the panel gives way to the rail of icons.
+      var setOpen = function (open) {
+        if (!aside) return;
+        aside.style.width = open ? '340px' : '52px';
+        if (rail) {
+          if (open) rail.setAttribute('inert', ''); else rail.removeAttribute('inert');
+          var face = rail.querySelector('[style*=opacity]'); if (face) face.style.opacity = open ? '0' : '1';
+          rail.querySelectorAll('[aria-label="Hide sidebar"],[aria-label="Show sidebar"]').forEach(function (b) { b.setAttribute('aria-label', open ? 'Hide sidebar' : 'Show sidebar'); });
+          var railNav = rail.querySelector('nav'); if (railNav) railNav.style.setProperty('display', open ? 'none' : '', open ? 'important' : '');
+        }
+        if (panel) {
+          panel.style.opacity = open ? '1' : '0'; if (open) panel.removeAttribute('inert'); else panel.setAttribute('inert', '');
+          var body = panel.querySelector(':scope > div'); if (body) body.style.setProperty('display', open ? '' : 'none', open ? '' : 'important');
+        }
+        mount.querySelectorAll('[aria-label="Hide sidebar"],[aria-label="Show sidebar"]').forEach(function (b) { b.setAttribute('aria-expanded', String(open)); });
+      };
+      mount.onclick = function (e) {
+        var b = e.target.closest('button'); if (!b) return;
+        var l = b.getAttribute('aria-label');
+        if (l === 'Hide sidebar') setOpen(false); else if (l === 'Show sidebar') setOpen(true);
+        else if (b.getAttribute('data-results-href')) location.href = b.getAttribute('data-results-href');
+      };
+      return;
+    }
     var link = function (c) { return '<a href="/c/' + c.id + '" data-history-item' + (c.id === active ? ' data-active aria-current="page"' : '') + '><span dir="auto">' + esc(c.title) + '</span></a>'; };
     var pinned = S.recents.filter(function (c) { return c.pinned; }), rest = S.recents.filter(function (c) { return !c.pinned; });
     document.getElementById('stage-sidebar').innerHTML =
@@ -105,6 +154,7 @@ export function CHAT_PAGE(s: ChatGptState, chat: ChatGptChat | null, error?: str
       '<div class="profile"><button type="button" data-testid="accounts-profile-button" aria-label="Open profile menu">' + esc(B.user.name) + '<small>' + esc(B.user.plan) + '</small></button></div>';
   }
   function header() {
+    if (T) { document.getElementById('page-header').innerHTML = renderT(S.chat ? T.headerChat : T.headerHome, { title: S.chat ? S.chat.title : '' }); return; }
     document.getElementById('page-header').innerHTML = '<button type="button" aria-label="Switch mode, current mode: ChatGPT" aria-haspopup="menu">ChatGPT &#8964;</button>' +
       '<div style="margin-left:auto;display:flex;gap:4px">' + (S.chat ? '<button type="button" aria-label="Share" data-testid="share-chat-button">Share</button>' : '') +
       '<button type="button" aria-label="Open conversation options" data-testid="conversation-options-button">&#8943;</button></div>';
@@ -112,6 +162,13 @@ export function CHAT_PAGE(s: ChatGptState, chat: ChatGptChat | null, error?: str
 
   // ---------------------------------------------------------------- the turns
   function turnHtml(t, i) {
+    if (T) {
+      var open = '<article data-turn="' + t.role + '" data-testid="conversation-turn-' + (i + 1) + '" data-turn-key="' + t.id + '">';
+      if (t.role === 'user') return open + renderT(T.user, { id: t.id, text: t.text }) + '</article>';
+      var inner = t.error ? '<div class="error-box" role="alert"><span>' + esc(t.text) + '</span><button type="button" data-act="retry">Retry</button></div>' : md(t.text);
+      return open + renderT(T.answer, { id: t.id, model: t.model || S.model, streamClass: t.streaming ? 'result-streaming' : '', body: inner, done: !t.streaming && !t.error })
+        .replace('data-results-final=""', t.streaming ? '' : 'data-final-response="true"') + (t.streaming || t.error ? '' : T.actions) + '</article>';
+    }
     if (t.role === 'user') return '<article data-turn="user" data-testid="conversation-turn-' + (i + 1) + '" data-turn-key="' + t.id + '"><h4 data-conversation-role="user">You said:</h4>' +
       '<div data-message-author-role="user" data-message-id="' + t.id + '"><div data-user-message-bubble="true">' + esc(t.text) + '</div></div>' +
       '<div class="turn-actions" style="justify-content:flex-end"><button type="button" aria-label="Copy message" data-testid="copy-turn-action-button">&#10697;</button><button type="button" aria-label="Edit message">&#9998;</button></div></article>';
@@ -126,7 +183,8 @@ export function CHAT_PAGE(s: ChatGptState, chat: ChatGptChat | null, error?: str
   function thread() {
     var el = document.getElementById('thread');
     if (B.error) { el.innerHTML = '<div class="greeting"><h1>' + esc(B.error) + '</h1></div>'; return; }
-    if (!S.chat) { el.innerHTML = '<div class="greeting"><h1>How can I help, ' + esc(B.user.name.split(' ')[0]) + '?</h1></div>'; return; }
+    document.getElementById('main').classList.toggle('results-home', !!T && !S.chat);
+    if (!S.chat) { el.innerHTML = T ? renderT(T.greeting, {}) : '<div class="greeting"><h1>How can I help, ' + esc(B.user.name.split(' ')[0]) + '?</h1></div>'; return; }
     el.innerHTML = '<div class="turns" role="presentation">' + S.chat.turns.map(turnHtml).join('') + '</div>';
     el.scrollTop = el.scrollHeight;
   }
@@ -135,7 +193,11 @@ export function CHAT_PAGE(s: ChatGptState, chat: ChatGptChat | null, error?: str
   var editor;
   function composer() {
     var m = modelOf(S.model);
-    document.getElementById('composer-wrap').innerHTML = '<form class="composer" data-type="unified-composer" data-chatgpt-composer="true" data-testid="composer">' +
+    if (T) {
+      document.getElementById('composer-wrap').innerHTML = renderT(T.composer, { effort: S.effort, menuOpen: String(S.menu === 'model'),
+        pickerLabel: '<span data-model-selection-label="' + esc(m.slug) + '">' + esc(m.short) + '</span> ' + cap(S.effort) }) +
+        '<div class="disclaimer">ChatGPT can make mistakes. Check important info.</div>';
+    } else document.getElementById('composer-wrap').innerHTML = '<form class="composer" data-type="unified-composer" data-chatgpt-composer="true" data-testid="composer">' +
       '<div class="primary"><div contenteditable="true" translate="no" class="ProseMirror" id="prompt-editor" role="textbox" aria-label="Ask ChatGPT" aria-multiline="true" data-placeholder="Ask anything"><p><br class="ProseMirror-trailingBreak"></p></div></div>' +
       '<div class="leading"><button type="button" aria-label="Add files and more" data-testid="composer-plus-btn">+</button></div>' +
       '<div class="trailing"><button type="button" aria-label="Select ChatGPT model" data-testid="model-switcher-dropdown-button" data-composer-navigation-target="reasoning" data-selected-reasoning-effort="' + S.effort + '" aria-haspopup="menu" aria-expanded="' + (S.menu === 'model') + '" id="model-picker">' +
@@ -153,7 +215,7 @@ export function CHAT_PAGE(s: ChatGptState, chat: ChatGptChat | null, error?: str
       sync();
     });
     editor.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } });
-    document.querySelector('form.composer').addEventListener('submit', function (e) { e.preventDefault(); submit(); });
+    document.querySelector('#composer-wrap form').addEventListener('submit', function (e) { e.preventDefault(); submit(); });
     document.getElementById('model-picker').onclick = function (e) { e.stopPropagation(); S.menu = S.menu === 'model' ? null : 'model'; S.list = false; menus(); composerButtons(); };
     if (B.draft) { editor.innerHTML = '<p>' + esc(B.draft) + '</p>'; B.draft = ''; }
     sync();
@@ -172,7 +234,10 @@ export function CHAT_PAGE(s: ChatGptState, chat: ChatGptChat | null, error?: str
     var slot = document.getElementById('send-slot'); if (!slot) return;
     var p = document.getElementById('model-picker'); if (p) p.setAttribute('aria-expanded', String(S.menu === 'model'));
     var empty = !promptText().trim();
-    slot.innerHTML = S.streaming ? '<button type="button" aria-label="Stop streaming" data-testid="stop-button" id="stop">&#9632;</button>'
+    if (T) {
+      var kind = S.streaming ? ['Stop streaming', 'stop-button', 'stop', 'button', '&#9632;'] : ['Send', 'send-button', 'composer-submit-button', 'submit', ''];
+      if (empty && !S.streaming) slot.innerHTML = T.voice; else slot.innerHTML = renderT(T.send, { label: kind[0], testid: kind[1], bid: kind[2], type: kind[3], arrow: !kind[4], glyph: kind[4] ? '<span class="results-glyph">' + kind[4] + '</span>' : '' });
+    } else slot.innerHTML = S.streaming ? '<button type="button" aria-label="Stop streaming" data-testid="stop-button" id="stop">&#9632;</button>'
       : empty ? '<button type="button" aria-label="Start Voice" data-testid="composer-speech-button">&#9679;</button>'
       : '<button type="submit" aria-label="Send" data-testid="send-button" id="composer-submit-button">&#8593;</button>';
     var stop = document.getElementById('stop'); if (stop) stop.onclick = function () { if (S.streaming) S.streaming.stop(); };
@@ -280,5 +345,4 @@ export function CHAT_PAGE(s: ChatGptState, chat: ChatGptChat | null, error?: str
 
   sidebar(); header(); thread(); composer();
 })();
-</script></body></html>`;
-}
+</script>`;
