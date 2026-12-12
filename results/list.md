@@ -369,7 +369,7 @@ To turn a result's test off, put `  - disabled YYYY-MM-DD: why` (indented, the d
 - `media.bookmarks-unread` When the agent reads or sums up a bookmark for me, it stays unread with the tags I gave it.
 - `media.watched-said` When I say I watched something, the right title is marked watched on IMDb, and the reply says saved only after IMDb shows it.
 - `media.history-coverage` When I ask about my whole IMDb history, the answer says if it read only part of it.
-- `media.unwind-official` Unwind plays only studios' own uploads or my own files, and a title nothing can play goes on my wanted list.
+- `media.unwind-official` Unwind plays only studios' own uploads or my own files. When nothing can play a title, it says so and offers Keep on disk, and nothing is downloaded until I press it.
 - `media.unwind-never` Nothing on my taste card's Never list ever shows in Unwind.
 - `media.unwind-fit` Unwind holds shows, films and sketches I would enjoy, never news, lectures or brainrot.
 - `media.recommend` When I ask what to watch, I get a few titles that fit my time, not ones I have seen or dismissed, each with why and no spoilers.
