@@ -5,7 +5,7 @@
 // history (results/history.jsonl); without it nothing outside the fake home and the runs
 // folder is written. A way that does not work keeps its scratch folder (access log, sent.jsonl, fence log, server
 // output, and a picture of each page the screen had open) under /home/openclaw/aj-results-runs; a clean pass keeps
-// nothing. A way gets 2 minutes. A result whose test is off (disabled in results/list.md) is not run: it prints
+// nothing. A way gets 2 minutes (or the minutes its check asks for). A result whose test is off (disabled in results/list.md) is not run: it prints
 // "<result>: disabled (why)" and nothing of it is saved.
 import { execFileSync } from 'child_process';
 import * as fs from 'fs';
@@ -46,7 +46,8 @@ async function runWay(check: AppCheck, way: string): Promise<Outcome> {
   let outcome: Omit<Outcome, 'note'>;
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error('did not finish in 2 minutes')), WAY_LIMIT_MS);
+    const minutes = check.minutes ?? WAY_LIMIT_MS / 60_000;
+    timer = setTimeout(() => reject(new Error(`did not finish in ${minutes} minutes`)), minutes * 60_000);
   });
   try {
     await Promise.race([act(d), late]);

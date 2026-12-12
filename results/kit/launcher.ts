@@ -24,6 +24,9 @@ export const FENCE_SO = `${RUNS}/fence/fence-${createHash('sha256')
   .update(fs.readdirSync(FENCE_SOURCES).filter((f) => f.endsWith('.c')).sort().map((f) => fs.readFileSync(path.join(FENCE_SOURCES, f), 'utf-8')).join('\0'))
   .digest('hex').slice(0, 12)}.so`;
 export const JOURNAL_URL = `http://127.0.0.1:${PORT}`;
+/** His media stack's setup file, as `media:stack` keeps it (~/media-stack/config.json), and his local library folder. */
+export const MEDIA_STACK_CONFIG = `${SANDBOX}/media-stack/config.json`;
+export const MEDIA_LIBRARY = `${SANDBOX}/media-library`;
 const UNIT = unitName('journal');
 export const FENCE = `${JOURNAL}/results/kit/fence`;
 export const NODE_MODULES = fs.realpathSync(path.resolve(import.meta.dirname, '../../node_modules'));
@@ -192,16 +195,19 @@ function journalEnv(scratch: string, mode: JournalMode): string[] {
   const openclaw = mode.agent ? `${JOURNAL}/results/kit/openclaw.ts` : `${FENCE}/openclaw.mjs`;
   const nowhere = (name: string) => `/nonexistent/${name}`;
   return [
-    `PATH=${withNode('/usr/bin:/bin')}`, `HOME=${SANDBOX}`, `TZ=${Intl.DateTimeFormat().resolvedOptions().timeZone}`, 'LANG=C.UTF-8',
+    // systemctl, journalctl and tailscale are stand-ins that answer from the world's laptop (results/kit/system.ts).
+    `PATH=${withNode(`${FENCE}/journal-bin:/usr/bin:/bin`)}`, `HOME=${SANDBOX}`, `TZ=${Intl.DateTimeFormat().resolvedOptions().timeZone}`, 'LANG=C.UTF-8',
     'NODE_ENV=production', 'NODE_OPTIONS=--max-old-space-size=384', 'NEXT_TELEMETRY_DISABLED=1',
     `BACKEND_DATA_DIR=${DATA}`, `JOB_APPLICATION_JOBS_DIR=${DATA}/jobs`,
     `OPENCLAW_CLI_PATH=${openclaw}`, 'OPENCLAW_BROWSER_CDP_URL=http://127.0.0.1:9',
     `OPENCLAW_WORKSPACE_DIR=${WORKSPACE}`, `OPENCLAW_COMPASS_DIR=${WORKSPACE}/compass`,
     `OPENCLAW_AGENT_DB=${nowhere('openclaw-agent.sqlite')}`,
     `DEPLOY_QUEUE_DIR=${scratch}/deploy-queue`, `XDG_STATE_HOME=${scratch}/state`, `XDG_RUNTIME_DIR=${scratch}/runtime`,
-    ...codeAgentEnv(), `MEDIA_STACK_CONFIG=${nowhere('media-stack.json')}`, `CODEX_APP_SERVER_SOCKET=${nowhere('codex.sock')}`,
+    // His media stack's setup file and his local library folder: in the fake home, absent until a world makes them
+    // (with no setup file the stack reads as not set up; its services are a fake site, results/sites/mediastack).
+    ...codeAgentEnv(), `MEDIA_STACK_CONFIG=${MEDIA_STACK_CONFIG}`, `CODEX_APP_SERVER_SOCKET=${nowhere('codex.sock')}`,
     `CODEX_HOME=${nowhere('codex')}`, `CODEX_CLI_PATH=${nowhere('codex')}`, `SESSION_INDEX_CLI=${nowhere('session-index')}`,
-    ...machineEnv(), `MEDIA_LIBRARY_DIR=${nowhere('library')}`,
+    ...machineEnv(), `MEDIA_LIBRARY_DIR=${MEDIA_LIBRARY}`,
     `AGENTIC_JOURNAL_URL=${JOURNAL_URL}`, `AGENTIC_JOURNAL_ORIGIN=${JOURNAL_URL}`, `X_BOOKMARKS_ORIGIN=${JOURNAL_URL}`,
     // An X app of the test world (its API is a fake site, results/sites/xapi): made up, it opens nothing real.
     'X_CLIENT_ID=results-test', 'X_CLIENT_SECRET=results-test',

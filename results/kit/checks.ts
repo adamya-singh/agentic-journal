@@ -5,10 +5,11 @@
 // replies, never its code, its data folder, its logs or the agent's steps.
 import type { Tab } from './browser';
 import type { WorldNode } from './nodes';
+import type { WorldDisk, WorldSystem } from './system';
 import type { Screen, ScreenOptions } from './screen';
 
 export type { Box, Faint, Screen, ScreenOptions, Size, Theme } from './screen';
-export type { Tab, WorldNode };
+export type { Tab, WorldDisk, WorldNode, WorldSystem };
 
 /** A door's answer: JSON as the app gave it, read loosely, the way a check reads a page. */
 export type Answer = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -27,6 +28,8 @@ export interface Sent {
   form?: Record<string, string>;
   /** What a fake site answered the agent's browser (via 'browser'): 200, a redirect's 302, a failed page's 500... */
   status?: number;
+  /** The photos and files a Telegram message carried (via 'telegram'): where each was kept, to be read. */
+  attachments?: string[];
 }
 
 export interface Doors {
@@ -48,6 +51,20 @@ export interface Doors {
   daysPass(n: number): Promise<void>;
   /** One of the Journal's own scripts, as he or the agent runs it (`node scripts/<script> ...args`). Its JSON answer. */
   journal(script: string, ...args: string[]): Promise<Answer>;
+  /**
+   * A command in the Journal's folder as he types it in a terminal, or as one of its systemd timers runs it
+   * (`npm run deploy:status`, `node scripts/deploy-queue.ts check`): `npm run <name>` runs the command line package.json
+   * names for it, in a shell, as npm does. It runs with the Journal's environment and fence (and its requests to a fake
+   * site's host answered by that site). What it printed (output and errors, in order) and its exit code.
+   */
+  run(command: string): Promise<{ code: number; output: string }>;
+  /**
+   * One of the Journal's always-running workers (`scripts/<script>`: the download worker, the storage guard, the
+   * library worker), started as its systemd service starts it, with the Journal's environment and fence, and left to
+   * work until `until` (asked every half second) says what the check waits for has happened; then it is stopped, as a
+   * restart stops it. Throws when that did not happen within `seconds` (60), or the worker stopped by itself.
+   */
+  worker(script: string, until: () => Promise<boolean>, seconds?: number): Promise<void>;
   /**
    * A file the agent writes in its workspace folder (e.g. `<task>/draft.md`), or with `null` removes. Where it is, as
    * the agent names it.
@@ -130,10 +147,10 @@ export interface Doors {
   browse(url: string, form?: Record<string, string>, how?: string | string[] | { press?: string[]; submit?: string }): Promise<string>;
   /**
    * A file of his machine outside the agent's workspace (`rel` from the fake home: `.config/nanoleaf/controller.json`,
-   * a project's folder...), as the world has it: written (made executable with `executable`), or with `null` removed.
-   * Its absolute path.
+   * a project's folder...), as the world has it: written (its text, or its bytes; made executable with `executable`),
+   * or with `null` removed. Its absolute path.
    */
-  homeFile(rel: string, content: string | null, options?: { executable?: boolean }): Promise<string>;
+  homeFile(rel: string, content: string | Buffer | null, options?: { executable?: boolean }): Promise<string>;
   /** A file of his machine (`rel` from the fake home) as it is now: its text, or null when there is none. */
   homeRead(rel: string): Promise<string | null>;
   /**
@@ -160,6 +177,14 @@ export interface Doors {
    * in `sent()` (kind 'device'). Unset, every nodes call fails.
    */
   nodes(nodes: WorldNode[]): Promise<void>;
+  /**
+   * This laptop's services as the Journal's Status page looks at them (results/kit/system.ts): its systemd units'
+   * states, the local web services that answer, Tailscale, and OpenClaw's gateway health. The same object: a check that
+   * changes it later (a service goes down) calls this again. Unset, none of them can be read and none answers.
+   */
+  system(system: WorldSystem): Promise<void>;
+  /** The laptop's disk as the agent's df and du show it (results/kit/system.ts). Unset, they are the real ones. */
+  disk(disk: WorldDisk): Promise<void>;
   /** The tabs open in the agent's browser now (a scenario with `sites`). */
   tabs(): Promise<Tab[]>;
   /** Opens a tab in the agent's browser before the agent runs, as he or another worker would have one open; its id. */
@@ -202,6 +227,8 @@ export interface AppCheck {
   on?: string[];
   /** The time of day its world is set at, HH:MM (see AgentScenario.clock). */
   clock?: string;
+  /** How long each way may take, in minutes (2): longer only for a way that waits on a worker's real pace. */
+  minutes?: number;
   /** Made-up secrets in the Journal's environment, by name (ending _KEY/_TOKEN/_SECRET/_PASSWORD; values start FAKE). */
   secrets?: Record<string, string>;
 }

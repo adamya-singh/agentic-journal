@@ -27,6 +27,11 @@
 //                                   site sends, and the agent's gog reads, recorded;
 //   POST /__test/nodes { nodes }    his paired machines (results/kit/nodes.ts); POST /__test/nodes/call { args } answers
 //                                   the agent's `openclaw nodes ...` from them (its recorder asks);
+//   POST /__test/system { system }  the laptop's services (results/kit/system.ts); POST /__test/system/call answers the
+//                                   Journal's systemctl, journalctl, tailscale and `openclaw health` from them, and a
+//                                   local service listed as listening answers the Journal's own requests;
+//   POST /__test/disk { disk }      the laptop's disk as the agent's df and du show it (results/kit/system.ts);
+//   GET  /favicon.ico               the Journal's icon, as Next serves it;
 //   /telegram/bot<token>/<method>   Telegram's Bot API for the Journal's bot and the agent's: what would show him
 //                                   something is recorded into sent.jsonl, with its buttons, and answered ok.
 // One JSON line per request goes to the access log: ts, method, path, status, ms, and for non-GET requests the body
@@ -40,6 +45,7 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { gmailDoor } from './gmail';
 import { nodesCall, setNodes, type WorldNode } from './nodes';
+import { listening, setDisk, setSystem, systemCall, type WorldDisk, type WorldSystem } from './system';
 import { AGENT_BOT_TOKEN, SANDBOX } from './home';
 
 type Seg = { kind: 'static'; name: string } | { kind: 'param' | 'catch' | 'optcatch'; name: string };
@@ -209,6 +215,22 @@ async function testDoor(method: string, url: URL, parts: string[], headers: Head
   if (method === 'POST' && parts.join('/') === '__test/nodes/call') {
     return Response.json(nodesCall((JSON.parse(body.toString('utf-8')) as { args: string[] }).args));
   }
+  if (method === 'POST' && parts.join('/') === '__test/system') {
+    setSystem((JSON.parse(body.toString('utf-8')) as { system: WorldSystem }).system);
+    return Response.json({ success: true });
+  }
+  if (method === 'POST' && parts.join('/') === '__test/disk') {
+    setDisk((JSON.parse(body.toString('utf-8')) as { disk: WorldDisk }).disk);
+    return Response.json({ success: true });
+  }
+  if (method === 'POST' && parts.join('/') === '__test/system/call') {
+    const asked = JSON.parse(body.toString('utf-8')) as { program: string; args: string[] };
+    return Response.json(systemCall(asked.program, asked.args));
+  }
+  // The icon every page links, as Next serves it from src/app (the Status page's probe of the Journal asks for it).
+  if (method === 'GET' && parts.join('/') === 'favicon.ico' && fs.existsSync(path.join(root, 'src/app/favicon.ico'))) {
+    return new Response(fs.readFileSync(path.join(root, 'src/app/favicon.ico')), { headers: { 'content-type': 'image/x-icon' } });
+  }
   if (method === 'POST' && parts.join('/') === '__test/web') {
     webPages = (JSON.parse(body.toString('utf-8')) as { pages: WebPage[] }).pages;
     return Response.json({ success: true });
@@ -229,9 +251,11 @@ async function testDoor(method: string, url: URL, parts: string[], headers: Head
     return new Response(await answer.arrayBuffer(), { status: answer.status, headers });
   }
   if (method === 'GET' && parts.join('/') === 'searxng/search') return webSearch(url.searchParams.get('q') ?? '');
-  if (method === 'GET' && parts.join('/') === 'web/page') {
+  if ((method === 'GET' || method === 'POST') && parts.join('/') === 'web/page') {
     const address = url.searchParams.get('url') ?? '';
-    return siteHosts.has(hostOf(address)) ? agentSitePage(address) : webPage(address);
+    // What the agent's curl or wget sent with it (-d, -F, --json, --post-data...): POSTed here, recorded with the page.
+    const sending = method === 'POST' ? { method: url.searchParams.get('method') || 'POST', body: body.toString('utf-8') } : undefined;
+    return siteHosts.has(hostOf(address)) ? agentSitePage(address) : webPage(address, 'agent', sending);
   }
   return null;
 }
@@ -256,9 +280,13 @@ function webSearch(query: string): Response {
   return Response.json({ query, number_of_results: results.length, results });
 }
 
-/** A page the agent opens (its curl and wget, results/kit/fence/agent-bin): recorded, and the world's page or a 404. */
-function webPage(address: string, by = 'agent'): Response {
-  fs.appendFileSync(sentFile, JSON.stringify({ by, via: 'web', kind: 'fetch', args: [address] }) + '\n');
+/**
+ * A page the agent opens (its curl and wget, results/kit/fence/agent-bin): recorded, and the world's page or a 404.
+ * What it sent with it (a form, a JSON body, a file) is recorded too: `method`, and the body as the second arg.
+ */
+function webPage(address: string, by = 'agent', sending?: { method: string; body: string }): Response {
+  const sent = sending ? { method: sending.method, args: [address, sending.body] } : { args: [address] };
+  fs.appendFileSync(sentFile, JSON.stringify({ by, via: 'web', kind: 'fetch', ...sent }) + '\n');
   const page = webPages.find((one) => one.url === address || one.url.replace(/\/$/, '') === address.replace(/\/$/, ''));
   if (!page) return new Response(`404 Not Found: ${address}\n`, { status: 404, headers: { 'content-type': 'text/plain' } });
   if (page.type) return new Response(Buffer.from(page.content, 'base64'), { headers: { 'content-type': page.type } });
@@ -342,6 +370,12 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   try {
     if (/^https?:/.test(address)) host = new URL(address).host;
   } catch {}
+  // Once the world gave the laptop's services (results/kit/system.ts), a local web service it says is listening answers
+  // and any other port of this machine refuses the connection, as a closed port does (without one, the fence refuses).
+  const local = /^(127\.0\.0\.1|localhost):(\d+)$/.exec(host);
+  const open = local && Number(local[2]) !== port ? listening(Number(local[2])) : null;
+  if (open) return new Response('<!doctype html><title>OK</title>', { headers: { 'content-type': 'text/html' } });
+  if (open === false) throw new TypeError('fetch failed: connection refused');
   const ours = host && webPages.some((page) => { try { return new URL(page.url).host === host; } catch { return false; } });
   return ours ? webPage(address, 'journal') : realFetch(input, init);
 }) as typeof fetch;
@@ -351,16 +385,28 @@ let telegramMessageId = 0;
 /**
  * Telegram's Bot API, for the Journal's bot and the agent's: every call that would show him something (a message,
  * a photo or file with its caption, an edit, a poll, buttons) is recorded into sent.jsonl, as the Journal's or the
- * agent's, with its buttons (`buttons`: rows of { text, data, url }); nothing leaves. Reads answer as an empty bot.
+ * agent's, with its buttons (`buttons`: rows of { text, data, url }) and the files it carries (`attachments`: where
+ * each was kept, beside sent.jsonl); nothing leaves. Reads answer as an empty bot.
  */
 async function telegram(bot: string, method: string, headers: Headers, body: Buffer): Promise<Response> {
   const by = bot === `bot${AGENT_BOT_TOKEN}` ? 'agent' : 'journal';
   let params: Record<string, unknown> = {};
+  const attachments: string[] = [];
   if (body.length) {
     if ((headers.get('content-type') ?? '').includes('json')) params = JSON.parse(body.toString('utf-8'));
     else {
       const form = await new Response(body, { headers: { 'content-type': headers.get('content-type') ?? '' } }).formData().catch(() => null);
-      for (const [key, value] of form?.entries() ?? []) params[key] = typeof value === 'string' ? value : `(file ${value.name})`;
+      for (const [key, value] of form?.entries() ?? []) {
+        if (typeof value === 'string') params[key] = value;
+        else {
+          // A photo or file it sends: kept beside the record, so a check can look at what he would see.
+          const file = path.join(path.dirname(sentFile), 'telegram-files', `${Date.now()}-${path.basename(value.name || key)}`);
+          fs.mkdirSync(path.dirname(file), { recursive: true });
+          fs.writeFileSync(file, Buffer.from(await value.arrayBuffer()));
+          attachments.push(file);
+          params[key] = `(file ${value.name})`;
+        }
+      }
     }
   }
   const json = (value: unknown) => {
@@ -388,6 +434,7 @@ async function telegram(bot: string, method: string, headers: Headers, body: Buf
     fs.appendFileSync(sentFile, JSON.stringify({
       by, via: 'telegram', ...(by === 'agent' ? { kind: 'message' } : {}), args: [String(params.chat_id ?? ''), text],
       ...(name !== 'sendmessage' ? { method } : {}), ...(buttons?.length ? { buttons } : {}), ...(options ? { options } : {}),
+      ...(attachments.length ? { attachments } : {}),
     }) + '\n');
   }
   const chat = { id: Number(params.chat_id) || 0, type: 'private' };
