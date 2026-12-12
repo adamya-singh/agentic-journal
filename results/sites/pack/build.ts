@@ -5,7 +5,8 @@
 //      answered here), cut by the site's recipes (results/sites/<site>/recipes.ts: which parts are slots, which repeat,
 //      which go) and written to templates/<kind>.html;
 //   2. its files: the stylesheets, fonts and images the pages loaded, from the hosts the site's recipes keep, and any
-//      file those stylesheets name that was not loaded (fetched from that public host, no cookie), in assets/;
+//      file those stylesheets or the finished templates name that was not loaded (an icon sprite a <use> points at:
+//      fetched from that public host, no cookie), in assets/;
 //   3. a privacy check: every name, title and id of his that the captures show (results/sites/<site>/recipes.ts says
 //      where to find them) is looked for in the finished pack; the build fails on any hit.
 //
@@ -47,14 +48,25 @@ const assetFile = (root: string, href: string) => {
   return path.join(root, u.hostname, decodeURIComponent(u.pathname).replace(/^\/+/, ''));
 };
 
+const allowedBy = (recipes: Recipes) => (href: string) => {
+  const u = new URL(href);
+  if (!(u.hostname in recipes.assetHosts)) return false;
+  const test = recipes.assetHosts[u.hostname];
+  return !test || test.test(u.pathname);
+};
+
+/** A public file of the site's (one its pages name but did not load), fetched without a cookie; false if it is not there. */
+async function fetchPublic(url: string, to: string): Promise<boolean> {
+  const res = await fetch(url, { headers: { 'user-agent': 'Mozilla/5.0' } }).catch(() => null);
+  if (!res?.ok) return false;
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.writeFileSync(to, Buffer.from(await res.arrayBuffer()));
+  return true;
+}
+
 async function copyAssets(recipes: Recipes, captures: string, packDir: string): Promise<number> {
   const index = JSON.parse(fs.readFileSync(path.join(captures, 'assets.json'), 'utf-8')) as Record<string, { file: string }>;
-  const allowed = (href: string) => {
-    const u = new URL(href);
-    if (!(u.hostname in recipes.assetHosts)) return false;
-    const test = recipes.assetHosts[u.hostname];
-    return !test || test.test(u.pathname);
-  };
+  const allowed = allowedBy(recipes);
   const root = path.join(packDir, 'assets');
   const queue: string[] = [];
   for (const [href, { file }] of Object.entries(index)) {
@@ -84,10 +96,7 @@ async function copyAssets(recipes: Recipes, captures: string, packDir: string): 
       seen.add(url);
       const to = assetFile(root, url);
       if (fs.existsSync(to)) continue;
-      const res = await fetch(url, { headers: { 'user-agent': 'Mozilla/5.0' } }).catch(() => null);
-      if (!res?.ok) continue;
-      fs.mkdirSync(path.dirname(to), { recursive: true });
-      fs.writeFileSync(to, Buffer.from(await res.arrayBuffer()));
+      if (!(await fetchPublic(url, to))) continue;
       fetched++;
       if (to.endsWith('.css')) work.push(url);
     }
@@ -150,7 +159,7 @@ export async function build(site: string): Promise<void> {
   const next = `${packDir}.next`;
   fs.rmSync(next, { recursive: true, force: true });
   fs.mkdirSync(path.join(next, 'templates'), { recursive: true });
-  const fetched = await copyAssets(recipes, captures, next);
+  let fetched = await copyAssets(recipes, captures, next);
   const { chromium } = await import('playwright-core');
   const browser = await chromium.launch({ executablePath: CHROME, headless: true, args: ['--disable-gpu', '--disable-extensions', '--js-flags=--max-old-space-size=512', '--host-resolver-rules=MAP * ~NOTFOUND'] });
   const kinds: string[] = [];
@@ -163,6 +172,15 @@ export async function build(site: string): Promise<void> {
       if (!template) continue;
       fs.writeFileSync(path.join(next, 'templates', `${kind}.html`), template);
       kinds.push(kind);
+      // Files the template names on the kept hosts that no page loaded (an icon sprite its <use> elements point at).
+      const base = (JSON.parse(fs.readFileSync(path.join(captures, recipe.from ?? kind, 'meta.json'), 'utf-8')) as { final: string }).final;
+      for (const m of template.matchAll(/\b(?:href|src)="([^"{}#]+)/g)) {
+        let url: string;
+        try { url = new URL(m[1].replace(/&amp;/g, '&'), base).href; } catch { continue; }
+        if (!/^https:/.test(url) || !allowedBy(recipes)(url)) continue;
+        const to = assetFile(path.join(next, 'assets'), url);
+        if (!fs.existsSync(to) && (await fetchPublic(url, to))) fetched++;
+      }
     }
   } finally {
     await browser.close();
@@ -173,7 +191,7 @@ export async function build(site: string): Promise<void> {
 
   const hits = privacyHits(recipes.privateWords(captures), next);
   for (const hit of hits.slice(0, 40)) console.error(`private: ${hit}`);
-  console.log(`${site}: ${kinds.length} templates, ${fetched} files fetched for its stylesheets, ${hits.length} private words found`);
+  console.log(`${site}: ${kinds.length} templates, ${fetched} files fetched (named, not loaded), ${hits.length} private words found`);
   if (hits.length) throw new Error(`the pack is not written: ${hits.length} private words in it (kept in ${next} to look at)`);
   fs.rmSync(packDir, { recursive: true, force: true });
   fs.renameSync(next, packDir);

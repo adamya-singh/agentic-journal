@@ -13,10 +13,11 @@
 // (untracked: it holds pictures of his real pages; never commit or publish it).
 import * as fs from 'fs';
 import * as path from 'path';
-import type { Page, Route } from 'playwright-core';
+import type { Frame, Page, Route } from 'playwright-core';
 import { CAPTURES, pack } from '../sites/pack/index';
 import { readProbes, type Probe, type ProbeReading } from '../sites/pack/probes';
 import type { Site, SiteAnswer } from '../sites/site';
+import { fieldsOf } from './sites';
 
 const MAIN_REPO = path.resolve(import.meta.dirname, '../..').replace(/\/\.claude\/worktrees\/[^/]+$/, '');
 const SIZES = [[1280, 900], [1440, 900]] as const;
@@ -30,10 +31,15 @@ const CHROME = path.join(import.meta.dirname, '../sites/pack/chrome.sh');
  */
 export interface ParityWorld<S = unknown> {
   state: S;
+  /** The site that answers (default: the site's own); a page reached through another site's (an LTI tool opened from Canvas) needs both. */
+  site?: Site<S>;
   pages: Record<string, {
+    /** `template` may name another site's pack ("canvas:assignment"): a page that site draws. */
     url: string; template?: string; prepare?: (state: S) => void;
     /** A state the capture opened on the real page (its `open` list): the captured kind and the state's number. */
     from?: string; open?: number;
+    /** Steps on the opened page (a launch, a press) and the frame that is read, as capture.ts read the real one's. */
+    reach?: (page: Page) => Promise<Frame | void>;
   }>;
 }
 
@@ -172,10 +178,17 @@ async function answerWith(site: Site, state: unknown, route: Route): Promise<voi
   const req = route.request();
   const url = new URL(req.url());
   if (!site.hosts.includes(url.hostname)) return route.fulfill({ status: 403, body: '' });
-  const form: Record<string, string> = {};
-  const answer: SiteAnswer = await site.answer({
+  const body = req.postDataBuffer();
+  const form = body ? await fieldsOf(body, (await req.allHeaders())['content-type'] ?? '') : {};
+  let answer: SiteAnswer = await site.answer({
     method: req.method(), url, host: url.hostname, path: url.pathname, query: url.searchParams, form, files: {}, headers: await req.allHeaders(), now: new Date(),
   }, state);
+  // A redirect a route answers is followed outside the routes (where nothing resolves): a posted form's redirects are
+  // followed here, and the page they end on is answered at the posted address.
+  for (let hops = 0, at = url; req.method() === 'POST' && answer && typeof answer === 'object' && answer.redirect && hops < 10; hops++) {
+    at = new URL(answer.redirect, at);
+    answer = await site.answer({ method: 'GET', url: at, host: at.hostname, path: at.pathname, query: at.searchParams, form: {}, files: {}, headers: {}, now: new Date() }, state);
+  }
   if (answer === null) return route.fulfill({ status: 404, contentType: 'text/html', body: 'Not found' });
   if (typeof answer === 'string') return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: answer });
   const headers = { ...(answer.headers ?? {}) };
@@ -205,12 +218,13 @@ async function settle(page: Page): Promise<void> {
 // ------------------------------------------------------------------------------------------------ the run
 
 export async function parity(siteName: string, only: string[]): Promise<void> {
-  const site = (await import(`../sites/${siteName}/index.ts`)).default as Site;
+  const own = (await import(`../sites/${siteName}/index.ts`)).default as Site;
   const probes = (await import(`../sites/${siteName}/probes.ts`)).PROBES as Probe[];
   const fixedBox = new Set(probes.filter((p) => p[2]).map((p) => p[0]));
   const thePack = pack(siteName);
   if (!thePack) throw new Error(`parity: no ${siteName} site pack on this machine (results/sites/pack)`);
-  const world = ((await import(`../sites/${siteName}/parity.ts`)).default as () => ParityWorld)();
+  const world = await ((await import(`../sites/${siteName}/parity.ts`)).default as () => ParityWorld | Promise<ParityWorld>)();
+  const site = world.site ?? own;
   const captures = path.join(CAPTURES, siteName);
   const out = path.join(MAIN_REPO, '.claude', 'parity', siteName);
   fs.mkdirSync(out, { recursive: true });
@@ -239,10 +253,14 @@ export async function parity(siteName: string, only: string[]): Promise<void> {
         page.on('request', (r) => console.log(`  ${r.method()} ${r.url().slice(0, 100)} ${r.isNavigationRequest() ? 'nav' : ''}`));
         page.on('requestfailed', (r) => console.log(`  failed ${r.url().slice(0, 100)} ${r.failure()?.errorText}`));
         page.on('framenavigated', (f) => console.log(`  navigated ${f.url().slice(0, 100)}`));
+        page.on('pageerror', (e) => console.log(`  page error ${e.message.slice(0, 200)}`));
+        page.on('console', (m) => { if (m.type() === 'error') console.log(`  console ${m.text().slice(0, 200)}`); });
       }
       await page.goto(await landsOn(site, state, where.url), { waitUntil: 'load' }).catch(() => undefined);
       await settle(page);
-      const aria = await page.locator('body').ariaSnapshot({ timeout: 10_000 }).catch(() => '');
+      const target = (await where.reach?.(page).catch((error: Error) => { console.log(`${kind}: ${error.message.split('\n')[0]}`); })) ?? page;
+      if (where.reach) await settle(page);
+      const aria = await target.locator('body').ariaSnapshot({ timeout: 10_000 }).catch(() => '');
       fs.writeFileSync(path.join(out, `${kind}.fake.aria.txt`), aria);
       const styles: string[] = [];
       for (const [w, h] of SIZES) {
@@ -255,12 +273,13 @@ export async function parity(siteName: string, only: string[]): Promise<void> {
             .composite([{ input: real, left: 0, top: 0 }, { input: fakeShot, left: w + 16, top: 0 }]).png().toBuffer();
           fs.writeFileSync(path.join(out, `${kind}-${w}.png`), pair);
         }
-        const fake = await page.evaluate(readProbes, probes);
+        const fake = await target.evaluate(readProbes, probes);
         const realStyles = path.join(realDir, `styles-${w}.json`);
         if (where.open === undefined && fs.existsSync(realStyles)) styles.push(...styleDiffs(JSON.parse(fs.readFileSync(realStyles, 'utf-8')), fake, w, fixedBox));
       }
       await context.close();
-      const template = thePack.template(where.template ?? kind) ?? '';
+      const [other, named] = (where.template ?? kind).includes(':') ? (where.template ?? kind).split(':') : [null, where.template ?? kind];
+      const template = (other ? pack(other) : thePack)?.template(named) ?? '';
       const fixed = fixedWords(template);
       const a = masked(parseAria(fs.readFileSync(path.join(realDir, ariaFile), 'utf-8')), fixed);
       const b = masked(parseAria(aria), fixed);
