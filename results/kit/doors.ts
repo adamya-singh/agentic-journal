@@ -3,7 +3,7 @@
 // agent, "five minutes pass", "days pass", the world's clock, his Omi recordings, the public web, the outward acts
 // that were tried, the results suite's own saved test runs and results tick, and the screen (results/kit/screen.ts,
 // loaded only when a check opens a page).
-import { execFile } from 'child_process';
+import { execFile, spawn } from 'child_process';
 import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as http from 'http';
@@ -166,6 +166,57 @@ function recording(r: { date: string; start: string; minutes: number; text: stri
   return id;
 }
 
+/** The Journal's environment for a program he or a service runs in its folder: its node loads site-fetch.mjs. */
+function withSiteFetch(env: string[]): string[] {
+  const options = env.find((line) => line.startsWith('NODE_OPTIONS='))?.slice('NODE_OPTIONS='.length) ?? '';
+  return [...env.filter((line) => !line.startsWith('NODE_OPTIONS=')), `NODE_OPTIONS=${`${options} --import=${FENCE}/site-fetch.mjs`.trim()}`];
+}
+
+/**
+ * A command typed in the Journal's folder (Doors.run): `npm run <name> [args]` is the command line package.json names
+ * for it (npm itself is fenced off), anything else as typed; run by bash, output and errors in one stream.
+ */
+async function runCommand(journal: Journal, command: string): Promise<{ code: number; output: string }> {
+  let line = command;
+  const npm = /^npm run(?: -s)? ([\w:.-]+)(?: -- )?(.*)$/.exec(command.trim());
+  if (npm) {
+    const scripts = JSON.parse(fs.readFileSync(path.join(JOURNAL, 'package.json'), 'utf-8')).scripts as Record<string, string>;
+    if (!scripts[npm[1]]) throw new Error(`run ${command}: package.json has no script ${npm[1]}`);
+    line = `${scripts[npm[1]]}${npm[2] ? ` ${npm[2]}` : ''}`;
+  }
+  return new Promise((resolve) => {
+    const child = spawn('env', ['-i', ...withSiteFetch(journal.env), 'bash', '-c', `exec 2>&1; ${line}`], { cwd: JOURNAL, stdio: ['ignore', 'pipe', 'ignore'] });
+    let output = '';
+    child.stdout.setEncoding('utf-8').on('data', (chunk: string) => { output += chunk; });
+    child.on('close', (code) => resolve({ code: code ?? 1, output }));
+  });
+}
+
+/** One of the Journal's always-running workers, until the check's `until` holds (Doors.worker). */
+async function runWorker(journal: Journal, script: string, until: () => Promise<boolean>, seconds: number): Promise<void> {
+  if (!/^[\w.-]+\.ts$/.test(script) || !fs.existsSync(path.join(JOURNAL, 'scripts', script))) throw new Error(`worker ${script}: no such script in scripts/`);
+  const child = spawn('env', ['-i', ...journal.env, 'node', '--import', `${FENCE}/site-fetch.mjs`, `scripts/${script}`], { cwd: JOURNAL, stdio: ['ignore', 'pipe', 'pipe'] });
+  let output = '';
+  for (const stream of [child.stdout, child.stderr]) stream.setEncoding('utf-8').on('data', (chunk: string) => { output = (output + chunk).slice(-4000); });
+  const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
+  const deadline = Date.now() + seconds * 1000;
+  try {
+    for (;;) {
+      if (child.exitCode !== null || child.signalCode !== null) throw new Error(`worker ${script}: stopped by itself (${child.exitCode ?? child.signalCode})${output.trim() ? `: ${output.trim()}` : ''}`);
+      if (await until().catch(() => false)) return;
+      if (Date.now() > deadline) throw new Error(`worker ${script}: what the check waited for did not happen within ${seconds} s${output.trim() ? ` (it said: ${output.trim().slice(-500)})` : ''}`);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill('SIGTERM');
+      const killed = setTimeout(() => child.kill('SIGKILL'), 3000);
+      await exited;
+      clearTimeout(killed);
+    }
+  }
+}
+
 /**
  * The doors, `worldBuilt()`, which the runner calls once the world is built (agentFiles() counts from then), and
  * `closeScreen()`, which it calls after every way: it closes the browser when a page was opened, first saving a picture
@@ -196,6 +247,8 @@ export function doors(journal: Journal): Doors & { worldBuilt(): void; closeScre
     // As the skills run them: `node scripts/<script>` from the Journal's folder, with the Journal's environment (and its
     // requests to a fake site's host answered by that site, results/kit/fence/site-fetch.mjs).
     journal: (script, ...args) => runJson(`${script} ${args.join(' ')}`, journal.env, ['node', '--import', `${FENCE}/site-fetch.mjs`, `scripts/${script}`, ...args], JOURNAL),
+    run: (command) => runCommand(journal, command),
+    worker: (script, until, seconds = 60) => runWorker(journal, script, until, seconds),
     async agentFile(rel, content) {
       const file = path.resolve(WORKSPACE, rel);
       if (!file.startsWith(`${WORKSPACE}/`)) throw new Error(`agentFile ${rel}: not inside the agent's workspace folder`);
@@ -315,6 +368,12 @@ export function doors(journal: Journal): Doors & { worldBuilt(): void; closeScre
     },
     async nodes(given) {
       await call('POST', '/__test/nodes', { nodes: given });
+    },
+    async system(given) {
+      await call('POST', '/__test/system', { system: given });
+    },
+    async disk(given) {
+      await call('POST', '/__test/disk', { disk: given });
     },
     tabs,
     openTab,

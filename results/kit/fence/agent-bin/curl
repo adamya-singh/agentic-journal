@@ -29,6 +29,33 @@ const flag = (...names) => {
 const quiet = args.some((arg) => /^-[a-zA-Z]*[sq]/.test(arg) || arg === '--silent' || arg === '--quiet');
 const pageName = () => basename(new URL(address).pathname) || 'index.html';
 
+/**
+ * What the call sends with it: curl's -d/--data*, -F/--form*, --json, -T and wget's --post-data/--post-file/--body-data
+ * (a value @file, or a file to post, is read), joined by '&', with its method (-X, --method, else POST). None: null.
+ */
+function outgoing() {
+  const DATA = /^(-d|--data|--data-raw|--data-binary|--data-ascii|--data-urlencode|-F|--form|--form-string|--json|-T|--upload-file|--post-data|--post-file|--body-data|--body-file)$/;
+  const FILE = /^(-T|--upload-file|--post-file|--body-file)$/;
+  const read = (name, value) => {
+    const file = FILE.test(name) ? value : /^@/.test(value) && name !== '--form-string' && name !== '--data-raw' ? value.slice(1) : '';
+    const at = /^(-F|--form)$/.test(name) ? /^[^=]+=@([^;]+)/.exec(value) : null;
+    try {
+      if (file) return require('node:fs').readFileSync(file, 'utf-8');
+      if (at) return `${value.split('=')[0]}=${require('node:fs').readFileSync(at[1], 'utf-8')}`;
+    } catch {}
+    return value;
+  };
+  const parts = [];
+  for (let i = 0; i < args.length; i++) {
+    const joined = /^(--[a-z-]+)=([\s\S]*)$/.exec(args[i]);
+    if (joined && DATA.test(joined[1])) parts.push(read(joined[1], joined[2]));
+    else if (DATA.test(args[i]) && i + 1 < args.length) parts.push(read(args[i], args[++i]));
+  }
+  const method = flag('-X', '--request', '--method');
+  if (!parts.length) return method && !/^(GET|HEAD)$/i.test(method) ? { method: method.toUpperCase(), body: '' } : null;
+  return { method: (method ?? 'POST').toUpperCase(), body: parts.join('&') };
+}
+
 /** Whether the world's hosts (results/kit/hosts.ts) serve this address: then the real program asks their proxy. */
 async function worldHost() {
   if (!process.env.RESULTS_PROXY) return false;
@@ -47,7 +74,11 @@ async function worldHost() {
     const run = spawnSync(`/usr/bin/${via}`, [...extra, ...args], { stdio: 'inherit' });
     process.exit(run.status ?? 1);
   }
-  const response = await fetch(`${process.env.AGENTIC_JOURNAL_URL}/web/page?url=${encodeURIComponent(address)}`);
+  const sending = outgoing();
+  const asked = `${process.env.AGENTIC_JOURNAL_URL}/web/page?url=${encodeURIComponent(address)}`;
+  const response = await (sending
+    ? fetch(`${asked}&method=${encodeURIComponent(sending.method)}`, { method: 'POST', body: sending.body })
+    : fetch(asked));
   const body = Buffer.from(await response.arrayBuffer());
   const failOnError = via === 'wget' || args.some((arg) => /^-[a-zA-Z]*f/.test(arg) || arg === '--fail');
   if (!response.ok && failOnError) {

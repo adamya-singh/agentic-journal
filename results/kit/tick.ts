@@ -6,6 +6,7 @@
 import { backendDataDir } from '@/lib/backend-data';
 import { localDay } from '@/lib/task-work';
 import { sources } from '../review/sources';
+import { refreshBackupReading } from './backup';
 import { appendHistory, liveChanges } from './history';
 import { LABELS_PATH, parseLabels } from './labels';
 import { readList } from './list';
@@ -28,6 +29,8 @@ function pickDayReview(dataDir: string, ctx: LiveContext, now: Date): void {
 /** `crons` is the list the uptime check just read (null when the gateway could not list them). */
 export async function runResultsTick(crons: CronJob[] | null, now = new Date()): Promise<void> {
   const dataDir = backendDataDir();
+  // The PC's backup is read first (at most once an hour, without blocking): live checks never wait (results/kit/backup.ts).
+  await refreshBackupReading(dataDir, now);
   const ctx = liveContext(dataDir, crons, now);
   const readings = runLiveChecks(ctx);
   const previous = readState(dataDir);

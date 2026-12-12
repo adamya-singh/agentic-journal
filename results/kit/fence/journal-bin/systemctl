@@ -1,0 +1,23 @@
+#!/usr/bin/node
+// What the test Journal runs as systemctl, journalctl and tailscale (the other two are links to this file): the laptop's
+// services as the world gave them to the test Journal's server (results/kit/system.ts), which answers each call. With no
+// system given, every call fails, as the fence refused these programs before: nothing of the real laptop is read.
+const { basename } = require('node:path');
+
+const program = basename(process.argv[1]);
+const args = process.argv.slice(2);
+
+fetch(`${process.env.AGENTIC_JOURNAL_URL}/__test/system/call`, {
+  method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ program, args }),
+}).then((r) => r.json()).then((answer) => {
+  if (!answer.handled) {
+    process.stderr.write(`${program}: not available to the test Journal\n`);
+    process.exit(1);
+  }
+  if (answer.stdout) process.stdout.write(answer.stdout);
+  if (answer.stderr) process.stderr.write(answer.stderr);
+  process.exit(answer.code ?? 0);
+}, () => {
+  process.stderr.write(`${program}: not available to the test Journal\n`);
+  process.exit(1);
+});

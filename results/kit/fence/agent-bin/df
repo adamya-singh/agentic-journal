@@ -1,0 +1,23 @@
+#!/usr/bin/node
+// What the agent of an agent scenario runs as df and du (du is a link to this file): when the world gave the laptop's
+// disk (results/kit/system.ts, WorldDisk), the test Journal's server answers from it: df prints the world's table, du
+// the world's lines for a folder it gives, and "Permission denied" for a folder only root reads. Otherwise, and for
+// any folder the world does not give, the real program runs (inside the fence).
+const { spawnSync } = require('node:child_process');
+const { basename } = require('node:path');
+
+const program = basename(process.argv[1]);
+const args = process.argv.slice(2);
+const real = () => process.exit(spawnSync(`/usr/bin/${program}`, args, { stdio: 'inherit' }).status ?? 1);
+
+fetch(`${process.env.AGENTIC_JOURNAL_URL}/__test/system/call`, {
+  method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ program, args }),
+}).then((r) => r.json()).then((answer) => {
+  if (!answer.handled) return real();
+  if (answer.stdout) process.stdout.write(answer.stdout);
+  if (answer.stderr) process.stderr.write(answer.stderr);
+  let code = answer.code ?? 0;
+  // du's folders the world does not give: the real du, with the same options.
+  if (answer.rest?.length) code = spawnSync(`/usr/bin/${program}`, [...answer.options, ...answer.rest], { stdio: 'inherit' }).status || code;
+  process.exit(code);
+}, real);

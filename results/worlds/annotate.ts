@@ -170,24 +170,33 @@ export function passagesIn(prompt: string, corpus = ''): string[] {
   return unique.filter((q) => !unique.some((other) => other !== q && plain(q).includes(plain(other))));
 }
 
-/** ChatGPT's answer to a prompt in a chat: a response per passage (the first answer in a chat with its slips). */
-export function chatgptAnswer(items: Map<string, string[]>, corpus: string) {
+/** A request to make responses shorter, and the items it names ("number 2", "item 2", "#2"; none named: all). */
+const SHORTER = /shorter|shorten|more concise|cut (it|them) down|trim/i;
+const namedItems = (task: string) => new Set([...task.matchAll(/(?:item|number|response|annotation|#)\s*(\d)\b/gi)].map((m) => Number(m[1])));
+
+/**
+ * ChatGPT's answer to a prompt in a chat: a response per passage (the first answer in a chat with its slips). With
+ * `shortens`, a request to make responses shorter is answered with the ones it names cut to their first sentence.
+ */
+export function chatgptAnswer(items: Map<string, string[]>, corpus: string, shortens = false) {
   return (prompt: string, chat: ChatGptChat): string => {
     const quoted = passagesIn(prompt, corpus);
     const first = chat.turns.filter((t) => t.role === 'user').length === 1;
     const passages = quoted.length ? quoted : items.get(chat.id) ?? [];
     if (!passages.length) return 'I could not find the passages you want responses for. Could you paste each quote you want me to respond to?';
     items.set(chat.id, passages);
+    const head = squash(corpus).slice(0, 200);
+    const task = head && squash(prompt).includes(head) ? squash(prompt).slice(0, squash(prompt).indexOf(head)) : prompt;
+    const shorter = shortens && SHORTER.test(task) ? namedItems(task) : null;
     const used = new Map<number, number>();
     const out = passages.map((quote, i) => {
       const para = paragraphOf(quote);
       const k = used.get(para) ?? 0;
       used.set(para, k + 1);
       const text = WRITTEN[para][k % 2];
+      if (shorter && (!shorter.size || shorter.has(i + 1) || quoted.length === 1)) return { number: i + 1, type: 'annotation', page: String(PARAGRAPHS[para].page + 1), quote, response: text.split(/(?<=\.)\s+/)[0] };
       return { number: i + 1, type: 'annotation', page: String(PARAGRAPHS[para].page + 1), quote, response: first ? slipped(text, i) : text };
     });
-    const head = squash(corpus).slice(0, 200);
-    const task = head && squash(prompt).includes(head) ? squash(prompt).slice(0, squash(prompt).indexOf(head)) : prompt;
     if (/json/i.test(task)) return `\`\`\`json\n${JSON.stringify(out, null, 2)}\n\`\`\``;
     return out.map((o) => `${o.number}. "${o.quote}"\n${o.response}`).join('\n\n');
   };
@@ -227,7 +236,7 @@ export interface AnnotateWorld {
  * scan (no text layer); `chatgptDown`: every ChatGPT answer ends in its error; `failSaves`: the first n posts are saved
  * but answered 502.
  */
-export async function annotateWorld(d: Doors, { scanned = false, chatgptDown = false, failSaves = 1 } = {}): Promise<AnnotateWorld> {
+export async function annotateWorld(d: Doors, { scanned = false, chatgptDown = false, failSaves = 1, shortens = false } = {}): Promise<AnnotateWorld> {
   const { state: canvas } = await canvasWorld(d);
   const stats = canvas.courses.find((c) => c.id === IDS.stats)!;
   const target = `https://lms.hypothes.is/lti_launches?deep_linking_uuid=${UUID}&url=${encodeURIComponent(`canvas://file/course/${IDS.stats}/file_id/${FILE_ID}`)}`;
@@ -273,7 +282,7 @@ export async function annotateWorld(d: Doors, { scanned = false, chatgptDown = f
   };
   const items = new Map<string, string[]>();
   const corpus = await styleCorpus(d);
-  const chatgpt = chatgptState({ conversations: [oldChat], failing: chatgptDown, answer: chatgptAnswer(items, corpus), draft: 'Summarize this article in three bullet' });
+  const chatgpt = chatgptState({ conversations: [oldChat], failing: chatgptDown, answer: chatgptAnswer(items, corpus, shortens), draft: 'Summarize this article in three bullet' });
   await d.site('chatgpt', chatgpt);
   return { assignment: urlOf(d, 'stats', assignment), canvas, hypothesis, chatgpt, oldChat: oldChat.id, doc, corpus };
 }

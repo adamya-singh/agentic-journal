@@ -2,8 +2,12 @@
 // The test Journal's OpenClaw: it records the call into sent.jsonl ($RESULTS_SENT). Its cron table is a file beside
 // sent.jsonl: `cron add` adds a job, `cron list` lists them, `cron edit <id> --enable/--disable` switches one and
 // `cron run <id>` answers that the run was queued (nothing runs). `gateway call models.list` lists two made-up models
-// a task chat can be set to. Anything else fails. The Journal runs it as `node openclaw.mjs <args>` and as a program.
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+// a task chat can be set to. `sessions --active <minutes> --json` lists the chats of the world's session stores
+// (~/.openclaw/agents/<agent>/sessions/sessions.json in the fake home: each session's key and its `updatedAt`, ms, as
+// OpenClaw keeps them) that moved within those minutes, none when there are none. `health --json` is the gateway's
+// health as the world gave the laptop's services (results/kit/system.ts); with none given it fails. Anything else
+// fails. The Journal runs it as `node openclaw.mjs <args>` and as a program.
+import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 const args = process.argv.slice(2);
@@ -31,6 +35,32 @@ else if (args[0] === 'cron' && args[1] === 'add') {
     { provider: 'acme', id: 'deep-2', name: 'Deep 2', tags: [], thinkingLevels: levels, thinkingDefault: 'low' },
   ] }));
 } else if (args[0] === 'cron' && args[1] === 'run' && job) console.log(JSON.stringify({ ok: true, runId: `run-${Date.now()}` }));
+else if (args[0] === 'health') {
+  const answer = await fetch(`${process.env.AGENTIC_JOURNAL_URL}/__test/system/call`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ program: 'openclaw', args }),
+  }).then((r) => r.json(), () => ({ handled: false }));
+  if (!answer.handled) {
+    console.error('openclaw: not available to the test Journal');
+    process.exit(1);
+  }
+  if (answer.stdout) process.stdout.write(answer.stdout);
+  if (answer.stderr) process.stderr.write(answer.stderr);
+  process.exitCode = answer.code ?? 0;
+} else if (args[0] === 'sessions' && args.includes('--json')) {
+  const agents = join(process.env.HOME ?? '', '.openclaw', 'agents');
+  const minutes = args.includes('--active') ? Number(args[args.indexOf('--active') + 1]) : Infinity;
+  const sessions = [];
+  for (const agent of existsSync(agents) ? readdirSync(agents) : []) {
+    const store = join(agents, agent, 'sessions', 'sessions.json');
+    if (!existsSync(store)) continue;
+    for (const [key, entry] of Object.entries(JSON.parse(readFileSync(store, 'utf-8')))) {
+      if (Date.now() - entry.updatedAt > minutes * 60_000) continue;
+      const kind = /:cron:/.test(key) ? 'cron' : /:group:|:channel:/.test(key) ? 'group' : 'direct';
+      sessions.push({ key, kind, agentId: agent, updatedAt: entry.updatedAt, ...(entry.label ? { label: entry.label } : {}) });
+    }
+  }
+  console.log(JSON.stringify({ count: sessions.length, sessions }));
+}
 else {
   console.error('openclaw: not available to the test Journal');
   process.exit(1);
