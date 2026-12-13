@@ -108,7 +108,13 @@ function getOnce(url: URL, deadline: number): Promise<{ redirect?: string; data?
     });
     const timer = setTimeout(() => request.destroy(new PictureError('it did not arrive within 20 seconds')), left);
     request.on('close', () => clearTimeout(timer));
-    request.on('error', (error) => reject(error instanceof PictureError ? error : new PictureError(error.message)));
+    request.on('error', (error) =>
+      reject(
+        error instanceof PictureError
+          ? error
+          : new PictureError(error.message || (error as NodeJS.ErrnoException).code || 'the connection dropped'),
+      ),
+    );
   });
 }
 
