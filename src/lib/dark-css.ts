@@ -7,6 +7,13 @@
 // accent) with its hue kept. What is dark on purpose in daylight (a code block, a 3D stage) is left alone, and
 // so are dark shadows, which stay dark on any ground; a light shadow layer is turned, a bevel's white highlight
 // down to a faint one.
+//
+// A rule that takes a colour away or gives one without a literal (border:0, background:none, an accent through
+// var(--a)) is written under `.dark` as it is, when it overrides a rule whose colour is turned: the dark copy is
+// one class heavier and comes later, so without a copy of its own the override would lose to it, and the dark
+// theme would get back the box, strip or plain border that daylight took off. A kept selector gets that copy too
+// (it stays as it is, ahead of what it overrides). A rule already written under `.dark` by hand is not copied,
+// and nothing is restated over it; neither is a url(), whose dark version is written by hand.
 
 type Rgb = [number, number, number];
 const srgbToLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
@@ -110,6 +117,39 @@ const splitSelectors = (selector: string) => {
   return out.filter(Boolean);
 };
 const FILTER = /^(-webkit-)?(filter|backdrop-filter)$/;
+/** What a declaration paints, so a shorthand and its longhands count as one (border:0 undoes border-color). */
+const paints = (prop: string) => {
+  const p = prop.replace(/^-webkit-/, '');
+  if (/^border(-(top|right|bottom|left|block|inline)(-(start|end))?)?(-(width|style|color))?$/.test(p)) return 'border';
+  const family = p.match(/^(background|outline|text-decoration|column-rule)(-|$)/);
+  return family && !(family[1] === 'outline' && p === 'outline-offset') ? family[1] : p;
+};
+const DARK = /\.dark(?![\w-])/;
+type Element = { tag: string; names: string[]; pseudo: string; key: string; keys: string[]; around: string[]; all: Set<string> };
+const elements = new Map<string, Element>();
+/** The element a selector styles, as its last compound names it: tag, classes, ids and attributes, pseudo-element. */
+function element(selector: string): Element {
+  const known = elements.get(selector);
+  if (known) return known;
+  let depth = 0, from = 0;
+  for (let i = 0; i < selector.length; i++) {
+    const ch = selector[i];
+    if (ch === '(' || ch === '[') depth++;
+    else if (ch === ')' || ch === ']') depth--;
+    else if (depth === 0 && /[\s>+~]/.test(ch)) from = i + 1;
+  }
+  const last = selector.slice(from).replace(/:(not|is|where|has)\((?:[^()]|\([^()]*\))*\)/g, '');
+  const names = last.match(/[.#][\w-]+|\[[^\]]*\]/g) ?? [];
+  const tag = (last.match(/^[a-z][\w-]*/i) ?? [''])[0].toLowerCase();
+  const pseudo = (last.match(/::?(before|after|placeholder|marker|selection)\b/) ?? [''])[0].replace(/^:+/, '');
+  // Filed under one name (or the tag, or nothing): a rule that overrides it has that name too.
+  const key = names[0] ?? (tag ? `<${tag}>` : '*');
+  // Named by its tag alone (`.srk-m code`), an element is named by where it sits: an override must say that too.
+  const all = new Set(selector.match(/[.#][\w-]+/g) ?? []);
+  const out = { tag, names, pseudo, key, keys: [...names, ...(tag ? [`<${tag}>`] : []), '*'], around: names.length ? [] : [...all], all };
+  elements.set(selector, out);
+  return out;
+}
 const SHADOW = /^(-webkit-)?(box-shadow|text-shadow)$/;
 // A light inset layer is a bevel's highlight: on a dark ground it stays one, at this share of its alpha.
 const BEVEL = 0.07;
@@ -154,17 +194,61 @@ export function darkCss(css: string, { under, root, only, keep }: DarkOptions): 
   const kept = (selector: string) => keep !== undefined && keep.test(selector);
   const place = (selector: string) => (root && new RegExp(`^\\${root}(?![\\w-])`).test(selector) ? `.dark ${selector}` : `${under} ${selector}`);
 
+  // A declaration as the dark copy has it: turned, as written (a value with no light colour in it), or none.
+  const seen = new Map<string, { out: string; turned: boolean } | null>();
+  const dark = (prop: string, value: string): { out: string; turned: boolean } | null => {
+    if (FILTER.test(prop) || value.includes('url(')) return null;
+    if (value.search(COLOUR) === -1) return { out: value, turned: false };
+    const at = `${prop}:${value}`;
+    if (!seen.has(at)) {
+      const out = SHADOW.test(prop) ? turnShadow(value) : turn(value);
+      seen.set(at, out === null ? { out: value, turned: false } : { out, turned: true });
+    }
+    return seen.get(at)!;
+  };
+  // What the sheet turns, by what it paints and the element it names; and what a rule under `.dark` says by hand.
+  const turnedHere = new Map<string, string[]>(), byHand = new Set<string>(), body = new Map<Node, [string, string][]>();
+  const scan = (list: Node[]): void => list.forEach((node) => {
+    if ('at' in node) return scan(node.children);
+    body.set(node, declarations(node.body));
+    for (const [prop, value] of body.get(node)!) {
+      if (DARK.test(node.selector)) splitSelectors(node.selector).forEach((s) => byHand.add(`${s}|${paints(prop)}`));
+      else if ((!only || only.test(node.selector)) && dark(prop, value)?.turned) {
+        for (const s of splitSelectors(node.selector)) if (!kept(s)) {
+          const key = `${paints(prop)}|${element(s).key}`;
+          turnedHere.set(key, [...(turnedHere.get(key) ?? []), s]);
+        }
+      }
+    }
+  });
+  scan(nodes);
+  // A rule overrides a turned one when it names the same element: every class, id and attribute of the other's
+  // last compound, and its tag. Only then does it need its own dark copy, as written.
+  const overrides = (selector: string, prop: string) => {
+    const mine = element(selector);
+    return mine.keys.some((key) => (turnedHere.get(`${paints(prop)}|${key}`) ?? []).some((other) => {
+      const it = element(other);
+      return it.pseudo === mine.pseudo && (!it.tag || it.tag === mine.tag) && it.names.every((n) => mine.names.includes(n))
+        && it.around.every((n) => mine.all.has(n));
+    }));
+  };
+
   const write = (list: Node[]): string => list.map((node) => {
     if ('at' in node) { const inner = write(node.children); return inner ? `${node.at}{${inner}}` : ''; }
     if (only && !only.test(node.selector)) return '';
-    const selectors = splitSelectors(node.selector).filter((s) => !kept(s));
-    if (selectors.length === 0) return '';
-    const turned = declarations(node.body).flatMap(([prop, value]) => {
-      if (FILTER.test(prop) || value.includes('url(') || value.search(COLOUR) === -1) return [];
-      const out = SHADOW.test(prop) ? turnShadow(value) : turn(value);
-      return out === null ? [] : [`${prop}:${out}`];
-    });
-    return turned.length ? `${selectors.map(place).join(',')}{${turned.join(';')}}` : '';
+    const all = splitSelectors(node.selector).filter((s) => !DARK.test(s));
+    if (all.length === 0) return '';
+    const rule = (selectors: string[], turning: boolean) => {
+      const decls = body.get(node)!.flatMap(([prop, value]) => {
+        const d = dark(prop, value);
+        if (!d) return [];
+        if (d.turned) return turning ? [`${prop}:${d.out}`] : [];
+        const restate = selectors.some((s) => overrides(s, prop)) && !selectors.some((s) => byHand.has(`${place(s)}|${paints(prop)}`));
+        return restate ? [`${prop}:${d.out}`] : [];
+      });
+      return selectors.length && decls.length ? `${selectors.map(place).join(',')}{${decls.join(';')}}` : '';
+    };
+    return rule(all.filter((s) => !kept(s)), true) + rule(all.filter(kept), false);
   }).join('');
   return `\n${write(nodes)}\n`;
 }

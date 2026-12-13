@@ -46,3 +46,22 @@ test('a light shadow layer is turned: an inset highlight goes faint, a light edg
   assert.ok(text && isDark(text[1]), 'an embossed text-shadow turns dark');
   assert.equal(one('.a{filter:drop-shadow(0 1px 0 #fff)}'), '', 'filters stay as written');
 });
+
+test('a rule that takes a colour away, or names one, keeps its place against the dark copies of what it overrides', () => {
+  const css = `
+.m{background:#fff;border:1px solid rgba(60,30,10,.1);color:#22130a}
+.wide .m{border:0;background:none;padding:0}
+.m code{background:rgba(120,70,30,.09)}
+.m pre code{background:none}
+.chip{border:1px solid rgba(60,30,10,.18)}
+.chip.picked{border-color:color-mix(in srgb,var(--a) 45%,transparent)}
+.y span{color:inherit;display:block}
+.dark .m{background-image:url(x.svg)}
+.m.icon{background-image:url(y.svg)}`;
+  const dark = darkCss(css, { under: '.dark', keep: /(^|\s)pre\b/ });
+  assert.match(dark, /\.dark \.wide \.m\{border:0;background:none\}/, 'the reset is written under .dark, its paint only');
+  assert.match(dark, /\.dark \.m pre code\{background:none\}/, 'a kept selector keeps its reset too');
+  assert.match(dark, /\.dark \.chip\.picked\{border-color:color-mix\(in srgb,var\(--a\) 45%,transparent\)\}/);
+  assert.ok(!dark.includes('.y span'), 'a rule that overrides nothing turned gets no copy');
+  assert.ok(!dark.includes('.dark .dark') && !dark.includes('url('), 'a rule under .dark by hand, and a url(), stay as they are');
+});
