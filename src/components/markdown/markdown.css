@@ -1,0 +1,34 @@
+/* What every page's markdown shares (components/markdown/Markdown.tsx). Written under :where() so it weighs no more
+   than a tag: a page's own rules (".srf-doc ul{…}") win over it, and it wins over Streamdown's Tailwind classes, which
+   sit in a cascade layer. A page maps the colour tokens to its inks itself. */
+
+/* Lists as the pages drew them: markers outside the text, no extra space between items. */
+:where(.jmd) :is(ul, ol) { list-style-position: outside; padding-inline-start: 1.3em; }
+:where(.jmd) li { padding-block: 0; }
+
+/* Headings a step above the page's own text, not Streamdown's 30px: a page with its own heading rules keeps them.
+   Tables in the page's text size. */
+:where(.jmd) :is(h1, h2, h3, h4, h5, h6) { margin: .9em 0 .35em; font-size: 1em; line-height: 1.3; }
+:where(.jmd) h1 { font-size: 1.3em; }
+:where(.jmd) h2 { font-size: 1.18em; }
+:where(.jmd) h3 { font-size: 1.08em; }
+:where(.jmd) :is(th, td) { font-size: inherit; }
+
+/* Code blocks are a dark terminal on every page and in both themes: the dark Shiki colours, on the page's terminal
+   colour (--jmd-term, --jmd-term-ink) or the Journal's. */
+:where(.jmd) [data-streamdown=code-block] {
+  --sidebar: var(--jmd-term, #22130a);
+  --background: var(--jmd-term, #22130a);
+  --border: rgba(255, 233, 210, .1);
+  --muted-foreground: rgba(255, 233, 210, .5);
+  --foreground: var(--jmd-term-ink, #ffe9d2);
+  color: var(--jmd-term-ink, #ffe9d2);
+}
+:where(.jmd) [data-streamdown=code-block-body] [style*="--shiki-dark"] { color: var(--shiki-dark); }
+
+/* Wide math scrolls instead of running out of the page. */
+:where(.jmd) .katex-display { overflow: auto hidden; padding-block: 2px; }
+
+/* A picture fits the page and opens full size in a new tab. */
+:where(.jmd) .jmd-pic { display: inline-block; max-width: 100%; }
+:where(.jmd) .jmd-pic img { display: block; max-width: 100%; max-height: 70vh; height: auto; border-radius: 8px; }

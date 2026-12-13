@@ -5,8 +5,7 @@
 // diff, a tool call's input and result, a search, a thought), the agent's plan as a checklist, notices, and the
 // questions it asks him as multiple-choice cards (answered here, they show what he chose).
 import React from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { Markdown } from '../../markdown/Markdown';
 import {
   AGENT_LABEL, answersProblem, answerText,
   type AgentKind, type AgentQuestion, type FileEdit, type QuestionAnswer, type QuestionAnswers, type RateLimitSummary, type SessionItem, type SessionTurn,
@@ -19,9 +18,9 @@ import { AGENT_MARKDOWN } from './agent-markdown';
 
 const DIFF_LINES_MAX = 1500;
 
-/** What the agent said, as markdown. Drawn again only when its text grew. */
-export const AgentText = React.memo(function AgentText({ text, final }: { text: string; final: boolean }) {
-  return <div className={`srk-m agent ${final ? 'final' : 'mid'}`}><ReactMarkdown remarkPlugins={[remarkGfm]} components={AGENT_MARKDOWN}>{text}</ReactMarkdown></div>;
+/** What the agent said, as markdown. Drawn again only when its text grew; `live` while its turn runs. */
+export const AgentText = React.memo(function AgentText({ text, final, live = false }: { text: string; final: boolean; live?: boolean }) {
+  return <div className={`srk-m agent ${final ? 'final' : 'mid'}`}><Markdown components={AGENT_MARKDOWN} live={live} codeBlockMaxHeight={360}>{text}</Markdown></div>;
 });
 
 type Item<K extends SessionItem['kind']> = Extract<SessionItem, { kind: K }>;
@@ -45,7 +44,7 @@ export const QuestionContext = React.createContext<QuestionContextValue | null>(
 
 /** A question's words: markdown, as the agent writes them (a long question carries its context). */
 function QuestionText({ text }: { text: string }) {
-  return <div className="srk-qtext"><ReactMarkdown remarkPlugins={[remarkGfm]} components={AGENT_MARKDOWN}>{text}</ReactMarkdown></div>;
+  return <div className="srk-qtext"><Markdown components={AGENT_MARKDOWN}>{text}</Markdown></div>;
 }
 
 /** One question: its options to choose from (one, or several), and a box for his own answer when it takes one. */
@@ -356,7 +355,7 @@ function Block({ block, agent, cwd, running }: { block: TurnBlock; agent: AgentK
       return (
         <>
           {block.final && <span className="srk-who">{AGENT_LABEL[agent]}</span>}
-          <AgentText text={block.item.text} final={block.final} />
+          <AgentText text={block.item.text} final={block.final} live={running} />
         </>
       );
     case 'steps': return <Steps items={block.items} cwd={cwd} running={running} />;

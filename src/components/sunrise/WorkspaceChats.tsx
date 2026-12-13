@@ -5,13 +5,12 @@
 // conversation in the Control UI. Every message he sends carries the surface he was on, and a chat started from a
 // page says which. Nothing is shown that was not said: a task with no chats has an empty list.
 import React from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { Markdown } from '../markdown/Markdown';
 import { canThinkAt, hasModel, modelInUse, modelName, thinkingName, type OpenClawModel, type OpenClawModels } from '@/lib/openclaw-models';
 import { openClawChatUrl } from '@/lib/openclaw-ui';
 import { CHAT_CONTINUE_TEXT, MAX_CHAT_MESSAGE, type ChatState, type ChatSurfaceRef, type ChatThreadSummary, type ChatThreadView, type ChatMessageView } from '@/lib/task-chat';
 import { AGENT_LABEL } from '@/lib/code-agents/protocol';
-import { askingWords, isInternalHref, mergeChatRows, sessionActivityAt, type ChatRow } from '@/lib/code-sessions-ui';
+import { askingWords, mergeChatRows, sessionActivityAt, type ChatRow } from '@/lib/code-sessions-ui';
 import { AgentMark, CodeMiniChat, CodeSessionRow } from './code-sessions/CodeRows';
 import { NewChat } from './code-sessions/NewChat';
 import { SessionPane } from './code-sessions/SessionPane';
@@ -60,16 +59,14 @@ button.srk-about:hover{border-color:var(--a)}
 .srk-m.you{align-self:flex-end;white-space:pre-wrap;background:#22130a;color:#fff6ec;border-bottom-right-radius:5px}
 .srk-m.openclaw{align-self:flex-start;background:rgba(255,255,255,.9);border:1px solid rgba(60,30,10,.1);border-bottom-left-radius:5px}
 .srk-m.openclaw p,.srk-m.openclaw ul,.srk-m.openclaw ol{margin:5px 0}
-.srk-m.openclaw>:first-child{margin-top:0} .srk-m.openclaw>:last-child{margin-bottom:0}
+.srk-m.openclaw .jmd>:first-child{margin-top:0} .srk-m.openclaw .jmd>:last-child{margin-bottom:0}
 .srk-m.openclaw ul,.srk-m.openclaw ol{padding-left:18px}
 .srk-m.openclaw ul{list-style:disc}
 .srk-m.openclaw ol{list-style:decimal}
 .srk-m.openclaw a{color:var(--a)}
 .srk-m.openclaw code{font:12px var(--mono);background:rgba(120,70,30,.09);border-radius:5px;padding:1px 4px}
-.srk-m.openclaw pre{overflow:auto;padding:8px 10px;border-radius:9px;background:#22130a;color:#ffe9d2}
 .srk-m.openclaw pre code{background:none;padding:0}
-.srk-m.openclaw table{border-collapse:collapse;font-size:12.5px}
-.srk-m.openclaw td,.srk-m.openclaw th{border:1px solid rgba(60,30,10,.16);padding:2px 6px}
+.srk-m.openclaw,.srk-m.agent,.srk-qtext{--foreground:#22130a;--background:#fffdfa;--muted:rgba(120,70,30,.09);--muted-foreground:#8a6a52;--border:rgba(60,30,10,.16);--sidebar:rgba(120,70,30,.05);--primary:var(--a);--primary-foreground:#fff6ec}
 .srk-log .srk-about.said{align-self:flex-end}
 .srk-dots{align-self:flex-start;display:flex;gap:4px;padding:11px 13px;border-radius:14px;border-bottom-left-radius:5px;background:rgba(255,255,255,.9);border:1px solid rgba(60,30,10,.1)}
 .srk-dots i{width:6px;height:6px;border-radius:50%;background:var(--a);animation:srk-b 1.2s ease-in-out infinite}
@@ -474,7 +471,6 @@ export function ChatComposer({ chats, about, oneLine, autoFocus, touch, onShowSu
   );
 }
 
-const mdLink = { a: ({ href, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => <a href={href} {...props} {...(isInternalHref(href) ? {} : { target: '_blank', rel: 'noopener noreferrer' })} /> };
 
 /**
  * One message of a chat. Drawn again only when it changed: the panel redraws on every key typed in the composer
@@ -488,7 +484,7 @@ const ChatMessage = React.memo(function ChatMessage({ message: m, onShowSurface 
       {m.role === 'you' && <SentImages names={m.images} />}
       {(m.role === 'openclaw' || m.text || !m.images?.length) && (
         <div className={`srk-m ${m.role}`}>
-          {m.role === 'openclaw' ? <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdLink}>{m.text}</ReactMarkdown> : m.text}
+          {m.role === 'openclaw' ? <Markdown math="guarded">{m.text}</Markdown> : m.text}
         </div>
       )}
       {m.about && <AboutChip about={m.about} onShow={onShowSurface} said />}
@@ -633,7 +629,7 @@ export function ChatsPanel({ chats, code, about, autoFocus, phone, onShowSurface
         )}
         {thread?.messages.map((m, i) => <ChatMessage key={i} message={m} onShowSurface={onShowSurface} />)}
         {live && <><span className="srk-who openclaw">OpenClaw</span><LiveWork live={live} /></>}
-        {live?.said && <div className="srk-m openclaw"><ReactMarkdown remarkPlugins={[remarkGfm]} components={mdLink}>{live.said}</ReactMarkdown></div>}
+        {live?.said && <div className="srk-m openclaw"><Markdown math="guarded" live>{live.said}</Markdown></div>}
         {pending && !live && <div className="srk-dots" role="status" aria-label="OpenClaw is answering"><i /><i /><i /></div>}
         {thread?.error && (
           <p className="srk-err" role="alert">

@@ -5,8 +5,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { Streamdown } from 'streamdown';
+import { markdownUrl, WORKSPACE_PICTURE_ROUTE } from '../src/lib/markdown';
 import {
   accountLine, applySessionEvent, chatsState, codeLinkOf, codeRowId, commandOutcome, diffCounts, failureText, formatDuration, isInternalHref, limitResetsAt, limitsLine,
   linkUnread, mergeChatRows, namesLine, parseDiff, placeGroups, placeLine, resumeCommand, sessionGlance, sessionPill, skyChats, skyTalk,
@@ -220,10 +220,17 @@ test('the sky counts coding sessions and names the agent', () => {
   assert.equal(skyTalk(null, [], NOW), null);
 });
 
-test('an agent’s markdown never draws an image: its address is shown as a link to open by hand', () => {
-  const draw = (text: string) => renderToStaticMarkup(React.createElement(ReactMarkdown, { remarkPlugins: [remarkGfm], components: AGENT_MARKDOWN }, text));
+test('an agent’s markdown never draws an image from elsewhere: its address is shown as a link to open by hand', () => {
+  // As the shared renderer (src/components/markdown/Markdown.tsx) draws it: Streamdown, no raw HTML, the Journal's URL rule.
+  const draw = (text: string) => renderToStaticMarkup(React.createElement(Streamdown, {
+    mode: 'static', rehypePlugins: [], linkSafety: { enabled: false }, components: AGENT_MARKDOWN,
+    urlTransform: (url: string, key: string, node: { tagName?: string }) => markdownUrl(url, key, node?.tagName),
+  }, text));
   const html = draw('![a](https://x/y.png)');
   assert.ok(!html.includes('<img'), html);
   assert.match(html, /<a href="https:\/\/x\/y\.png" target="_blank" rel="noopener noreferrer" title="https:\/\/x\/y\.png">Image: a<\/a>/);
   assert.ok(!draw('![](https://x/y.png "t") and <img src="https://x/z.png">').includes('<img'));
+  // A picture in OpenClaw's workspace, named by its path, is shown through the Journal's own route.
+  const local = draw('![The photo](~/.openclaw/workspace/learn/a/photo.jpg)');
+  assert.ok(local.includes(`<img src="${WORKSPACE_PICTURE_ROUTE}${encodeURIComponent('~/.openclaw/workspace/learn/a/photo.jpg')}" alt="The photo"`), local);
 });

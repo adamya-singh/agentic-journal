@@ -1,8 +1,7 @@
 'use client';
 
 import React from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { Markdown as Md } from '../markdown/Markdown';
 import type { NoteView, ProcessView, RoundView, TalkSummary } from '@/lib/interviews/types';
 
 export const TZ = { timeZone: 'America/New_York' } as const;
@@ -172,12 +171,13 @@ export function TalkStrip({ talk, label }: { talk: TalkSummary; label: string })
   );
 }
 
+// A note's links open in a new tab. Only $$…$$ is math: a salary stays money.
+const LINKS = { a: ({ href, children }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => <a href={href} target="_blank" rel="noreferrer">{children}</a> };
+
 export function Markdown({ body }: { body: string }) {
   return (
     <div className="md">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer">{children}</a> }}>
-        {body}
-      </ReactMarkdown>
+      <Md components={LINKS}>{body}</Md>
     </div>
   );
 }

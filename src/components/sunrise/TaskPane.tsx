@@ -21,8 +21,7 @@ import { darkCss } from '@/lib/dark-css';
 import { BRIEF_CSS } from '@/components/horizon/TaskBriefCard';
 import { CHAT_CSS } from '@/components/horizon/BriefChat';
 import React from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { Markdown } from '../markdown/Markdown';
 import { getCurrentDateISO } from '@/lib/current-date';
 import type { BriefAction, BriefRelated, TaskBrief } from '@/lib/task-brief';
 import type { ResolvedWork } from '@/lib/hook-work';
@@ -354,6 +353,7 @@ const BRIEF_AND_WORK_CSS = `
 .srp-md ul,.srp-md ol{padding-left:18px}
 .srp-md a{color:var(--a)}
 .srp-md code{font:12px var(--mono)}
+.srp-md{--foreground:#3d2a1c;--background:#fffdfa;--muted:rgba(120,70,30,.09);--muted-foreground:#8a6a52;--border:rgba(60,30,10,.16);--sidebar:rgba(120,70,30,.05);--primary:var(--a);--primary-foreground:#fff6ec}
 .srp-hist{margin:6px 0 0;padding:0;list-style:none;font-size:12.5px;color:#5b4230;display:grid;gap:3px}
 .srp-hist span{font:11px var(--mono);color:#8a6a52;margin-right:8px}
 .srp-note{margin:0;color:#7a5a42;font-size:13px}
@@ -1387,7 +1387,7 @@ function More({ brief, what, onGoto, onActionDone }: { brief: TaskBrief; what: s
               <details key={sec.title}>
                 <summary>{sec.title}<Oc item={sec} /></summary>
                 <div className="srp-md">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: ({ href, ...props }) => <a href={href} {...props} {...(href ? outLink(href) : {})} /> }}>{sec.markdown}</ReactMarkdown>
+                  <Markdown components={{ a: ({ href, ...props }) => <a href={href} {...props} {...(href ? outLink(href) : {})} /> }}>{sec.markdown}</Markdown>
                 </div>
               </details>
             ))}

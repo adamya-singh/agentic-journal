@@ -98,17 +98,14 @@ export const CODE_SESSIONS_CSS = `
 .srk-turn+.srk-turn{padding-top:12px;border-top:1px dashed rgba(60,30,10,.12)}
 .srk-m.agent{align-self:stretch;max-width:100%;padding:0;background:none;border:0;border-radius:0;overflow-wrap:anywhere}
 .srk-m.agent p,.srk-m.agent ul,.srk-m.agent ol{margin:6px 0}
-.srk-m.agent>:first-child{margin-top:0} .srk-m.agent>:last-child{margin-bottom:0}
+.srk-m.agent .jmd>:first-child{margin-top:0} .srk-m.agent .jmd>:last-child{margin-bottom:0}
 .srk-m.agent ul,.srk-m.agent ol{padding-left:18px}
 .srk-m.agent ul{list-style:disc}
 .srk-m.agent ol{list-style:decimal}
 .srk-m.agent a{color:var(--a)}
 .srk-m.agent h1,.srk-m.agent h2,.srk-m.agent h3,.srk-m.agent h4{margin:10px 0 4px;font:600 1em/1.3 var(--sans)}
 .srk-m.agent code{font:12px var(--mono);background:rgba(120,70,30,.09);border-radius:5px;padding:1px 4px}
-.srk-m.agent pre{overflow:auto;max-height:360px;padding:8px 10px;border-radius:9px;background:#22130a;color:#ffe9d2}
 .srk-m.agent pre code{background:none;padding:0;color:inherit}
-.srk-m.agent table{border-collapse:collapse;font-size:12.5px;display:block;overflow:auto}
-.srk-m.agent td,.srk-m.agent th{border:1px solid rgba(60,30,10,.16);padding:2px 6px}
 .srk-m.agent.mid{color:#5b4230;font-size:.94em}
 .srk-m.agent.final{color:#22130a}
 .srk-m.you.out{opacity:.7}
@@ -222,6 +219,7 @@ export const CODE_SESSIONS_CSS = `
 .srk-qtext p{margin:0}
 .srk-qtext p+p{margin-top:6px}
 .srk-qtext code{font:12px var(--mono);background:rgba(120,70,30,.09);border-radius:5px;padding:1px 4px}
+.srk-qtext pre code{background:none;padding:0;color:inherit}
 .srk-qtext a{color:var(--a)}
 .srk-qtext ul,.srk-qtext ol{margin:4px 0;padding-left:18px}
 .srk-q .hint{font-size:11.5px;color:#8a6a52}

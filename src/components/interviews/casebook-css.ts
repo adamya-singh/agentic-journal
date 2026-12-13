@@ -13,18 +13,17 @@ export const CASEBOOK_CSS = missionBase('cb') + `
 .cb .av{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:50%;font:600 10.5px var(--mono);background:var(--glass2);color:var(--ink2);box-shadow:inset 0 0 0 1px var(--line2);flex:none}
 .cb .avs{display:inline-flex}.cb .avs .av+.av{margin-left:-7px}
 .cb .md{font-size:14px;line-height:1.68;color:var(--ink2);overflow-wrap:anywhere}
-.cb .md>*:first-child{margin-top:0}
+.cb .md>*:first-child,.cb .md>.jmd>*:first-child{margin-top:0}
 .cb .md h1{font:400 32px/1.08 var(--serif);color:var(--ink);margin:2px 0 14px;text-wrap:balance}
 .cb .md h2{font-size:15px;color:var(--ink);margin:24px 0 8px;font-weight:650}
 .cb .md h3{font-size:14px;color:var(--ink);margin:18px 0 6px;font-weight:650}
 .cb .md h4,.cb .md h5{font-size:13px;color:var(--ink);margin:14px 0 4px;font-weight:650}
 .cb .md p{margin:8px 0}.cb .md ul,.cb .md ol{margin:6px 0;padding-left:20px}.cb .md ul{list-style:disc}.cb .md ol{list-style:decimal}.cb .md li{margin:3px 0}.cb .md li::marker{color:var(--faint)}
-.cb .md blockquote{margin:12px 0;padding:8px 14px;border-left:2px solid var(--em);background:var(--sel);color:var(--ink);border-radius:0 10px 10px 0}
-.cb .md pre{background:rgba(0,0,0,.4);border:1px solid var(--line);border-radius:12px;padding:12px 14px;overflow-x:auto;font-size:12.5px;line-height:1.55}
+.cb .md blockquote{margin:12px 0;padding:8px 14px;border-left:2px solid var(--em);background:var(--sel);color:var(--ink);border-radius:0 10px 10px 0;font-style:normal}
+.cb .md{--foreground:var(--ink);--background:rgba(2,5,11,.5);--muted:rgba(0,0,0,.4);--muted-foreground:var(--dim);--border:var(--line);--sidebar:var(--glass2);--primary:var(--em);--primary-foreground:var(--bg);--jmd-term:rgba(0,0,0,.4);--jmd-term-ink:var(--ink2)}
 .cb .md code{font-family:var(--mono);font-size:12.5px}
 .cb .md :not(pre)>code{background:rgba(0,0,0,.4);border:1px solid var(--line);padding:0 5px;border-radius:5px}
 .cb .md strong{color:var(--ink)}.cb .md a{color:var(--em);text-decoration:underline}.cb .md hr{border:0;border-top:1px solid var(--line);margin:18px 0}
-.cb .md table{border-collapse:collapse;display:block;overflow-x:auto}.cb .md td,.cb .md th{border:1px solid var(--line);padding:4px 8px}
 .cb .empty{color:var(--dim);padding:20px;text-align:center}
 .cb .err{color:var(--c-reject);font-size:12.5px}
 /* doc chips */

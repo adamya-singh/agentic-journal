@@ -1,14 +1,17 @@
 // A task's real files on disk: found inside OpenClaw's workspace folder and nowhere else, described, and a PDF's
-// pages drawn to images (pdftoppm) and kept until the file changes. The path never comes from a request: the route
-// asks for a task's `file` block and this reads the path that block holds.
+// pages drawn to images (pdftoppm) and kept until the file changes. A file's path never comes from a request: the
+// route asks for a task's `file` block and this reads the path that block holds. A picture may be asked for by its
+// path (findWorkspacePicture), and only a picture inside the folder is found that way.
 import { execFile } from 'child_process';
 import { createHash } from 'crypto';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
 import { tasksDataDir } from '@/lib/backend-data';
 import { workspaceRoot } from '@/lib/openclaw-workspace';
 import { readBlocks } from '@/lib/hook-work';
+import { sniffPicture } from '@/lib/clock-stories/pictures';
 import type { FileBlock } from '@/lib/shapes/work';
 import { fileFolder, fileKind, fileName, type FileMeta, type PageWidth } from '@/lib/task-files';
 import { loadTaskBrief } from '../brief/build';
@@ -41,6 +44,28 @@ export function findWorkspaceFile(rel: string): FoundFile | null {
     return { abs, rel, size: stat.size, mtime: Math.round(stat.mtimeMs) };
   } catch {
     return null;
+  }
+}
+
+/**
+ * A picture OpenClaw names by its path in a chat or a markdown file (`~/…`, absolute, or relative to the workspace
+ * folder), with its type read from its first bytes: PNG, JPEG, WebP or GIF, never by its name (an SVG or an HTML file
+ * called .png is not a picture). Null when it is not a picture inside the workspace folder (findWorkspaceFile).
+ */
+export function findWorkspacePicture(asked: string): (FoundFile & { type: string }) | null {
+  if (!asked || asked.includes('\0')) return null;
+  const file = findWorkspaceFile(asked.startsWith('~/') ? path.join(os.homedir(), asked.slice(2)) : asked);
+  if (!file) return null;
+  const head = Buffer.alloc(16);
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(file.abs, 'r');
+    const type = sniffPicture(head.subarray(0, fs.readSync(fd, head, 0, head.length, 0)));
+    return type ? { ...file, type } : null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
   }
 }
 
