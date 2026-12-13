@@ -14,19 +14,26 @@ export function AgentMark({ agent }: { agent: keyof typeof SESSION_APP }) {
   return <span className={`srs-app ${app.cls}`} title={app.name} aria-hidden="true">{app.tile}</span>;
 }
 
-export function CodeSessionRow({ session: s, when, places, devices = [], onOpen }: { session: SessionSummary; when: string; places: PlaceChoice[]; devices?: DeviceInfo[]; onOpen: () => void }) {
+export function CodeSessionRow({ session: s, when, places, devices = [], onOpen, pinMark, renaming, tools }: {
+  session: SessionSummary; when: string; places: PlaceChoice[]; devices?: DeviceInfo[]; onOpen: () => void;
+  /** The list's own parts (WorkspaceChats): the pin before the title, the name being edited in its place, the row's tools. */
+  pinMark?: React.ReactNode; renaming?: React.ReactNode; tools?: React.ReactNode;
+}) {
   const pill = sessionPill(s);
   const line = sessionGlance(s);
   return (
     <div className={`srk-row srk-arow${s.unread ? ' unread' : ''}`}>
       <AgentMark agent={s.agent} />
-      <button type="button" className="srk-rowmain" onClick={onOpen} aria-label={`${AGENT_LABEL[s.agent]} session: ${s.title}. ${pill.word}`}>
-        <span className="t"><b>{s.title}</b><i className={`srk-pill ${pill.tone}`} style={{ fontStyle: 'normal' }}>{pill.word}</i></span>
-        <span className={`l${s.state === 'needs-you' ? ' needs' : s.state === 'failed' ? ' failed' : ''}`}>{line}</span>
-      </button>
+      {renaming ?? (
+        <button type="button" className="srk-rowmain" onClick={onOpen} aria-label={`${AGENT_LABEL[s.agent]} session: ${s.title}. ${pill.word}`}>
+          <span className="t">{pinMark}<b>{s.title}</b><i className={`srk-pill ${pill.tone}`} style={{ fontStyle: 'normal' }}>{pill.word}</i></span>
+          <span className={`l${s.state === 'needs-you' ? ' needs' : s.state === 'failed' ? ' failed' : ''}`}>{line}</span>
+        </button>
+      )}
       <span className="srk-meta">
         {when}<span className="where" title={s.cwd}>· {placeLine(s.host, s.cwd, places, devices)}</span>
       </span>
+      {!renaming && tools}
     </div>
   );
 }

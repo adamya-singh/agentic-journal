@@ -18,6 +18,10 @@ import type { CodeSessions } from './code-sessions/useCodeSessions';
 import { chatWorkCss, DoneWork, LiveWork, workKey } from '../chat-work/ChatWork';
 import { liveDoing } from '@/lib/chat-steps';
 import { AttachImages, chatImagesCss, DraftImages, postChat, SentImages, useChatImages, type ChatImagesDraft } from '../chat-images/ChatImages';
+import { shortWhen, type RewindChoice, type RewindDone, type RewindPlanView } from '@/lib/chat-rewind';
+import { pickerGroups } from '@/lib/chat-picker';
+import { REWIND_CSS, RewindArrow, RewindCard, RewindDoneLine, type RewindFlow } from './ChatRewind';
+import { DeletedLine, PICKER_CSS, PinMark, RenameField, RowTools } from './ChatPicker';
 
 export const CHATS_CSS = `
 .srk{display:flex;flex-direction:column;min-height:0;height:100%;font:13.5px/1.45 var(--sans);color:#22130a}
@@ -159,6 +163,9 @@ ${chatImagesCss(':is(.srk,.srk-mini)', { ink: '#22130a', dim: '#8a6a52', line: '
 .srp .srk-send.stop{display:inline-flex;align-items:center;gap:7px;background:#fffdfa;border-color:#22130a;color:#22130a;box-shadow:none}
 .srp .srk-send.stop::before{content:"";width:9px;height:9px;border-radius:2px;background:currentColor}
 .srp .srk-send.stop:disabled{opacity:.5;background:#fffdfa;border-color:#22130a;color:#22130a}
+/* Rewinding a chat to one of his messages (ChatRewind.tsx), and managing the list of chats (ChatPicker.tsx). */
+${REWIND_CSS}
+${PICKER_CSS}
 `;
 
 const POLL_BUSY_MS = 2500;
@@ -175,6 +182,9 @@ async function answerOf<T>(res: Response): Promise<T> {
 }
 const call = async <T,>(url: string, init?: RequestInit): Promise<T> => answerOf<T>(await fetch(url, init));
 const post = async <T,>(body: object, images?: File[]) => answerOf<T>(await postChat('/api/tasks/brief-chat', body, images));
+const postSessions = async <T,>(body: object) => call<T>('/api/tasks/sessions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+/** How long a deleted chat can still come back (CHAT_DELETE_UNDO_MS on the server, less the way there and back). */
+const DELETE_UNDO_SHOWN_MS = 7000;
 
 /** "just now", "12m ago", "Tue Oct 20 · 9:20 PM". */
 export function chatWhen(iso: string, now = Date.now()): string {
@@ -217,6 +227,23 @@ export interface TaskChats {
   /** Stops the turn that is out in the open chat. */
   stop: () => void;
   stopping: boolean;
+  /** A rewind of the open chat he is picking, or null. */
+  rewind: RewindFlow | null;
+  startRewind: (index: number) => void;
+  cancelRewind: () => void;
+  chooseRewind: (choice: RewindChoice) => void;
+  keepRewind: (key: string, putBack: boolean) => void;
+  applyRewind: () => void;
+  undoRewind: () => void;
+  undoing: boolean;
+  /** Renames a chat; the name he gives stays. */
+  rename: (id: string, title: string) => Promise<boolean>;
+  pin: (id: string, pinned: boolean) => void;
+  /** Deletes a chat from the list, with Undo for a few seconds. OpenClaw's session itself stays. */
+  remove: (id: string, title: string) => void;
+  /** The chat he just deleted, while it can come back. */
+  removed: { id: string; title: string } | null;
+  undoRemove: () => void;
 }
 
 /**
@@ -330,7 +357,128 @@ export function useTaskChats(taskId: string, watching: boolean): TaskChats {
   const setModel = React.useCallback((next: string | null) => pick({ action: 'model', model: next }), [pick]);
   const setThinking = React.useCallback((next: string | null) => pick({ action: 'thinking', thinking: next }), [pick]);
 
+  // ---- Rewinding the open chat to one of his messages.
+  const [rewind, setRewind] = React.useState<RewindFlow | null>(null);
+  const rewindRef = React.useRef(rewind);
+  rewindRef.current = rewind;
+  const draftBefore = React.useRef('');
+  const undoDraft = React.useRef<string | null>(null);
+  const [undoing, setUndoing] = React.useState(false);
+  // Another chat opened, or the list: the rewind he was picking is left.
+  React.useEffect(() => { setRewind(null); }, [current]);
+
+  const startRewind = React.useCallback((index: number) => {
+    const t = thread;
+    const m = t?.messages[index];
+    if (!t || !m || m.role !== 'you' || rewindRef.current) return;
+    draftBefore.current = draft;
+    setDraft(m.text);
+    setError(null);
+    setRewind({ index, when: shortWhen(m.at), messages: t.messages.length - index, plan: null, error: null, choice: 'both', putBack: [], busy: false });
+    void post<RewindPlanView>({ action: 'rewind-plan', taskId, threadId: t.id, index })
+      .then((plan) => setRewind((was) => (was && was.index === index ? { ...was, plan, when: plan.when || was.when, choice: plan.workspace.available ? was.choice : 'chat' } : was)))
+      .catch((err) => setRewind((was) => (was && was.index === index ? { ...was, error: err instanceof Error ? err.message : 'What changed could not be read.' } : was)));
+  }, [thread, draft, taskId]);
+  const cancelRewind = React.useCallback(() => {
+    if (!rewindRef.current || rewindRef.current.busy) return;
+    setRewind(null);
+    setDraft(draftBefore.current);
+  }, []);
+  const chooseRewind = React.useCallback((choice: RewindChoice) => {
+    const was = rewindRef.current;
+    if (!was) return;
+    setRewind({ ...was, choice });
+    // Only a rewind of the chat gives his words back to change and send again.
+    setDraft(choice === 'work' ? draftBefore.current : was.plan?.text ?? thread?.messages[was.index]?.text ?? '');
+  }, [thread]);
+  const keepRewind = React.useCallback((key: string, back: boolean) => {
+    setRewind((was) => (was ? { ...was, putBack: back ? [...new Set([...was.putBack, key])] : was.putBack.filter((k) => k !== key) } : was));
+  }, []);
+  const applyRewind = React.useCallback(() => {
+    const was = rewindRef.current;
+    const id = currentRef.current;
+    if (!was || was.busy || !id || id === 'new') return;
+    setRewind({ ...was, busy: true, error: null });
+    const putBack = was.plan?.workspace.available ? was.putBack.filter((k) => was.plan!.workspace.items.some((i) => i.key === k)) : [];
+    void post<{ done: RewindDone; thread: ChatThreadView | null }>({ action: 'rewind', taskId, threadId: id, index: was.index, choice: was.choice, putBack })
+      .then(({ done, thread: after }) => {
+        reads.current += 1;
+        undoDraft.current = draftBefore.current;
+        setRewind(null);
+        if (after && currentRef.current === after.id) setThread(after);
+        setDraft(done.choice === 'work' || done.text === null ? draftBefore.current : done.text);
+        void load();
+      })
+      .catch((err) => setRewind((now) => (now ? { ...now, busy: false, error: err instanceof Error ? err.message : 'That could not be rewound.' } : now)));
+  }, [taskId, load]);
+  const undoRewind = React.useCallback(() => {
+    const id = currentRef.current;
+    const rewound = thread?.rewound;
+    if (!id || id === 'new' || !rewound || undoing) return;
+    setUndoing(true);
+    setError(null);
+    void post<ChatThreadView | null>({ action: 'rewind-undo', taskId, threadId: id, id: rewound.id })
+      .then((after) => {
+        reads.current += 1;
+        if (after && currentRef.current === after.id) setThread(after);
+        if (undoDraft.current !== null) setDraft(undoDraft.current);
+        undoDraft.current = null;
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : 'That could not be undone.'))
+      .finally(() => { setUndoing(false); void load(); });
+  }, [taskId, thread, undoing, load]);
+
+  // ---- The list: rename, pin, delete.
+  const rename = React.useCallback(async (id: string, title: string) => {
+    setError(null);
+    setThreads((was) => was.map((t) => (t.id === id ? { ...t, title } : t)));
+    try {
+      await post({ action: 'rename', taskId, threadId: id, title });
+      reads.current += 1;
+      void load();
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'It could not be renamed.');
+      void load();
+      return false;
+    }
+  }, [taskId, load]);
+  const pin = React.useCallback((id: string, pinned: boolean) => {
+    setError(null);
+    setThreads((was) => was.map((t) => (t.id === id ? { ...t, pinnedAt: pinned ? new Date().toISOString() : undefined } : t)));
+    reads.current += 1;
+    void post({ action: 'pin', taskId, threadId: id, pinned })
+      .catch((err) => setError(err instanceof Error ? err.message : 'It could not be pinned.'))
+      .finally(() => { void load(); });
+  }, [taskId, load]);
+  const [removed, setRemoved] = React.useState<{ id: string; title: string } | null>(null);
+  React.useEffect(() => {
+    if (!removed) return;
+    const timer = window.setTimeout(() => setRemoved(null), DELETE_UNDO_SHOWN_MS);
+    return () => window.clearTimeout(timer);
+  }, [removed]);
+  const remove = React.useCallback((id: string, title: string) => {
+    setError(null);
+    setThreads((was) => was.filter((t) => t.id !== id));
+    reads.current += 1;
+    void post({ action: 'delete', taskId, threadId: id })
+      .then(() => setRemoved({ id, title }))
+      .catch((err) => setError(err instanceof Error ? err.message : 'It could not be deleted.'))
+      .finally(() => { void load(); });
+  }, [taskId, load]);
+  const undoRemove = React.useCallback(() => {
+    const was = removed;
+    if (!was) return;
+    setRemoved(null);
+    reads.current += 1;
+    void post({ action: 'undelete', taskId, threadId: was.id })
+      .catch((err) => setError(err instanceof Error ? err.message : 'It could not come back.'))
+      .finally(() => { void load(); });
+  }, [taskId, removed, load]);
+
   return {
+    rewind, startRewind, cancelRewind, chooseRewind, keepRewind, applyRewind, undoRewind, undoing,
+    rename, pin, remove, removed, undoRemove,
     loaded, threads, current, thread: thread && thread.id === current ? thread : null, draft, sending, error, model, setModel, thinking, setThinking,
     waiting: threads.filter((t) => t.state === 'waiting').length,
     working: threads.filter((t) => t.state === 'working').length,
@@ -410,8 +558,8 @@ export function ChatComposer({ chats, about, oneLine, autoFocus, touch, onShowSu
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     // What is typed here is his message and nothing else: no shortcut of the page sees it.
     e.stopPropagation();
-    if (e.key === 'Escape') { e.preventDefault(); e.currentTarget.blur(); return; }
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !newlines) { e.preventDefault(); submit(); }
+    if (e.key === 'Escape') { e.preventDefault(); if (chats.rewind) chats.cancelRewind(); else e.currentTarget.blur(); return; }
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !newlines) { e.preventDefault(); if (!chats.rewind) submit(); }
   };
   const placeholder = chats.thread ? (pending ? 'OpenClaw is working…' : 'Message OpenClaw…') : chats.current === null && chats.threads.length > 0 ? 'Start a new chat with OpenClaw…' : 'Ask OpenClaw about this, or tell it what to do…';
   const box = (
@@ -432,7 +580,7 @@ export function ChatComposer({ chats, about, oneLine, autoFocus, touch, onShowSu
       <AttachImages draft={images} disabled={chats.sending} />
       {working
         ? <button type="button" className="srk-send stop" disabled={chats.stopping} onClick={chats.stop} title="Stop what OpenClaw is doing in this chat">{chats.stopping ? 'Stopping' : 'Stop'}</button>
-        : <button type="button" className="srk-send" disabled={(!chats.draft.trim() && !images.list.length) || chats.sending || pending} onClick={submit}>Send</button>}
+        : <button type="button" className="srk-send" disabled={(!chats.draft.trim() && !images.list.length) || chats.sending || pending || !!chats.rewind} onClick={submit}>Send</button>}
     </div>
   );
   if (oneLine) return box;
@@ -476,10 +624,25 @@ export function ChatComposer({ chats, about, oneLine, autoFocus, touch, onShowSu
  * One message of a chat. Drawn again only when it changed: the panel redraws on every key typed in the composer
  * and on every poll, and a long chat would otherwise parse all of its markdown each time.
  */
-const ChatMessage = React.memo(function ChatMessage({ message: m, onShowSurface }: { message: ChatMessageView; onShowSurface: (about: ChatSurfaceRef) => void }) {
+const ChatMessage = React.memo(function ChatMessage({ message: m, index, hot, onRewind, onShowSurface }: {
+  message: ChatMessageView; index: number; hot: boolean;
+  /** Rewind to here, on his messages, while the chat can be rewound. */
+  onRewind?: (index: number) => void;
+  onShowSurface: (about: ChatSurfaceRef) => void;
+}) {
   return (
     <>
-      <span className={`srk-who ${m.role}`}>{m.role === 'you' ? 'You' : 'OpenClaw'}{m.from === 'app' && <em title="Said in this OpenClaw session outside the Journal"> · in the OpenClaw app</em>}</span>
+      <span className={`srk-who ${m.role}${onRewind ? ' rw-has' : ''}${hot ? ' rw-hot' : ''}`} data-mi={index}>
+        {m.role === 'you' ? 'You' : 'OpenClaw'}{m.from === 'app' && <em title="Said in this OpenClaw session outside the Journal"> · in the OpenClaw app</em>}
+        {onRewind && (
+          <span className="srk-rwact">
+            <span>{shortWhen(m.at)}</span>
+            <button type="button" className="srk-rwbtn" title="Take the chat back to before this message; your words come back to change and send again" onClick={(e) => { e.stopPropagation(); onRewind(index); }}>
+              <RewindArrow />Rewind to here
+            </button>
+          </span>
+        )}
+      </span>
       {m.work && !m.work.unanswered && <DoneWork work={m.work} />}
       {m.role === 'you' && <SentImages names={m.images} />}
       {(m.role === 'openclaw' || m.text || !m.images?.length) && (
@@ -491,7 +654,8 @@ const ChatMessage = React.memo(function ChatMessage({ message: m, onShowSurface 
       {m.work?.unanswered && <><span className="srk-who openclaw">OpenClaw</span><DoneWork work={m.work} /></>}
     </>
   );
-}, (was, now) => was.onShowSurface === now.onShowSurface && was.message.role === now.message.role && was.message.text === now.message.text
+}, (was, now) => was.onShowSurface === now.onShowSurface && was.index === now.index && was.hot === now.hot && was.onRewind === now.onRewind
+  && was.message.role === now.message.role && was.message.text === now.message.text
   && was.message.at === now.message.at && was.message.about?.kind === now.message.about?.kind && was.message.about?.label === now.message.about?.label
   && was.message.about?.url === now.message.about?.url && was.message.about?.block === now.message.about?.block && was.message.about?.page === now.message.about?.page
   && was.message.about?.step === now.message.about?.step
@@ -548,6 +712,54 @@ export function ChatsPanel({ chats, code, about, autoFocus, phone, onShowSurface
   const coding = !!code?.enabled;
   const fresh = <button type="button" className="srp-chip" onClick={coding ? () => { chats.back(); code!.choose(true); } : chats.startNew}>+ New chat</button>;
 
+  // ---- Managing the list: the row being renamed, and a coding session just taken off it.
+  const [renaming, setRenaming] = React.useState<string | null>(null);
+  const [listError, setListError] = React.useState<string | null>(null);
+  const [codeRemoved, setCodeRemoved] = React.useState<{ id: string; title: string; agent: string } | null>(null);
+  React.useEffect(() => {
+    if (!codeRemoved) return;
+    const timer = window.setTimeout(() => setCodeRemoved(null), DELETE_UNDO_SHOWN_MS);
+    return () => window.clearTimeout(timer);
+  }, [codeRemoved]);
+  const codeAct = (body: object, after?: () => void) => {
+    if (!code) return;
+    setListError(null);
+    void postSessions({ ...body, taskId: code.taskId })
+      .then(() => after?.())
+      .catch((err) => setListError(err instanceof Error ? err.message : 'That did not work.'))
+      .finally(() => code.refresh());
+  };
+
+  // ---- Rewinding: which of his messages is pointed at (a tap on a phone), and the cut kept in view.
+  const [hot, setHot] = React.useState<number | null>(null);
+  const rewinding = chats.rewind;
+  const mineAt = (target: EventTarget | null): number | null => {
+    const log = logRef.current;
+    let el = target instanceof Element ? target : null;
+    while (el && el.parentElement !== log) el = el.parentElement;
+    // The message an element of the log belongs to: the nearest "You" / "OpenClaw" line at or above it.
+    for (let at = el; at; at = at.previousElementSibling) {
+      const mi = at.getAttribute('data-mi');
+      if (mi !== null) {
+        const i = Number(mi);
+        return thread?.messages[i]?.role === 'you' ? i : null;
+      }
+    }
+    return null;
+  };
+  React.useEffect(() => { setHot(null); }, [shown, rewinding]);
+  React.useEffect(() => {
+    const log = logRef.current;
+    const cut = log?.querySelector<HTMLElement>('.srk-rwcut');
+    if (!log || !cut) return;
+    const top = cut.getBoundingClientRect().top - log.getBoundingClientRect().top + log.scrollTop;
+    log.scrollTop = Math.max(0, top - Math.min(40, log.clientHeight * 0.12));
+  }, [rewinding?.index]);
+  // One function for every message, so a message is not drawn again for each key typed.
+  const startRewind = React.useRef(chats.startRewind);
+  startRewind.current = chats.startRewind;
+  const onRewind = React.useCallback((i: number) => startRewind.current(i), []);
+
   if (code?.choosing) return <NewChat code={code} taskId={code.taskId} phone={phone} closer={closer} onOpenClaw={() => { code.choose(false); chats.startNew(); }} />;
   if (code?.current) return <SessionPane code={code} phone={phone} autoFocus={autoFocus} closer={closer} />;
 
@@ -565,25 +777,51 @@ export function ChatsPanel({ chats, code, about, autoFocus, phone, onShowSurface
         </div>
         <div className="srk-list">
           {coding && code!.error && <p className="srk-err" role="alert">{code!.error}</p>}
-          {rows.map((row) => {
-            if (row.kind === 'code') return <CodeSessionRow key={row.id} session={row.session} when={chatWhen(sessionActivityAt(row.session))} places={code!.places} devices={code!.devices} onOpen={() => code!.open(row.session.id)} />;
-            const t = row.thread;
-            return (
-            <div key={t.id} className={`srk-row${coding ? ' srk-arow' : ''}`}>
-              {coding && <AgentMark agent="openclaw" />}
-              <button type="button" className="srk-rowmain" onClick={() => chats.open(t.id)}>
-                <span className="t"><b>{t.title}</b><i className={`srk-pill ${t.state}`} style={{ fontStyle: 'normal' }}>{STATE_WORDS[t.state]}</i></span>
-                {t.state === 'working' && t.doing
-                  ? <span className="l doing"><i className="ocw-spin" aria-hidden="true" /><span>{t.doing}</span>{!!t.step && <em>step {t.step}</em>}</span>
-                  : t.last && <span className="l">{t.lastRole === 'openclaw' ? 'OpenClaw: ' : 'You: '}{t.last}</span>}
-              </button>
-              <span className="srk-meta">
-                {chatWhen(t.updatedAt)}{t.about && <AboutChip about={t.about} onShow={onShowSurface} />}
-                {t.mergedFrom && <span title={`This chat was in “${t.mergedFrom}” before that task was merged into this one`}>from “{t.mergedFrom.length > 44 ? `${t.mergedFrom.slice(0, 43)}…` : t.mergedFrom}”</span>}
-              </span>
-            </div>
-            );
-          })}
+          {listError && <p className="srk-err" role="alert">{listError}</p>}
+          {chats.removed && <DeletedLine title={chats.removed.title} agent="OpenClaw" onUndo={chats.undoRemove} />}
+          {codeRemoved && <DeletedLine title={codeRemoved.title} agent={codeRemoved.agent} onUndo={() => { const was = codeRemoved; setCodeRemoved(null); codeAct({ action: 'restore', session: was.id }); }} />}
+          {pickerGroups(rows.map((row) => ({ row, id: row.id, at: row.at, pinnedAt: row.kind === 'code' ? row.session.pinnedAt : row.thread.pinnedAt }))).map((group) => (
+            <React.Fragment key={group.key}>
+              <h4 className="srk-grp">{group.label}</h4>
+              {group.rows.map(({ row }) => {
+                if (row.kind === 'code') {
+                  const cs = row.session;
+                  return (
+                    <CodeSessionRow key={row.id} session={cs} when={chatWhen(sessionActivityAt(cs))} places={code!.places} devices={code!.devices} onOpen={() => code!.open(cs.id)}
+                      pinMark={cs.pinnedAt ? <PinMark /> : undefined}
+                      renaming={renaming === row.id ? <RenameField title={cs.title} onCancel={() => setRenaming(null)} onSave={(title) => { setRenaming(null); codeAct({ action: 'rename', session: cs.id, title }); }} /> : undefined}
+                      tools={<RowTools name={cs.title} pinned={!!cs.pinnedAt} working={cs.state === 'working'} onRename={() => setRenaming(row.id)}
+                        onPin={() => codeAct({ action: 'pin', session: cs.id, pinned: !cs.pinnedAt })}
+                        onDelete={() => codeAct({ action: 'remove', session: cs.id }, () => setCodeRemoved({ id: cs.id, title: cs.title, agent: AGENT_LABEL[cs.agent] }))} />} />
+                  );
+                }
+                const t = row.thread;
+                return (
+                  <div key={t.id} className={`srk-row${coding ? ' srk-arow' : ''}`}>
+                    {coding && <AgentMark agent="openclaw" />}
+                    {renaming === t.id
+                      ? <RenameField title={t.title} onCancel={() => setRenaming(null)} onSave={(title) => { setRenaming(null); void chats.rename(t.id, title); }} />
+                      : (
+                        <button type="button" className="srk-rowmain" onClick={() => chats.open(t.id)}>
+                          <span className="t">{t.pinnedAt && <PinMark />}<b>{t.title}</b><i className={`srk-pill ${t.state}`} style={{ fontStyle: 'normal' }}>{STATE_WORDS[t.state]}</i></span>
+                          {t.state === 'working' && t.doing
+                            ? <span className="l doing"><i className="ocw-spin" aria-hidden="true" /><span>{t.doing}</span>{!!t.step && <em>step {t.step}</em>}</span>
+                            : t.last && <span className="l">{t.lastRole === 'openclaw' ? 'OpenClaw: ' : 'You: '}{t.last}</span>}
+                        </button>
+                      )}
+                    <span className="srk-meta">
+                      {chatWhen(t.updatedAt)}{t.about && <AboutChip about={t.about} onShow={onShowSurface} />}
+                      {t.mergedFrom && <span title={`This chat was in “${t.mergedFrom}” before that task was merged into this one`}>from “{t.mergedFrom.length > 44 ? `${t.mergedFrom.slice(0, 43)}…` : t.mergedFrom}”</span>}
+                    </span>
+                    {renaming !== t.id && (
+                      <RowTools name={t.title} pinned={!!t.pinnedAt} working={t.state === 'working'} onRename={() => setRenaming(t.id)}
+                        onPin={() => chats.pin(t.id, !t.pinnedAt)} onDelete={() => chats.remove(t.id, t.title)} />
+                    )}
+                  </div>
+                );
+              })}
+            </React.Fragment>
+          ))}
           {chats.loaded && (code?.loaded ?? true) && rows.length === 0 && (
             <div className="srk-empty">
               <p>No chats about this {subject} yet. Ask anything, or tell OpenClaw what to do: it {told}.{coding && ' New chat can start a Claude Code or Codex session instead.'}</p>
@@ -618,7 +856,10 @@ export function ChatsPanel({ chats, code, about, autoFocus, phone, onShowSurface
           </span>
         )}
       </div>
-      <div className="srk-log" ref={logRef} aria-live="polite">
+      <div className={`srk-log${rewinding ? ' rw-busy' : ''}`} ref={logRef} aria-live="polite"
+        onMouseOver={phone ? undefined : (e) => setHot(rewinding ? null : mineAt(e.target))}
+        onMouseLeave={phone ? undefined : () => setHot(null)}
+        onClick={phone ? (e) => { if (!rewinding) { const i = mineAt(e.target); setHot((was) => (i === was ? null : i)); } } : undefined}>
         {chats.current === 'new' && (
           <div className="srk-empty">
             <p>A new chat is its own OpenClaw session. It {told}.</p>
@@ -627,7 +868,17 @@ export function ChatsPanel({ chats, code, about, autoFocus, phone, onShowSurface
             </div>
           </div>
         )}
-        {thread?.messages.map((m, i) => <ChatMessage key={i} message={m} onShowSurface={onShowSurface} />)}
+        {thread?.messages.map((m, i) => (
+          <React.Fragment key={i}>
+            {rewinding?.index === i && (
+              <div className={`srk-rwcut${rewinding.choice === 'work' ? ' keep' : ''}`} role="note">
+                <span>{rewinding.choice === 'work' ? 'The workspace goes back to here' : 'Rewinding to here'}</span>
+              </div>
+            )}
+            <ChatMessage message={m} index={i} hot={hot === i} onRewind={m.role === 'you' ? onRewind : undefined} onShowSurface={onShowSurface} />
+          </React.Fragment>
+        ))}
+        {thread?.rewound && !rewinding && <RewindDoneLine words={thread.rewound.words} undoing={chats.undoing} onUndo={chats.undoRewind} />}
         {live && <><span className="srk-who openclaw">OpenClaw</span><LiveWork live={live} /></>}
         {live?.said && <div className="srk-m openclaw"><Markdown math="guarded" live>{live.said}</Markdown></div>}
         {pending && !live && <div className="srk-dots" role="status" aria-label="OpenClaw is answering"><i /><i /><i /></div>}
@@ -639,6 +890,7 @@ export function ChatsPanel({ chats, code, about, autoFocus, phone, onShowSurface
         )}
         {thread?.outside === 'unreachable' && <p className="srk-note" role="status">Couldn’t reach OpenClaw for what was said in this chat outside the Journal.</p>}
       </div>
+      {rewinding && <RewindCard flow={rewinding} onChoose={chats.chooseRewind} onKeep={chats.keepRewind} onCancel={chats.cancelRewind} onRewind={chats.applyRewind} />}
       <ChatComposer chats={chats} about={about} autoFocus={autoFocus} touch={phone} onShowSurface={onShowSurface} subject={subject} />
     </div>
   );

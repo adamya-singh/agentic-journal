@@ -135,6 +135,13 @@ export interface CodeSessionLink {
   asking?: { kind: ApprovalKind; title: string } | null;
   adopted?: boolean;        // attached from the agent's own list rather than started here
   archived?: boolean;
+  /** When he pinned it to the top of the task's chats. */
+  pinnedAt?: string;
+  /**
+   * When he took it off the task's chats: the link goes for good once Undo has passed (CHAT_DELETE_UNDO_MS); the
+   * session itself stays with its agent.
+   */
+  removedAt?: string;
   /**
    * Questions it waited on and what he answered, kept for an agent whose own history leaves them out (Codex keeps a
    * request_user_input call only in its rollout file, not in thread/turns/list), so a page read anew still shows

@@ -80,6 +80,8 @@ function readLink(raw: unknown): CodeSessionLink | null {
     ...(readAsking(r.asking) ? { asking: readAsking(r.asking) } : {}),
     ...(r.adopted === true ? { adopted: true } : {}),
     ...(r.archived === true ? { archived: true } : {}),
+    ...(iso(r.pinnedAt) ? { pinnedAt: iso(r.pinnedAt)! } : {}),
+    ...(iso(r.removedAt) ? { removedAt: iso(r.removedAt)! } : {}),
     ...(readAnswered(r.answered) ? { answered: readAnswered(r.answered) } : {}),
   };
 }
@@ -152,6 +154,17 @@ export function changeCodeSession(linkId: string, fn: (link: CodeSessionLink) =>
       if (link) return fn(link) !== false;
     }
     return false;
+  });
+}
+
+/** Links he took off a task whose Undo has passed go for good (the sessions stay with their agents). */
+export function dropRemovedCodeSessions(taskId: string, undoMs: number, now = Date.now()): void {
+  updateCodeSessions((all) => {
+    const list = all[taskId];
+    if (!list?.some((l) => l.removedAt && now - Date.parse(l.removedAt) > undoMs)) return false;
+    const left = list.filter((l) => !(l.removedAt && now - Date.parse(l.removedAt) > undoMs));
+    if (left.length) all[taskId] = left; else delete all[taskId];
+    return true;
   });
 }
 

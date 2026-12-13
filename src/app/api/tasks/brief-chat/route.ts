@@ -3,9 +3,14 @@ import { z } from 'zod';
 import { isOpenClawCliAvailable } from '@/lib/openclaw-cron';
 import { listOpenClawModels, OpenClawTurnTimeout, runOpenClawAgentTurn, setOpenClawSessionPicks } from '@/lib/openclaw-agent';
 import { canThinkAt, hasModel, isModelKey, isThinkingLevel, modelInUse } from '@/lib/openclaw-models';
+import { fromThisApp } from '@/lib/same-origin';
 import {
   buildChatTurnMessage,
+  chatTitleOf,
+  liveChat,
+  CHAT_DELETE_UNDO_MS,
   chatState,
+  chatSummary,
   chatTitle,
   latestChat,
   listChats,
@@ -32,7 +37,9 @@ import { loadWorkspace } from '../workspace/load';
 import { projectChatOf } from '@/lib/experiments/types';
 import { readTaskPicks, setTaskPicks, type TaskChatPicks } from './models';
 import { mutateChatThreads, readChatThreads, settleStaleChatTurns } from './store';
-import { chatSummaryWithWork, chatViewWithWork } from './runs';
+import { chatSummaryWithWork, chatViewWithWork, removeChatRuns } from './runs';
+import { forgetRewinds, rewindChat, rewindPlan, RewindError, undoRewind } from './rewind';
+import { dropThreadSnaps, takeSnapshot } from './rewind-store';
 import { abortChatRun, chatSyncFailed, syncChatThread, syncChatThreadsSoon } from './sync';
 
 // How often an open thread is brought up to date with its OpenClaw session, and how long Dawn's chat waits for that.
@@ -58,7 +65,38 @@ const BodySchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('stop'), taskId: z.string().min(1), threadId: z.string().min(1).optional() }),
   z.object({ action: z.literal('model'), taskId: z.string().min(1), model: z.string().max(120).nullable(), threadId: z.string().min(1).optional() }),
   z.object({ action: z.literal('thinking'), taskId: z.string().min(1), thinking: z.string().max(20).nullable(), threadId: z.string().min(1).optional() }),
+  // Rewinding a chat to before one of his messages (rewind.ts), and managing the list of chats.
+  z.object({ action: z.literal('rewind-plan'), taskId: z.string().min(1), threadId: z.string().min(1), index: z.number().int().min(0).max(100_000) }),
+  z.object({
+    action: z.literal('rewind'), taskId: z.string().min(1), threadId: z.string().min(1), index: z.number().int().min(0).max(100_000),
+    choice: z.enum(['both', 'chat', 'work']), putBack: z.array(z.string().min(1).max(4200)).max(500).default([]),
+  }),
+  z.object({ action: z.literal('rewind-undo'), taskId: z.string().min(1), threadId: z.string().min(1), id: z.string().regex(/^[a-z0-9]{4,40}$/) }),
+  z.object({ action: z.literal('rename'), taskId: z.string().min(1), threadId: z.string().min(1), title: z.string().max(400) }),
+  z.object({ action: z.literal('pin'), taskId: z.string().min(1), threadId: z.string().min(1), pinned: z.boolean() }),
+  z.object({ action: z.literal('delete'), taskId: z.string().min(1), threadId: z.string().min(1) }),
+  z.object({ action: z.literal('undelete'), taskId: z.string().min(1), threadId: z.string().min(1) }),
 ]);
+const MANAGING = new Set(['rewind-plan', 'rewind', 'rewind-undo', 'rename', 'pin', 'delete', 'undelete']);
+
+/**
+ * Chats he deleted whose Undo has passed: their record, their turns' steps and their rewind snapshots are removed.
+ * The OpenClaw session itself stays, in OpenClaw's own app.
+ */
+export function purgeDeletedChats(taskId: string, now = Date.now()): void {
+  const gone = readChatThreads(taskId).filter((t) => t.deletedAt && now - Date.parse(t.deletedAt) > CHAT_DELETE_UNDO_MS);
+  if (gone.length === 0) return;
+  const ids = new Set(gone.map((t) => t.id));
+  mutateChatThreads((all) => {
+    const left = (all[taskId] ?? []).filter((t) => !ids.has(t.id));
+    if (left.length) all[taskId] = left; else delete all[taskId];
+  });
+  for (const t of gone) {
+    removeChatRuns(t.sessionKey);
+    forgetRewinds(taskId, t.id);
+    void dropThreadSnaps(taskId, t.id).catch((error) => console.warn(`brief chat ${taskId}: could not drop a deleted chat’s snapshots:`, error instanceof Error ? error.message : error));
+  }
+}
 
 /**
  * Puts what is picked for the task (its model, how hard it thinks) on one chat's OpenClaw session, where that is
@@ -96,7 +134,8 @@ export async function GET(request: NextRequest) {
   // A step of a job's thread keeps its chats in the thread's workspace (one small file is read to know).
   const taskId = adoptedThreadOf(asked) ?? asked;
   settleStaleChatTurns(new Date(), taskId);
-  const threads = readChatThreads(taskId);
+  purgeDeletedChats(taskId);
+  const threads = readChatThreads(taskId).filter((t) => !t.deletedAt);
   if (!params.has('list')) {
     // Dawn's chat reads once when it opens: give the session's history a moment to arrive, then answer either way.
     let latest = latestChat(threads);
@@ -149,6 +188,8 @@ export async function POST(request: NextRequest) {
     }
     const parsed = BodySchema.safeParse(posted.body);
     if (!parsed.success) return NextResponse.json({ success: false, error: 'Invalid message' }, { status: 400 });
+    // What changes a chat's record or OpenClaw's session beyond a message is asked only from the Journal's own pages.
+    if (MANAGING.has(parsed.data.action) && !fromThisApp(request.headers)) return NextResponse.json({ success: false, error: 'Only the Journal’s own pages may change a chat this way.' }, { status: 403 });
     // Images go with a message and nothing else; a message is words, images, or both.
     if (posted.images.length && parsed.data.action !== 'send') return NextResponse.json({ success: false, error: 'Invalid message' }, { status: 400 });
     if (parsed.data.action === 'send' && !parsed.data.text && !posted.images.length) return NextResponse.json({ success: false, error: 'Invalid message' }, { status: 400 });
@@ -165,6 +206,54 @@ export async function POST(request: NextRequest) {
       });
       if (!thread) return NextResponse.json({ success: false, error: 'That chat is gone.' }, { status: 404 });
       return NextResponse.json({ success: true, data: viewOf(thread) });
+    }
+
+    if (body.action === 'rewind-plan' || body.action === 'rewind' || body.action === 'rewind-undo') {
+      try {
+        if (body.action === 'rewind-plan') return NextResponse.json({ success: true, data: await rewindPlan(body.taskId, body.threadId, body.index) });
+        if (body.action === 'rewind') {
+          if (body.choice !== 'work' && !isOpenClawCliAvailable()) return NextResponse.json({ success: false, error: 'OpenClaw isn’t available here.' }, { status: 503 });
+          const done = await rewindChat(body.taskId, { threadId: body.threadId, index: body.index, choice: body.choice, putBack: body.putBack });
+          const thread = liveChat(readChatThreads(body.taskId), body.threadId);
+          return NextResponse.json({ success: true, data: { done, thread: thread ? viewOf(thread) : null } });
+        }
+        await undoRewind(body.taskId, { threadId: body.threadId, id: body.id });
+        const thread = liveChat(readChatThreads(body.taskId), body.threadId);
+        return NextResponse.json({ success: true, data: thread ? viewOf(thread) : null });
+      } catch (error) {
+        if (error instanceof RewindError) return NextResponse.json({ success: false, error: error.message }, { status: error.status });
+        throw error;
+      }
+    }
+
+    if (body.action === 'rename' || body.action === 'pin' || body.action === 'delete' || body.action === 'undelete') {
+      const result = mutateChatThreads((all) => {
+        const t = (all[body.taskId] ?? []).find((candidate) => candidate.id === body.threadId);
+        if (!t) return 'gone' as const;
+        if (body.action === 'undelete') {
+          if (!t.deletedAt || Date.now() - Date.parse(t.deletedAt) > CHAT_DELETE_UNDO_MS) return 'late' as const;
+          delete t.deletedAt;
+          return structuredClone(t);
+        }
+        if (t.deletedAt) return 'gone' as const;
+        if (body.action === 'rename') {
+          const title = chatTitleOf(body.title);
+          if (!title) return 'empty' as const;
+          t.title = title;
+          t.titleSet = true;
+        } else if (body.action === 'pin') {
+          if (body.pinned) t.pinnedAt ??= now.toISOString(); else delete t.pinnedAt;
+        } else {
+          if (chatState(t) === 'working') return 'working' as const;
+          t.deletedAt = now.toISOString();
+        }
+        return structuredClone(t);
+      });
+      if (result === 'gone') return NextResponse.json({ success: false, error: 'That chat is gone.' }, { status: 404 });
+      if (result === 'late') return NextResponse.json({ success: false, error: 'That chat was already deleted.' }, { status: 409 });
+      if (result === 'empty') return NextResponse.json({ success: false, error: 'A chat’s name cannot be empty.' }, { status: 400 });
+      if (result === 'working') return NextResponse.json({ success: false, error: 'This chat is working. Stop it, or wait for its answer, before you delete it.' }, { status: 409 });
+      return NextResponse.json({ success: true, data: { ...chatSummary(result), ...(result.deletedAt ? { deletedAt: result.deletedAt, undoMs: CHAT_DELETE_UNDO_MS } : {}) } });
     }
 
     if (body.action === 'stop') {
@@ -242,7 +331,7 @@ export async function POST(request: NextRequest) {
       const list = (all[body.taskId] ??= []);
       let thread: TaskChatThread | undefined;
       if (body.threadId) {
-        thread = list.find((t) => t.id === body.threadId);
+        thread = liveChat(list, body.threadId);
         if (!thread) return 'gone' as const;
       } else if (!body.fresh) {
         thread = latestChat(list);
@@ -254,7 +343,10 @@ export async function POST(request: NextRequest) {
         list.push(thread);
       }
       const first = thread.messages.length === 0;
-      if (first) { thread.title = chatTitle(body.text, images.names.length); thread.about = about ?? thread.about; }
+      if (first) { if (!thread.titleSet) thread.title = chatTitle(body.text, images.names.length); thread.about = about ?? thread.about; }
+      // A rewind can be undone until he writes in the chat again.
+      const rewound = !!thread.rewound;
+      delete thread.rewound;
       thread.messages.push({ role: 'you', text: body.text, at: now.toISOString(), ...(about ? { about } : {}), ...(images.names.length ? { images: images.names } : {}) });
       thread.pendingSince = now.toISOString();
       thread.updatedAt = now.toISOString();
@@ -262,11 +354,12 @@ export async function POST(request: NextRequest) {
       delete thread.unread;
       thread.touchedAt = now.toISOString();
       thread.error = null;
-      return { thread: structuredClone(thread), first };
+      return { thread: structuredClone(thread), first, rewound };
     });
     if (turn === 'gone' || turn === 'busy') chatImages.remove(images.names);
     if (turn === 'gone') return NextResponse.json({ success: false, error: 'That chat is gone.' }, { status: 404 });
     if (turn === 'busy') return NextResponse.json({ success: false, error: 'OpenClaw is still answering.' }, { status: 409 });
+    if (turn.rewound) forgetRewinds(body.taskId, turn.thread.id);
 
     let brief = null;
     if (turn.first) {
@@ -300,7 +393,9 @@ export async function POST(request: NextRequest) {
         }
       } catch (error) { console.error('brief chat: could not load the workspace:', error); }
     }
-    void answer(body.taskId, turn.thread.id, turn.thread.sessionKey, turn.thread.pendingSince, buildChatTurnMessage({ brief, text: withImagesNote(body.text, images.paths), first: turn.first, about, workspace }), workspace !== null && step === null, pageSeen);
+    // The workspace is kept as it is before OpenClaw's turn can change it, so the chat can be rewound with it.
+    const snapAt = paneless ? null : step ?? body.taskId;
+    void answer(body.taskId, turn.thread.id, turn.thread.sessionKey, turn.thread.pendingSince, buildChatTurnMessage({ brief, text: withImagesNote(body.text, images.paths), first: turn.first, about, workspace }), workspace !== null && step === null, pageSeen, snapAt);
     return NextResponse.json({ success: true, data: viewOf(turn.thread) });
   } catch (error) {
     console.error('Error handling brief-chat request:', error);
@@ -322,9 +417,26 @@ function stepWorkspace(stepId: string, label: string, view: Parameters<typeof wo
 }
 
 /** Runs the turn after the response is sent; the reply (or the failure) lands in the thread. */
-async function answer(taskId: string, threadId: string, sessionKey: string, sentAt: string | null, message: string, toldWorkspace = false, pageSeen: { block: string; seq: number } | null = null): Promise<void> {
+/** A snapshot of the workspace for rewinding (rewind-store.ts); a failure leaves that message without one, nothing more. */
+async function snapshotTurn(workspaceId: string, taskId: string, threadId: string, kind: 'send' | 'after', turn: string): Promise<void> {
+  const started = Date.now();
+  try {
+    // A step's workspace is kept for the job's chats and the step's own: only the task's own store drops the
+    // snapshots of chats that are gone; any other is left to age out.
+    const liveThreads = workspaceId === taskId ? readChatThreads(taskId).filter((t) => !t.deletedAt).map((t) => t.id) : undefined;
+    await takeSnapshot(workspaceId, { threadId, kind, turn, liveThreads });
+    const took = Date.now() - started;
+    if (took > 2000) console.warn(`brief chat ${taskId}: the workspace snapshot (${kind}) took ${took} ms`);
+  } catch (error) {
+    console.warn(`brief chat ${taskId}: could not keep the workspace for rewinding (${kind}):`, error instanceof Error ? error.message : error);
+  }
+}
+
+async function answer(taskId: string, threadId: string, sessionKey: string, sentAt: string | null, message: string, toldWorkspace = false, pageSeen: { block: string; seq: number } | null = null, snapAt: string | null = null): Promise<void> {
   let reply: string | null = null;
   let error: string | null = null;
+  // Before OpenClaw can write: the workspace as it was when he sent the message.
+  if (snapAt && sentAt) await snapshotTurn(snapAt, taskId, threadId, 'send', sentAt);
   try {
     // What he picked for this task's chats (the model, how hard it thinks): on the session (so it holds wherever
     // the chat goes on) and on the turn itself (so it holds even if the session could not be told).
@@ -344,6 +456,8 @@ async function answer(taskId: string, threadId: string, sessionKey: string, sent
     }
   }
   stopped.delete(sessionKey);
+  // And as the turn left it: what changed in between is this chat's doing.
+  if (snapAt && sentAt) await snapshotTurn(snapAt, taskId, threadId, 'after', sentAt);
   // What the workspace holds now that the turn is over is what this chat knows: its own changes are not news to it.
   let workSeen: string | null = null;
   if (toldWorkspace && !error) {

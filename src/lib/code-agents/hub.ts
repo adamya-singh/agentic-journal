@@ -562,7 +562,7 @@ export async function nativeSessions(agent: AgentKind, host: string, cwd: string
   const c = await ready(agent, host);
   const list = await c.adapter.listNative(cwd);
   const linked = new Map<string, string>();
-  for (const [taskId, links] of Object.entries(readAllCodeSessions())) for (const l of links) if (l.agent === agent && l.host === host && !l.archived) linked.set(l.sessionId, taskId);
+  for (const [taskId, links] of Object.entries(readAllCodeSessions())) for (const l of links) if (l.agent === agent && l.host === host && !l.archived && !l.removedAt) linked.set(l.sessionId, taskId);
   return list.map((s) => (linked.has(s.sessionId) ? { ...s, linkedTo: linked.get(s.sessionId)! } : s));
 }
 
@@ -572,7 +572,7 @@ const unread = (link: CodeSessionLink, state: SessionState) =>
 /** The task's sessions for the list, most recent first, with their live state. */
 export function sessionSummaries(taskId: string, now = Date.now()): SessionSummary[] {
   return readCodeSessions(taskId)
-    .filter((link) => !link.archived)
+    .filter((link) => !link.archived && !link.removedAt)
     .map((link) => {
       const live = hub.live.get(link.id);
       let state: SessionState = live ? live.state : link.lastState;
@@ -819,7 +819,7 @@ export async function adoptSession(input: {
   placeCwd?: (cwd: string) => string;
 }): Promise<CodeSessionLink> {
   for (const [taskId, links] of Object.entries(readAllCodeSessions())) {
-    const have = links.find((l) => l.agent === input.agent && l.host === input.host && l.sessionId === input.sessionId && !l.archived);
+    const have = links.find((l) => l.agent === input.agent && l.host === input.host && l.sessionId === input.sessionId && !l.archived && !l.removedAt);
     if (have) {
       if (taskId === input.taskId) return have;
       throw new HubError(409, 'That session is already attached to another task.');

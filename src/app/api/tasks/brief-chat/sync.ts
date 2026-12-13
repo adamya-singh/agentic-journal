@@ -29,6 +29,16 @@ interface SyncState {
 const shared = globalThis as typeof globalThis & { __briefChatSync?: SyncState };
 const state: SyncState = (shared.__briefChatSync ??= { asked: new Map(), failures: new Map(), running: new Map(), line: Promise.resolve() });
 
+/**
+ * A rewind (or its Undo) moves the session to another branch: a read of its history that set off before is of the
+ * old branch, and is dropped rather than merged, so what was cut does not come back as said in OpenClaw's app.
+ */
+const epochs: Map<string, number> = ((shared as { __briefChatEpochs?: Map<string, number> }).__briefChatEpochs ??= new Map());
+export function chatBranchMoved(sessionKey: string): void {
+  epochs.set(sessionKey, (epochs.get(sessionKey) ?? 0) + 1);
+}
+class StaleRead extends Error {}
+
 /** The session's history could not be read the last time it was asked for (OpenClaw is there, the call failed). */
 export function chatSyncFailed(sessionKey: string): boolean {
   return (state.failures.get(sessionKey) ?? 0) > 0;
@@ -71,8 +81,9 @@ function readWholeOnce(sessionKey: string, latest: Record<string, unknown>): voi
   });
 }
 
-async function readHistory(sessionKey: string) {
+async function readHistory(sessionKey: string, epoch: number) {
   const raw = await callHistory(sessionKey, HISTORY_LIMIT);
+  if ((epochs.get(sessionKey) ?? 0) !== epoch) throw new StaleRead();
   const history = readChatHistory(raw);
   if (!history) throw new Error('chat.history printed no history');
   // What OpenClaw did in each turn is kept beside the chat; a chat shows it while a turn is out and after.
@@ -96,15 +107,18 @@ export function syncChatThread(thread: Pick<TaskChatThread, 'taskId' | 'id' | 's
   if (Date.now() - (state.asked.get(sessionKey) ?? 0) < wait) return Promise.resolve(false);
   state.asked.set(sessionKey, Date.now());
   const run = state.line.then(async () => {
+    const epoch = epochs.get(sessionKey) ?? 0;
     try {
-      const history = await readHistory(sessionKey);
+      const history = await readHistory(sessionKey, epoch);
       state.failures.delete(sessionKey);
+      if ((epochs.get(sessionKey) ?? 0) !== epoch) return false;
       // Read, merge and write in one synchronous step, so a reply landing at the same moment is not lost.
       return updateChatThreads((all) => {
         const stored = (all[taskId] ?? []).find((t) => t.id === id);
         return !!stored && stored.sessionKey === sessionKey && mergeChatHistory(stored, history, new Date());
       });
     } catch (error) {
+      if (error instanceof StaleRead) return false;
       state.failures.set(sessionKey, failures + 1);
       if (failures === 0) console.warn(`brief chat ${taskId}: could not read the OpenClaw session's history:`, error instanceof Error ? error.message.split('\n')[0] : error);
       return false;
