@@ -84,7 +84,7 @@ test('an experiment\'s write-up request names its project', () => {
   // React's hooks as one call of the hook sees them: its effect runs at once, as on the page once it has drawn.
   const hooks = { ...React, useState: <T,>(start: T) => [start, () => {}], useEffect: (effect: () => void) => { effect(); } };
   const work = load('ExperimentWork.tsx', {
-    react: hooks, 'react-markdown': () => null, 'remark-gfm': {}, '@/lib/experiments/types': types,
+    react: hooks, '@/components/markdown/Markdown': { Markdown: () => null }, '@/lib/experiments/types': types,
     './ExperimentPost': {}, './LaunchPanel': {}, './RunCharts': {}, './ReviewMark': {},
   });
   const asked: string[] = [];

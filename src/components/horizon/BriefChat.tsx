@@ -4,8 +4,7 @@
 // folding). The thread lives on the server, one OpenClaw session per task, so the card and the full brief
 // show the same chat, and "Continue in OpenClaw" opens it in the Control UI.
 import React from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { Markdown } from '../markdown/Markdown';
 import { openClawChatUrl } from '@/lib/openclaw-ui';
 import { CHAT_CONTINUE_TEXT, MAX_CHAT_MESSAGE, type ChatMessageView } from '@/lib/task-chat';
 import type { ChatLive } from '@/lib/chat-steps';
@@ -14,6 +13,9 @@ import { AttachImages, chatImagesCss, DraftImages, postChat, SentImages, useChat
 
 /** Width of the folded-out chat window. */
 export const FOLD_W = 300;
+
+/** A link to one of the Journal's pages opens here; any other in a new tab. */
+const BRIEF_LINKS = { a: ({ href, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => <a href={href} {...props} {...(href?.startsWith('/') ? {} : { target: '_blank', rel: 'noopener noreferrer' })} /> };
 
 export const CHAT_CSS = `
 .hzc{position:relative;z-index:1;display:flex;flex-direction:column;flex:1;min-height:0;font:13px/1.45 var(--hz-sans);color:var(--hz-ink)}
@@ -31,10 +33,11 @@ export const CHAT_CSS = `
 .hzc-m.you{align-self:flex-end;white-space:pre-wrap;background:rgba(255,210,168,.14);border:1px solid rgba(255,210,168,.3);border-bottom-right-radius:4px}
 .hzc-m.openclaw{align-self:flex-start;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.13);border-bottom-left-radius:4px;color:#d6dde8}
 .hzc-m.openclaw p,.hzc-m.openclaw ul,.hzc-m.openclaw ol{margin:4px 0}
-.hzc-m.openclaw>:first-child{margin-top:0} .hzc-m.openclaw>:last-child{margin-bottom:0}
+.hzc-m.openclaw .jmd>:first-child{margin-top:0} .hzc-m.openclaw .jmd>:last-child{margin-bottom:0}
 .hzc-m.openclaw ul,.hzc-m.openclaw ol{padding-left:18px}
 .hzc-m.openclaw a{color:var(--hz-em)}
 .hzc-m.openclaw code{font:12px var(--hz-mono)}
+.hzc-m.openclaw{--foreground:#d6dde8;--background:rgba(0,0,0,.22);--muted:rgba(255,255,255,.08);--muted-foreground:#a9b4c4;--border:rgba(255,255,255,.14);--sidebar:rgba(255,255,255,.04);--primary:#ffd2a8;--primary-foreground:#1b0d05;--jmd-term:rgba(0,0,0,.42);--jmd-term-ink:#dfe6f0}
 .hzc-dots{align-self:flex-start;display:flex;gap:4px;padding:9px 11px;border-radius:12px;border-bottom-left-radius:4px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.13)}
 .hzc-dots i{width:5px;height:5px;border-radius:50%;background:#ffd2a8;animation:hzc-b 1.2s ease-in-out infinite}
 .hzc-dots i:nth-child(2){animation-delay:.15s} .hzc-dots i:nth-child(3){animation-delay:.3s}
@@ -209,19 +212,14 @@ export function BriefChat({ taskId, title, onClose }: { taskId: string; title: s
           {m.role === 'you' && <SentImages names={m.images} />}
           {(m.role === 'openclaw' || m.text || !m.images?.length) && <div className={`hzc-m ${m.role}`}>
             {m.role === 'openclaw' ? (
-              <ReactMarkdown
-                remarkPlugins={[remarkGfm]}
-                components={{ a: ({ href, ...props }) => <a href={href} {...props} {...(href?.startsWith('/') ? {} : { target: '_blank', rel: 'noopener noreferrer' })} /> }}
-              >
-                {m.text}
-              </ReactMarkdown>
+              <Markdown math="guarded" components={BRIEF_LINKS}>{m.text}</Markdown>
             ) : m.text}
           </div>}
           {m.work?.unanswered && <DoneWork work={m.work} tight />}
           </React.Fragment>
         ))}
         {live && <LiveWork live={live} tail={2} tight />}
-        {live?.said && <div className="hzc-m openclaw"><ReactMarkdown remarkPlugins={[remarkGfm]}>{live.said}</ReactMarkdown></div>}
+        {live?.said && <div className="hzc-m openclaw"><Markdown math="guarded" components={BRIEF_LINKS} live>{live.said}</Markdown></div>}
         {pending && !live && <div className="hzc-dots" role="status" aria-label="OpenClaw is answering"><i /><i /><i /></div>}
         {error && (
           <div className="hzc-err" role="alert">

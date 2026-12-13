@@ -8,8 +8,7 @@
 // to download it from. The file is looked at again every few seconds, so a
 // version OpenClaw writes shows by itself. Nothing in a file is edited here: changes go to OpenClaw, by chat.
 import React from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { Markdown } from '../markdown/Markdown';
 import type { FileBlock } from '@/lib/shapes/work';
 import { fileExt, fileFolder, fileName, fileSize, fileUrl, type FileMeta } from '@/lib/task-files';
 import { PAGE_MAX_BYTES } from '@/lib/task-page';
@@ -68,20 +67,18 @@ export const FILE_SURFACE_CSS = `
 .srf-doc h1{margin:0 0 14px;font:400 32px/1.12 var(--serif)}
 .srf-doc h2{margin:26px 0 8px;font:600 20px/1.25 var(--sans)}
 .srf-doc h3{margin:22px 0 6px;font:600 16.5px/1.3 var(--sans)}
-.srf-doc p,.srf-doc ul,.srf-doc ol,.srf-doc blockquote,.srf-doc pre,.srf-doc table{margin:10px 0}
+.srf-doc p,.srf-doc ul,.srf-doc ol,.srf-doc blockquote{margin:10px 0}
 .srf-doc ul{list-style:disc;padding-left:24px}
 .srf-doc ol{list-style:decimal;padding-left:24px}
 .srf-doc li{margin:3px 0}
-.srf-doc blockquote{padding:12px 18px;border-radius:10px;background:#faf3e8;color:#3d2a1c}
+.srf-doc blockquote{padding:12px 18px;border:0;border-radius:10px;background:#faf3e8;color:#3d2a1c;font-style:normal}
 .srf-doc blockquote>:first-child{margin-top:0} .srf-doc blockquote>:last-child{margin-bottom:0}
 .srf-doc hr{border:0;border-top:1px solid rgba(60,30,10,.14);margin:22px 0}
 .srf-doc a{color:var(--a)}
 .srf-doc code{font:13px var(--mono);background:rgba(120,70,30,.09);border-radius:5px;padding:1px 5px}
-.srf-doc pre{overflow:auto;padding:12px 14px;border-radius:10px;background:#22130a;color:#ffe9d2;font:13px/1.5 var(--mono)}
 .srf-doc pre code{background:none;padding:0;color:inherit}
-.srf-doc table{border-collapse:collapse;font-size:14px}
-.srf-doc td,.srf-doc th{border:1px solid rgba(60,30,10,.16);padding:4px 9px;text-align:left}
-.srf-doc pre.plain{background:none;color:#22130a;padding:0;white-space:pre-wrap}
+.srf-doc article{--foreground:#22130a;--background:#fffefb;--muted:rgba(120,70,30,.09);--muted-foreground:#8a6a52;--border:rgba(60,30,10,.16);--sidebar:rgba(120,70,30,.05);--primary:var(--a);--primary-foreground:#fff6ec}
+.srf-doc pre.plain{margin:10px 0;overflow:auto;font:13px/1.5 var(--mono);background:none;color:#22130a;padding:0;white-space:pre-wrap}
 .srf-doc .cut{font-size:13px;color:#8a6a52}
 .srf-pic{container-type:size;flex:1;min-height:0;display:flex;overflow:auto;overscroll-behavior:contain;margin:20px}
 .srf-pic img{flex:none;margin:auto;max-width:calc(100cqw * var(--zoom,1));max-height:calc(100cqh * var(--zoom,1));border-radius:4px;background:#fff;box-shadow:0 0 0 1px rgba(255,255,255,.2)}
@@ -125,7 +122,7 @@ const TEXT_MAX = 300_000;
 const mdLink = { a: ({ href, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => <a href={href} {...props} target="_blank" rel="noopener noreferrer" /> };
 
 /** A document's words, read from the file. */
-function TextView({ url, markdown }: { url: string; markdown: boolean }) {
+function TextView({ url, markdown, path }: { url: string; markdown: boolean; path?: string }) {
   const [text, setText] = React.useState<string | null | undefined>(undefined);
   React.useEffect(() => {
     let cancelled = false;
@@ -137,7 +134,7 @@ function TextView({ url, markdown }: { url: string; markdown: boolean }) {
     <div className="srf-doc">
       <article>
         {text === undefined ? <p className="cut">Opening…</p> : text === null ? <p className="cut">The file could not be read.</p>
-          : markdown ? <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdLink}>{shown ?? ''}</ReactMarkdown> : <pre className="plain">{shown}</pre>}
+          : markdown ? <Markdown math="guarded" components={mdLink} base={path} codeBlockMaxHeight={0} tableMaxHeight={0}>{shown ?? ''}</Markdown> : <pre className="plain">{shown}</pre>}
         {text && text.length > TEXT_MAX && <p className="cut">The file goes on: only its first {TEXT_MAX.toLocaleString('en-US')} characters are shown. Download it for the rest.</p>}
       </article>
     </div>
@@ -355,7 +352,7 @@ export function FileSurface({ taskId, block, page, onPage, onNote, saving, onAsk
             </div>
           ) : runs ? <PageView key={block.id} taskId={taskId} block={block} meta={meta} zoom={zoom} show={show} onAsk={onAskText ?? (() => onAsk())} />
           : deck ? <DeckView taskId={taskId} block={block} meta={meta} page={at} onPage={onPage} onNote={onNote} saving={saving} show={show} zoom={zoom} />
-            : meta.kind === 'markdown' || meta.kind === 'text' ? <TextView url={fileUrl(taskId, block.id, { raw: true, v: meta.mtime })} markdown={meta.kind === 'markdown'} />
+            : meta.kind === 'markdown' || meta.kind === 'text' ? <TextView url={fileUrl(taskId, block.id, { raw: true, v: meta.mtime })} markdown={meta.kind === 'markdown'} path={block.path} />
               : meta.kind === 'image' ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <div className="srf-pic"><img src={fileUrl(taskId, block.id, { raw: true, v: meta.mtime })} alt={name} /></div>

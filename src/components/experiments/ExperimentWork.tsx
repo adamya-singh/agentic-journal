@@ -5,8 +5,7 @@
 // shows as it did when there were two tabs: the parts read top to bottom (the short version, the setup, one block
 // per part, whether to trust it, what it means and what next), then how the run went and where its files are.
 import React from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { Markdown } from '@/components/markdown/Markdown';
 import { PREDICTION_WORDS, experimentWords, planNumber, shownNumber, unstarted, type Experiment, type Writeup } from '@/lib/experiments/types';
 import { PostView } from './ExperimentPost';
 import { LaunchPanel } from './LaunchPanel';
@@ -151,7 +150,7 @@ export function UnderstandTab({ project, experiment: e, writeup: w, onChange, on
         <summary>Research log entry{w.log === '' && <small>none yet</small>}</summary>
         {w.log !== '' ? (
           <>
-            <div className="xw-md"><ReactMarkdown remarkPlugins={[remarkGfm]}>{w.log}</ReactMarkdown></div>
+            <Markdown className="xw-md">{w.log}</Markdown>
             <div className="xw-acts"><Copy text={w.log}>Copy it</Copy></div>
           </>
         ) : (

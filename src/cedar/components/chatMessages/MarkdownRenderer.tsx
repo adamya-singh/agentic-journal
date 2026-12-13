@@ -1,8 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { Markdown } from '@/components/markdown/Markdown';
 import { useStyling } from 'cedar-os';
 import { Copy, Check } from 'lucide-react';
 
@@ -61,8 +60,8 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
 
 	return (
 		<Wrapper className={wrapperClassName}>
-			<ReactMarkdown
-				remarkPlugins={[remarkGfm]}
+			<Markdown
+				inline={inline}
 				components={{
 					p: ({ children }) =>
 						inline ? (
@@ -242,7 +241,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
 					),
 				}}>
 				{content}
-			</ReactMarkdown>
+			</Markdown>
 		</Wrapper>
 	);
 };

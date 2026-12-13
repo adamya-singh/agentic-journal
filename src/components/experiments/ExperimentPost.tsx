@@ -4,11 +4,7 @@
 // (the paragraph and its chart), then into everything (settings, every number, files). The control at the top
 // zooms all of them at once and keeps the section being read where it is on the screen.
 import React from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import remarkMath from 'remark-math';
-import rehypeKatex from 'rehype-katex';
-import 'katex/dist/katex.min.css';
+import { Markdown } from '@/components/markdown/Markdown';
 import { PREDICTION_WORDS, type PostBlock, type PostFigure, type PostSection, type PostTone, type RunPost } from '@/lib/experiments/types';
 
 const TONE: Record<PostTone, string> = { accent: '#a8541c', blue: '#3d6fa3', soft: '#d9a57e', grey: '#7b8798', good: '#2f7d4f', bad: '#c2452d', warn: '#c98a1a' };
@@ -16,24 +12,18 @@ const LEVELS = ['Gist', 'Story', 'Everything'] as const;
 const depth = (section: PostSection) => (section.detail.length > 0 ? 3 : section.story.length > 0 ? 2 : 1);
 
 // Math ($…$ inline, $$…$$ on its own line) is read only where a post asks for it (a practice post, a learning
-// card's question and answer): an experiment's write-up has plain dollar amounts in it.
+// card's question and answer): an experiment's write-up has plain dollar amounts in it, so there only $$…$$ is math.
 const MathOn = React.createContext(false);
-const PLAIN = [remarkGfm];
-const MATH = [remarkGfm, remarkMath];
-const KATEX = [[rehypeKatex, { throwOnError: false, strict: false }]] as React.ComponentProps<typeof ReactMarkdown>['rehypePlugins'];
 
 /** A line that is only `$$…$$` is display math, as `$$` fenced on lines of their own is (remark-math reads it as inline). */
 const displayLines = (text: string) => text.replace(/(^|\n)[ \t]*\$\$([^\n]+?)\$\$[ \t]*(?=\n|$)/g, (_, lead: string, tex: string) => `${lead}$$\n${tex.trim()}\n$$`);
 
+const LINKS = { a: ({ href, children }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> };
+
 const Md = ({ text: given, inline }: { text: string; inline?: boolean }) => {
   const math = React.useContext(MathOn);
   const text = math && !inline ? displayLines(given) : given;
-  return (
-    <ReactMarkdown remarkPlugins={math ? MATH : PLAIN} rehypePlugins={math ? KATEX : undefined} components={{
-      p: ({ children }) => (inline ? <>{children}</> : <p>{children}</p>),
-      a: ({ href, children }) => <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>,
-    }}>{text}</ReactMarkdown>
-  );
+  return <Markdown math={math ? 'single' : 'double'} inline={inline} components={LINKS}>{text}</Markdown>;
 };
 /** A table's cell: as written, or read as markdown with its math where math is on. */
 const Cell = ({ text }: { text: string }) => (React.useContext(MathOn) ? <Md text={text} inline /> : <>{text}</>);

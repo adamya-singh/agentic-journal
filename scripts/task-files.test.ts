@@ -167,6 +167,33 @@ test('the files route shows a file of the task from the workspace folder, and no
     assert.equal(store.findWorkspaceFile('deck'), null);
     assert.equal(store.findWorkspaceFile('deck/NOTES.md')?.size, 25);
 
+    // A picture OpenClaw names by its path: shown only when it is a picture, by its bytes, inside the folder.
+    const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffffff7f0009fb03fd2a86e38a0000000049454e44ae426082', 'hex');
+    fs.writeFileSync(path.join(root, 'deck', 'photo.png'), png);
+    fs.writeFileSync(path.join(root, 'deck', 'fake.png'), '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>');
+    fs.writeFileSync(path.join(dir, 'outside.png'), png);
+    fs.symlinkSync(path.join(dir, 'outside.png'), path.join(root, 'deck', 'out.png'));
+    const pic = (p: string, headers: Record<string, string> = {}) => get(`path=${encodeURIComponent(p)}`, headers);
+    const shown = await pic(path.join(root, 'deck', 'photo.png'));
+    assert.deepEqual([shown.status, shown.headers.get('content-type'), shown.headers.get('x-content-type-options')], [200, 'image/png', 'nosniff']);
+    assert.match(shown.headers.get('content-security-policy') ?? '', /^sandbox/);
+    assert.deepEqual(Buffer.from(await shown.arrayBuffer()), png);
+    assert.equal((await pic('deck/photo.png')).status, 200);   // relative to the folder
+    for (const refused of [
+      'deck/fake.png',                              // named .png, but not a picture by its bytes
+      'deck/NOTES.md',                              // not a picture
+      'deck/out.png',                               // a link that leads out of the folder
+      '../outside.png',                             // climbs out
+      `deck/../../outside.png`,
+      path.join(dir, 'outside.png'),                // outside, by its absolute path
+      '~/../../etc/passwd',
+      'deck',                                       // a folder
+      'deck/missing.png',
+      '',
+    ]) assert.equal((await pic(refused)).status, 404, refused);
+    assert.equal((await pic('deck/photo.png', { 'sec-fetch-site': 'cross-site' })).status, 403);
+    assert.equal((await pic('deck/photo.png', { 'sec-fetch-site': 'same-origin' })).status, 200);
+
     // A real PDF, when this machine can make and draw one: its pages are counted and drawn, once per version.
     let chrome = false;
     try {

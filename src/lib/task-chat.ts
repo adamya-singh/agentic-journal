@@ -469,6 +469,7 @@ export function buildChatTurnMessage(input: { brief: TaskBrief | null; text: str
   return [
     'Adamya is asking about one of the tasks in the Agentic Journal, from the chat in the task’s workspace.',
     'Keep answers short: a few sentences or a short list (markdown is fine). Look things up (Canvas, email, the journal, the web) when that helps.',
+    'The chat draws markdown with LaTeX math ($…$ inline, $$…$$ on lines of their own), code blocks, tables and pictures. To show him a picture from your workspace, write it as a markdown image whose address is the picture’s path on this machine.',
     workspace
       ? 'Do not change the task, the journal or anything else unless Adamya asks you to. The two exceptions are below: the task’s Progress, and the task’s workspace when he asks you for work.'
       : 'Do not change the task, the journal or anything else unless Adamya asks you to.',

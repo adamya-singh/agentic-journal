@@ -2,8 +2,7 @@
 
 // The task brief, in two sizes: the Tether card that rides beside a task, and the full brief window.
 import React from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { Markdown as Md } from '../markdown/Markdown';
 import type { BriefAction, BriefLink, BriefRelated, BriefSource, TaskBrief } from '@/lib/task-brief';
 import { confirmText, runBriefAction } from './brief-actions';
 import { CHAT_CSS } from './BriefChat';
@@ -84,6 +83,7 @@ export const BRIEF_CSS = `
 .hzb-md p,.hzb-md ul,.hzb-md ol{margin:6px 0}
 .hzb-md ul,.hzb-md ol{padding-left:18px}
 .hzb-md strong{color:var(--hz-ink)}
+.hzb-md{--foreground:#d6dde8;--background:rgba(0,0,0,.22);--muted:rgba(255,255,255,.08);--muted-foreground:#a9b4c4;--border:rgba(255,255,255,.14);--sidebar:rgba(255,255,255,.04);--primary:#ffd2a8;--primary-foreground:#1b0d05;--jmd-term:rgba(0,0,0,.42);--jmd-term-ink:#dfe6f0}
 .hzb-raw{white-space:pre-wrap;word-break:break-word;font:11.5px/1.5 var(--hz-mono);color:var(--hz-dim);background:rgba(0,0,0,.25);border:1px solid rgba(255,255,255,.13);border-radius:8px;padding:10px;margin:8px 0 0;max-height:260px;overflow:auto}
 .hzb-hist{list-style:none;margin:8px 0 0;padding:0;font-size:12.5px;display:grid;gap:3px}
 .hzb-hist li{display:grid;grid-template-columns:56px minmax(0,1fr);gap:8px}
@@ -355,12 +355,7 @@ function Links({ brief }: { brief: TaskBrief }) {
 function Markdown({ text }: { text: string }) {
   return (
     <div className="hzb-md">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        components={{ a: ({ href, ...props }) => <a href={href} {...props} {...(href && !isInternal(href) ? { target: '_blank', rel: 'noopener noreferrer' } : {})} /> }}
-      >
-        {text}
-      </ReactMarkdown>
+      <Md components={{ a: ({ href, ...props }) => <a href={href} {...props} {...(href && !isInternal(href) ? { target: '_blank', rel: 'noopener noreferrer' } : {})} /> }}>{text}</Md>
     </div>
   );
 }

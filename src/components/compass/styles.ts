@@ -62,12 +62,10 @@ export const CP_CSS = `
 .cp-md h1{font-size:1.6em}.cp-md h2{font-size:1.4em}
 .cp-md a{color:var(--bf-ink);text-decoration:underline;text-underline-offset:2px;text-decoration-color:var(--bf-sun-3)}
 .cp-md code{font:12.5px var(--bf-mono);background:var(--bf-rule);padding:1px 5px;border-radius:5px;color:var(--bf-ink)}
-.cp-md pre{margin:0 0 10px;padding:12px 14px;border-radius:12px;background:var(--bf-term);color:var(--bf-term-ink);overflow-x:auto;font:12.5px/1.6 var(--bf-mono)}
 .cp-md pre code{background:none;padding:0;color:inherit;font-size:inherit}
-.cp-md blockquote{margin:0 0 10px;padding:4px 14px;border-left:3px solid var(--bf-sun-3);color:var(--bf-ink-2)}
-.cp-md table{border-collapse:collapse;font-size:13px;width:100%}
-.cp-md th,.cp-md td{border:1px solid var(--bf-rule-2);padding:6px 8px;text-align:left;vertical-align:top}
+.cp-md blockquote{margin:0 0 10px;padding:4px 14px;border-left:3px solid var(--bf-sun-3);color:var(--bf-ink-2);font-style:normal}
 .cp-md hr{border:0;border-top:1px solid var(--bf-rule-2);margin:14px 0}
+.cp-md{--foreground:var(--bf-ink);--background:var(--bf-card);--muted:var(--bf-rule);--muted-foreground:var(--bf-ink-3);--border:var(--bf-rule-2);--sidebar:var(--bf-paper);--primary:var(--bf-sun-3);--primary-foreground:var(--bf-sun-ink);--jmd-term:var(--bf-term);--jmd-term-ink:var(--bf-term-ink)}
 .cp-md input[type=checkbox]{margin-right:6px}
 
 /* sections */

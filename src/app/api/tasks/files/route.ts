@@ -5,15 +5,17 @@ import { fromThisApp } from '@/lib/same-origin';
 import { fileKind, fileName, fileType, PAGE_WIDTHS, pageWidth } from '@/lib/task-files';
 import { framePage, PAGE_CSP, PAGE_MAX_BYTES, pageTheme } from '@/lib/task-page';
 import { mergedInto } from '../merge/store';
-import { fileBlockOf, fileMeta, findWorkspaceFile, pdfFacts, pdfPage } from './store';
+import { fileBlockOf, fileMeta, findWorkspaceFile, findWorkspacePicture, pdfFacts, pdfPage } from './store';
 import { readPageLayoutOf, readPageState } from './state/store';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 // The real files of a task's work, for its workspace: a `file` block of the task names a file inside OpenClaw's
-// workspace folder, and this shows it as it is. A path is never taken from the request: only a task and one of its
-// blocks. Only this app's own pages may ask (another site's page could otherwise read his files through his browser).
+// workspace folder, and this shows it as it is. A path is taken from the request for one thing only: a picture
+// OpenClaw shows in a chat or a markdown file by its path, which must be a PNG, JPEG, WebP or GIF (by its bytes) inside
+// that folder; anything else is a task and one of its blocks. Only this app's own pages may ask (another site's page
+// could otherwise read his files through his browser).
 
 const fail = (status: number, error: string) => NextResponse.json({ success: false, error }, { status, headers: { 'Cache-Control': 'no-store' } });
 const stream = (file: string) => Readable.toWeb(fs.createReadStream(file)) as unknown as ReadableStream<Uint8Array>;
@@ -24,10 +26,31 @@ const stream = (file: string) => Readable.toWeb(fs.createReadStream(file)) as un
  * GET /api/tasks/files?id=<taskId>&block=<blockId>&page=N&w=W     page N of a PDF as a PNG, W one of 320 | 1600 | 2400
  * GET /api/tasks/files?id=<taskId>&block=<blockId>&raw=1[&dl=1]   the file itself (dl: as a download)
  * GET /api/tasks/files?id=<taskId>&block=<blockId>&raw=1&theme=T  a page (an .html file): as its tab runs it, fenced
+ * GET /api/tasks/files?path=<path>                                 a picture in the workspace folder by its path (`~/…`,
+ *                                                                  absolute, or relative to the folder)
  */
 export async function GET(request: NextRequest) {
   if (!fromThisApp(request.headers)) return fail(403, 'Only the Journal’s own pages may read a task’s files.');
   const params = request.nextUrl.searchParams;
+  if (params.has('path')) {
+    try {
+      const picture = findWorkspacePicture(params.get('path') ?? '');
+      if (!picture) return fail(404, 'There is no picture at that path in OpenClaw’s workspace folder.');
+      return new NextResponse(stream(picture.abs), {
+        headers: {
+          'Content-Type': picture.type,
+          'Content-Length': String(picture.size),
+          'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(fileName(picture.rel))}`,
+          'Cache-Control': 'private, no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'Content-Security-Policy': "sandbox; default-src 'none'",
+        },
+      });
+    } catch (error) {
+      console.error('task files: could not read a picture:', error);
+      return fail(500, 'The picture could not be read.');
+    }
+  }
   const id = params.get('id');
   const blockId = params.get('block');
   if (!id || !blockId) return fail(400, 'Missing id or block.');
