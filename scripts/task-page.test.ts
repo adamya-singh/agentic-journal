@@ -35,8 +35,10 @@ test('a fragment is wrapped in a page, and the Journal’s part comes first in i
   // The reset: no margin, the system font, pictures that fit, hidden is hidden.
   assert.match(page, /:where\(body\)\{margin:0;font:16px\/1\.5 var\(--j-sans\)\}img,svg,video,canvas\{max-width:100%\}\[hidden\]\{display:none!important\}/);
   // The Journal's colours in both themes, the ground and ink from them, with no weight against the page's own CSS.
-  assert.match(page, new RegExp(`:root\\{--j-bg:${PAGE_COLOURS.light.bg};`));
-  assert.match(page, new RegExp(`:root\\[data-theme="dark"\\]\\{--j-bg:${PAGE_COLOURS.dark.bg};`));
+  assert.match(page, new RegExp(`:where\\(:root\\)\\{--j-bg:${PAGE_COLOURS.light.bg};`));
+  assert.match(page, new RegExp(`:where\\(:root\\[data-theme="dark"\\]\\)\\{--j-bg:${PAGE_COLOURS.dark.bg};`));
+  // Nothing of the Journal's on the root has weight either, so the page's html{...} or :root{...} wins.
+  assert.doesNotMatch(page.slice(0, page.indexOf('<script data-journal>')), /(^|[},>])\s*:root[{[]/);
   assert.match(page, /:where\(body\)\{background:var\(--j-bg\);color:var\(--j-fg\)\}/);
   assert.match(page, /root\.setAttribute\("data-theme","dark"\)/);
 });
@@ -108,7 +110,8 @@ test('a chat is told about pages once, and on a page it is told what he filled i
   const blank = examView(undefined);
   assert.deepEqual(blank.pages, [{ block: 'exam', path: 'exam/Practice.html', label: 'Practice exam', state: null, savedAt: null, by: null }]);
   const rules = workspaceBrief(blank, 'rules', on);
-  assert.match(rules, /A file block whose path ends in \.html is a page of your own making .*something he DOES there .*page-help\?id=bbcef1b7/);
+  assert.match(rules, /A file block whose path ends in \.html is a page of your own making, run for him in a tab: any HTML, CSS and JavaScript, in whatever form you design for what he is doing\. .*page-help\?id=bbcef1b7/);
+  assert.doesNotMatch(rules, /something he DOES|he only reads/);
   assert.match(rules, /"action":"page-state","id":"<file block id of a page>"/);
   for (const tell of ['rules', 'state', 'where'] as const) {
     const told = workspaceBrief(blank, tell, on);
@@ -129,16 +132,25 @@ test('a chat is told about pages once, and on a page it is told what he filled i
   assert.match(workspaceBrief(filled, 'where', { kind: 'file', label: 'Talk.pdf', block: 'deck', page: 2 }), /He is on the tab of this file, shown as it is: .*Talk\.pdf, page 2/);
 });
 
-test('the rules for making a page say what it may do, how his state lasts, and how to read and write it', () => {
+test('the rules for making a page leave its form open, say what the fence is, how his state lasts, and how to read and write it', () => {
   const rules = pageContract('http://127.0.0.1:3111', TASK);
-  for (const said of [/One self-contained \.html file in your workspace folder, ~\/\.openclaw\/workspace/, /images as data: URIs/, /pinned to an exact version/,
-    /Fonts only from Google Fonts, always with a fallback stack/, /Every other request is blocked without a word/, /alert, confirm, prompt, downloads and printing do nothing/,
+  // The form is his canvas, said first; the fence is the only limit.
+  assert.match(rules.split('\n')[0], /It is your canvas, and its form is open\./);
+  for (const said of [/Any HTML, CSS and JavaScript: any layout, canvas, SVG, WebGL/, /Design it for THIS subject and THIS moment\. Do not reuse a template/, /a failure of imagination, not a safe choice/,
+    /THE FENCE \(the browser enforces it; these are the only limits\)/,
+    /One self-contained \.html file in your workspace folder, ~\/\.openclaw\/workspace/, /At most 5 MB/, /CSS inline in <style>, JavaScript inline in <script>, images and sounds as data: URIs/, /pinned to an exact version/,
+    /eval, new Function and WebAssembly are blocked/, /Fonts only from Google Fonts, always with a fallback stack/, /Every other request is blocked without a word: no fetch or XMLHttpRequest, no image or media from an address, no iframes, no form that posts anywhere/,
+    /Links out, window\.open, alert, confirm, prompt, downloads and printing do nothing/, /Never navigate or reload the page/,
     /No browser storage/, /journal\.ready/, /journal\.state\.get\(\)/, /journal\.state\.set\(value\)/, /journal\.state\.onChange/, /journal\.ask\(text\).*It never sends/,
     /journal\.ready\.then\(\(\{ state: saved \}\) => show\(saved\)\);/, /read an older shape without failing/, /never wipes his state/,
     /curl -s 'http:\/\/127\.0\.0\.1:3111\/api\/tasks\/workspace\?id=bbcef1b7-24a2-4440-b00f-553854bc7fc8' and look under "pages"/,
-    /"action":"page-state","id":"<file block id>","state":\{\.\.\.\}/, /:root\[data-theme="dark"\]/, /var\(--j-bg\), var\(--j-soft\), var\(--j-fg\)/, /400 px wide with no sideways scroll/,
-    /Complete at rest/, /Give the file’s full path in your answer/]) {
+    /"action":"page-state","id":"<file block id>","state":\{\.\.\.\}/, /data-theme="light" or "dark" on the root element/, /the page must be legible in both/,
+    /var\(--j-bg\), var\(--j-soft\), var\(--j-fg\)/, /from a phone \(about 400 px wide\) to a wide desktop/, /Give the file’s full path in your answer/]) {
     assert.match(rules, said);
+  }
+  // What steered every page toward a tidy document that looks like the Journal is gone.
+  for (const steer of [/match the site/, /readable column/, /no sideways scroll/, /Complete at rest/, /something he DOES/, /he only reads/, /Wrap every part/, /ONE JSON OBJECT PER LINE/]) {
+    assert.doesNotMatch(rules, steer);
   }
   assert.match(pageContract(), /\?id=<task id>/);
 });

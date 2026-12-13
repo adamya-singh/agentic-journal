@@ -171,13 +171,19 @@ test('the page carries the kit and the arrangement he left, safely, and pages wi
 
 test('the rules for a page say how to tell, how to ask live, and how to use boxes', () => {
   const rules = pageContract('http://127.0.0.1:3111', TASK);
-  for (const said of [/journal\.tell\(type, data\).*never fails and costs nothing/, /Not for key presses, scrolling or mouse moves/, /journal\.tell\("miss", \{ q: "P7", picked: "b", ans: "c" \}\);/,
-    /journal\.live\(\{ ask, about \}\)/, /only inside a click or key handler.*not after an await/, /ONE JSON OBJECT PER LINE/, /run\.onStatus = \(phase, more\)/, /"queued"/, /error\.stopped is true/,
-    /open the box AT ONCE/, /Keep what was streamed in his state/, /"Continue" button/, /journal\.ask stays for what belongs in the chat/,
-    /<div data-j-boxes>.*<section data-j-box="<id>">/, /Write no drag or resize code/, /never set display, width, flex or order/, /journal\.box\.grow\(box, button\)/,
+  for (const said of [/He should never have to leave the page and type/, /journal\.tell\(type, data\).*never fails and costs nothing/, /Not for key presses, scrolling or mouse moves/, /journal\.tell\("miss", \{ q: "P7", picked: "b", ans: "c" \}\);/,
+    /journal\.live\(\{ ask, about \}\)/, /only inside a click or key handler.*not after an await/, /At most 3 at once and 20 a minute/,
+    /the exact output shape: whatever the page will draw as it arrives\. Plain sentences, one JSON object per line, SVG or HTML fragments/,
+    /run\.onStatus = \(phase, more\)/, /"queued"/, /run\.onText = \(piece, whole\)/, /run\.onLine = \(line, index\)/, /run\.onDone = \(\{ text \}\)/, /error\.stopped is true/, /run\.stop\(\)/,
+    /The first words take about 3 seconds\. On his press, show something at once/, /Keep what was streamed in his state/, /"Continue" control that asks again on his press/,
+    /journal\.ask\(text\).*For what belongs in the chat: rewriting the page/,
+    /BOXES \(optional/, /a page without these attributes is left exactly as you made it/,
+    /<div data-j-boxes> whose direct children <section data-j-box="<id>">/, /Write no drag or resize code/, /never set display, width, flex or order/, /journal\.box\.grow\(box, button\)/,
     /journal\.box\.close\(box\)/, /journal\.box\.reset\(\)/, /never by its place/, /An id may come back/]) {
     assert.match(rules, said);
   }
+  // Boxes and JSON lines are tools it may use, not the shape of every page.
+  assert.doesNotMatch(rules, /Wrap every part of the page in a box|ONE JSON OBJECT PER LINE|open the box AT ONCE/);
 });
 
 // ---- The routes, in a data dir of their own.

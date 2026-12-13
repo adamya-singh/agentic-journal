@@ -30,8 +30,8 @@ for(var i=0;i<parts.length;i++){var l=parts[i].replace(/^\s+|\s+$/g,"");if(!l||/
 
 /** The kit's looks: the boxes' row, the placeholder, the handles. In the Journal's colours, in both themes. */
 export const BOX_KIT_CSS = [
-  ':root{--j-lift:0 22px 44px -16px rgba(60,30,10,.34),0 4px 12px -4px rgba(60,30,10,.16)}',
-  ':root[data-theme="dark"]{--j-lift:0 22px 48px -14px rgba(0,0,0,.72),0 4px 14px -3px rgba(0,0,0,.5)}',
+  ':where(:root){--j-lift:0 22px 44px -16px rgba(60,30,10,.34),0 4px 12px -4px rgba(60,30,10,.16)}',
+  ':where(:root[data-theme="dark"]){--j-lift:0 22px 48px -14px rgba(0,0,0,.72),0 4px 14px -3px rgba(0,0,0,.5)}',
   // The row is the kit's own (a page's grid or column would leave widths nowhere to go); its spacing is the page's
   // own gap when it sets one. Children fill the row as in a column, unless he gave a box a width.
   '[data-j-boxes]{display:flex!important;flex-flow:row wrap!important}',
