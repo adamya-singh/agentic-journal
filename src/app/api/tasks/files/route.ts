@@ -4,8 +4,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { fromThisApp } from '@/lib/same-origin';
 import { fileKind, fileName, fileType, PAGE_WIDTHS, pageWidth } from '@/lib/task-files';
 import { framePage, PAGE_CSP, PAGE_MAX_BYTES, pageTheme } from '@/lib/task-page';
+import { mergedInto } from '../merge/store';
 import { fileBlockOf, fileMeta, findWorkspaceFile, pdfFacts, pdfPage } from './store';
-import { readPageState } from './state/store';
+import { readPageLayoutOf, readPageState } from './state/store';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -61,7 +62,8 @@ export async function GET(request: NextRequest) {
       // send away from, so a browser that says it is not framing it gets the file as a download.
       const dest = request.headers.get('sec-fetch-dest');
       if (!dest || dest === 'iframe') {
-        const html = framePage(fs.readFileSync(file.abs, 'utf-8'), { theme: pageTheme(params.get('theme')) });
+        // The arrangement he left goes in with the page, so its boxes are where he put them from the first paint.
+        const html = framePage(fs.readFileSync(file.abs, 'utf-8'), { theme: pageTheme(params.get('theme')), layout: readPageLayoutOf(mergedInto(id), blockId) });
         return new NextResponse(html, {
           headers: {
             'Content-Type': 'text/html; charset=utf-8',

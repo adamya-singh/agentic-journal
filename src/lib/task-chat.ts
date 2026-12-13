@@ -44,6 +44,7 @@ export interface TaskChatThread {
   touchedAt: string;             // when he last did something in it (started it, wrote in it); a reply does not count
   outsideRunAt?: string | null;  // when OpenClaw's own history last said a run is in flight that the Journal did not start
   workSeen?: string;             // the workspace as this chat last knew it (workspaceSignature); absent until it has been told of the workspace
+  pageSeen?: Record<string, number>; // per page (block id): the last of his events on it this chat was told (its cursor in the page's log)
   modelSet?: string;             // the model the Journal last picked on this chat's OpenClaw session; absent when it picked none
   thinkingSet?: string;          // the thinking effort it last picked there; absent when it picked none
   mergedFrom?: string;           // the title of the task this chat was in, before that task was merged into this one
@@ -132,6 +133,16 @@ function clip(text: string, limit: number): string {
   const cut = clean.slice(0, limit - 1);
   const space = cut.lastIndexOf(' ');
   return `${(space > limit * 0.6 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
+/** A thread's cursors in its pages' logs, read carefully; null when there are none. */
+function pageSeenOf(raw: unknown): Record<string, number> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out: Record<string, number> = {};
+  for (const [block, seq] of Object.entries(raw as Record<string, unknown>).slice(0, 100)) {
+    if (block.length <= 60 && typeof seq === 'number' && Number.isInteger(seq) && seq > 0) out[block] = seq;
+  }
+  return Object.keys(out).length ? out : null;
 }
 
 /** One OpenClaw session per thread; a new chat gets a new key. */
@@ -323,6 +334,7 @@ function readThread(raw: unknown, taskId: string, index: number): TaskChatThread
     touchedAt: iso(r.touchedAt) ?? asked?.at ?? born,
     ...(iso(r.outsideRunAt) ? { outsideRunAt: iso(r.outsideRunAt) } : {}),
     ...(typeof r.workSeen === 'string' && r.workSeen ? { workSeen: r.workSeen } : {}),
+    ...(pageSeenOf(r.pageSeen) ? { pageSeen: pageSeenOf(r.pageSeen)! } : {}),
     ...(isModelKey(r.modelSet) ? { modelSet: r.modelSet } : {}),
     ...(isThinkingLevel(r.thinkingSet) ? { thinkingSet: r.thinkingSet } : {}),
     ...(typeof r.mergedFrom === 'string' && r.mergedFrom.trim() ? { mergedFrom: r.mergedFrom.slice(0, 300) } : {}),

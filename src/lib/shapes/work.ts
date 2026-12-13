@@ -25,7 +25,7 @@ export type WorkKind = WorkBlock['kind']
 export type FileBlock = Extract<WorkBlock, {kind: 'file'}>
 export const workKinds: readonly WorkKind[] = ['doc', 'checklist', 'letter', 'problem', 'fields', 'choices', 'slides', 'timer', 'reading', 'part', 'file']
 
-export const workLimits = {blocks: 6, body: 4000, text: 600, short: 120, items: 12, total: 12_000} as const
+export const workLimits = {blocks: 7, body: 4000, text: 600, short: 120, items: 12, total: 12_000} as const
 // A file's notes are his words for each page, not a draft of the work: they have their own room.
 export const fileLimits = {pages: 40, note: 1200, path: 400} as const
 

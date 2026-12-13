@@ -5,6 +5,11 @@
 // bridge the Journal adds to the page (framePage), and OpenClaw can read it and write it back (marks on an exam).
 // Pure: no filesystem. The route, the tab, the chat's brief and the tests share it.
 import { darkOf } from '@/lib/dark-css';
+import { BOX_KIT_CSS, boxKitScript, KIT_LIB_JS } from '@/lib/task-page-boxes';
+import {
+  PAGE_LIVE_ABOUT_MAX, PAGE_LIVE_ASK_MAX, PAGE_LIVE_PER_MINUTE, PAGE_LIVE_RUNNING_MAX, PAGE_TELL_DATA_MAX, PAGE_TELL_TYPE_MAX,
+  readLiveRequest, readPageLayout, readTellEvent, type PageEventIn, type PageLayout,
+} from '@/lib/task-page-live';
 
 /** A page bigger than this is not run (it is offered to download). */
 export const PAGE_MAX_BYTES = 5 * 1024 * 1024;
@@ -83,10 +88,10 @@ const RESET_CSS = '*,*::before,*::after{box-sizing:border-box}:where(body){margi
  * of the Journal's own, pageShell) by postMessage, and takes messages only from there. Written as plain ES5 so any
  * page can carry it.
  */
-function bridgeScript(theme: PageTheme): string {
+function bridgeScript(theme: PageTheme, layout: PageLayout | null): string {
   return `(function(){
 "use strict";
-var root=document.documentElement;
+var D=document,root=D.documentElement;
 root.setAttribute("data-theme",${JSON.stringify(theme)});
 var host=window.parent!==window&&window.parent.parent!==window.parent?window.parent.parent:null;
 function memory(){var m={};return{getItem:function(k){k=String(k);return Object.prototype.hasOwnProperty.call(m,k)?m[k]:null},setItem:function(k,v){m[String(k)]=String(v)},removeItem:function(k){delete m[String(k)]},clear:function(){m={}},key:function(i){var k=Object.keys(m);return i<k.length?k[i]:null},get length(){return Object.keys(m).length}}}
@@ -102,6 +107,36 @@ function send(msg){if(!host)return false;msg.aj="page";try{host.postMessage(msg,
 function call(type,extra){return new Promise(function(resolve,reject){var id=++seq;var msg=extra||{};msg.type=type;msg.id=id;waiting[id]={resolve:resolve,reject:reject};if(!send(msg)){delete waiting[id];reject(new Error("This page is not open in its task's workspace in the Journal."))}})}
 function later(fn,arg){if(typeof fn!=="function")return;try{fn(arg)}catch(err){setTimeout(function(){throw err})}}
 function setTheme(t){if((t!=="light"&&t!=="dark")||t===journal.theme)return;journal.theme=t;root.setAttribute("data-theme",t);later(journal.onTheme,t)}
+function warn(text){try{console.warn(text)}catch(e){}}
+function bytes(json){try{return unescape(encodeURIComponent(json)).length}catch(e){return json.length*3}}
+function tell(type,data){try{
+if(typeof type!=="string"||!/^[A-Za-z0-9][\\w.:-]*$/.test(type)||type.length>${PAGE_TELL_TYPE_MAX}){warn("journal.tell: the type must be a short word (letters, digits, - _ . :) of at most ${PAGE_TELL_TYPE_MAX} characters; the event was dropped.");return}
+var json=JSON.stringify(data===undefined?null:data);if(json===undefined)json="null";
+if(bytes(json)>${PAGE_TELL_DATA_MAX}){warn("journal.tell(\\""+type+"\\"): data over ${PAGE_TELL_DATA_MAX / 1024} KB of JSON; the event was dropped.");return}
+send({type:"tell",event:{type:type,data:JSON.parse(json)}})}catch(e){warn("journal.tell: "+(e&&e.message||e)+"; the event was dropped.")}}
+${KIT_LIB_JS}
+${boxKitScript(layout)}
+var runs={};
+function liveRun(req){
+var id=++seq,h={text:null,line:null,done:null,error:null,status:null},q={text:[],line:[],done:[],error:[],status:[]},whole="",st={rest:"",n:0},over=false;
+var run={id:id,stop:function(){if(over)return;send({type:"live.stop",id:id});var e=new Error("Stopped.");e.name="AbortError";e.stopped=true;end(null,e)}};
+["Text","Line","Done","Error","Status"].forEach(function(name){var k=name.toLowerCase();Object.defineProperty(run,"on"+name,{enumerable:true,get:function(){return h[k]},set:function(fn){h[k]=typeof fn==="function"?fn:null;if(h[k]){var b=q[k];q[k]=[];for(var i=0;i<b.length;i++)fire(k,b[i])}}})});
+function fire(k,args){try{h[k].apply(run,args)}catch(err){setTimeout(function(){throw err})}}
+function emit(k,args){if(h[k])fire(k,args);else q[k].push(args)}
+function delta(t){if(!t)return;whole+=t;emit("text",[t,whole]);var ls=liveLines(st,t,false);for(var i=0;i<ls.length;i++)emit("line",ls[i])}
+function end(text,error){if(over)return;
+if(!error){if(typeof text==="string"&&text.length>whole.length&&text.indexOf(whole)===0)delta(text.slice(whole.length));var ls=liveLines(st,"",true);for(var i=0;i<ls.length;i++)emit("line",ls[i])}
+over=true;delete runs[id];if(error)emit("error",[error]);else emit("done",[{text:typeof text==="string"?text:whole}])}
+var why=null,ask,about;
+if(!req||typeof req!=="object")why="journal.live takes { ask, about }.";
+else{ask=req.ask;
+if(typeof ask!=="string"||!ask.replace(/\\s+/g,""))why="journal.live needs an ask: what to write.";
+else if(ask.length>${PAGE_LIVE_ASK_MAX})why="journal.live: the ask is over ${PAGE_LIVE_ASK_MAX} characters.";
+else{try{about=JSON.stringify(req.about===undefined?null:req.about)}catch(e){why="journal.live: about must be JSON."}
+if(!why&&(about===undefined||bytes(about)>${PAGE_LIVE_ABOUT_MAX}))why="journal.live: about must be JSON of at most ${PAGE_LIVE_ABOUT_MAX / 1024} KB."}}
+if(!why){runs[id]={delta:delta,end:end,status:function(p,ahead){emit("status",typeof ahead==="number"?[p,{ahead:ahead}]:[p])}};if(!send({type:"live",id:id,ask:ask,about:JSON.parse(about)}))why="This page is not open in its task's workspace in the Journal."}
+if(why){warn(why);setTimeout(function(){end(null,new Error(why))})}
+return run}
 var journal={
 theme:${JSON.stringify(theme)},
 onTheme:null,
@@ -111,13 +146,17 @@ get:function(){return call("state.get")},
 set:function(value){var json;try{json=JSON.stringify(value===undefined?null:value)}catch(e){return Promise.reject(new Error("journal.state.set takes JSON: "+e.message))}if(json.length>${PAGE_STATE_MAX})return Promise.reject(new Error("journal.state.set: over ${PAGE_STATE_MAX / 1024} KB of JSON."));return call("state.set",{value:JSON.parse(json)})},
 onChange:null
 },
-ask:function(text){text=String(text==null?"":text);if(text.length>${PAGE_ASK_MAX})return Promise.reject(new Error("journal.ask: at most ${PAGE_ASK_MAX} characters."));return call("ask",{text:text})}
+ask:function(text){text=String(text==null?"":text);if(text.length>${PAGE_ASK_MAX})return Promise.reject(new Error("journal.ask: at most ${PAGE_ASK_MAX} characters."));return call("ask",{text:text})},
+tell:tell,
+live:liveRun,
+box:boxKit.api
 };
 try{Object.defineProperty(window,"journal",{value:journal,writable:false,configurable:false})}catch(e){window.journal=journal}
 window.addEventListener("message",function(e){
 if(!host||e.source!==host)return;
 var m=e.data;if(!m||typeof m!=="object"||m.aj!=="journal")return;
-if(m.type==="ready"){if(isReady)return;isReady=true;setTheme(m.theme);resolveReady({theme:journal.theme,state:m.state===undefined?null:m.state})}
+if(m.type==="ready"){if(isReady)return;isReady=true;setTheme(m.theme);var r={theme:journal.theme,state:m.state===undefined?null:m.state};if(m.layout!==undefined){r.layout=m.layout;boxKit.ready(m.layout)}resolveReady(r)}
+else if(m.type==="live"){var run=runs[m.id];if(!run)return;if(m.error!==undefined&&m.error!==null)run.end(null,new Error(String(m.error||"OpenClaw could not answer.")));else if(m.done)run.end(typeof m.text==="string"?m.text:null);else{if(typeof m.status==="string")run.status(m.status,m.ahead);if(typeof m.delta==="string")run.delta(m.delta)}}
 else if(m.type==="reply"){var w=waiting[m.id];if(!w)return;delete waiting[m.id];if(m.ok)w.resolve(m.value===undefined?null:m.value);else w.reject(new Error(String(m.error||"The Journal did not take it.")))}
 else if(m.type==="theme")setTheme(m.theme);
 else if(m.type==="state")later(journal.state.onChange,m.value===undefined?null:m.value);
@@ -126,17 +165,20 @@ var hellos=0;(function hello(){if(isReady||hellos++>=20)return;send({type:"hello
 })();`;
 }
 
-/** What goes first in the page's head: its theme, the Journal's colours and the bridge. */
-export function pageHead(theme: PageTheme): string {
-  return `<style data-journal>${TOKENS_CSS}</style><script data-journal>${bridgeScript(theme)}</script>`;
+/**
+ * What goes first in the page's head: its theme, the Journal's colours, the box kit's looks and the bridge (with the
+ * arrangement of the page's boxes he left, put back before the page is first drawn).
+ */
+export function pageHead(theme: PageTheme, layout: PageLayout | null = null): string {
+  return `<style data-journal>${TOKENS_CSS}${BOX_KIT_CSS}</style><script data-journal>${bridgeScript(theme, layout)}</script>`;
 }
 
 /**
  * The page as the frame runs it. A whole document (a doctype or an <html> tag near its start) gets the Journal's
  * part first in its head; a fragment is wrapped in a page of its own.
  */
-export function framePage(html: string, { theme }: { theme: PageTheme }): string {
-  const head = pageHead(theme);
+export function framePage(html: string, { theme, layout = null }: { theme: PageTheme; layout?: PageLayout | null }): string {
+  const head = pageHead(theme, layout);
   const text = html.replace(/^﻿/, '');
   const start = text.slice(0, 4096);
   if (/<!doctype\s|<html[\s>]/i.test(start)) {
@@ -214,14 +256,27 @@ export type PageMessage =
   | { type: 'state.get'; id: number }
   | { type: 'state.set'; id: number; value: unknown }
   | { type: 'ask'; id: number; text: string }
-  | { type: 'bad'; id: number; error: string };
+  | { type: 'bad'; id: number; error: string }
+  | { type: 'tell'; event: PageEventIn }
+  | { type: 'live'; id: number; ask: string; about: unknown }
+  | { type: 'live.stop'; id: number }
+  | { type: 'live.bad'; id: number; error: string }
+  | { type: 'layout.set'; layout: PageLayout | null };
 
 export function readPageMessage(data: unknown): PageMessage | null {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
-  const { aj, type, id, value, text } = data as Record<string, unknown>;
+  const { aj, type, id, value, text, event, ask, about, layout } = data as Record<string, unknown>;
   if (aj !== 'page') return null;
   if (type === 'hello') return { type: 'hello' };
+  // Told and forgotten: what does not fit is dropped (the bridge already said why in the page's console).
+  if (type === 'tell') { const read = readTellEvent(event); return read ? { type, event: read } : null; }
+  if (type === 'layout.set') return layout === null || (layout !== undefined && readPageLayout(layout) !== null) ? { type, layout: layout === null ? null : readPageLayout(layout) } : null;
   if (typeof id !== 'number' || !Number.isInteger(id) || id < 1 || id > 1e9) return null;
+  if (type === 'live') {
+    const read = readLiveRequest({ ask, about });
+    return 'error' in read ? { type: 'live.bad', id, error: read.error } : { type, id, ask: read.ask, about: read.about };
+  }
+  if (type === 'live.stop') return { type, id };
   if (type === 'state.get') return { type, id };
   if (type === 'state.set') {
     const read = pageStateValue(value);
@@ -271,6 +326,65 @@ export function pageContract(origin = 'http://127.0.0.1:3000', taskId?: string):
     '  journal.state.onChange = show;',
     '  box.addEventListener("input", () => { state.answers.q1 = box.value; journal.state.set(state); });',
     '</script>',
+    '',
+    'TELL OPENCLAW WHAT HE DOES (journal.tell)',
+    '- journal.tell(type, data): tells OpenClaw one thing he just did on the page. It returns nothing, never fails and costs nothing: nobody is woken. OpenClaw reads it with the next live answer, and the task’s chat with his next message.',
+    '- Call it for every meaningful thing he does: answers a question ("answer"), gets one wrong ("miss"), asks for a hint ("hint"), opens a part ("open"), finishes ("done"). Not for key presses, scrolling or mouse moves.',
+    `- type: one short word (letters, digits, - _ . :). data: small JSON (at most ${PAGE_TELL_DATA_MAX / 1024} KB): ids and short values, never prose or the page's text. Anything bigger is dropped.`,
+    'Example: journal.tell("miss", { q: "P7", picked: "b", ans: "c" });',
+    '',
+    'LIVE ANSWERS (journal.live)',
+    '- journal.live({ ask, about }) asks you for something inside the page, and what you write is drawn on the page as you write it. Use it for everything he should not have to leave the page and type in the chat for: more questions like this one, why his answer is wrong, a hint, check this step.',
+    `- Call it only inside a click or key handler of a button he presses, and right there: not after an await, a timer or a fetch. Anywhere else it is refused. At most ${PAGE_LIVE_RUNNING_MAX} at once and ${PAGE_LIVE_PER_MINUTE} a minute on a page; a page's answers are written one after another.`,
+    `- ask (at most ${PAGE_LIVE_ASK_MAX} characters): the exact request, with the exact output shape. For things the page draws (questions, cards, steps), ask for ONE JSON OBJECT PER LINE with the exact keys, so each one is drawn the moment its line is done. For something he reads (an explanation), ask for a few plain sentences. Ask for the most useful thing first, and keep it small.`,
+    `- about (at most ${PAGE_LIVE_ABOUT_MAX / 1024} KB of JSON): what the ask is about (the question id, what he picked). The page's source, what he did since the last answer and his state are sent along already: do not repeat them.`,
+    '- It returns a run at once. Set its handlers on the next lines:',
+    '  run.onStatus = (phase, more) => {...}   "sent" at once; "queued" while another answer on the page is written first (more.ahead: how many); then "preparing_workspace", "preparing_context", "starting_model"; then "writing" with the first text. The first text takes 2 to 6 seconds: show that OpenClaw is working from "sent" on.',
+    '  run.onText = (piece, whole) => {...}   each piece of text as it arrives, and all of it so far. For sentences he reads: show `whole`.',
+    '  run.onLine = (line, index) => {...}   each complete line, trimmed, with empty lines and ``` lines left out. For one JSON object per line: parse it in a try, draw it, skip a line that does not parse.',
+    '  run.onDone = ({ text }) => {...}   the whole answer.',
+    '  run.onError = (error) => {...}   it failed, or was stopped (then error.stopped is true); error.message says why in plain words. Show it in the box, with a "Try again" button.',
+    '  run.stop()   stops it: give the box a Stop button while it writes.',
+    '- On his press, open the box AT ONCE (journal.box.grow, below) with a line saying OpenClaw is writing, before any text comes. Never leave a press with nothing changing on the page.',
+    '- Keep what was streamed in his state (journal.state.set as each line lands, and on done), and draw it from his state after a reload. Never ask again for what is already saved.',
+    '- A reload (or a rewrite of the page) cuts off an answer being written, and it never goes on by itself: draw what was saved and give that box a "Continue" button that asks again on his press.',
+    '- journal.ask stays for what belongs in the chat: rewriting the page, a long back-and-forth.',
+    'Example: a "More like this" button that streams new questions into a box that grows out of it.',
+    '<div data-j-boxes id="main"><section data-j-box="p7" class="card"><p>P7 ...</p><button id="more">More like this</button></section></div>',
+    '<script>',
+    '  let state = { sets: [] };   // filled from journal.ready, as in the example above',
+    '  document.getElementById("more").addEventListener("click", (e) => {',
+    '    const set = { id: "more-" + (state.sets.length + 1), items: [] };',
+    '    state.sets.push(set);',
+    '    const box = document.createElement("section");',
+    '    box.className = "card";',
+    '    box.setAttribute("data-j-box", set.id);',
+    '    box.innerHTML = \'<p class="note">OpenClaw is writing…</p><ol></ol><button class="stop">Stop</button>\';',
+    '    e.currentTarget.closest("[data-j-box]").after(box);',
+    '    journal.box.grow(box, e.currentTarget);',
+    '    const run = journal.live({ ask: \'Three more multiple-choice questions like P7. One JSON object per line, nothing else: {"id":"...","prompt":"...","opts":{"a":"...","b":"...","c":"...","d":"..."},"ans":"a"}\', about: { q: "P7" } });',
+    '    const note = box.querySelector(".note"), list = box.querySelector("ol"), stop = box.querySelector(".stop");',
+    '    stop.onclick = () => run.stop();',
+    '    run.onLine = (line) => {',
+    '      let q; try { q = JSON.parse(line); } catch { return; }',
+    '      const li = document.createElement("li"); li.textContent = q.prompt; list.appendChild(li);',
+    '      set.items.push(q); journal.state.set(state);',
+    '    };',
+    '    run.onDone = () => { note.remove(); stop.remove(); };',
+    '    run.onError = (error) => { note.textContent = error.message; stop.remove(); };',
+    '  });',
+    '</script>',
+    '',
+    'BOXES (he moves and sizes them)',
+    '- Wrap every part of the page in a box, so he can drag it where he wants and size it: a container <div data-j-boxes> whose direct children <section data-j-box="<id>"> are the boxes. Give each box an id of its own that never changes (q1, notes, hints, more-1): his arrangement is saved by these ids.',
+    '- The Journal gives each box a grip on its top edge to move it, a handle on its right edge for its width (a quarter, a third, a half ... of the row) and one on its bottom edge for its height. It saves his arrangement apart from his state and puts it back by itself. Write no drag or resize code, and never order or size the boxes yourself.',
+    '- Boxes sit in a wrapping row 16 px apart (set gap on the container for other spacing), each the full width at first, so a column of cards looks as it would anyway. Style a box’s inside and its look (padding, border, background, radius), but never set display, width, flex or order on the container or on a box.',
+    '- A box may hold boxes of its own: a data-j-boxes container inside it.',
+    '- A box id is any short text of yours. An id may come back: a box you remove and later add again with the same id takes the place and size he gave it.',
+    '- The Journal moves box elements around the page. Find a box by its id (document.querySelector(\'[data-j-box="q7"]\')), never by its place, and change what is inside a box instead of rebuilding the container (never set innerHTML on a data-j-boxes container after the page is drawn).',
+    '- journal.box.grow(box, button): call it right after you put a new box into a data-j-boxes container on his press, with the button he pressed. The box grows out of the button and is scrolled into view.',
+    '- journal.box.close(box): shrinks the box away and removes it.',
+    '- journal.box.reset(): forgets his arrangement and puts the boxes back as the page placed them (for a "Reset layout" button).',
     '',
     'HIS STATE',
     '- Keep all of his input in one object (his answers, where he is, when he started), saved with journal.state.set.',

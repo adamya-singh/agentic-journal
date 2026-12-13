@@ -21,7 +21,9 @@ import {
   MAX_CHAT_MESSAGE,
   type TaskChatThread,
 } from '@/lib/task-chat';
-import { workspaceApiHelp, workspaceBrief, workspaceSignature } from '@/lib/task-workspace';
+import { workspaceApiHelp, workspaceBrief, workspaceSignature, type PageNews } from '@/lib/task-workspace';
+import { eventsAfter, PAGE_EVENTS_TOLD } from '@/lib/task-page-live';
+import { readPageEvents } from '../files/events/store';
 import { withImagesNote } from '@/lib/chat-images';
 import { chatImages, ImageError, readChatPost, saveChatImages } from '@/lib/chat-images-store';
 import { loadTaskBrief, workspaceRef } from '../brief/build';
@@ -273,6 +275,8 @@ export async function POST(request: NextRequest) {
     // The workspace as it stands goes with the turn: in full the first time this chat hears of it (a chat begun
     // before chats knew the workspace is told on its next turn), and again whenever it changed since.
     let workspace: string | null = null;
+    // On a page: what he did on it since this chat last looked, and where its cursor goes once the turn is told.
+    let pageSeen: { block: string; seq: number } | null = null;
     // A project's own chats (exp-project, exp-qwen-project) are a pane of chats alone, with no Work or tabs beside
     // them: the chat is told the whole project in its brief and nothing about a workspace it has no page for.
     const paneless = projectChatOf(body.taskId) !== null;
@@ -285,11 +289,18 @@ export async function POST(request: NextRequest) {
         if (loaded && step) workspace = stepWorkspace(step, about?.label ?? 'this step', loaded.view, turn.thread.workSeen === undefined, about);
         else if (loaded) {
           const told = turn.thread.workSeen;
-          workspace = workspaceBrief(loaded.view, told === undefined ? 'rules' : told !== workspaceSignature(loaded.view) ? 'state' : 'where', about);
+          const page = about?.kind === 'file' && about.block ? loaded.view.pages.find((each) => each.block === about.block) : undefined;
+          let news: PageNews | undefined;
+          if (page) {
+            const log = readPageEvents(body.taskId, page.block);
+            news = { ...eventsAfter(log, turn.thread.pageSeen?.[page.block] ?? 0, PAGE_EVENTS_TOLD), now };
+            if (log.length) pageSeen = { block: page.block, seq: log[log.length - 1]!.seq };
+          }
+          workspace = workspaceBrief(loaded.view, told === undefined ? 'rules' : told !== workspaceSignature(loaded.view) ? 'state' : 'where', about, news);
         }
       } catch (error) { console.error('brief chat: could not load the workspace:', error); }
     }
-    void answer(body.taskId, turn.thread.id, turn.thread.sessionKey, turn.thread.pendingSince, buildChatTurnMessage({ brief, text: withImagesNote(body.text, images.paths), first: turn.first, about, workspace }), workspace !== null && step === null);
+    void answer(body.taskId, turn.thread.id, turn.thread.sessionKey, turn.thread.pendingSince, buildChatTurnMessage({ brief, text: withImagesNote(body.text, images.paths), first: turn.first, about, workspace }), workspace !== null && step === null, pageSeen);
     return NextResponse.json({ success: true, data: viewOf(turn.thread) });
   } catch (error) {
     console.error('Error handling brief-chat request:', error);
@@ -311,7 +322,7 @@ function stepWorkspace(stepId: string, label: string, view: Parameters<typeof wo
 }
 
 /** Runs the turn after the response is sent; the reply (or the failure) lands in the thread. */
-async function answer(taskId: string, threadId: string, sessionKey: string, sentAt: string | null, message: string, toldWorkspace = false): Promise<void> {
+async function answer(taskId: string, threadId: string, sessionKey: string, sentAt: string | null, message: string, toldWorkspace = false, pageSeen: { block: string; seq: number } | null = null): Promise<void> {
   let reply: string | null = null;
   let error: string | null = null;
   try {
@@ -343,6 +354,8 @@ async function answer(taskId: string, threadId: string, sessionKey: string, sent
     if (!t || t.sessionKey !== sessionKey) return;
     const at = new Date().toISOString();
     if (workSeen) t.workSeen = workSeen;
+    // What he did on the page up to this turn is now known to the chat: next time it hears only what is newer.
+    if (pageSeen && !error) t.pageSeen = { ...t.pageSeen, [pageSeen.block]: pageSeen.seq };
     // `pendingSince` names the turn that is out. If it is no longer this one, the turn was given
     // up on or a newer one is out: its answer is still recorded, but it settles nothing.
     if (t.pendingSince === sentAt) {

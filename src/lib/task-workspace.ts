@@ -7,6 +7,7 @@ import { workHash, type ResolvedWork, type WorkWriter } from '@/lib/hook-work';
 import { fileLimits, parseBlocks, workLimits, type WorkBlock } from '@/lib/shapes/work';
 import { fileKind, fileName } from '@/lib/task-files';
 import { pageStateLines, type PageStateRecord, type WorkspacePage } from '@/lib/task-page';
+import { pageEventLines, type PageEvent } from '@/lib/task-page-live';
 import type { Surface } from '@/lib/task-surfaces';
 import type { ChatSurfaceRef } from '@/lib/task-chat';
 
@@ -107,8 +108,11 @@ const ON_PAGE = 'He is on the tab of a page';
 
 const who = (by: WorkWriter | null) => (by === 'openclaw' ? 'last written by you, from a chat' : by === 'you' ? 'last written by him' : 'still as the brief started it');
 
+/** What he did on the page he is on since this chat last looked (its events after the chat's cursor), and when. */
+export interface PageNews { events: PageEvent[]; skipped: number; now: Date }
+
 /** Where he is in the workspace, in words: the tab he is on and what "this" means there. */
-function whereLines(view: WorkspaceView, on: ChatSurfaceRef | null): string[] {
+function whereLines(view: WorkspaceView, on: ChatSurfaceRef | null, news?: PageNews): string[] {
   const file = on?.kind === 'file' ? view.work?.blocks.find((block) => block.kind === 'file' && block.id === on.block) : undefined;
   const page = file ? view.pages.find((each) => each.block === file.id) : undefined;
   if (on?.kind === 'web' && on.url) return [`He is on the tab of this page, open in your browser: ${on.label && on.label !== on.url ? `"${on.label}" ` : ''}${on.url} . When he says "this page", he means that tab: use your browser tool on it.`];
@@ -116,6 +120,7 @@ function whereLines(view: WorkspaceView, on: ChatSurfaceRef | null): string[] {
     return [
       `${ON_PAGE} you made, running in the tab: ~/.openclaw/workspace/${file.path} (file block "${file.id}"). When he says "this page" or "this", he means that page: to change it, rewrite the file itself and keep its path (what he filled in is kept apart from the file, and stays).`,
       ...pageStateLines(page, `http://127.0.0.1:3000/api/tasks/workspace?id=${view.taskId}`),
+      ...(news ? pageEventLines(news, news.now) : []),
     ];
   }
   if (on?.kind === 'file' && file?.kind === 'file') return [`${ON_FILE}, shown as it is: ~/.openclaw/workspace/${file.path}${on.page ? `, page ${on.page}` : ''} (file block "${file.id}"). When he says "this page", "this slide" or "this", he means ${on.page ? 'that page of ' : ''}that file: change the file itself and keep its path.`];
@@ -124,8 +129,8 @@ function whereLines(view: WorkspaceView, on: ChatSurfaceRef | null): string[] {
 }
 
 /** The workspace as it stands, in words and JSON. */
-function workspaceState(view: WorkspaceView, on: ChatSurfaceRef | null): string[] {
-  const lines = whereLines(view, on);
+function workspaceState(view: WorkspaceView, on: ChatSurfaceRef | null, news?: PageNews): string[] {
+  const lines = whereLines(view, on, news);
   if (view.tabs.length > 0) lines.push('Web tabs:', ...view.tabs.map((tab) => `- ${tab.label}: ${tab.url}${tab.pasted ? ' (added)' : ''}`));
   if (view.work) {
     lines.push(`Work tab blocks now (version ${view.work.rev}, ${who(view.work.by)}):`, JSON.stringify(view.work.blocks));
@@ -138,20 +143,20 @@ function workspaceState(view: WorkspaceView, on: ChatSurfaceRef | null): string[
  * What goes in front of a chat turn about the workspace. `tell` is how much: 'rules' the first time a chat hears
  * of the workspace (how it works, then how it stands), 'state' when it has changed since the chat's last turn,
  * 'where' when nothing changed (only the tab he is on, when that is a web page, a file or a page OpenClaw made, and
- * for a page what he has filled in on it).
+ * for a page what he has filled in on it). On a page, `news` is what he did on it since this chat last looked.
  */
-export function workspaceBrief(view: WorkspaceView, tell: 'rules' | 'state' | 'where', on: ChatSurfaceRef | null): string {
+export function workspaceBrief(view: WorkspaceView, tell: 'rules' | 'state' | 'where', on: ChatSurfaceRef | null, news?: PageNews): string {
   if (tell === 'where') {
     const unchanged = `${WORKSPACE_MARK}: nothing in it changed since your last turn.`;
     if (on?.kind === 'file') {
-      const here = whereLines(view, on);
+      const here = whereLines(view, on, news);
       return here[0]?.startsWith(ON_PAGE) || here[0]?.startsWith(ON_FILE) ? `${unchanged} ${here.join('\n')}]` : '';
     }
     if (on?.kind !== 'web' || !on.url) return '';
     return `${unchanged} ${whereLines(view, on)[0]}]`;
   }
   const head = tell === 'rules' ? `${WORKSPACE_MARK}, in the Journal.` : `${WORKSPACE_MARK}: it changed since your last turn (he worked in it, or its tabs changed). As it stands now:`;
-  return [head, ...(tell === 'rules' ? workspaceRules(view.taskId) : []), ...workspaceState(view, on)].join('\n') + ']';
+  return [head, ...(tell === 'rules' ? workspaceRules(view.taskId) : []), ...workspaceState(view, on, news)].join('\n') + ']';
 }
 
 // ---- What a chat may change.
