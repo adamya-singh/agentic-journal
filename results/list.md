@@ -60,6 +60,7 @@ To turn a result's test off, put `  - disabled YYYY-MM-DD: why` (indented, the d
 - `tasks.workspace-zoom` Zooming a workspace tab zooms only that tab.
 - `tasks.page-tab` A page a chat makes for me opens as a tab I can use, and what I fill in is still there after a reload.
 - `tasks.page-fenced` A page in a tab cannot read or change anything else in the Journal, or send anything out.
+- `tasks.page-built-live` When a chat makes me a page, its tab opens early and I watch the page grow piece by piece, instead of waiting for it to appear all at once.
 - `tasks.page-read` When I ask a task chat about a page I filled in, it has what I filled in.
 - `tasks.merge-combine` A merged task keeps every fact, link and Canvas assignment of both tasks, their chats and work, and adds nothing that was in neither.
 - `tasks.project` Related tasks I group show as one project with one timeline.

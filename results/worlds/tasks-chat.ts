@@ -22,11 +22,16 @@ export const twoHotels = world(async (d) => {
   return { taskId, files, task: await listed(d, taskId) };
 });
 
-/** He writes in a new chat of the task from the tab he has open, and waits for OpenClaw's turn to end. Its reply. */
-export async function chatFromTab(d: Doors, taskId: string, text: string, about: object): Promise<string> {
+/**
+ * He writes in a new chat of the task from the tab he has open, and waits for OpenClaw's turn to end, doing
+ * `meanwhile` once a second as he waits (looking at the workspace, say). Its reply.
+ */
+export async function chatFromTab(d: Doors, taskId: string, text: string, about: object, meanwhile?: () => Promise<void>): Promise<string> {
   const { id } = (await d.post('/api/tasks/brief-chat', { action: 'send', taskId, text, fresh: true, about })).data;
-  for (let waited = 0; waited < 20 * 60; waited += 2) {
-    await new Promise((resolve) => setTimeout(resolve, 2000));
+  const step = meanwhile ? 1 : 2;
+  for (let waited = 0; waited < 20 * 60; waited += step) {
+    await new Promise((resolve) => setTimeout(resolve, step * 1000));
+    await meanwhile?.();
     const thread = (await d.get(`/api/tasks/brief-chat?id=${taskId}&list=1&thread=${id}`)).data.thread;
     if (!thread.pending) {
       const last = thread.messages[thread.messages.length - 1];

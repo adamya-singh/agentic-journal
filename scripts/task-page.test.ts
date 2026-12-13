@@ -137,6 +137,7 @@ test('the rules for making a page leave its form open, say what the fence is, ho
   // The form is his canvas, said first; the fence is the only limit.
   assert.match(rules.split('\n')[0], /It is your canvas, and its form is open\./);
   for (const said of [/Any HTML, CSS and JavaScript: any layout, canvas, SVG, WebGL/, /Design it for THIS subject and THIS moment\. Do not reuse a template/, /a failure of imagination, not a safe choice/,
+    /BUILD IT IN FRONT OF HIM/, /Never write a whole page in one step/, /editing the file in place/, /its form is as open as ever/,
     /THE FENCE \(the browser enforces it; these are the only limits\)/,
     /One self-contained \.html file in your workspace folder, ~\/\.openclaw\/workspace/, /At most 5 MB/, /CSS inline in <style>, JavaScript inline in <script>, images and sounds as data: URIs/, /pinned to an exact version/,
     /eval, new Function and WebAssembly are blocked/, /Fonts only from Google Fonts, always with a fallback stack/, /Every other request is blocked without a word: no fetch or XMLHttpRequest, no image or media from an address, no iframes, no form that posts anywhere/,
