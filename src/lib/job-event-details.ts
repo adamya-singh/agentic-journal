@@ -21,6 +21,10 @@ export const EventDetailsSchema = z.object({
     }, 'Invalid deadline timezone').optional(),
   }).optional(),
   interviewRound: safeText.optional(),
+  // The booked time of an interview, when the email states it (a confirmation, or an invite with the time already
+  // set): the Journal turns the booking step into the meeting itself (app/api/jobs/thread/advance.ts).
+  interviewAt: z.string().datetime({ offset: true }).optional(),
+  interviewEndsAt: z.string().datetime({ offset: true }).optional(),
   outcomeReason: safeText.optional(),
   supportingParaphrase: safeText.optional(),
   automation: z.enum(['explicit', 'unknown']).optional(),

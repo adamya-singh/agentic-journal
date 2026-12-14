@@ -44,7 +44,28 @@ export type FormSpec = {
   // The steps after its next one, open ones only, in order (lib/task-standing.ts laterSteps): what stands behind the
   // form under the pointer. At most three; `more` is how many come after those. Absent when there are none.
   after?: {steps: string[], more: number}
+  // This task is the step OpenClaw or an employer's email just made, moving its job on: the line that says so, with
+  // its Undo (lib/sunrise/step-advance-view.ts). The route adds it from the job's thread while the line still shows.
+  moved?: FormMoved
+  // OpenClaw asks whether this step took place: its card asks it in place of the overdue row. The page adds it from
+  // OpenClaw's overview (GET /api/tasks/work); the route never does.
+  ask?: FormAsk
 }
+
+/** A job's last move, on the form of the step it made (thread/advance.ts ThreadAdvance, as the line needs it). */
+export type FormMoved = {
+  listingId: string
+  by: 'openclaw' | 'email'
+  at: string
+  doneText: string
+  proof: string
+  nextDueDate?: string
+  nextDueTime?: string // "11:00" or "11:00–11:30"
+  undoable: boolean
+}
+
+/** A pending "this step took place" question: the work record it is on (a task's id, or "job-<listingId>"), and its words. */
+export type FormAsk = {workId: string, itemId: string, text: string, next?: string}
 
 const kindWords: Record<BriefKind, string> = {
   assessment: 'assessment', exam: 'exam', assignment: 'assignment', 'catch-up': 'catch-up', presentation: 'talk', reading: 'reading',

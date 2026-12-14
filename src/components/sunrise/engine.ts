@@ -35,8 +35,11 @@ export type Box = {left: number, top: number, width: number, height: number}
  * A tray a chip opens. On the far side: `theirs`, the tasks OpenClaw added that he has not approved, and `slice`,
  * OpenClaw's open request to repurpose a slice. `track` is a section under the sun, which is no longer drawn.
  */
-/** What was pressed on an overdue task's opened form (glance.ts lateActions). */
-export type LateAct = 'done' | 'letgo' | 'check'
+/**
+ * What was pressed on a task's opened form: Done, Let go or Check on an overdue one (glance.ts lateActions), Yes or No
+ * to OpenClaw's "did this step take place?" (stepAsk), or the Undo on a step OpenClaw just made (movedLine).
+ */
+export type LateAct = 'done' | 'letgo' | 'check' | 'step-yes' | 'step-no' | 'undo-move'
 export type TrayKind = 'holds' | 'today' | 'dailies' | 'track' | 'openclaw' | 'theirs' | 'slice'
 /** OpenClaw's chip on the ground: how many things wait on him across tasks (0 draws it quiet). */
 export type WorkerChip = {count: number}
@@ -56,7 +59,10 @@ export type EngineHost = {
   onChat?(taskId: string, threadId: string): void
   /** The menu button on a task was pressed; `at` is the button, in window coordinates. */
   onTaskMenu?(taskId: string, at: {left: number, top: number, right: number, bottom: number}): void
-  /** Done, Let go or Check was pressed on an overdue task's opened form; `at` is the button, in window coordinates. */
+  /**
+   * Done, Let go or Check was pressed on an overdue task's opened form, or an answer to OpenClaw's question or the
+   * Undo of a move on any task's; `at` is the button, in window coordinates.
+   */
   onLate?(taskId: string, act: LateAct, at: {left: number, top: number, right: number, bottom: number}): void
   /** One task was dragged onto another and let go there: he may want the two merged. `at` is where, in window coordinates. */
   onMerge?(fromId: string, intoId: string, at: {x: number, y: number}): void
@@ -158,7 +164,8 @@ type Thing = {
 
 const escapeText = (text: string) => text.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]!)
 const trimDots = (text: string) => text.replace(/[.…]+$/, '')
-const lateAct = (act: string | undefined): LateAct => (act === 'letgo' || act === 'check' ? act : 'done')
+const LATE_ACTS: readonly string[] = ['letgo', 'check', 'step-yes', 'step-no', 'undo-move']
+const lateAct = (act: string | undefined): LateAct => (act !== undefined && LATE_ACTS.includes(act) ? act as LateAct : 'done')
 // "Mon Oct 26" in a form's corner is "Oct 26".
 const shortDay = (day: string) => { const parts = day.split(' '); return parts.length === 3 ? `${parts[1]} ${parts[2]}` : day }
 const svgNS = 'http://www.w3.org/2000/svg'

@@ -7,6 +7,7 @@ import { mutateJobApplicationsStore } from '../application-store-utils';
 import { adoptable, adoptThread, AdoptError } from './adopt';
 import { allSteps, journalTasks, loadThread } from './load';
 import { readTaskWorkFile } from '../../tasks/work/store';
+import { waitsBesideStepQuestions } from '@/lib/task-work';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -15,9 +16,10 @@ export const dynamic = 'force-dynamic';
 export async function GET(request: NextRequest) {
   const id = request.nextUrl.searchParams.get('id') ?? '';
   try {
-    // What OpenClaw's work record says the job waits on, when it waits.
+    // What OpenClaw's work record says the job waits on, when it waits (also while it only asks whether a step took place).
     const record = readTaskWorkFile().records[id];
-    const waiting = record?.status === 'waiting' && record.waiting ? { on: record.waiting.on, since: record.waiting.since, checkAfter: record.waiting.checkAfter } : undefined;
+    const waits = record?.status === 'waiting' || waitsBesideStepQuestions(record);
+    const waiting = waits && record?.waiting ? { on: record.waiting.on, since: record.waiting.since, checkAfter: record.waiting.checkAfter } : undefined;
     const thread = loadThread(id, waiting ? { waiting } : {});
     if (!thread) return NextResponse.json({ success: false, error: 'No job goes by that id' }, { status: 404 });
     return NextResponse.json({ success: true, data: thread });

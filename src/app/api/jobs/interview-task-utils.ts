@@ -1,5 +1,6 @@
-import { storedSteps } from '@/lib/interviews/thread';
+import { storedSteps, type JobNextStep } from '@/lib/interviews/thread';
 import { mutateThreads } from './thread/store';
+import { dayAndTime, isMeetingStep, newYorkDayTime, newYorkInstant, recordInterviewScheduled } from './thread/happened';
 import { randomUUID } from 'crypto';
 import { emailMessageIds } from './email-duplicate-utils';
 import type { JobApplicationRecord, JobEmployerUpdate, JobListing, Task } from '@/lib/types';
@@ -22,7 +23,9 @@ import {
 const LIST_TYPE = 'have-to-do' as const;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-type InterviewListing = Pick<JobListing, 'id' | 'company' | 'positionTitle' | 'link'>;
+export type InterviewListing = Pick<JobListing, 'id' | 'company' | 'positionTitle' | 'link'>;
+/** A step whose time is booked: the meeting itself (or the next step), not booking it. */
+export type BookedStep = Pick<JobNextStep, 'dueDate' | 'dueTimeStart' | 'dueTimeEnd' | 'kind'>;
 
 /** Interview emails from the employer, oldest first: invites and every later scheduling note. */
 function interviewEmails(application: JobApplicationRecord): JobEmployerUpdate[] {
@@ -41,20 +44,29 @@ function taskEmails(application: JobApplicationRecord): JobEmployerUpdate[] {
 const roundOf = (emails: JobEmployerUpdate[]) =>
   emails.findLast((email) => email.interviewRound)?.interviewRound;
 
-export function buildInterviewNotes(listing: InterviewListing, application: JobApplicationRecord): string {
+/** The round the open interview task's emails name, if any ("Pre-screen"). */
+export const interviewRoundOf = (application: JobApplicationRecord): string | undefined => roundOf(taskEmails(application));
+
+/**
+ * The notes of an interview step. `booked`: the step is the meeting (or a later dated step) with its time stated,
+ * so there is nothing left to book and no time to record by hand.
+ */
+export function buildInterviewNotes(listing: InterviewListing, application: JobApplicationRecord, booked?: BookedStep): string {
   const emails = taskEmails(application);
   const invitation = emails[0];
   const round = roundOf(emails);
   const gmail = invitation ? gmailLink(invitation) : undefined;
   const facts = [
-    `- **Reply to book a time:** ${gmail ? link('open the invite in Gmail', gmail) : 'use the invitation email'}`,
+    booked
+      ? `- **Booked:** ${dayAndTime(booked)}${booked.dueTimeStart ? ' (New York time)' : ''}`
+      : `- **Reply to book a time:** ${gmail ? link('open the invite in Gmail', gmail) : 'use the invitation email'}`,
     ...(round ? [`- **Round:** ${round}`] : []),
     `- **Role:** ${listing.positionTitle} at ${listing.company}`,
     ...(listing.link ? [`- **Posting:** ${link('job posting', listing.link)}`] : []),
     `- **Application:** ${link('open in Agentic Journal', `/jobs?application=${encodeURIComponent(listing.id)}`)}`,
     ...(application.submittedAt ? [`- **Applied:** ${displayTime(new Date(application.submittedAt))}`] : []),
     ...(invitation ? [`- **Invited:** ${displayTime(new Date(invitation.receivedAt))}`] : []),
-    '- Once it is booked, record the time on the Jobs overview so it shows as an upcoming interview.',
+    ...(booked ? [] : ['- Once it is booked, record the time on the Jobs overview so it shows as an upcoming interview.']),
   ];
   const emailLines = emails.flatMap((email) => {
     const emailGmail = gmailLink(email);
@@ -68,8 +80,13 @@ export function buildInterviewNotes(listing: InterviewListing, application: JobA
       ...(email.summary ? [`  - ${email.summary}`] : []),
     ];
   });
+  const heading = !booked
+    ? `Interview invite from **${listing.company}** for **${listing.positionTitle}**.`
+    : (booked.kind ?? 'interview') === 'interview'
+      ? `Interview with **${listing.company}** for **${listing.positionTitle}**.`
+      : `Next step with **${listing.company}** for **${listing.positionTitle}**.`;
   return [
-    `Interview invite from **${listing.company}** for **${listing.positionTitle}**.`,
+    heading,
     '',
     ...facts,
     ...(emailLines.length > 0 ? ['', '**Emails**', '', ...emailLines] : []),
@@ -79,7 +96,7 @@ export function buildInterviewNotes(listing: InterviewListing, application: JobA
 }
 
 /** The task is for a meeting with a booked time, and that time was over before `at`. */
-function heldBefore(task: Task, at: string): boolean {
+export function heldBefore(task: Task, at: string): boolean {
   const time = task.dueTimeEnd ?? task.dueTimeStart;
   if (!task.dueDate || !time) return false;
   const ended = new Date(`${task.dueDate}T${time}:00`).getTime();
@@ -91,7 +108,7 @@ function heldBefore(task: Task, at: string): boolean {
  * nothing kept under a step's own id, so its thread starts here; one with a step still open keeps opening the old
  * way until it is adopted by hand (POST /api/jobs/thread), which moves that step's chats over.
  */
-function joinThread(listingId: string, taskId: string, earlier: string[], openTasks: Task[], now: string): void {
+export function joinThread(listingId: string, taskId: string, earlier: string[], openTasks: Task[], now: string): void {
   try {
     mutateThreads((threads) => {
       const thread = threads[listingId] ?? {};
@@ -106,10 +123,31 @@ function joinThread(listingId: string, taskId: string, earlier: string[], openTa
   }
 }
 
-function openInterviewTask(application: JobApplicationRecord, tasks: Task[]): Task | undefined {
+export function openInterviewTask(application: JobApplicationRecord, tasks: Task[]): Task | undefined {
   const taskId = application.interviewTask?.taskId;
   return taskId ? tasks.find((task) => task.id === taskId) : undefined;
 }
+
+/** What a meeting step's notes say is booked; none for a booking step. */
+const bookedOf = (application: JobApplicationRecord, task: Task): BookedStep | undefined =>
+  isMeetingStep(application, task) && task.dueDate
+    ? { kind: 'interview', dueDate: task.dueDate, ...(task.dueTimeStart ? { dueTimeStart: task.dueTimeStart } : {}), ...(task.dueTimeEnd ? { dueTimeEnd: task.dueTimeEnd } : {}) }
+    : undefined;
+
+/**
+ * The booked time an email states, as a New York day and times. The end is kept only when it falls later on the
+ * same day; an unknown end stays unknown.
+ */
+export function emailBookedTime(email: Pick<JobEmployerUpdate, 'interviewAt' | 'interviewEndsAt'>): Pick<JobNextStep, 'dueDate' | 'dueTimeStart' | 'dueTimeEnd'> | null {
+  const start = newYorkDayTime(email.interviewAt);
+  if (!start) return null;
+  const end = newYorkDayTime(email.interviewEndsAt);
+  return { dueDate: start.day, dueTimeStart: start.time, ...(end && end.day === start.day && end.time > start.time ? { dueTimeEnd: end.time } : {}) };
+}
+
+/** "Attend Oracle pre-screen (Software Engineer)": the meeting step, named as its booking step was. */
+export const meetingText = (listing: InterviewListing, round: string | undefined) =>
+  `Attend ${listing.company} ${round ? round.toLowerCase() : 'interview'} (${listing.positionTitle})`;
 
 /**
  * Puts an employer's interview invite at the top of Current as a have-to-do
@@ -125,14 +163,14 @@ function openInterviewTask(application: JobApplicationRecord, tasks: Task[]): Ta
 export function ensureInterviewTask(
   application: JobApplicationRecord,
   listing: InterviewListing,
-  invitation: Pick<JobEmployerUpdate, 'gmailMessageId' | 'receivedAt'>,
+  invitation: Pick<JobEmployerUpdate, 'gmailMessageId' | 'receivedAt' | 'interviewAt' | 'interviewEndsAt'>,
   now: string,
 ): boolean {
   ensureCurrentSystemThroughToday();
   const general = readGeneralTasks(LIST_TYPE);
   const open = openInterviewTask(application, general.tasks);
   if (open && !heldBefore(open, invitation.receivedAt)) {
-    const notes = mergeNotes(buildInterviewNotes(listing, application), open.notesMarkdown);
+    const notes = mergeNotes(buildInterviewNotes(listing, application, bookedOf(application, open)), open.notesMarkdown);
     if (notes === open.notesMarkdown) return false;
     open.notesMarkdown = notes;
     writeGeneralTasks(general, LIST_TYPE);
@@ -147,6 +185,8 @@ export function ensureInterviewTask(
   if (inviteId && application.interviewTask?.gmailMessageId === inviteId) return false;
   const round = roundOf(interviewEmails(application).filter((email) =>
     Date.parse(email.receivedAt) >= Date.parse(invitation.receivedAt)));
+  // An invite that already carries its time (the employer booked it) has nothing to book: its step is the meeting.
+  const time = emailBookedTime(invitation);
   // Read before the pointer moves on: an application from before steps were kept holds its last task only there.
   const earlier = storedSteps(application);
   application.interviewTask = {
@@ -154,19 +194,27 @@ export function ensureInterviewTask(
     createdAt: now,
     ...(inviteId ? { gmailMessageId: inviteId } : {}),
   };
-  application.stepTasks = [...earlier, { ...application.interviewTask, kind: 'interview' }];
+  application.stepTasks = [...earlier, { ...application.interviewTask, kind: 'interview', ...(time ? { meeting: true } : {}) }];
   joinThread(application.listingId, application.interviewTask.taskId, earlier.map((step) => step.taskId), general.tasks, now);
   const received = new Date(invitation.receivedAt);
-  const task: Task = {
-    id: application.interviewTask.taskId,
-    text: `Schedule ${listing.company} ${round ? round.toLowerCase() : 'interview'} (${listing.positionTitle})`,
-    notesMarkdown: buildInterviewNotes(listing, application),
-    ...(Number.isNaN(received.getTime()) ? {} : { dueDate: localDate(new Date(received.getTime() + DAY_MS)) }),
-  };
+  const task: Task = time
+    ? {
+      id: application.interviewTask.taskId,
+      text: meetingText(listing, round),
+      notesMarkdown: buildInterviewNotes(listing, application, { ...time, kind: 'interview' }),
+      ...time,
+    }
+    : {
+      id: application.interviewTask.taskId,
+      text: `Schedule ${listing.company} ${round ? round.toLowerCase() : 'interview'} (${listing.positionTitle})`,
+      notesMarkdown: buildInterviewNotes(listing, application),
+      ...(Number.isNaN(received.getTime()) ? {} : { dueDate: localDate(new Date(received.getTime() + DAY_MS)) }),
+    };
   general.tasks.push(task);
   writeGeneralTasks(general, LIST_TYPE);
   if (task.dueDate) handleDueDateSetup(task.dueDate, LIST_TYPE, task);
   addTaskToCurrent(LIST_TYPE, task.id, 0);
   refreshActiveDailySnapshots();
+  if (time?.dueTimeStart) recordInterviewScheduled(application.listingId, task.id, newYorkInstant(time.dueDate, time.dueTimeStart), new Date(now), round ?? '');
   return true;
 }

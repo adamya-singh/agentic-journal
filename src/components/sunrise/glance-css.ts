@@ -22,6 +22,16 @@ export const GLANCE_CSS = String.raw`
 .tk-act{height:26px;padding:0 13px;border:1px solid rgba(143,29,8,.35);border-radius:999px;background:#fff;color:#8f1d08;font:600 12px/1 var(--sans);cursor:pointer;transition:background .12s ease,color .12s ease}
 .tk-act.done{background:#d2361a;border-color:#d2361a;color:#fff}
 .tk-act:hover,.tk-act:focus-visible{background:#8f1d08;border-color:#8f1d08;color:#fff;outline:0}
+/* OpenClaw moved the job on to this step: a quiet line like the flag's, with its Undo as a plain link. */
+.gl-moved{flex:none;display:flex;align-items:baseline;gap:8px;padding-left:9px;border-left:2px solid rgba(27,13,5,.2);font-size:12px;line-height:1.35;color:var(--sub)}
+.gl-moved span{min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.gl-moved .tk-act.undo{flex:none;height:auto;padding:0;border:0;border-radius:0;background:none;color:var(--accent);font:500 12px/1.35 var(--sans);text-decoration:underline;text-underline-offset:2px}
+.gl-moved .tk-act.undo:hover,.gl-moved .tk-act.undo:focus-visible{background:none;color:var(--fg)}
+/* OpenClaw asks whether the step took place: the question, then Yes and No where the overdue row would be. */
+.gl-ask{flex:none;display:grid;gap:5px}
+.gl-ask>span{font:500 9px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--accent)}
+.gl-ask>b{font:500 12.5px/1.35 var(--sans);color:var(--fg);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.late-acts.asks::before{content:none}
 .gl-foot{flex:none;margin:auto -14px 0;display:flex;align-items:center;gap:8px;padding:8px 14px 9px;border-top:1px solid rgba(27,13,5,.09);font:11.5px var(--sans);color:var(--sub);white-space:nowrap}
 .gl-chats{display:inline-flex;align-items:center;gap:6px;min-width:0}
 .gl-chats i{flex:none;width:9px;height:9px;border-radius:50%;background:radial-gradient(circle at 34% 30%,#fff,var(--accent))}

@@ -1,10 +1,24 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { jobsDataDir, writeJsonFileAtomic } from '@/lib/backend-data';
+import type { JobApplicationRecord } from '@/lib/types';
+import type { JobNextStep, ThreadAdvance } from '@/lib/interviews/thread';
+import type { DoneReceipt } from '../../tasks/done-at/apply';
 
 // What a job's thread keeps beside the casebook (lib/interviews/thread.ts), by listing id. Small and read and
 // written in one go, so the routes that take OpenClaw's progress can use it without waiting on a lock.
-const COMMENT = 'Job threads, by listing id: when a job took over its steps’ workspace (adoptedAt), the step task ids it had then and since (steps), and what OpenClaw recorded for it (progress, a "## Progress" section).';
+const COMMENT = 'Job threads, by listing id: when a job took over its steps’ workspace (adoptedAt), the step task ids it had then and since (steps), what OpenClaw recorded for it (progress, a "## Progress" section), and its last move from one step to the next (lastAdvance, with what undoes it).';
+
+/** A job's last move from one step to the next (thread/advance.ts), with what undoing it needs. */
+export interface ThreadAdvanceRecord extends Omit<ThreadAdvance, 'undoable' | 'nextDueTime'> {
+  next?: JobNextStep;
+  /** Reopens the finished step. Absent when it was already done before the move (by hand). */
+  receipt?: DoneReceipt;
+  /** What the application pointed at before, put back on undo. */
+  before: { interviewTask?: JobApplicationRecord['interviewTask'] };
+  /** The "interview scheduled" milestone the move recorded on the Jobs overview. */
+  scheduledMilestoneId?: string;
+}
 
 export interface ThreadRecord {
   /** Set when the job's steps began opening as one workspace; their chats and OpenClaw's work moved to the job then. */
@@ -13,6 +27,7 @@ export interface ThreadRecord {
   steps?: string[];
   /** A "## Progress" section, as a task's notes hold one. */
   progress?: string;
+  lastAdvance?: ThreadAdvanceRecord;
 }
 interface ThreadsFile { _comment?: string; version: 1; threads: Record<string, ThreadRecord> }
 

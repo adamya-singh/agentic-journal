@@ -6,7 +6,7 @@
 import {type Level, type Part, type PartOf, type ShapeId, type Thing, shapes, visibleParts} from '@/lib/shapes/catalog'
 import {iconOf, renderPart} from '@/lib/shapes/render'
 import type {FormSpec} from '@/lib/sunrise/form-spec'
-import {glanceForm, lateActions} from './glance'
+import {formActions, glanceForm, movedLine} from './glance'
 
 /**
  * A form and the date it carries ("Thu", "Oct 26"). `late` is an overdue task that keeps its form by the sun: its
@@ -181,6 +181,8 @@ export function fullForm(form: FormThing, level: Level, compact = false): HTMLEl
   const root = el('div', `shape full s-${spec.shape}`)
   root.append(brow(form), group('hd', el('b', 'nm', spec.name)))
   if (spec.what !== '') root.append(el('p', 'what', spec.what))
+  const moved = movedLine(spec)
+  if (moved !== null) root.append(moved)
   if (spec.did.length > 0 && !compact) root.append(group('did', el('span', '', 'OpenClaw already'), ...spec.did.map(item => el('i', '', item))))
   const {heart, flow} = visibleParts(thing, level)
   for (const part of heart === null ? flow : [heart, ...flow]) {
@@ -192,6 +194,7 @@ export function fullForm(form: FormThing, level: Level, compact = false): HTMLEl
   const button = el('button', 'go', step !== '' ? step : spec.hasWork ? 'Jump in' : 'Open')
   button.type = 'button'
   root.append(group('p-actions', button))
-  if (form.late === true) root.append(lateActions(spec.name))
+  const acts = formActions(spec, form.late)
+  if (acts !== null) root.append(acts)
   return root
 }

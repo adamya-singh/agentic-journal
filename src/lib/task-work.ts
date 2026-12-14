@@ -5,6 +5,7 @@
 // Pure: no filesystem, so the store, the routes and the tests share it.
 import { randomUUID } from 'crypto';
 import type { ListType } from '@/lib/types';
+import type { JobNextStep } from '@/lib/interviews/thread';
 
 export type TaskWorkStatus = 'queued' | 'working' | 'waiting' | 'needs-you' | 'resting' | 'off';
 export type TaskWorkReason = 'handed' | 'reply-check' | 'answered' | 'sweep' | 'retry';
@@ -31,8 +32,9 @@ export interface NeedsYouItem {
   notifiedAt?: string;              // told about in the day's Telegram message
   standing?: boolean;               // a follow-up sent under his standing permission, not approved one by one
   // A `done` item on a job's thread: one of its steps took place. His yes marks that step's task done at the time
-  // it ended (not the time he pressed), and never the thread itself.
-  step?: { taskId: string; completedAt: string };
+  // it ended (not the time he pressed), and never the thread itself. `next`: the next dated step OpenClaw named with
+  // it, which the same yes creates (app/api/jobs/thread/advance.ts).
+  step?: { taskId: string; completedAt: string; next?: JobNextStep };
 }
 
 /**
@@ -186,6 +188,15 @@ export function createTaskWork(
 
 export function pendingItems(record: TaskWork | undefined): NeedsYouItem[] {
   return record ? record.items.filter((i) => i.status === 'pending') : [];
+}
+
+/**
+ * The record waits on someone outside and is with him only to ask whether steps of the job took place. Its wait
+ * still stands (noteChatProgress keeps it beside the question), so the job still looks like it is waiting.
+ */
+export function waitsBesideStepQuestions(record: TaskWork | undefined): boolean {
+  const pending = pendingItems(record);
+  return record?.status === 'needs-you' && !!record.waiting && pending.length > 0 && pending.every((item) => item.kind === 'done' && !!item.step);
 }
 
 export function addItem(record: TaskWork, kind: NeedsYouItem['kind'], text: string, now: Date, detail?: NeedsYouDetail): NeedsYouItem {

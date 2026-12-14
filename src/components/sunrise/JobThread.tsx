@@ -5,10 +5,11 @@
 // rounds rail above the tabs, the Overview tab, and the head of each step's tab with that step's own Done and Let
 // go. Everything is drawn in the pane's own vocabulary (its path, its windows, its chips).
 import React from 'react';
-import type { JobThreadView, ThreadStep } from '@/lib/interviews/thread';
+import type { JobThreadView, ThreadAdvance, ThreadStep } from '@/lib/interviews/thread';
 import type { IconName } from '@/lib/shapes/catalog';
 import { iconOf } from '@/lib/shapes/render';
 import { dayWords, railStops, roundDone, stepWhen, type ThreadWait } from '@/lib/sunrise/job-thread-view';
+import { movedWords, showsMoved } from '@/lib/sunrise/step-advance-view';
 
 export const JOB_THREAD_CSS = `
 /* A job's thread: the stage chip, waiting, with a hollow ring; a step's done chip and tab badge in green. */
@@ -44,7 +45,37 @@ export const JOB_THREAD_CSS = `
 .srw-ov .srp-hist{font-size:13.5px;gap:6px}
 .srw-ov .srp-hist b{font-weight:600}
 .srw-ov .srw-notes{display:flex;flex-wrap:wrap;gap:8px}
+/* The step OpenClaw or an employer's email just made: one quiet line saying so, with its Undo. */
+.srw-moved{margin:0;font:12.5px/1.4 var(--sans);color:#5b4230;overflow-wrap:anywhere}
+.srw-moved button{margin-left:10px;border:0;background:none;padding:0;color:var(--a);font:500 12.5px var(--sans);cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+.srw-moved button:disabled{opacity:.55;cursor:default}
+.srw-step .srw-moved{flex:1 0 100%}
+.cols-1 .srw-moved{font-size:13.5px}
+.cols-1 .srw-moved button{min-height:44px;font-size:13.5px}
 `;
+
+/**
+ * The job's last move, while its line shows: made by OpenClaw or an employer's email, its next step still open,
+ * that step not started yet and the move less than a week old (step-advance-view.ts showsMoved).
+ */
+export function shownMove(thread: JobThreadView | null | undefined, now = Date.now()): ThreadAdvance | null {
+  const move = thread?.lastAdvance;
+  if (!move || !showsMoved(move, now)) return null;
+  return thread.steps.some((step) => step.taskId === move.nextTaskId && step.open) ? move : null;
+}
+
+/** The move to a new step, said in one line, and its Undo while it can still be taken back. */
+export interface MoveLine { move: ThreadAdvance; busy: boolean; onUndo: () => void }
+export function MovedLine({ move, busy, onUndo }: MoveLine) {
+  return (
+    <p className="srw-moved">
+      <span title={move.proof}>{movedWords(move)}</span>
+      {move.undoable && (
+        <button type="button" onClick={onUndo} disabled={busy} title="Open the last step again and take this one away">{busy ? 'Undoing…' : 'Undo'}</button>
+      )}
+    </p>
+  );
+}
 
 /** The job's thread, read when the pane opens and whenever the page's data is read again (`refreshKey`). */
 export function useJobThread(id: string | null, refreshKey: unknown): { thread: JobThreadView | null | undefined; reload: () => Promise<void> } {
@@ -102,8 +133,10 @@ const boldOf = (text: string) => text.split(/(\*\*[^*\n]+?\*\*)/g).map((piece, i
  * The job's first tab, drawn from the Journal's rules: what comes next (pressing it opens the chat), the rounds
  * and how each stands, what OpenClaw recorded (newest first), and the casebook's notes on the job.
  */
-export function ThreadOverview({ thread, waiting, onAsk, onStep }: {
+export function ThreadOverview({ thread, waiting, onAsk, onStep, moved }: {
   thread: JobThreadView | null | undefined; waiting: ThreadWait | null; onAsk: () => void; onStep: (taskId: string) => void;
+  /** The job's last move, while its line shows. */
+  moved?: MoveLine | null;
 }) {
   if (thread === undefined) return <div className="srp-col"><section className="srp-work srp-empty"><p>Reading the job…</p></section></div>;
   if (thread === null) return <div className="srp-col"><section className="srp-work srp-empty"><p>Could not read this job from Jobs. Try again in a moment.</p></section></div>;
@@ -119,6 +152,7 @@ export function ThreadOverview({ thread, waiting, onAsk, onStep }: {
             <button type="button" className="srp-jump" onClick={onAsk} title="Talk to OpenClaw about what comes next"><i className="play" aria-hidden="true">▶</i><span>{next}</span></button>
           </div>
         )}
+        {moved && <MovedLine {...moved} />}
         {thread.rounds.length > 0 && (
           <div className="srp-block srp-win win-list">
             <div className="srp-title">
@@ -171,8 +205,11 @@ export function ThreadOverview({ thread, waiting, onAsk, onStep }: {
   );
 }
 
-/** The head of a step's tab: when it is and what it is; an open step has its own Done and Let go, which keep the workspace open. */
-export function StepHead({ step, busy, onDone, onLetGo }: { step: ThreadStep; busy: boolean; onDone: () => void; onLetGo: () => void }) {
+/**
+ * The head of a step's tab: when it is and what it is; an open step has its own Done and Let go, which keep the
+ * workspace open. The step the job's last move made says so under it.
+ */
+export function StepHead({ step, busy, onDone, onLetGo, moved }: { step: ThreadStep; busy: boolean; onDone: () => void; onLetGo: () => void; moved?: MoveLine | null }) {
   return (
     <div className="srw-step">
       <span className={`srp-due${step.open ? '' : ' srw-done'}`}>{stepWhen(step)}</span>
@@ -183,6 +220,7 @@ export function StepHead({ step, busy, onDone, onLetGo }: { step: ThreadStep; bu
           <button type="button" className="doneb" onClick={onDone} disabled={busy} title="This step is done. The job stays open.">{busy ? 'Saving…' : 'Done'}</button>
         </span>
       )}
+      {moved && <MovedLine {...moved} />}
     </div>
   );
 }

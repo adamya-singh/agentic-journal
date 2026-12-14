@@ -27,7 +27,7 @@ import {
   toEmailUpdatesView,
 } from '../../email-update-utils';
 import { ensureAssessmentTask, syncAssessmentTask, foldSharedAssessmentTasks } from '../../assessment-task-utils';
-import { ensureInterviewTask } from '../../interview-task-utils';
+import { interviewEmailArrived } from '../../thread/advance';
 import { jobThreadId } from '@/lib/interviews/thread';
 import { readThreads } from '../../thread/store';
 import { clearThreadWait } from '../../../tasks/work/actions';
@@ -225,7 +225,8 @@ export async function POST(request: NextRequest) {
         try {
           // Picking a stage by hand means Adamya already knows; an email may be news.
           if (listing && update.source === 'email' && update.stage === 'interview') {
-            ensureInterviewTask(application, listing, update, now);
+            // An email that states the booked time also turns the booking step into the meeting (thread/advance.ts).
+            interviewEmailArrived(application, listing, update, now);
             // The job was waiting on them, and they wrote: the wait is over (its reply checks stop).
             if (readThreads()[listingId]?.adoptedAt) clearThreadWait(jobThreadId(listingId), 'the employer wrote', new Date(now));
           }

@@ -6,7 +6,7 @@
 // "Did this go out?". His yes to "Looks done" closes the task through the brief's own Done.
 import React from 'react';
 import { handedToOpenClaw, STANDING_FOLLOW_UP_LIMIT, type NeedsYouDetail, type NeedsYouItem, type TaskWork, type TaskWorkStatus } from '@/lib/task-work';
-import type { DoneReceipt } from '@/app/api/tasks/done-at/apply';
+import { stepUndoOf, type StepUndo } from '@/lib/sunrise/step-advance-view';
 
 export const TASK_WORK_CSS = `
 /* OpenClaw's own work on the task: a line under who speaks, the switch, and what waits on him. */
@@ -332,11 +332,12 @@ function Earlier({ items }: { items: NeedsYouItem[] }) {
 /**
  * The strip at the top of the brief. With no record it is only the switch and a line on what handing over means.
  * `onMarkDone` is the brief's own Done (it journals, closes the pane and offers the undo); true when it saved.
- * `onStepDone` hears of a step of a job that his yes marked done (the Journal did it), with what undoes it.
+ * `onStepDone` hears of a step of a job that his yes marked done (the Journal did it, and made the next step when
+ * OpenClaw named one), with what undoes it.
  */
 export function TaskWorkStrip({ taskId, work, onMarkDone, onStepDone, folded, extra }: {
   taskId: string; work: TaskWorkState; onMarkDone: () => Promise<boolean>;
-  onStepDone?: (receipt: DoneReceipt) => void;
+  onStepDone?: (undo: StepUndo) => void;
   /** Only its first line: what waits on him is put away until he asks for it (OpenClaw's pane on a wide screen). */
   folded?: boolean;
   /** What else sits at the end of its first line (the button that folds it). */
@@ -396,8 +397,8 @@ export function TaskWorkStrip({ taskId, work, onMarkDone, onStepDone, folded, ex
     setSaid(words);
     // A step that happened is marked done by the answer itself: only its undo is offered here.
     if (item.step) {
-      const receipt = json.data?.receipt as DoneReceipt | undefined;
-      if (receipt && onStepDone) onStepDone(receipt);
+      const undo = stepUndoOf(taskId, json.data, item.step.next?.text);
+      if (undo && onStepDone) onStepDone(undo);
     } else if (json.data?.completeRequested) {
       // The same Done as the brief's foot: the pane closes when it saves.
       const ok = await onMarkDone();

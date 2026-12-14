@@ -4,6 +4,7 @@
 import { randomUUID } from 'crypto';
 import { z } from 'zod';
 import type { ListType, Task } from '@/lib/types';
+import type { JobNextStep } from '@/lib/interviews/thread';
 import { taskFingerprint } from '@/lib/brief-agent';
 import { isManualBrowserSessionActive } from '@/lib/openclaw-browser';
 import { readShortTermCompass } from '@/lib/compass/read';
@@ -659,7 +660,7 @@ export function noteChatProgress(asked: string, waitingOn: string | undefined, n
  * A chat said one step of a job took place. Nothing is completed: the thread asks Adamya, and his yes marks that
  * step's task done at the time it ended (the answer route). One question per step; said again, its time is updated.
  */
-export function proposeStepDone(threadId: string, step: { taskId: string; text: string; completedAt: string }, now = new Date()): NeedsYouItem | null {
+export function proposeStepDone(threadId: string, step: { taskId: string; text: string; completedAt: string; next?: JobNextStep }, now = new Date()): NeedsYouItem | null {
   if (!workTask(threadId)) return null;
   return mutateTaskWork((data) => {
     let record = data.records[threadId];
@@ -671,11 +672,35 @@ export function proposeStepDone(threadId: string, step: { taskId: string; text: 
     const said = record.items.find((item) => item.status === 'pending' && item.step?.taskId === step.taskId);
     const item = said ?? addItem(record, 'done', step.text, now);
     item.text = step.text;
-    item.step = { taskId: step.taskId, completedAt: step.completedAt };
+    item.step = { taskId: step.taskId, completedAt: step.completedAt, ...(step.next ? { next: step.next } : {}) };
     // A run in progress keeps its lease; the question waits beside it.
     if (record.status !== 'needs-you' && record.status !== 'working') setTaskWorkStatus(record, 'needs-you', 'a chat said a step took place', now);
     record.updatedAt = now.toISOString();
     return structuredClone(item);
+  });
+}
+
+/**
+ * A step of a job was settled without his yes (there was proof it is finished): the open "did it take place?"
+ * question about it goes, except `keep` (the one he is answering now, which answerTaskWork settles). With nothing
+ * else left for him, the record goes back to what it was beside the question: its wait, else resting.
+ */
+export function settleStepQuestions(recordId: string, taskId: string, why: string, now = new Date(), keep?: string): boolean {
+  const asks = (item: NeedsYouItem) => item.status === 'pending' && item.kind === 'done' && item.step?.taskId === taskId && item.id !== keep;
+  if (!readTaskWorkFile().records[recordId]?.items.some(asks)) return false;
+  return mutateTaskWork((data) => {
+    const record = data.records[recordId];
+    if (!record?.items.some(asks)) return false;
+    record.items = record.items.filter((item) => !asks(item));
+    record.updatedAt = now.toISOString();
+    if (record.status === 'needs-you' && pendingItems(record).length === 0) {
+      if (record.waiting) setTaskWorkStatus(record, 'waiting', why, now);
+      else {
+        record.lookAgainAfter = new Date(now.getTime() + TASK_WORK_REST_MS).toISOString();
+        setTaskWorkStatus(record, 'resting', why, now);
+      }
+    }
+    return true;
   });
 }
 

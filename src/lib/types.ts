@@ -301,6 +301,10 @@ export interface JobEmployerUpdate {
   deadline?: string;
   deadlineWindow?: import('./assessment-deadline').AssessmentDeadlineWindow;
   interviewRound?: string;
+  /** The booked interview's start (ISO), when the email gives it: a confirmation, or an invite with the time set. */
+  interviewAt?: string;
+  /** Its end (ISO), when the email gives one. */
+  interviewEndsAt?: string;
   outcomeReason?: string;
   supportingParaphrase?: string;
   automation?: 'explicit' | 'unknown';
@@ -325,7 +329,7 @@ export interface JobEmployerUpdate {
 /** An email OpenClaw could not confidently tie to one posting and stage. */
 export interface JobEmailUpdateCandidate {
   enrichedAt?: string;
-  details?: Partial<Pick<JobEmployerUpdate, 'eventKind' | 'assessmentType' | 'provider' | 'deadline' | 'deadlineWindow' | 'interviewRound' | 'outcomeReason' | 'supportingParaphrase' | 'automation' | 'assessmentUrl'>>;
+  details?: Partial<Pick<JobEmployerUpdate, 'eventKind' | 'assessmentType' | 'provider' | 'deadline' | 'deadlineWindow' | 'interviewRound' | 'interviewAt' | 'interviewEndsAt' | 'outcomeReason' | 'supportingParaphrase' | 'automation' | 'assessmentUrl'>>;
   id: string;
   gmailMessageId: string;
   emailMessageIds?: string[];
@@ -403,6 +407,8 @@ export interface JobStepTask {
   createdAt: string;
   /** The invite email the task was made from, which ties it to its round in the casebook. */
   gmailMessageId?: string;
+  /** The step is the meeting itself (made once its time was booked), not booking it: finishing it is the round held. */
+  meeting?: boolean;
 }
 
 export interface JobApplicationRecord {

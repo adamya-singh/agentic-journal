@@ -2140,7 +2140,7 @@ function normalizeApplicationRecord(
       const createdAt = normalizeString(step.createdAt);
       const gmailMessageId = normalizeString(step.gmailMessageId);
       const kind = step.kind === 'interview' || step.kind === 'assessment' ? step.kind : 'other';
-      return taskId && createdAt ? [{ taskId, kind, createdAt, ...(gmailMessageId ? { gmailMessageId } : {}) } as const] : [];
+      return taskId && createdAt ? [{ taskId, kind, createdAt, ...(gmailMessageId ? { gmailMessageId } : {}), ...(step.meeting === true ? { meeting: true } : {}) } as const] : [];
     });
     if (steps.length > 0) record.stepTasks = steps;
   }

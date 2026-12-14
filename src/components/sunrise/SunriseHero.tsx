@@ -33,6 +33,8 @@ import { DailyWorkspace } from './DailyWorkspace';
 import { EXPERIMENTS_CSS } from '@/components/experiments/experiments-css';
 import { PRACTICE_CSS } from '@/components/practice/PracticeSheets';
 import { OPENCLAW_TRAY_CSS, OpenClawTray, useWorkerOverview, workerChip } from './OpenClawTray';
+import { stepAsks, stepName, stepUndoOf, withStepAsks, type StepUndo } from '@/lib/sunrise/step-advance-view';
+import type { FormAsk } from '@/lib/sunrise/form-spec';
 
 const serif = Instrument_Serif({ weight: '400', style: ['normal', 'italic'], subsets: ['latin'], variable: '--font-instrument-serif' });
 
@@ -319,8 +321,24 @@ export function SunriseHero() {
   // while the tray is open.
   const worker = useWorkerOverview(tray === 'openclaw', `${taskRefreshCounter}:${tick}`);
   const chip = workerChip(worker.view);
+  const loadWorker = worker.load;
   const chipCount = chip?.count ?? null;
   React.useEffect(() => { engine?.setWorker(chipCount === null ? null : { count: chipCount }); }, [engine, chipCount]);
+  // OpenClaw's "did this step take place?" questions, on the steps' own forms in the sky (step-advance-view.ts). One
+  // he just answered leaves its form at once, before OpenClaw's overview is read again.
+  const [answered, setAnswered] = React.useState<ReadonlySet<string>>(() => new Set());
+  const asks = React.useMemo(() => {
+    const all = stepAsks(worker.view?.needsYou);
+    for (const [id, ask] of Object.entries(all)) if (answered.has(ask.itemId)) delete all[id];
+    return all;
+  }, [worker.view, answered]);
+  const asksKey = JSON.stringify(asks);
+  const asksRef = React.useRef<Record<string, FormAsk>>(asks);
+  asksRef.current = asks;
+  const answering = React.useRef(new Set<string>());
+  // What the sky draws: the journal's data, with those questions, and a move's line only while it still shows.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- asksKey stands for asks, so a new read that says the same lays nothing out again
+  const skyData = React.useMemo(() => (data ? { ...data, forms: withStepAsks(data.forms, asks) } : null), [data, asksKey]);
 
   const loadProposals = React.useCallback(() => {
     fetch('/api/tasks/done-proposals')
@@ -451,7 +469,7 @@ export function SunriseHero() {
       setEngine(null);
     };
   }, []);
-  React.useEffect(() => { if (engine && data) engine.update(data); }, [engine, data]);
+  React.useEffect(() => { if (engine && skyData) engine.update(skyData); }, [engine, skyData]);
   // A page loaded on /?task=<id> (a reload, or a link) opens it once the sky has its tasks, and its fonts.
   const urlLoaded = React.useRef(false);
   React.useEffect(() => {
@@ -474,6 +492,45 @@ export function SunriseHero() {
     await undo.run().catch(() => {});
     refreshTasks();
   }, [undo, refreshTasks]);
+
+  // A yes that marked a step done (in OpenClaw's tray, or on the step's form) is undone the way it was made: a yes that
+  // also made the next step is taken back as one move. A refusal (the next step is already done) is said.
+  const offerStepUndo = React.useCallback((undo: StepUndo) => {
+    offerUndo(undo.said, async () => {
+      const json = await post(undo.url, undo.body).catch(() => null);
+      if (!json?.success) engineRef.current?.toast(json?.error || 'Undo did not go through. Try again.');
+      void loadWorker();
+    });
+  }, [offerUndo, loadWorker]);
+  // His answer to OpenClaw's question on a step's form: the same answer the tray sends.
+  const answerStep = React.useCallback(async (taskId: string, yes: boolean) => {
+    const ask = asksRef.current[taskId];
+    if (!ask || answering.current.has(ask.itemId)) return;   // a second press before the form is drawn again
+    answering.current.add(ask.itemId);
+    setAnswered((was) => new Set(was).add(ask.itemId));
+    const json = await post('/api/tasks/work/answer', { taskId: ask.workId, itemId: ask.itemId, decision: yes ? 'approve' : 'decline' }).catch(() => null);
+    answering.current.delete(ask.itemId);
+    if (!json?.success) {
+      setAnswered((was) => { const next = new Set(was); next.delete(ask.itemId); return next; });
+      engineRef.current?.toast(json?.error || 'That did not save. Try again.');
+      void loadWorker();
+      return;
+    }
+    const undo = yes ? stepUndoOf(ask.workId, json.data, ask.next) : null;
+    if (undo) offerStepUndo(undo);
+    else engineRef.current?.toast(yes ? 'Marked done' : 'Noted · it stays open');
+    void loadWorker();
+    refreshTasks();
+  }, [offerStepUndo, refreshTasks, loadWorker]);
+  // The Undo on a step OpenClaw or an employer's email just made: the step before it opens again and this one goes.
+  const undoMove = React.useCallback(async (taskId: string) => {
+    const moved = dataRef.current?.forms[taskId]?.moved;
+    if (!moved) return;
+    const json = await post('/api/jobs/thread/advance/undo', { listingId: moved.listingId }).catch(() => null);
+    if (!json?.success) engineRef.current?.toast(json?.error || 'Undo did not go through. Try again.');
+    else engineRef.current?.toast(`Undone: “${stepName(moved.doneText) || 'the last step'}” is open again`);
+    refreshTasks();
+  }, [refreshTasks]);
 
   const onDone = React.useCallback((short: string) => (receipt: DoneReceipt, label: string) => {
     offerUndo(`Done: ${short.replace(/[.…]+$/, '')} · ${label}.`, () => post('/api/tasks/done-at/undo', receipt));
@@ -556,6 +613,8 @@ export function SunriseHero() {
   // An overdue task's form in the sky: Let go asks why, Done asks when, Check asks OpenClaw whether it still matters
   // (the same three the Overdue list offers).
   lateRef.current = (taskId, act, at) => {
+    if (act === 'step-yes' || act === 'step-no') { setTaskMenu(null); setLateMenu(null); void answerStep(taskId, act === 'step-yes'); return; }
+    if (act === 'undo-move') { setTaskMenu(null); void undoMove(taskId); return; }
     const hold = horizon?.holds.find((h) => h.id === taskId);
     if (!hold) return;
     setTaskMenu(null);
@@ -624,7 +683,7 @@ export function SunriseHero() {
   const trayBody = !horizon || !data || !tray ? null : tray === 'openclaw' ? (
     // A job's thread opens as the job's workspace, on its Overview.
     <OpenClawTray worker={worker} onOpenTask={(id) => (id.startsWith('job-') ? openTask(id) : openTaskOn(id, 'brief'))}
-      onStepDone={(receipt) => { offerUndo('Done: the step.', () => post('/api/tasks/done-at/undo', receipt)); refreshTasks(); }}
+      onStepDone={(undo) => { offerStepUndo(undo); refreshTasks(); }}
       threadChats={data.threadChats} onOpenChats={(id) => openTaskOn(id, 'chat')} />
   ) : tray === 'holds' ? (
     <>

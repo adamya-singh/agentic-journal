@@ -3,7 +3,9 @@ import { listingIdOf } from '@/lib/interviews/thread';
 import { AnswerSchema, answerTaskWork, workId } from '../actions';
 import { readTaskWorkFile } from '../store';
 import { applyDoneAt, type DoneReceipt } from '../../done-at/apply';
-import { openStep, recordInterviewCompleted } from '../../../jobs/thread/happened';
+import { isMeetingStep, openStep, recordInterviewCompleted } from '../../../jobs/thread/happened';
+import { advanceThread } from '../../../jobs/thread/advance';
+import { readJobApplicationsStore } from '../../../jobs/application-store-utils';
 import { taskWorkErrorResponse } from '../errors';
 import { wakeTaskWorker } from '../cron';
 
@@ -16,7 +18,10 @@ export const dynamic = 'force-dynamic';
  * to the worker, or rests if he declined everything. A yes to "Looks done" is only recorded (completeRequested):
  * the caller completes the task through the existing flow.
  * A yes to "this step took place" on a job's thread is different: the step's task is marked done here, at the time
- * the step ended, and the answer carries the receipt that undoes it (POST /api/tasks/done-at/undo).
+ * the step ended, and the answer carries the receipt that undoes it (POST /api/tasks/done-at/undo). When OpenClaw
+ * named the next step with it (item.step.next), the same yes makes that step too (jobs/thread/advance.ts) and the
+ * answer carries `advanced: { doneTaskId, nextTaskId }`: that move is undone with POST /api/jobs/thread/advance/undo.
+ * Only a step that was the meeting itself records "interview completed"; finishing a booking step does not.
  */
 export async function POST(request: NextRequest) {
   const parsed = AnswerSchema.safeParse(await request.json().catch(() => null));
@@ -28,7 +33,19 @@ export async function POST(request: NextRequest) {
     const taskId = workId(parsed.data.taskId);
     const item = readTaskWorkFile().records[taskId]?.items.find((one) => one.id === parsed.data.itemId);
     let receipt: DoneReceipt | undefined;
-    if (item?.step && item.status === 'pending' && parsed.data.decision === 'approve') {
+    let advanced: { doneTaskId: string; nextTaskId: string | null } | undefined;
+    const listingId = listingIdOf(taskId);
+    if (item?.step?.next && listingId && item.status === 'pending' && parsed.data.decision === 'approve') {
+      // One press: the step is done and the next one is made. A refusal leaves the question open.
+      const result = await advanceThread({
+        listingId, done: { taskId: item.step.taskId, at: item.step.completedAt, proof: 'Adamya confirmed it took place' }, next: item.step.next, by: 'adamya',
+      }, new Date(), { answering: item.id });
+      if (!result.ok) {
+        return NextResponse.json({ success: false, error: result.error, ...(result.openSubtasks ? { openSubtasks: result.openSubtasks } : {}) }, { status: result.status });
+      }
+      receipt = result.receipt;
+      advanced = { doneTaskId: result.doneTaskId, nextTaskId: result.nextTaskId ?? null };
+    } else if (item?.step && item.status === 'pending' && parsed.data.decision === 'approve') {
       const step = openStep(item.step.taskId);
       // Already done by hand (its own Done): the yes only answers the question.
       if (step) {
@@ -39,12 +56,14 @@ export async function POST(request: NextRequest) {
         }
         if (result.status === 'done') {
           receipt = result.receipt;
-          const listingId = listingIdOf(taskId);
-          if (listingId) recordInterviewCompleted(listingId, step.task.id, result.receipt.completedAt);
+          // Booking a time is not holding the interview: only the meeting itself being over records it.
+          if (listingId && isMeetingStep(readJobApplicationsStore().applications[listingId], step.task)) {
+            recordInterviewCompleted(listingId, step.task.id, result.receipt.completedAt);
+          }
         }
       }
     }
-    const data = { ...answerTaskWork(parsed.data), ...(receipt ? { receipt } : {}) };
+    const data = { ...answerTaskWork(parsed.data), ...(receipt ? { receipt } : {}), ...(advanced ? { advanced } : {}) };
     // His last answer sent the task back to the worker: wake it now. Never throws.
     if (data.record.status === 'queued') void wakeTaskWorker();
     return NextResponse.json({ success: true, data });

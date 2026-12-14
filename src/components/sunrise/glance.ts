@@ -6,6 +6,7 @@
 import {chatsState} from '@/lib/code-sessions-ui'
 import {iconOf} from '@/lib/shapes/render'
 import type {FormSpec} from '@/lib/sunrise/form-spec'
+import {movedWords} from '@/lib/sunrise/step-advance-view'
 import type {FormThing} from './forms'
 
 /** As wide as the glance gets. Its height is its content's, capped by the engine at about half the sky. */
@@ -56,6 +57,57 @@ export function lateActions(name: string): HTMLElement {
   return row
 }
 
+/**
+ * OpenClaw asks whether this step took place: the question, with Yes and No, where an overdue form has Done, Let go
+ * and Check. The engine reads the press from `data-act`, as it does theirs.
+ */
+export function stepAsk(spec: FormSpec): HTMLElement | null {
+  if (spec.ask === undefined) return null
+  const box = el('div', 'gl-ask')
+  box.append(el('span', '', 'OpenClaw asks'))
+  const text = el('b', '', spec.ask.text)
+  text.title = spec.ask.text
+  box.append(text)
+  const row = el('div', 'late-acts asks')
+  for (const [act, label, title] of [
+    ['step-yes', 'Yes, it did', spec.ask.next !== undefined ? `It took place: mark it done and add the next step, ${spec.ask.next}` : 'It took place: mark it done'],
+    ['step-no', 'No', 'It has not taken place yet: it stays open'],
+  ] as const) {
+    const button = el('button', `tk-act ${act === 'step-yes' ? 'done' : act}`, label)
+    button.type = 'button'
+    button.dataset['act'] = act
+    button.title = title
+    button.setAttribute('aria-label', `${label}: ${spec.name}`)
+    row.append(button)
+  }
+  box.append(row)
+  return box
+}
+
+/** The line on a step OpenClaw or an employer's email just made: what was marked done, and its Undo. */
+export function movedLine(spec: FormSpec): HTMLElement | null {
+  const moved = spec.moved
+  if (moved === undefined) return null
+  const line = el('div', 'gl-moved')
+  const words = el('span', '', movedWords(moved))
+  words.title = moved.proof
+  line.append(words)
+  if (moved.undoable) {
+    const undo = el('button', 'tk-act undo', 'Undo')
+    undo.type = 'button'
+    undo.dataset['act'] = 'undo-move'
+    undo.title = 'Open the last step again and take this one away'
+    undo.setAttribute('aria-label', `Undo: ${movedWords(moved)}`)
+    line.append(undo)
+  }
+  return line
+}
+
+/** What is pressed on a form beyond opening it: OpenClaw's question about the step, else an overdue form's row. */
+export function formActions(spec: FormSpec, late: boolean | undefined): HTMLElement | null {
+  return stepAsk(spec) ?? (late === true ? lateActions(spec.name) : null)
+}
+
 export function glanceForm({spec, late}: FormThing): HTMLElement {
   const glance = spec.glance!
   const root = el('div', 'shape full gl')
@@ -69,6 +121,8 @@ export function glanceForm({spec, late}: FormThing): HTMLElement {
     root.append(when)
   }
   if (glance.flag !== null) root.append(el('p', glance.flag.warn ? 'gl-flag warn' : 'gl-flag', glance.flag.text))
+  const moved = movedLine(spec)
+  if (moved !== null) root.append(moved)
   const step = stepOf(spec)
   if (step !== '') {
     const next = el('div', 'gl-next')
@@ -82,8 +136,9 @@ export function glanceForm({spec, late}: FormThing): HTMLElement {
     for (const fact of glance.facts) facts.append(el('dt', '', fact.key), el('dd', '', fact.value))
     root.append(facts)
   }
-  // Overdue: it is settled from here, done (and when) or let go.
-  if (late === true) root.append(lateActions(spec.name))
+  // Overdue: it is settled from here, done (and when) or let go. A step OpenClaw asks about is answered instead.
+  const acts = formActions(spec, late)
+  if (acts !== null) root.append(acts)
   const foot = el('div', 'gl-foot')
   const chats = chatsLine(spec.chats)
   if (chats !== null) {

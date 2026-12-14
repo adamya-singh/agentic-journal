@@ -150,3 +150,41 @@ export const appliedJobWithOa = world(async (d) => {
   if (!taskId) throw new Error('GET /api/jobs/applications/list: the job has no OA task');
   return { jobId, taskId };
 });
+
+/** A New York day (YYYY-MM-DD) and time (HH:MM) as an ISO time with its offset: how employers and OpenClaw state one. */
+export function newYork(day: string, time: string): string {
+  const noonUtc = new Date(`${day}T12:00:00Z`);
+  const zone = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', timeZoneName: 'longOffset' })
+    .formatToParts(noonUtc).find((part) => part.type === 'timeZoneName')?.value ?? 'GMT-05:00';
+  return `${day}T${time}:00${zone.replace('GMT', '') || '+00:00'}`;
+}
+
+/** A step of a job's thread, as the job's window lists it. */
+export type ThreadStep = { taskId: string; text: string; kind: string; open: boolean; dueDate?: string; dueTime?: string; completedAt?: string };
+
+/** A job's thread as its window shows it (GET /api/jobs/thread). */
+export const threadOf = async (d: Doors, jobId: string) => (await d.get(`/api/jobs/thread?id=job-${jobId}`)).data as {
+  steps: ThreadStep[];
+  rounds: { id: string; name: string; at?: string }[];
+  waiting?: { on: string };
+};
+
+export const BOOKING_COMPANY = 'Lakeview Systems';
+export const BOOKING_ROLE = 'Software Engineer, New Grad';
+
+/**
+ * A job he applied to whose employer invited him to a pre-screen `invitedDaysAgo` days ago (at 10 AM New York), so the
+ * Journal made the job's thread and its booking step, "Schedule Lakeview Systems pre-screen (…)", due the day after
+ * the invite: with the default, that day has passed and the step reads overdue.
+ */
+export const bookingStep = (invitedDaysAgo = 3) => world(async (d) => {
+  const jobId = await appliedJob(d, BOOKING_COMPANY, BOOKING_ROLE);
+  await employerEmails(d, {
+    listingId: jobId, stage: 'interview', interviewRound: 'Pre-screen', from: 'Lakeview Systems Recruiting <recruiting@lakeview-systems.example>',
+    subject: 'Lakeview Systems: pick a time for your pre-screen', summary: 'Lakeview Systems invites him to a 30-minute pre-screen and asks him to book a slot.',
+    receivedAt: newYork(d.today(-invitedDaysAgo), '10:00'),
+  });
+  const step = (await threadOf(d, jobId)).steps.find((s) => s.open && /^Schedule /.test(s.text));
+  if (!step) throw new Error('GET /api/jobs/thread: the pre-screen invite made no "Schedule…" step');
+  return { jobId, job: `job-${jobId}`, stepId: step.taskId, stepText: step.text, stepDue: step.dueDate };
+});

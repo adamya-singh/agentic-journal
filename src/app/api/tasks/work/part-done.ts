@@ -10,7 +10,7 @@ import { readHookWorkRecords } from '../hook-work/store';
 import { readAgentRecords } from '../brief-agent/store';
 import { readBlocks } from '@/lib/hook-work';
 import { listingIdOf } from '@/lib/interviews/thread';
-import { waitsOnAdamya, type TaskWork } from '@/lib/task-work';
+import { waitsBesideStepQuestions, waitsOnAdamya, type TaskWork } from '@/lib/task-work';
 import { hisPartDone, workChecklist } from '@/lib/task-standing';
 import type { WorkBlock } from '@/lib/shapes/work';
 
@@ -19,14 +19,16 @@ export interface TaskWait { on: string; since: string }
 
 /**
  * The tasks that only wait, by id, with what they wait on. Empty when the files cannot be read. A wait on Adamya
- * himself is not one: that is something for him to do.
+ * himself is not one: that is something for him to do. A job asking him only whether a step took place still waits:
+ * the question is about what is over, not something left to do (any other open item keeps it his to do).
  */
 export function waitingOnlyTasks(): Map<string, TaskWait> {
   const out = new Map<string, TaskWait>();
   try {
     const records = readTaskWorkFile().records;
     const waits = Object.entries(records).filter((entry): entry is [string, TaskWork & { waiting: NonNullable<TaskWork['waiting']> }] =>
-      entry[1]?.status === 'waiting' && !!entry[1].waiting && !waitsOnAdamya(entry[1].waiting.on));
+      (entry[1]?.status === 'waiting' || (!!listingIdOf(entry[0]) && waitsBesideStepQuestions(entry[1])))
+      && !!entry[1].waiting && !waitsOnAdamya(entry[1].waiting.on));
     if (waits.length === 0) return out;
     const threads = readThreads();
     const works = readHookWorkRecords();

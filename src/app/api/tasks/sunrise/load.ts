@@ -18,6 +18,7 @@ import { loadFarSide } from '../far/rank';
 import { jobThreadId } from '@/lib/interviews/thread';
 import { readThreads } from '../../jobs/thread/store';
 import { cachedThread } from '../../jobs/thread/load';
+import { formMoved, showsMoved } from '@/lib/sunrise/step-advance-view';
 
 export type { SunriseData };
 
@@ -36,7 +37,8 @@ export function loadSunrise(now = new Date()): SunriseData {
   ])];
   const forms: Record<string, FormSpec> = {};
   // The steps of adopted job threads: their chats and coding sessions are kept under the job's workspace id.
-  const adopted = Object.entries(readThreads()).filter(([, record]) => !!record.adoptedAt);
+  const threadRecords = readThreads();
+  const adopted = Object.entries(threadRecords).filter(([, record]) => !!record.adoptedAt);
   const threads: Record<string, string> = {};
   for (const [listingId, record] of adopted) for (const step of record.steps ?? []) threads[step] = jobThreadId(listingId);
   const chatsOf = (taskId: string) => threads[taskId] ?? taskId;
@@ -59,6 +61,20 @@ export function loadSunrise(now = new Date()): SunriseData {
     const glance = skyChats(chatsGlance(shows ? chats[id] : undefined), shows ? code[id] : undefined, now.getTime());
     const talk = shows ? skyTalk(chatsTalk(chats[id]), code[id], now.getTime()) : null;
     forms[taskId] = { ...formSpecFor(brief, readBlocks(works[taskId]?.body)), ...(glance.count > 0 ? { chats: glance } : {}), ...(talk ? { talk } : {}) };
+  }
+  // A step OpenClaw or an employer's email just made, moving its job on, says so on its form, with its Undo, until
+  // it starts (lib/sunrise/step-advance-view.ts). It is on the sky, so it is still open and the move can be taken back.
+  for (const [listingId, record] of Object.entries(threadRecords)) {
+    const last = record.lastAdvance;
+    if (!last?.nextTaskId || !forms[last.nextTaskId]) continue;
+    const start = last.next?.dueTimeStart;
+    const move = {
+      at: last.at, by: last.by, proof: last.proof, doneTaskId: last.doneTaskId, doneText: last.doneText, doneAt: last.doneAt,
+      nextTaskId: last.nextTaskId, ...(last.nextDueDate ? { nextDueDate: last.nextDueDate } : {}),
+      ...(start ? { nextDueTime: last.next?.dueTimeEnd ? `${start}–${last.next.dueTimeEnd}` : start } : {}), undoable: true,
+    };
+    const moved = showsMoved(move, now.getTime()) ? formMoved(listingId, move) : null;
+    if (moved) forms[last.nextTaskId] = { ...forms[last.nextTaskId], moved };
   }
   // A job with no open step on the sky has no form to carry its chats: one waiting on him is listed in OpenClaw's tray.
   const threadChats: NonNullable<SunriseData['threadChats']> = [];

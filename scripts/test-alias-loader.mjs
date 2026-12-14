@@ -32,7 +32,9 @@ export async function resolve(specifier, context, nextResolve) {
   try {
     return await nextResolve(specifier, context);
   } catch (error) {
-    if (error?.code !== 'ERR_MODULE_NOT_FOUND') {
+    // A module beside a folder of the same name (thread/advance.ts and its routes in thread/advance/) is the file,
+    // as TypeScript and Next resolve it; Node refuses the folder instead.
+    if (error?.code !== 'ERR_MODULE_NOT_FOUND' && error?.code !== 'ERR_UNSUPPORTED_DIR_IMPORT') {
       throw error;
     }
     if (specifier.startsWith('./') || specifier.startsWith('../')) {

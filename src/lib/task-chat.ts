@@ -454,8 +454,19 @@ function progressRule(taskId: string): string[] {
     '"waitingOn" is only for someone outside. When it is Adamya you are waiting on (his approval, answer or decision), say so in "next" instead ("Next: Adamya confirms the 3 lenses") and leave "waitingOn" out.',
     'When his own part is finished and only that wait is left (he submitted, sent or booked what was his to do), add "partDone": true to the call that sets "waitingOn": the task then shows as waiting on them, not as something for him to do. Leave it out while anything is still his to do now.',
     // A job's thread names which of its steps it was; a task is its own step.
-    `When he tells you a dated thing took place (the interview was held, the exam was sat, the form went in), add "happened": ${taskId.startsWith('job-') ? '{"taskId": "<the id of the step that took place, from the steps listed below>", "at": "<when it ended, ISO time with offset>"}' : '{"at": "<when it ended, ISO time with offset>"}'} to that same call. You never mark a task done yourself: the Journal asks him to confirm it, and once only a wait is left it stops counting the date as overdue.`,
-    'Tell him the Journal will ask him to confirm only when the answer to that call has a non-null "data.asked" (the question he will see); when it is null nothing was asked, and when the call fails, say so and send what its error asks for.',
+    `When he tells you a dated thing took place (the interview was held, the exam was sat, the form went in), add "happened": ${taskId.startsWith('job-') ? '{"taskId": "<the id of the step that took place, from the steps listed below>", "at": "<when it ended, ISO time with offset>"}' : '{"at": "<when it ended, ISO time with offset>"}'} to that same call. ${taskId.startsWith('job-') ? 'Without proof you never mark a step done yourself' : 'You never mark a task done yourself'}: the Journal asks him to confirm it, and once only a wait is left it stops counting the date as overdue.`,
+    ...(taskId.startsWith('job-') ? jobStepRule() : []),
+    `Tell him the Journal will ask him to confirm only when the answer to that call has a non-null "data.asked" (the question he will see); when it is null nothing was asked${taskId.startsWith('job-') ? '. A non-null "data.advanced" means the step is marked done ("nextTaskId" is the next step it made): tell him so' : ''}, and when the call fails, say so and send what its error asks for.`,
+  ];
+}
+
+/** A job's steps: one finished with proof is marked done at once, and the next dated step becomes a task. */
+function jobStepRule(): string[] {
+  const stepDone = JSON.stringify({ taskId: '<the id of the step that is finished>', at: '<when it ended, ISO time with offset>', proof: '<what shows it, one line: the confirmation email and its subject, or the confirmation page>' });
+  const nextStep = JSON.stringify({ text: '<the next step, e.g. Attend Oracle pre-screen>', dueDate: 'YYYY-MM-DD', dueTimeStart: 'HH:MM', dueTimeEnd: 'HH:MM' });
+  return [
+    `When a step of this job is finished and you can name the proof (the employer’s confirmation email, a confirmation page), add "stepDone": ${stepDone} to that same call instead of "happened": the Journal marks that step done at once, without asking him.`,
+    `When the next step has a date (the interview he booked, the deadline he was given), also add "nextStep": ${nextStep} (New York time; leave out a time you do not know). It becomes a task of his with that date and time. Send it with "stepDone", or with "happened" when you have no proof: then he is asked, and his yes makes the next step too.`,
   ];
 }
 

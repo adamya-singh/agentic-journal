@@ -64,7 +64,8 @@ export function recordAssessmentCompletions(taskId?: string): number {
 
 /**
  * The OA task was un-completed: the milestone its completion recorded goes too. Milestones recorded
- * by hand stay, and so does one that has since been corrected. Returns how many were removed.
+ * by hand stay, and so does one that has since been corrected. A meeting step's "interview scheduled"
+ * milestone stays: reopening the step does not unbook it. Returns how many were removed.
  */
 export function withdrawAssessmentCompletion(taskId: string): number {
   if (!namedInApplications(taskId)) return 0;
@@ -73,7 +74,7 @@ export function withdrawAssessmentCompletion(taskId: string): number {
     let removed = 0;
     for (const [listingId, list] of Object.entries(data.milestones)) {
       const kept = list.filter((m) =>
-        !(m.source === 'task' && m.taskId === taskId && !list.some((n) => n.supersedes === m.id)));
+        !(m.source === 'task' && m.taskId === taskId && m.kind !== 'interview-scheduled' && !list.some((n) => n.supersedes === m.id)));
       removed += list.length - kept.length;
       data.milestones[listingId] = kept;
     }

@@ -6,7 +6,7 @@
 // its own. The chip that opens it (engine.ts) counts what waits on him.
 import React from 'react';
 import type { NeedsYouItem, TaskWorkStatus } from '@/lib/task-work';
-import type { DoneReceipt } from '@/app/api/tasks/done-at/apply';
+import { stepUndoOf, type StepUndo } from '@/lib/sunrise/step-advance-view';
 import type { SunriseData } from '@/lib/sunrise/data';
 import { TaskWorkItem, type TaskWorkSend } from './TaskWorkStrip';
 import type { WorkerChip } from './engine';
@@ -173,12 +173,13 @@ const ASK_SHOWN = 8;
 /**
  * The tray's body. `onOpenTask` opens a task on its brief, where its own strip and Done are (a job's thread opens
  * as the job's workspace). An item is answered in place; the list is read again after every answer. A step of a
- * job that happened is marked done by the answer itself, and `onStepDone` offers its undo. `threadChats` are the
+ * job that happened is marked done by the answer itself (and, when OpenClaw named the next step, that step made), and
+ * `onStepDone` offers its undo, through the route that takes back what the yes did. `threadChats` are the
  * jobs with a chat waiting on him and no open step on the sky to show it; `onOpenChats` opens one on its chats.
  */
 export function OpenClawTray({ worker, onOpenTask, onStepDone, threadChats = [], onOpenChats }: {
   worker: WorkerOverviewState; onOpenTask: (taskId: string) => void;
-  onStepDone?: (receipt: DoneReceipt) => void;
+  onStepDone?: (undo: StepUndo) => void;
   threadChats?: NonNullable<SunriseData['threadChats']>;
   onOpenChats?: (taskId: string) => void;
 }) {
@@ -231,8 +232,8 @@ export function OpenClawTray({ worker, onOpenTask, onStepDone, threadChats = [],
       counts: was.counts && { ...was.counts, pendingItems: Math.max(0, (was.counts.pendingItems ?? 1) - 1) },
     });
     setSaid({ taskId, text: words });
-    const receipt = json.data?.receipt as DoneReceipt | undefined;
-    if (item.step && receipt) onStepDone?.(receipt);
+    const undo = item.step ? stepUndoOf(taskId, json.data, item.step.next?.text) : null;
+    if (undo) onStepDone?.(undo);
     await load();
     return null;
   };

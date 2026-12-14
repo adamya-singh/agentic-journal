@@ -97,6 +97,41 @@ export interface ThreadRound {
 /** What OpenClaw's work record says the job waits on (lib/task-work.ts), when it waits. */
 export interface ThreadWaiting { on: string; since: string; checkAfter: string }
 
+/** The next dated step of a job, as OpenClaw, an email or Adamya names it (app/api/jobs/thread/advance.ts). */
+export interface JobNextStep {
+  text: string;
+  /** YYYY-MM-DD, a New York day. */
+  dueDate: string;
+  /** HH:MM, New York time. */
+  dueTimeStart?: string;
+  dueTimeEnd?: string;
+  kind?: JobStepTask['kind'];
+}
+
+/** Who moved a job from one step to the next. */
+export type AdvanceBy = 'openclaw' | 'email' | 'adamya';
+
+/**
+ * The last time a job moved on: a step finished (with what shows it) and, when it was named, the next one made.
+ * `undoable`: the move can still be taken back (POST /api/jobs/thread/advance/undo); not once the next step is done.
+ */
+export interface ThreadAdvance {
+  at: string;
+  by: AdvanceBy;
+  /** One line: what shows the step is finished (the confirmation email's subject, a confirmation page). */
+  proof: string;
+  doneTaskId: string;
+  doneText: string;
+  /** When the finished step ended, as its task records it. */
+  doneAt: string;
+  nextTaskId?: string;
+  nextText?: string;
+  nextDueDate?: string;
+  /** "11:00" or "11:00–11:30". */
+  nextDueTime?: string;
+  undoable: boolean;
+}
+
 export interface JobThreadView {
   /** "job-<listingId>". */
   id: string;
@@ -121,6 +156,8 @@ export interface JobThreadView {
   progress: ThreadProgress;
   waiting?: ThreadWaiting;
   notes: { id: string; title: string; kind: NoteKind; round: string; date: string }[];
+  /** The last move from one step to the next, for the workspace to show and undo. */
+  lastAdvance?: ThreadAdvance;
 }
 
 const NEW_YORK_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -155,7 +192,7 @@ function roundOfStep(
 export function buildThread(input: {
   process: ProcessView;
   application: Pick<JobApplicationRecord, 'listingId' | 'employerStage' | 'employerUpdates' | 'stepTasks' | 'assessmentTask' | 'interviewTask'>;
-  stored?: { adoptedAt?: string; progress?: string };
+  stored?: { adoptedAt?: string; progress?: string; lastAdvance?: Omit<ThreadAdvance, 'undoable' | 'nextDueTime'> & { next?: JobNextStep; receipt?: unknown } };
   /** The list each open task is on. */
   listTypes?: Record<string, ListType>;
   waiting?: ThreadWaiting;
@@ -209,5 +246,23 @@ export function buildThread(input: {
     progress: parseProgress(stored?.progress),
     ...(input.waiting ? { waiting: input.waiting } : {}),
     notes: process.notes.filter((note) => !note.draft).map((note) => ({ id: note.id, title: note.title, kind: note.kind, round: note.round, date: note.date })),
+    ...(stored?.lastAdvance ? { lastAdvance: advanceView(stored.lastAdvance, steps) } : {}),
+  };
+}
+
+/** The stored move as the workspace shows it. Once the next step is done, the move is no longer taken back. */
+function advanceView(
+  stored: Omit<ThreadAdvance, 'undoable' | 'nextDueTime'> & { next?: JobNextStep; receipt?: unknown },
+  steps: ThreadStep[],
+): ThreadAdvance {
+  const { at, by, proof, doneTaskId, doneText, doneAt, nextTaskId, nextText, nextDueDate, next } = stored;
+  const start = next?.dueTimeStart;
+  const nextDueTime = start ? (next?.dueTimeEnd ? `${start}–${next.dueTimeEnd}` : start) : undefined;
+  const nextDone = !!nextTaskId && steps.some((step) => step.taskId === nextTaskId && !step.open);
+  return {
+    at, by, proof, doneTaskId, doneText, doneAt,
+    ...(nextTaskId ? { nextTaskId } : {}), ...(nextText ? { nextText } : {}),
+    ...(nextDueDate ? { nextDueDate } : {}), ...(nextDueTime ? { nextDueTime } : {}),
+    undoable: (!!stored.receipt || !!nextTaskId) && !nextDone,
   };
 }

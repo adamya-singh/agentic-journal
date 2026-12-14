@@ -42,9 +42,9 @@ import { useCodeSessions } from './code-sessions/useCodeSessions';
 import { codeLinkOf } from '@/lib/code-sessions-ui';
 import { TASK_WORK_CSS, TaskWorkStrip, useTaskWork } from './TaskWorkStrip';
 import type { ThreadStep } from '@/lib/interviews/thread';
-import type { DoneReceipt } from '@/app/api/tasks/done-at/apply';
+import type { StepUndo } from '@/lib/sunrise/step-advance-view';
 import { stageChip, stepLabel, stepSheetId, type ThreadWait } from '@/lib/sunrise/job-thread-view';
-import { JOB_THREAD_CSS, StepHead, ThreadOverview, ThreadRail, useJobThread } from './JobThread';
+import { JOB_THREAD_CSS, shownMove, StepHead, ThreadOverview, ThreadRail, useJobThread, type MoveLine } from './JobThread';
 import { PROJECT_RAIL_CSS, ProjectRail } from './ProjectRail';
 import { sameStep, workChecklist } from '@/lib/task-standing';
 
@@ -1198,8 +1198,10 @@ function FileTab({ taskId, work, blockId, sync, onWork, page, onPage, onAsk, onA
  * and Let go), then its work. An open step's work is his to change and saves to the step itself; a finished step's
  * is kept as it was, to read.
  */
-function StepSheet({ step, narrow, focusJump, busy, onDone, onLetGo, land }: {
+function StepSheet({ step, narrow, focusJump, busy, onDone, onLetGo, land, moved }: {
   step: ThreadStep; narrow: boolean; focusJump: boolean; busy: boolean; onDone: () => void; onLetGo: () => void; land?: string;
+  /** This step is the one the job's last move made: the line that says so. */
+  moved?: MoveLine | null;
 }) {
   const id = step.taskId, open = step.open;
   const [work, setWork] = React.useState<ResolvedWork | null | undefined>(undefined);
@@ -1241,7 +1243,7 @@ function StepSheet({ step, narrow, focusJump, busy, onDone, onLetGo, land }: {
   };
   return (
     <div className="srp-col">
-      <StepHead step={step} busy={busy} onDone={onDone} onLetGo={onLetGo} />
+      <StepHead step={step} busy={busy} onDone={onDone} onLetGo={onLetGo} moved={moved} />
       {work && blocks > 0 ? (open
         ? <WorkCard key={workKey(work)} taskId={id} work={work} next="" focusJump={focusJump && !again} narrow={narrow} quiet={false} again={again} sync={sync} onWork={setWork} land={land} />
         : (
@@ -1843,14 +1845,20 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
   }, [jobMode, step]);
   // A job's tabs of its own: the Overview first, then (after its Work tab) one per step, each badged "task", green when done.
   const [stepBusy, setStepBusy] = React.useState<string | null>(null);
+  // The job's last move, made by OpenClaw or an employer's email: a line on the Overview and on the step it made,
+  // with its Undo (the step before opens again and this one goes).
+  const [undoingMove, setUndoingMove] = React.useState(false);
+  const move = shownMove(thread);
+  const moved: MoveLine | null = move && jobMode ? { move, busy: undoingMove, onUndo: () => void undoMove() } : null;
   const jobSheets: PaneSheet[] | undefined = !jobMode ? undefined : [
-    { id: 'overview', label: 'Overview', tag: 'job', node: <ThreadOverview thread={job.thread} waiting={waiting} onAsk={() => askAbout()} onStep={(id) => setSheetId(stepSheetId(id))} /> },
+    { id: 'overview', label: 'Overview', tag: 'job', node: <ThreadOverview thread={job.thread} waiting={waiting} onAsk={() => askAbout()} onStep={(id) => setSheetId(stepSheetId(id))} moved={moved} /> },
     ...(thread?.steps ?? []).map((one): PaneSheet => {
       const label = stepLabel(one, thread?.rounds ?? []);
       return {
         id: stepSheetId(one.taskId), label, tag: 'task', ok: !one.open, late: true, title: one.text,
         about: { kind: 'work', label, step: one.taskId },
         node: <StepSheet key={`${one.taskId}|${one.open}`} step={one} narrow={surfaceWidth < 820} focusJump={cols > 1} busy={stepBusy === one.taskId} land={one.taskId === step ? startStep : undefined}
+          moved={moved && move?.nextTaskId === one.taskId ? moved : null}
           onDone={() => void stepDone(one, label)} onLetGo={() => onLetGo({ id: one.taskId, listType: one.listType ?? 'have-to-do', short: label, title: one.text, stay: true })} />,
       };
     }),
@@ -2128,11 +2136,28 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
     onChanged();
     void job.reload();
   };
-  // His yes to "it happened" marked a step done at the time it ended (the Journal did it): the usual undo is offered.
-  const stepUndo = (receipt: DoneReceipt) => {
-    const one = thread?.steps.find((each) => each.taskId === receipt.taskId);
-    onUndo(`Done: ${one && thread ? stepLabel(one, thread.rounds) : 'the step'}.`, () => post('/api/tasks/done-at/undo', receipt));
+  // His yes to "it happened" marked a step done at the time it ended (the Journal did it), and made the next step
+  // when OpenClaw named one: the undo takes back what the yes did, through its own route. A refusal is said here.
+  const stepUndo = (undo: StepUndo) => {
+    const one = thread?.steps.find((each) => each.taskId === undo.doneTaskId);
+    const said = one && thread ? undo.said.replace(/^Done: the step\./, `Done: ${stepLabel(one, thread.rounds)}.`) : undo.said;
+    onUndo(said, async () => {
+      const json = await post(undo.url, undo.body).catch(() => null);
+      if (!json?.success) setError(json?.error || 'Undo did not go through. Try again.');
+      void job.reload();
+    });
     onChanged();
+    void job.reload();
+  };
+  // The Undo on the job's last move (OpenClaw's or an email's): 404 when there is none, 409 once its next step is done.
+  const undoMove = async () => {
+    const listingId = taskId.slice('job-'.length);
+    setUndoingMove(true);
+    setError(null);
+    const json = await post('/api/jobs/thread/advance/undo', { listingId }).catch(() => null);
+    setUndoingMove(false);
+    if (!json?.success) setError(json?.error || 'Undo did not go through. Try again.');
+    else onChanged();
     void job.reload();
   };
   // A related task in the brief that is a step of this job shows as its tab here.
