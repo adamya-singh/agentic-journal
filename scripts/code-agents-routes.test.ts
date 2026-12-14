@@ -188,3 +188,30 @@ test('the stream sends what happens, as server-sent events', async () => {
   assert.ok(!text2.includes('Found it.'));
   again.abort();
 });
+
+test('a session in the list of chats can be pinned, taken off the task with Undo, and not taken off while it works', async () => {
+  const { mutateCodeSessions, readCodeSessions } = await import('../src/lib/code-agents/store');
+  const link = (id: string, extra: object = {}) => ({ id, agent: 'claude-code', host: 'laptop', cwd: workspace, sessionId: `s-${id}`, title: `Session ${id}`, picks: { model: null, effort: null, mode: 'auto-edit' }, createdAt: new Date().toISOString(), touchedAt: new Date().toISOString(), seenAt: null, lastState: 'idle', lastLine: '', ...extra });
+  mutateCodeSessions((all) => { all[TASK] = [...(all[TASK] ?? []), link('pinme') as never, link('busy', { lastState: 'working', workingSince: new Date().toISOString() }) as never]; });
+  const listed = async () => (await json(await get(`id=${TASK}`))).body.data.sessions.map((s: { id: string }) => s.id);
+  // A session that is working stays on the task.
+  const busy = await json(await post({ action: 'remove', taskId: TASK, session: 'busy' }));
+  assert.equal(busy.status, 409);
+  assert.match(busy.body.error, /working/);
+  assert.ok(!readCodeSessions(TASK).find((l) => l.id === 'busy')!.removedAt);
+
+  assert.equal((await post({ action: 'pin', taskId: TASK, session: 'pinme', pinned: true }, {})).status, 403);
+  const pinned = await json(await post({ action: 'pin', taskId: TASK, session: 'pinme', pinned: true }));
+  assert.equal(pinned.status, 200);
+  assert.ok(pinned.body.data.pinnedAt);
+  // Taken off the task: gone from the list at once, back with Undo; the agent's session is not asked anything.
+  assert.equal((await post({ action: 'remove', taskId: TASK, session: 'pinme' })).status, 200);
+  assert.ok(!(await listed()).includes('pinme'));
+  assert.equal((await post({ action: 'restore', taskId: TASK, session: 'pinme' })).status, 200);
+  assert.ok((await listed()).includes('pinme'));
+  // Once Undo has passed, the link goes for good.
+  await post({ action: 'remove', taskId: TASK, session: 'pinme' });
+  mutateCodeSessions((all) => { all[TASK].find((l) => l.id === 'pinme')!.removedAt = new Date(Date.now() - 60_000).toISOString(); });
+  await listed();
+  assert.ok(!readCodeSessions(TASK).some((l) => l.id === 'pinme'));
+});

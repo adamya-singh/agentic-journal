@@ -30,6 +30,18 @@ export function readChatRunsFile(sessionKey: string): ChatRun[] {
   return readRunsFile(sessionKey).runs;
 }
 
+/** Puts these turns in place of what is kept for the session (a rewind cut some, or its Undo put them back). */
+export function replaceChatRuns(sessionKey: string, runs: ChatRun[]): void {
+  const held = readRunsFile(sessionKey);
+  if (JSON.stringify(held.runs) === JSON.stringify(runs)) return;
+  writeRunsFile(sessionKey, runs, held.whole);
+}
+
+/** Forgets what is kept for a session (its chat was deleted). */
+export function removeChatRuns(sessionKey: string): void {
+  try { fs.unlinkSync(fileOf(sessionKey)); } catch { /* none kept */ }
+}
+
 /** The session's history was once read back to its start, so nothing older is left to fetch. */
 export function chatRunsWhole(sessionKey: string): boolean {
   return readRunsFile(sessionKey).whole;

@@ -10,7 +10,8 @@ import {
   AGENT_KINDS, APPROVAL_DECISIONS, DEFAULT_PICKS, PERMISSION_MODES,
   type AgentKind, type AgentStatus, type DeviceStatus, type ModelEntry, type OwnSettings, type QuestionAnswers, type SessionPicks,
 } from '@/lib/code-agents/protocol';
-import { readCodeSessions, readTaskPlace, setTaskPlace } from '@/lib/code-agents/store';
+import { changeCodeSession, dropRemovedCodeSessions, readCodeSessions, readTaskPlace, setTaskPlace } from '@/lib/code-agents/store';
+import { CHAT_DELETE_UNDO_MS } from '@/lib/task-chat';
 import { fromThisAppStrict } from '@/lib/same-origin';
 import { loadTaskBrief } from '../brief/build';
 
@@ -72,6 +73,10 @@ const BodySchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('adopt'), taskId, agent, sessionId: z.string().min(1).max(200), host: z.string().min(1).max(40).optional(), picks: PicksSchema.optional(), confirmFull }),
   z.object({ action: z.literal('rename'), taskId, session, title: z.string().trim().min(1).max(120) }),
   z.object({ action: z.literal('archive'), taskId, session }),
+  // The task's list of chats: pinned on top, or taken off the task (the Journal's link only; Undo while it lasts).
+  z.object({ action: z.literal('pin'), taskId, session, pinned: z.boolean() }),
+  z.object({ action: z.literal('remove'), taskId, session }),
+  z.object({ action: z.literal('restore'), taskId, session }),
   z.object({ action: z.literal('picks'), taskId, session, picks: PicksSchema, confirmFull }),
   z.object({ action: z.literal('seen'), taskId, session }),
   z.object({ action: z.literal('place'), taskId, place: PlaceSchema }),
@@ -198,6 +203,7 @@ export async function GET(request: NextRequest) {
       return ok({ agents, device: status });
     }
     // The list answers at once; each agent's status (which can take seconds) is read on its own, with &agents.
+    dropRemovedCodeSessions(id, CHAT_DELETE_UNDO_MS);
     refreshTask(id);
     const place = readTaskPlace(id);
     return ok({ sessions: sessionSummaries(id), place: place ?? defaultPlace(), places: placesFor(place), devices: listDevices() });
@@ -223,6 +229,10 @@ export async function GET(request: NextRequest) {
  * { action: 'adopt', taskId, agent, sessionId, host?, picks? }   attach one of the agent's own sessions → the link
  * { action: 'rename', taskId, session, title }               renamed in the agent too → the link
  * { action: 'archive', taskId, session }                     archived in the agent, off the task's list
+ * { action: 'pin', taskId, session, pinned }                 pinned to the top of the task's chats, or not → the link
+ * { action: 'remove', taskId, session }                      off the task's chats (409 while it works); the session
+ *                                                            stays with its agent; the link goes once Undo has passed
+ * { action: 'restore', taskId, session }                     Undo of remove, while it lasts → the link
  * { action: 'picks', taskId, session, picks }                model, effort, permission mode for its next turns → the link
  * { action: 'seen', taskId, session }                        he has it open → the link
  * { action: 'place', taskId, place }                         where the task's new sessions run → the place
@@ -312,6 +322,21 @@ export async function POST(request: NextRequest) {
       case 'archive':
         await archiveSession(link.id);
         return ok(null);
+      case 'pin':
+      case 'remove':
+      case 'restore': {
+        const working = sessionSummaries(body.taskId).find((s) => s.id === link.id)?.state === 'working';
+        if (body.action === 'remove' && working) return fail(409, 'This session is working. Stop it, or wait for it, before you delete it.');
+        if (body.action === 'restore' && (!link.removedAt || Date.now() - Date.parse(link.removedAt) > CHAT_DELETE_UNDO_MS)) return fail(409, 'That session was already taken off this task.');
+        if (body.action !== 'restore' && link.removedAt) return fail(404, 'That session is gone.');
+        const at = new Date().toISOString();
+        changeCodeSession(link.id, (l) => {
+          if (body.action === 'pin') { if (body.pinned) l.pinnedAt ??= at; else delete l.pinnedAt; }
+          else if (body.action === 'remove') l.removedAt = at;
+          else delete l.removedAt;
+        });
+        return ok(linkOf(body.taskId, link.id));
+      }
       case 'picks': {
         if (fullRefused(body.picks, body.confirmFull, link.picks)) return fail(400, FULL_UNCONFIRMED);
         const wrong = await checkPicks(link.agent, link.host, body.picks);

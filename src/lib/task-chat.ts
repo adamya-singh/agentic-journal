@@ -49,7 +49,18 @@ export interface TaskChatThread {
   thinkingSet?: string;          // the thinking effort it last picked there; absent when it picked none
   mergedFrom?: string;           // the title of the task this chat was in, before that task was merged into this one
   about: ChatSurfaceRef | null;  // the surface it was started from
+  titleSet?: true;               // he named it: no title made from a message replaces his
+  pinnedAt?: string;             // he pinned it: it sits under Pinned, in the order he pinned them
+  deletedAt?: string;            // he deleted it: off every list at once, and gone for good once Undo has passed
+  rewound?: ChatRewound;         // the last rewind, while it can still be undone (until his next message here)
 }
+
+/** A rewind of this chat that can still be undone: the line the chat shows under its last message. */
+export interface ChatRewound { id: string; at: string; words: string }
+
+/** How long a deleted chat can be brought back before its records are removed. */
+export const CHAT_DELETE_UNDO_MS = 8000;
+export const CHAT_TITLE_MAX = 80;
 
 /** working: a turn is out. waiting: OpenClaw answered and he has not looked since. idle: nothing is owed either way. */
 export type ChatState = 'working' | 'waiting' | 'idle';
@@ -68,6 +79,7 @@ export interface ChatThreadSummary {
   createdAt: string;
   updatedAt: string;
   mergedFrom?: string;           // the task this chat was in before that task was merged into this one
+  pinnedAt?: string;             // pinned by him: the picker shows it under Pinned
   doing?: string;                // while it works: the step OpenClaw is on, in words (lib/chat-steps.ts)
   step?: number;                 // and how many tool calls it has made in this turn
 }
@@ -82,6 +94,7 @@ export interface ChatThreadView extends Omit<ChatThreadSummary, 'last' | 'lastRo
   error: string | null;
   timedOut?: true;               // the last turn was stopped at the time limit: its work is kept, and it can be continued
   outside?: 'unreachable';       // what was said in the session outside the Journal could not be read just now
+  rewound?: ChatRewound;         // the last rewind, while Undo is still offered
 }
 
 /** What a task's form says about its chats: how many there are and whether one waits on him. */
@@ -208,6 +221,7 @@ export function chatSummary(thread: TaskChatThread): ChatThreadSummary {
     count: thread.messages.length, state: chatState(thread), about: thread.about,
     ask: asked ? clip(messageWords(asked), ASK_MAX) : '', askAbout: asked?.about ?? null, sessionKey: thread.sessionKey,
     ...(thread.mergedFrom ? { mergedFrom: thread.mergedFrom } : {}),
+    ...(thread.pinnedAt ? { pinnedAt: thread.pinnedAt } : {}),
     createdAt: thread.createdAt, updatedAt: thread.updatedAt,
   };
 }
@@ -217,20 +231,24 @@ export function chatView(thread: TaskChatThread): ChatThreadView {
   return {
     id, title, sessionKey, messages, about, createdAt, updatedAt, state: chatState(thread), pending: !!thread.pendingSince, error: thread.error,
     ...(chatTimedOut(thread.error) && !thread.pendingSince ? { timedOut: true as const } : {}),
+    ...(thread.rewound ? { rewound: thread.rewound } : {}),
   };
 }
 
-/** A task's chats that have something in them, most recent first. */
+/** A task's chats that have something in them (or that he named), most recent first; a deleted one is not listed. */
 export function listChats(threads: TaskChatThread[] | undefined): TaskChatThread[] {
-  return (threads ?? []).filter((t) => t.messages.length > 0).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  return (threads ?? []).filter((t) => !t.deletedAt && (t.messages.length > 0 || t.titleSet || t.rewound)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
+
+/** The chat with this id, unless he deleted it. */
+export const liveChat = (threads: TaskChatThread[] | undefined, id: string) => (threads ?? []).find((t) => t.id === id && !t.deletedAt);
 
 /**
  * The chat a bare "send" goes to: the one he touched last, empty or not. A reply that lands late in an older chat
  * does not make that chat the latest again.
  */
 export function latestChat(threads: TaskChatThread[] | undefined): TaskChatThread | undefined {
-  return (threads ?? []).reduce<TaskChatThread | undefined>((best, t) => (!best || t.touchedAt > best.touchedAt ? t : best), undefined);
+  return (threads ?? []).reduce<TaskChatThread | undefined>((best, t) => (t.deletedAt ? best : !best || t.touchedAt > best.touchedAt ? t : best), undefined);
 }
 
 /** What OpenClaw is doing about one surface of the workspace, as far as the chats say. */
@@ -296,6 +314,18 @@ function iso(value: unknown): string | null {
   return typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? value : null;
 }
 
+function readRewound(raw: unknown): ChatRewound | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  return typeof r.id === 'string' && /^[a-z0-9]{4,40}$/.test(r.id) && iso(r.at) && typeof r.words === 'string' ? { id: r.id, at: iso(r.at)!, words: r.words.slice(0, 600) } : null;
+}
+
+/** A title he typed, as it is kept: one line, trimmed, at most CHAT_TITLE_MAX characters; null when nothing is left. */
+export function chatTitleOf(typed: string): string | null {
+  const one = typed.replace(/\s+/g, ' ').trim();
+  return one ? one.slice(0, CHAT_TITLE_MAX).trimEnd() : null;
+}
+
 /** One stored thread read back carefully; fields a version-1 thread never had are filled from what it does have. */
 function readThread(raw: unknown, taskId: string, index: number): TaskChatThread | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -339,6 +369,10 @@ function readThread(raw: unknown, taskId: string, index: number): TaskChatThread
     ...(isThinkingLevel(r.thinkingSet) ? { thinkingSet: r.thinkingSet } : {}),
     ...(typeof r.mergedFrom === 'string' && r.mergedFrom.trim() ? { mergedFrom: r.mergedFrom.slice(0, 300) } : {}),
     about: parseSurfaceRef(r.about),
+    ...(r.titleSet === true ? { titleSet: true as const } : {}),
+    ...(iso(r.pinnedAt) ? { pinnedAt: iso(r.pinnedAt)! } : {}),
+    ...(iso(r.deletedAt) ? { deletedAt: iso(r.deletedAt)! } : {}),
+    ...(readRewound(r.rewound) ? { rewound: readRewound(r.rewound)! } : {}),
   };
 }
 
@@ -495,7 +529,7 @@ export function buildChatTurnMessage(input: { brief: TaskBrief | null; text: str
 // (`openclaw gateway call chat.history`) and merged in, marked as having come from outside.
 
 /** One line of the session's history that is chat: something he said, or something OpenClaw answered in words. */
-export interface OutsideMessage { role: 'you' | 'openclaw'; text: string; ms: number }
+export interface OutsideMessage { role: 'you' | 'openclaw'; text: string; ms: number; id?: string }
 export interface ChatHistory { messages: OutsideMessage[]; running: boolean }
 
 const MATCH_WINDOW_MS = 10 * 60_000;
@@ -528,7 +562,9 @@ export function readChatHistory(raw: unknown): ChatHistory | null {
     const ms = typeof timestamp === 'number' ? timestamp : typeof timestamp === 'string' ? Date.parse(timestamp) : NaN;
     const text = historyText(content);
     if (!Number.isFinite(ms) || text === '') continue;
-    messages.push({ role: role === 'user' ? 'you' : 'openclaw', text, ms });
+    const meta = (m as { __openclaw?: unknown }).__openclaw;
+    const id = meta && typeof meta === 'object' && typeof (meta as { id?: unknown }).id === 'string' ? (meta as { id: string }).id : undefined;
+    messages.push({ role: role === 'user' ? 'you' : 'openclaw', text, ms, ...(id ? { id } : {}) });
   }
   messages.sort((a, b) => a.ms - b.ms);
   // A run is in flight when inputs are queued for the session or it names runs that are active. An idle session
@@ -578,23 +614,13 @@ export function cutJournalTurn(sent: string): boolean {
 }
 
 /**
- * Merges the session's history into the thread. What the Journal already holds stays as it is (his words as he
- * typed them, the surface he was on); each of those is paired with its line in the history so it is not added
- * again, and only what the Journal does not have is added, marked `from: 'app'`. The whole thread is then in the
- * order things were said. Doing it again with the same history changes nothing. Returns whether anything changed.
- *
- * Pairing: a message read from the history earlier is found by its moment; one of his by the text he typed (the
- * history holds it wrapped, see typedTextOf), nearest in time; a reply by its text, or else as the answer of its
- * own turn (the history may hold it in pieces, with tool calls between). While a Journal turn is still out, the
- * answers after its question are left to that turn to record.
+ * Pairs the messages the Journal holds with the lines of the session's history (see mergeChatHistory): for each
+ * message, the index of its line or -1; which lines were taken; each message's moment in the history's time; and
+ * where his latest question sits.
  */
-export function mergeChatHistory(thread: TaskChatThread, history: ChatHistory, now: Date): boolean {
-  const lines = history.messages;
+export function pairChatHistory(held: TaskChatMessage[], lines: OutsideMessage[]): { hits: number[]; used: boolean[]; keys: number[]; lastAsked: number } {
   const used = lines.map(() => false);
-  // A cut-off Journal turn that was once taken for something said in the app is his own message a second time.
-  const held = thread.messages.filter((m) => !(m.from === 'app' && m.role === 'you' && cutJournalTurn(m.text)));
-  const dropped = held.length !== thread.messages.length;
-  if (dropped) thread.messages = held;
+  const hits: number[] = [];
   const keys: number[] = [];
   let lastAsked = -Infinity;       // where his latest question sits in the history's time
   held.forEach((m, index) => {
@@ -629,10 +655,32 @@ export function mergeChatHistory(thread: TaskChatThread, history: ChatHistory, n
       }
     }
     if (hit >= 0) used[hit] = true;
+    hits.push(hit);
     const key = Math.max(hit >= 0 ? lines[hit].ms : at, index > 0 ? keys[index - 1] : -Infinity);
     keys.push(key);
     if (m.role === 'you') lastAsked = key;
   });
+  return { hits, used, keys, lastAsked };
+}
+
+/**
+ * Merges the session's history into the thread. What the Journal already holds stays as it is (his words as he
+ * typed them, the surface he was on); each of those is paired with its line in the history so it is not added
+ * again, and only what the Journal does not have is added, marked `from: 'app'`. The whole thread is then in the
+ * order things were said. Doing it again with the same history changes nothing. Returns whether anything changed.
+ *
+ * Pairing: a message read from the history earlier is found by its moment; one of his by the text he typed (the
+ * history holds it wrapped, see typedTextOf), nearest in time; a reply by its text, or else as the answer of its
+ * own turn (the history may hold it in pieces, with tool calls between). While a Journal turn is still out, the
+ * answers after its question are left to that turn to record.
+ */
+export function mergeChatHistory(thread: TaskChatThread, history: ChatHistory, now: Date): boolean {
+  const lines = history.messages;
+  // A cut-off Journal turn that was once taken for something said in the app is his own message a second time.
+  const held = thread.messages.filter((m) => !(m.from === 'app' && m.role === 'you' && cutJournalTurn(m.text)));
+  const dropped = held.length !== thread.messages.length;
+  if (dropped) thread.messages = held;
+  const { used, keys, lastAsked } = pairChatHistory(held, lines);
   // A Journal turn that is still out records its own answer when it comes back.
   const owned = thread.pendingSince ? lastAsked - 1000 : Infinity;
   const added: { message: TaskChatMessage; key: number }[] = [];
@@ -653,7 +701,7 @@ export function mergeChatHistory(thread: TaskChatThread, history: ChatHistory, n
   // The turn was given up on ("never answered"), and here is its answer after all.
   if (thread.error && !thread.pendingSince && last.role === 'openclaw') thread.error = null;
   const first = thread.messages.find((m) => m.role === 'you');
-  if (thread.title === 'New chat' && first) thread.title = chatTitle(first.text, first.images?.length);
+  if (thread.title === 'New chat' && !thread.titleSet && first) thread.title = chatTitle(first.text, first.images?.length);
   return true;
 }
 
