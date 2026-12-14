@@ -20,7 +20,7 @@ import { liveDoing } from '@/lib/chat-steps';
 import { AttachImages, chatImagesCss, DraftImages, postChat, SentImages, useChatImages, type ChatImagesDraft } from '../chat-images/ChatImages';
 import { shortWhen, type RewindChoice, type RewindDone, type RewindPlanView } from '@/lib/chat-rewind';
 import { pickerGroups } from '@/lib/chat-picker';
-import { REWIND_CSS, RewindArrow, RewindCard, RewindDoneLine, type RewindFlow } from './ChatRewind';
+import { MessageActs, MessageMenu, REWIND_CSS, RewindCard, RewindDoneLine, type MenuAt, type RewindFlow } from './ChatRewind';
 import { DeletedLine, PICKER_CSS, PinMark, RenameField, RowTools } from './ChatPicker';
 
 export const CHATS_CSS = `
@@ -624,37 +624,37 @@ export function ChatComposer({ chats, about, oneLine, autoFocus, touch, onShowSu
  * One message of a chat. Drawn again only when it changed: the panel redraws on every key typed in the composer
  * and on every poll, and a long chat would otherwise parse all of its markdown each time.
  */
-const ChatMessage = React.memo(function ChatMessage({ message: m, index, hot, onRewind, onShowSurface }: {
-  message: ChatMessageView; index: number; hot: boolean;
-  /** Rewind to here, on his messages, while the chat can be rewound. */
+const ChatMessage = React.memo(function ChatMessage({ message: m, index, working, menuOn, onRewind, onMenu, onShowSurface }: {
+  message: ChatMessageView; index: number;
+  /** The chat is working: Rewind shows why it cannot be pressed. */
+  working: boolean;
+  /** The right-click menu is open on this message. */
+  menuOn: boolean;
+  /** Rewind to here and the right-click menu, on his messages. */
   onRewind?: (index: number) => void;
+  onMenu?: (e: React.MouseEvent<HTMLDivElement>, index: number) => void;
   onShowSurface: (about: ChatSurfaceRef) => void;
 }) {
+  const mine = m.role === 'you';
   return (
     <>
-      <span className={`srk-who ${m.role}${onRewind ? ' rw-has' : ''}${hot ? ' rw-hot' : ''}`} data-mi={index}>
-        {m.role === 'you' ? 'You' : 'OpenClaw'}{m.from === 'app' && <em title="Said in this OpenClaw session outside the Journal"> · in the OpenClaw app</em>}
-        {onRewind && (
-          <span className="srk-rwact">
-            <span>{shortWhen(m.at)}</span>
-            <button type="button" className="srk-rwbtn" title="Take the chat back to before this message; your words come back to change and send again" onClick={(e) => { e.stopPropagation(); onRewind(index); }}>
-              <RewindArrow />Rewind to here
-            </button>
-          </span>
+      <div className={`srk-msg ${m.role}${menuOn ? ' menu-on' : ''}`} data-mi={index} onContextMenu={onMenu ? (e) => onMenu(e, index) : undefined}>
+        <span className={`srk-who ${m.role}`}>{mine ? 'You' : 'OpenClaw'}{m.from === 'app' && <em title="Said in this OpenClaw session outside the Journal"> · in the OpenClaw app</em>}</span>
+        {m.work && !m.work.unanswered && <DoneWork work={m.work} />}
+        {mine && <SentImages names={m.images} />}
+        {(m.role === 'openclaw' || m.text || !m.images?.length) && (
+          <div className={`srk-m ${m.role}`}>
+            {m.role === 'openclaw' ? <Markdown math="guarded">{m.text}</Markdown> : m.text}
+          </div>
         )}
-      </span>
-      {m.work && !m.work.unanswered && <DoneWork work={m.work} />}
-      {m.role === 'you' && <SentImages names={m.images} />}
-      {(m.role === 'openclaw' || m.text || !m.images?.length) && (
-        <div className={`srk-m ${m.role}`}>
-          {m.role === 'openclaw' ? <Markdown math="guarded">{m.text}</Markdown> : m.text}
-        </div>
-      )}
-      {m.about && <AboutChip about={m.about} onShow={onShowSurface} said />}
+        {m.about && <AboutChip about={m.about} onShow={onShowSurface} said />}
+        {(m.text || onRewind) && <MessageActs text={m.text} when={mine ? shortWhen(m.at) : undefined} working={working} onRewind={onRewind ? () => onRewind(index) : undefined} />}
+      </div>
       {m.work?.unanswered && <><span className="srk-who openclaw">OpenClaw</span><DoneWork work={m.work} /></>}
     </>
   );
-}, (was, now) => was.onShowSurface === now.onShowSurface && was.index === now.index && was.hot === now.hot && was.onRewind === now.onRewind
+}, (was, now) => was.onShowSurface === now.onShowSurface && was.index === now.index && was.working === now.working && was.menuOn === now.menuOn
+  && was.onRewind === now.onRewind && was.onMenu === now.onMenu
   && was.message.role === now.message.role && was.message.text === now.message.text
   && was.message.at === now.message.at && was.message.about?.kind === now.message.about?.kind && was.message.about?.label === now.message.about?.label
   && was.message.about?.url === now.message.about?.url && was.message.about?.block === now.message.about?.block && was.message.about?.page === now.message.about?.page
@@ -730,24 +730,19 @@ export function ChatsPanel({ chats, code, about, autoFocus, phone, onShowSurface
       .finally(() => code.refresh());
   };
 
-  // ---- Rewinding: which of his messages is pointed at (a tap on a phone), and the cut kept in view.
-  const [hot, setHot] = React.useState<number | null>(null);
+  // ---- Rewinding: the right-click menu on one of his messages, and the cut kept in view.
   const rewinding = chats.rewind;
-  const mineAt = (target: EventTarget | null): number | null => {
-    const log = logRef.current;
-    let el = target instanceof Element ? target : null;
-    while (el && el.parentElement !== log) el = el.parentElement;
-    // The message an element of the log belongs to: the nearest "You" / "OpenClaw" line at or above it.
-    for (let at = el; at; at = at.previousElementSibling) {
-      const mi = at.getAttribute('data-mi');
-      if (mi !== null) {
-        const i = Number(mi);
-        return thread?.messages[i]?.role === 'you' ? i : null;
-      }
-    }
-    return null;
-  };
-  React.useEffect(() => { setHot(null); }, [shown, rewinding]);
+  const srkRef = React.useRef<HTMLDivElement>(null);
+  const [menu, setMenu] = React.useState<MenuAt | null>(null);
+  React.useEffect(() => { setMenu(null); }, [shown, rewinding]);
+  const closeMenu = React.useCallback(() => setMenu(null), []);
+  const onMenu = React.useCallback((e: React.MouseEvent<HTMLDivElement>, index: number) => {
+    // Text he selected in the message keeps the browser's own menu (to copy or look it up).
+    const picked = window.getSelection();
+    if (picked && !picked.isCollapsed && picked.toString().trim() && (e.currentTarget.contains(picked.anchorNode) || e.currentTarget.contains(picked.focusNode))) return;
+    e.preventDefault();
+    setMenu({ x: e.clientX, y: e.clientY, index });
+  }, []);
   React.useEffect(() => {
     const log = logRef.current;
     const cut = log?.querySelector<HTMLElement>('.srk-rwcut');
@@ -838,7 +833,7 @@ export function ChatsPanel({ chats, code, about, autoFocus, phone, onShowSurface
   }
 
   return (
-    <div className="srk" role="region" aria-label={`A chat with OpenClaw about this ${subject}`}>
+    <div className="srk" role="region" aria-label={`A chat with OpenClaw about this ${subject}`} ref={srkRef}>
       <div className="srk-head">
         <button type="button" className="srk-back" onClick={chats.back}>‹ Chats</button>
         <span className="sp" />
@@ -856,10 +851,7 @@ export function ChatsPanel({ chats, code, about, autoFocus, phone, onShowSurface
           </span>
         )}
       </div>
-      <div className={`srk-log${rewinding ? ' rw-busy' : ''}`} ref={logRef} aria-live="polite"
-        onMouseOver={phone ? undefined : (e) => setHot(rewinding ? null : mineAt(e.target))}
-        onMouseLeave={phone ? undefined : () => setHot(null)}
-        onClick={phone ? (e) => { if (!rewinding) { const i = mineAt(e.target); setHot((was) => (i === was ? null : i)); } } : undefined}>
+      <div className={`srk-log${rewinding ? ' rw-busy' : ''}`} ref={logRef} aria-live="polite">
         {chats.current === 'new' && (
           <div className="srk-empty">
             <p>A new chat is its own OpenClaw session. It {told}.</p>
@@ -875,7 +867,8 @@ export function ChatsPanel({ chats, code, about, autoFocus, phone, onShowSurface
                 <span>{rewinding.choice === 'work' ? 'The workspace goes back to here' : 'Rewinding to here'}</span>
               </div>
             )}
-            <ChatMessage message={m} index={i} hot={hot === i} onRewind={m.role === 'you' ? onRewind : undefined} onShowSurface={onShowSurface} />
+            <ChatMessage message={m} index={i} working={pending} menuOn={menu?.index === i} onRewind={m.role === 'you' && !rewinding ? onRewind : undefined}
+              onMenu={m.role === 'you' && !rewinding ? onMenu : undefined} onShowSurface={onShowSurface} />
           </React.Fragment>
         ))}
         {thread?.rewound && !rewinding && <RewindDoneLine words={thread.rewound.words} undoing={chats.undoing} onUndo={chats.undoRewind} />}
@@ -890,6 +883,9 @@ export function ChatsPanel({ chats, code, about, autoFocus, phone, onShowSurface
         )}
         {thread?.outside === 'unreachable' && <p className="srk-note" role="status">Couldn’t reach OpenClaw for what was said in this chat outside the Journal.</p>}
       </div>
+      {menu && srkRef.current && thread?.messages[menu.index] && (
+        <MessageMenu at={menu} host={srkRef.current} text={thread.messages[menu.index].text} working={pending} onClose={closeMenu} onRewind={() => onRewind(menu.index)} />
+      )}
       {rewinding && <RewindCard flow={rewinding} onChoose={chats.chooseRewind} onKeep={chats.keepRewind} onCancel={chats.cancelRewind} onRewind={chats.applyRewind} />}
       <ChatComposer chats={chats} about={about} autoFocus={autoFocus} touch={phone} onShowSurface={onShowSurface} subject={subject} />
     </div>
