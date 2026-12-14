@@ -83,7 +83,7 @@ const MANAGING = new Set(['rewind-plan', 'rewind', 'rewind-undo', 'rename', 'pin
  * Chats he deleted whose Undo has passed: their record, their turns' steps and their rewind snapshots are removed.
  * The OpenClaw session itself stays, in OpenClaw's own app.
  */
-export function purgeDeletedChats(taskId: string, now = Date.now()): void {
+function purgeDeletedChats(taskId: string, now = Date.now()): void {
   const gone = readChatThreads(taskId).filter((t) => t.deletedAt && now - Date.parse(t.deletedAt) > CHAT_DELETE_UNDO_MS);
   if (gone.length === 0) return;
   const ids = new Set(gone.map((t) => t.id));
