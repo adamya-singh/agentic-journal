@@ -165,7 +165,7 @@ export type ThreadStep = { taskId: string; text: string; kind: string; open: boo
 /** A job's thread as its window shows it (GET /api/jobs/thread). */
 export const threadOf = async (d: Doors, jobId: string) => (await d.get(`/api/jobs/thread?id=job-${jobId}`)).data as {
   steps: ThreadStep[];
-  rounds: { id: string; name: string; at?: string }[];
+  rounds: { id: string; name: string; at?: string; state: string; stepTaskId?: string }[];
   waiting?: { on: string };
 };
 

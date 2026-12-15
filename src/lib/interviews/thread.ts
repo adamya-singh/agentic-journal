@@ -129,6 +129,11 @@ export interface ThreadAdvance {
   nextDueDate?: string;
   /** "11:00" or "11:00–11:30". */
   nextDueTime?: string;
+  /**
+   * Set when an employer's email about a later round (this label) closed an earlier round's booking step that was
+   * still open: that email is not the proof the step was booked, only that it was over.
+   */
+  laterRound?: string;
   undoable: boolean;
 }
 
@@ -255,7 +260,7 @@ function advanceView(
   stored: Omit<ThreadAdvance, 'undoable' | 'nextDueTime'> & { next?: JobNextStep; receipt?: unknown },
   steps: ThreadStep[],
 ): ThreadAdvance {
-  const { at, by, proof, doneTaskId, doneText, doneAt, nextTaskId, nextText, nextDueDate, next } = stored;
+  const { at, by, proof, doneTaskId, doneText, doneAt, nextTaskId, nextText, nextDueDate, next, laterRound } = stored;
   const start = next?.dueTimeStart;
   const nextDueTime = start ? (next?.dueTimeEnd ? `${start}–${next.dueTimeEnd}` : start) : undefined;
   const nextDone = !!nextTaskId && steps.some((step) => step.taskId === nextTaskId && !step.open);
@@ -263,6 +268,7 @@ function advanceView(
     at, by, proof, doneTaskId, doneText, doneAt,
     ...(nextTaskId ? { nextTaskId } : {}), ...(nextText ? { nextText } : {}),
     ...(nextDueDate ? { nextDueDate } : {}), ...(nextDueTime ? { nextDueTime } : {}),
+    ...(laterRound ? { laterRound } : {}),
     undoable: (!!stored.receipt || !!nextTaskId) && !nextDone,
   };
 }

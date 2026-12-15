@@ -7,8 +7,9 @@ import { mutateJobApplicationsStore } from '../application-store-utils';
 import { mergeNotes } from '../assessment-task-utils';
 import {
   buildInterviewNotes, emailBookedTime, ensureInterviewTask, heldBefore, interviewRoundOf, joinThread, meetingText,
-  openInterviewTask, type InterviewListing,
+  openInterviewTask, stepRoundEmails, stepRoundOf, type InterviewListing,
 } from '../interview-task-utils';
+import { namesAnotherRound } from '@/lib/interviews/view';
 import { openTaskRefs } from '../../tasks/brief/build';
 import { readCompletedTaskIndex, readGeneralTasks, writeGeneralTasks } from '../../tasks/today/today-store-utils';
 import { handleDueDateSetup } from '../../tasks/due-date-utils';
@@ -39,6 +40,12 @@ export interface AdvanceInput {
   done: { taskId: string; at?: string; proof: string; gmailMessageId?: string };
   next?: JobNextStep;
   by: AdvanceBy;
+  /**
+   * The next step is a later round's meeting, told by an employer's email about that round (`gmailMessageId`, its
+   * label `name`), not the booking of the finished step's round: the new step is tied to that email, not to the old
+   * round's invite, and the move says so.
+   */
+  laterRound?: { name?: string; gmailMessageId?: string };
 }
 
 export type AdvanceResult =
@@ -48,6 +55,7 @@ export type AdvanceResult =
 const fail = (error: string, status = 400, openSubtasks?: OpenSubtask[]): AdvanceResult =>
   ({ ok: false, error, status, ...(openSubtasks ? { openSubtasks } : {}) });
 const clip = (text: string, limit: number) => (text.length <= limit ? text : `${text.slice(0, limit - 1).trimEnd()}…`);
+const told = (iso: string) => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' });
 const sameTime = (a: Pick<JobNextStep, 'dueDate' | 'dueTimeStart'> | undefined, b: Pick<JobNextStep, 'dueDate' | 'dueTimeStart'>) =>
   !!a && a.dueDate === b.dueDate && (a.dueTimeStart ?? '') === (b.dueTimeStart ?? '');
 
@@ -145,11 +153,18 @@ export function advanceOn(
     const same = openTaskRefs().find((ref) => steps.has(ref.task.id) && ref.task.id !== done.taskId && sameTime({ dueDate: ref.task.dueDate ?? '', dueTimeStart: ref.task.dueTimeStart }, next));
     if (same) nextTaskId = same.task.id;
     else {
-      const made = makeNextStep(application, listing, { ...next, kind }, {
-        // A booking step's meeting is the same round: it keeps the invite that ties it there.
-        sameRound: doneKind === 'interview' && kind === 'interview' && !isMeetingStep(application, { id: done.taskId, text: doneText, dueTimeStart: (open?.task ?? finished)?.dueTimeStart }),
-        gmailMessageId: done.gmailMessageId,
-      }, now);
+      // A booking step's meeting is the same round: it keeps the invite that ties the booking step there. A later
+      // round's meeting is tied to the email of that round; any other next step to none.
+      const sameRound = !input.laterRound && doneKind === 'interview' && kind === 'interview'
+        && !isMeetingStep(application, { id: done.taskId, text: doneText, dueTimeStart: (open?.task ?? finished)?.dueTimeStart });
+      const tie = input.laterRound
+        ? input.laterRound.gmailMessageId
+        : sameRound
+          ? storedSteps(application).find((step) => step.taskId === done.taskId)?.gmailMessageId
+            ?? (application.interviewTask?.taskId === done.taskId ? application.interviewTask.gmailMessageId : undefined)
+            ?? done.gmailMessageId
+          : undefined;
+      const made = makeNextStep(application, listing, { ...next, kind }, tie, now);
       nextTaskId = made.taskId;
       scheduledMilestoneId = made.scheduledMilestoneId;
     }
@@ -162,6 +177,7 @@ export function advanceOn(
     ...(receipt ? { receipt } : last?.doneTaskId === done.taskId && last.receipt ? { receipt: last.receipt } : {}),
     before: last?.doneTaskId === done.taskId ? last.before : before,
     ...(scheduledMilestoneId ? { scheduledMilestoneId } : {}),
+    ...(input.laterRound ? { laterRound: clip(input.laterRound.name?.trim() || 'the next round', 120) } : {}),
   };
   mutateThreads((threads) => {
     const thread = (threads[listingId] ??= {});
@@ -187,14 +203,14 @@ function makeNextStep(
   application: JobApplicationRecord,
   listing: InterviewListing,
   next: JobNextStep & { kind: JobStepTask['kind'] },
-  tie: { sameRound: boolean; gmailMessageId?: string },
+  /** The email of the round the step is for, when it is known. */
+  gmailMessageId: string | undefined,
   now: Date,
 ): { taskId: string; scheduledMilestoneId?: string } {
   ensureCurrentSystemThroughToday();
   const at = now.toISOString();
   const taskId = randomUUID();
   const earlier = storedSteps(application);
-  const gmailMessageId = tie.sameRound ? application.interviewTask?.gmailMessageId ?? tie.gmailMessageId : undefined;
   const meeting = next.kind === 'interview' && !!next.dueTimeStart;
   application.stepTasks = [...earlier, { taskId, kind: next.kind, createdAt: at, ...(gmailMessageId ? { gmailMessageId } : {}), ...(meeting ? { meeting: true } : {}) }];
   // The interview step later emails refresh (and whose held time starts the next round) is this one now.
@@ -214,8 +230,9 @@ function makeNextStep(
   handleDueDateSetup(task.dueDate!, LIST, task);
   addTaskToCurrent(LIST, taskId, 0);
   refreshActiveDailySnapshots();
+  // Named by the emails of its own round only; a step tied to no email has no round name to give.
   const scheduledMilestoneId = meeting
-    ? recordInterviewScheduled(application.listingId, taskId, newYorkInstant(next.dueDate, next.dueTimeStart!), now, interviewRoundOf(application) ?? '')
+    ? recordInterviewScheduled(application.listingId, taskId, newYorkInstant(next.dueDate, next.dueTimeStart!), now, stepRoundOf(application, taskId) ?? '')
     : undefined;
   return { taskId, ...(scheduledMilestoneId ? { scheduledMilestoneId } : {}) };
 }
@@ -262,7 +279,7 @@ export function moveOn(application: JobApplicationRecord, listing: InterviewList
   writeGeneralTasks(data, ref.listType);
   handleDueDateSetup(task.dueDate, ref.listType, task, previous);
   refreshActiveDailySnapshots();
-  if (meeting) recordInterviewScheduled(application.listingId, task.id, newYorkInstant(task.dueDate, task.dueTimeStart!), now, interviewRoundOf(application) ?? '');
+  if (meeting) recordInterviewScheduled(application.listingId, task.id, newYorkInstant(task.dueDate, task.dueTimeStart!), now, stepRoundOf(application, task.id) ?? '');
   // The last move made this step: what it says of the step's time follows it.
   mutateThreads((threads) => {
     const last = threads[application.listingId]?.lastAdvance;
@@ -347,33 +364,102 @@ export function stepOfPost(asked: string, threadId: string, taskId?: string): { 
 }
 
 /**
- * An employer's interview email (the email-updates route, inside its write of the applications). One that states
- * the booked time turns the open booking step into the meeting: the booking step is done when the email came, and
- * "Attend …" is made at that time. A later email with another time moves the meeting. Anything else, and an invite
- * that already carries its time, goes to ensureInterviewTask (which makes the meeting step directly in that case).
+ * An employer's interview email (the email-updates route, inside its write of the applications). A booked time
+ * belongs to the open interview step of the same round only (namesAnotherRound: the email's round label against the
+ * labels of the emails that step's round has had; no label on either side is the same round, as before).
+ * - Its round's open booking step: the booking step is done when the email came, and "Attend …" is made at that time.
+ * - Its round's meeting, at another time: the meeting moves.
+ * - The open step is another round's booking step that is still open (the Journal never saw that round booked: an
+ *   employer writing about a later round shows it was): see staleBooking.
+ * - The open step is another round's meeting still to come: this round's meeting is made beside it, and nothing moves.
+ * Anything else, and an invite that already carries its time, goes to ensureInterviewTask (which makes the meeting
+ * step directly in that case, as it does once the open step's meeting is over).
  */
 export function interviewEmailArrived(
   application: JobApplicationRecord,
   listing: InterviewListing,
-  email: Pick<JobEmployerUpdate, 'gmailMessageId' | 'receivedAt' | 'subject' | 'interviewAt' | 'interviewEndsAt'>,
+  email: Pick<JobEmployerUpdate, 'gmailMessageId' | 'receivedAt' | 'subject' | 'interviewAt' | 'interviewEndsAt' | 'interviewRound'>,
   now: string,
 ): void {
   const time = emailBookedTime(email);
-  const open = time ? openInterviewTask(application, readGeneralTasks(LIST).tasks) : undefined;
-  if (time && open && !heldBefore(open, email.receivedAt)) {
-    if (!isMeetingStep(application, open)) {
+  const tasks = time ? readGeneralTasks(LIST).tasks : [];
+  // Steps whose round is not over before this email came: the one later emails refresh first, then the job's others.
+  const live = (task: Task | undefined): task is Task => !!task && !heldBefore(task, email.receivedAt);
+  const pointer = time ? openInterviewTask(application, tasks) : undefined;
+  const others = storedSteps(application)
+    .filter((step) => step.kind === 'interview' && step.taskId !== pointer?.id)
+    .map((step) => tasks.find((task) => task.id === step.taskId))
+    .filter(live);
+  const labelsOf = (task: Task) => stepRoundEmails(application, task.id).map((one) => one.interviewRound);
+  // The pointer's round when it cannot be told is this one (as before); another step's only when its labels say so.
+  const mine = (live(pointer) && !namesAnotherRound(labelsOf(pointer), email.interviewRound) ? pointer : undefined)
+    ?? others.find((task) => labelsOf(task).some(Boolean) && !namesAnotherRound(labelsOf(task), email.interviewRound));
+  const at = new Date(now);
+  const tie = email.gmailMessageId ? { gmailMessageId: email.gmailMessageId } : {};
+  if (time && mine) {
+    if (!isMeetingStep(application, mine)) {
       const result = advanceOn(application, listing, {
         listingId: application.listingId,
-        done: { taskId: open.id, at: email.receivedAt, proof: email.subject?.trim() || 'The employer’s email confirmed the time', ...(email.gmailMessageId ? { gmailMessageId: email.gmailMessageId } : {}) },
-        next: { text: meetingText(listing, interviewRoundOf(application)), ...time, kind: 'interview' },
+        done: { taskId: mine.id, at: email.receivedAt, proof: email.subject?.trim() || 'The employer’s email confirmed the time', ...tie },
+        next: { text: meetingText(listing, stepRoundOf(application, mine.id) ?? interviewRoundOf(application)), ...time, kind: 'interview' },
         by: 'email',
-      }, new Date(now));
+      }, at);
       if (!result.ok) console.error(`Interview email: the booked time was not turned into its step: ${result.error}`);
-    } else if (open.dueDate !== time.dueDate || open.dueTimeStart !== time.dueTimeStart || (time.dueTimeEnd && open.dueTimeEnd !== time.dueTimeEnd)) {
-      const result = moveOn(application, listing, { taskId: open.id, ...time }, new Date(now));
+    } else if (mine.dueDate !== time.dueDate || mine.dueTimeStart !== time.dueTimeStart || (time.dueTimeEnd && mine.dueTimeEnd !== time.dueTimeEnd)) {
+      const result = moveOn(application, listing, { taskId: mine.id, ...time }, at);
       if (!result.ok) console.error(`Interview email: the meeting was not moved to its new time: ${result.error}`);
     }
+  } else if (time && live(pointer) && !upcoming(time, email.receivedAt)) {
+    // Another round's time that was already over when the email came (a thank-you after it) makes no step.
+  } else if (time && live(pointer) && !isMeetingStep(application, pointer)) {
+    staleBooking(application, listing, pointer, email, time, at);
+  } else if (time && live(pointer)) {
+    // An earlier round's meeting still to come is that round's, untouched: this round's meeting stands beside it.
+    ensureInterviewTask(application, listing, email, now, { alongside: true });
+    return;
   }
   // Refreshes the open step's notes with this email, or makes the step for a new invite.
   ensureInterviewTask(application, listing, email, now);
+}
+
+/** The booked time is still to come when the email came. */
+const upcoming = (time: Pick<JobNextStep, 'dueDate' | 'dueTimeStart'>, receivedAt: string) =>
+  newYorkInstant(time.dueDate, time.dueTimeStart ?? '23:59').getTime() > Date.parse(receivedAt);
+
+/**
+ * A later round's booked time came while an earlier round's booking step is still open: the Journal never saw that
+ * round booked. The employer booking the next round shows the earlier booking is over, so the step is done rather
+ * than left overdue on his list for him to close, but this email is not the proof it was booked, nor when:
+ * - it is done at the last email of its own round that came after the one it was made from (Oracle's case: the
+ *   pre-screen's own confirmation, Dec 11 7:31 PM, when it really was booked); with no such email, at this email,
+ *   the one time known by which it was over;
+ * - the move says it was the next round's email ("laterRound"), so the line on the card reads "From the employer’s
+ *   email about the next round: … done", and its proof names both emails;
+ * - the next round's meeting is its own round: tied to this email, not to the old round's invite.
+ * Undo takes it all back like any move: the step is open again and the meeting goes.
+ */
+function staleBooking(
+  application: JobApplicationRecord,
+  listing: InterviewListing,
+  step: Task,
+  email: Pick<JobEmployerUpdate, 'gmailMessageId' | 'receivedAt' | 'subject' | 'interviewRound'>,
+  time: Pick<JobNextStep, 'dueDate' | 'dueTimeStart' | 'dueTimeEnd'>,
+  now: Date,
+): void {
+  const own = stepRoundEmails(application, step.id);
+  const lastWord = own.length > 1 ? own.at(-1) : undefined;
+  const earlier = stepRoundOf(application, step.id) ?? interviewRoundOf(application);
+  const subject = email.subject?.trim() || 'an email';
+  const proof = `${listing.company} wrote about a later round (${email.interviewRound?.trim() || 'the next round'}): “${clip(subject, 90)}”, `
+    + (lastWord
+      ? `so booking ${earlier ? `the ${earlier.toLowerCase()}` : 'the earlier round'} was over; its last email came ${told(lastWord.receivedAt)}${lastWord.subject ? ` (“${clip(lastWord.subject, 70)}”)` : ''}`
+      : `so booking ${earlier ? `the ${earlier.toLowerCase()}` : 'the earlier round'} was over by then`);
+  const result = advanceOn(application, listing, {
+    listingId: application.listingId,
+    done: { taskId: step.id, at: lastWord?.receivedAt ?? email.receivedAt, proof },
+    next: { text: meetingText(listing, email.interviewRound), ...time, kind: 'interview' },
+    by: 'email',
+    laterRound: { ...(email.interviewRound ? { name: email.interviewRound } : {}), ...(email.gmailMessageId ? { gmailMessageId: email.gmailMessageId } : {}) },
+  }, now);
+  if (!result.ok) console.error(`Interview email: the later round's booked time was not turned into its step: ${result.error}`);
 }

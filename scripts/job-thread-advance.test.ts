@@ -114,10 +114,10 @@ describe('a job moves from one step to the next', () => {
   beforeEach(() => writeCase());
 
   const thread = async () => (await threadRoute.GET(new NextRequest(`http://localhost:3000/api/jobs/thread?id=${JOB}`)).then((r) => r.json())).data as {
-    rounds: { id: string; name: string; at?: string; stepTaskId?: string }[];
+    rounds: { id: string; name: string; at?: string; state: string; stepTaskId?: string }[];
     steps: { taskId: string; open: boolean; dueDate?: string; dueTime?: string; roundId?: string }[];
     waiting?: { on: string };
-    lastAdvance?: { by: string; proof: string; doneTaskId: string; nextTaskId?: string; nextDueDate?: string; nextDueTime?: string; undoable: boolean };
+    lastAdvance?: { by: string; proof: string; doneTaskId: string; nextTaskId?: string; nextDueDate?: string; nextDueTime?: string; laterRound?: string; undoable: boolean };
   };
   const proofPost = (extra: Record<string, unknown> = {}) => ({
     taskId: JOB, did: 'Adamya booked the Oracle pre-screen for Mon Dec 14, 11:00 AM; Oracle confirmed it by email.',
@@ -375,6 +375,164 @@ describe('a job moves from one step to the next', () => {
       assert.equal(app.stepTasks!.at(-1)?.meeting, true);
       assert.deepEqual(milestones().active.map((m) => [m.kind, m.occurredAt, m.taskId]), [['interview-scheduled', MEETING_UTC, task.id]]);
       assert.ok(!openTasks().some((one) => one.text.startsWith('Schedule ')), 'no booking step for a booked invite');
+    });
+
+    // The Dec 14 2026 Oracle case: the pre-screen's booking step stayed open (its confirmation carried no time), and the
+    // TECHNICAL interview's confirmation came with its time after the pre-screen was held.
+    const prescreenEmails = [
+      invite,
+      { ...invite, id: 'u1b', gmailMessageId: 'g1b', receivedAt: '2026-12-10T15:00:00Z', interviewRound: 'Pre-Screen', subject: 'Reminder: schedule your Oracle pre-screen' },
+      { ...invite, id: 'uc', gmailMessageId: 'gc', receivedAt: BOOKED_AT, interviewRound: 'pre-screen', subject: 'Oracle Pre-Screen Confirmation' },
+    ];
+    const TECH = 'Technical interview (LeetCode DSA whiteboard with Akshay Salvi)';
+    const techEmail = (extra: Record<string, unknown> = {}) => email({
+      gmailMessageId: 'g-tech', receivedAt: '2026-12-14T16:37:00-05:00', subject: 'Oracle Interview Confirmation', summary: 'Oracle confirmed the technical interview.',
+      interviewRound: TECH, interviewAt: '2027-01-07T12:15:00-08:00', interviewEndsAt: '2027-01-07T13:15:00-08:00', ...extra,
+    });
+    const TECH_UTC = '2027-01-07T20:15:00.000Z';
+
+    test('a later round’s confirmation while the earlier booking step is still open: its own round, its own step', async () => {
+      writeCase({ updates: prescreenEmails });
+      const res = await post(emailRoute, { action: 'record', emails: [techEmail()] });
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      const app = application();
+      const nextTaskId = app.interviewTask!.taskId;
+      assert.notEqual(nextTaskId, BOOK);
+
+      // The stale booking step is done at its own round's last email (the pre-screen confirmation), not at this one.
+      assert.equal(completed.readCompletedTaskIndex().tasks[BOOK]?.completedAt, '2026-12-12T00:31:00.000Z');
+      const next = openTasks().find((task) => task.id === nextTaskId)!;
+      assert.deepEqual([next.text, next.dueDate, next.dueTimeStart, next.dueTimeEnd],
+        ['Attend Oracle technical interview (leetcode dsa whiteboard with akshay salvi) (Software Engineer)', '2027-01-07', '15:15', '16:15']);
+      assert.match(next.notesMarkdown!, /\*\*Round:\*\* Technical interview \(LeetCode/);
+      assert.doesNotMatch(next.notesMarkdown!, /Pre-Screen Confirmation|schedule your Oracle pre-screen/i, 'the pre-screen’s emails are not the technical round’s');
+
+      // Tied to THIS email, not to the pre-screen invite.
+      assert.equal(app.interviewTask?.gmailMessageId, 'g-tech');
+      assert.deepEqual(app.stepTasks!.map((s) => [s.taskId, s.gmailMessageId, s.meeting ?? false]), [[BOOK, 'g1', false], [nextTaskId, 'g-tech', true]]);
+      const { active } = milestones();
+      assert.deepEqual(active.map((m) => [m.kind, m.occurredAt, m.taskId, (m as { note?: string }).note]), [['interview-scheduled', TECH_UTC, nextTaskId, TECH]]);
+
+      // Two rounds: the pre-screen keeps its name, the technical interview stands at Jan 7, not held.
+      const view = await thread();
+      const rounds = view.rounds;
+      assert.deepEqual(rounds.map((r) => r.name), ['pre-screen', TECH]);
+      assert.equal(rounds[0].id, 'int-u1', 'the pre-screen round is the one it always was');
+      const tech = rounds.find((r) => r.name === TECH)!;
+      assert.equal(tech.at, TECH_UTC);
+      assert.equal(tech.stepTaskId, nextTaskId);
+      if (Date.now() < Date.parse(TECH_UTC)) assert.equal(tech.state, 'upcoming');
+      assert.notEqual(rounds[0].stepTaskId, nextTaskId, 'the Jan 7 step is not the pre-screen’s');
+      assert.equal(view.steps.find((s) => s.taskId === nextTaskId)?.roundId, tech.id);
+
+      // The move says what it was: an email about the next round, which closed the earlier booking.
+      const last = threads().lastAdvance!;
+      assert.equal(last.doneTaskId, BOOK);
+      assert.equal(last.nextTaskId, nextTaskId);
+      assert.equal(last.laterRound, TECH);
+      assert.equal(last.doneAt, '2026-12-12T00:31:00.000Z');
+      assert.match(last.proof as string, /later round .*Oracle Interview Confirmation.*booking the pre-screen was over; its last email came Dec 11, 7:31 PM \(“Oracle Pre-Screen Confirmation”\)/);
+      const { movedWords } = await import('../src/lib/sunrise/step-advance-view');
+      assert.equal(movedWords({ by: 'email', doneText: last.doneText as string, proof: last.proof as string, laterRound: (await thread()).lastAdvance?.laterRound }),
+        'From the employer’s email about the next round: “Schedule Oracle pre-screen (Software Engineer)” done');
+
+      // Undo puts it all back: the booking step is open, the meeting and its time are gone, the pointer is back.
+      const undone = await post(undoRoute, { listingId: LISTING });
+      assert.equal(undone.status, 200, JSON.stringify(undone.body));
+      assert.deepEqual(undone.body.data, { reopenedTaskId: BOOK, removedTaskId: nextTaskId });
+      assert.ok(openTasks().some((task) => task.id === BOOK));
+      assert.ok(!openTasks().some((task) => task.id === nextTaskId));
+      assert.equal(completed.readCompletedTaskIndex().tasks[BOOK], undefined);
+      assert.deepEqual([application().interviewTask?.taskId, application().interviewTask?.gmailMessageId], [BOOK, 'g1']);
+      assert.deepEqual(application().stepTasks!.map((s) => s.taskId), [BOOK]);
+      assert.deepEqual(milestones().all, []);
+      assert.deepEqual(threads().steps, [BOOK]);
+    });
+
+    test('a later round’s confirmation while the earlier meeting is still to come: a second step, nothing moves', async () => {
+      const MEET = 'meet-oracle-prescreen';
+      writeCase({ updates: prescreenEmails, interviewTask: { taskId: MEET, createdAt: '2026-12-11T19:32:00-05:00', gmailMessageId: 'g1' },
+        stepTasks: [{ taskId: MEET, kind: 'interview', createdAt: '2026-12-11T19:32:00-05:00', gmailMessageId: 'g1', meeting: true }] });
+      writeJson(path.join(tasksDir, 'have-to-do.json'), { _comment: '', tasks: [{ id: MEET, text: NEXT.text, dueDate: '2026-12-14', dueTimeStart: '11:00', dueTimeEnd: '11:30' }, { id: OTHER, text: 'Write the CS 440 project report', dueDate: '2026-12-16' }] });
+      writeJson(path.join(jobsDir, 'threads.json'), { _comment: '', version: 1, threads: { [LISTING]: { adoptedAt: '2026-12-09T15:05:00Z', steps: [MEET] } } });
+      // It comes on Dec 12, before the pre-screen.
+      const res = await post(emailRoute, { action: 'record', emails: [techEmail({ receivedAt: '2026-12-12T09:00:00-05:00' })] });
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      const meet = openTasks().find((task) => task.id === MEET)!;
+      assert.deepEqual([meet.dueDate, meet.dueTimeStart, meet.dueTimeEnd], ['2026-12-14', '11:00', '11:30'], 'the pre-screen did not move');
+      const app = application();
+      const techId = app.interviewTask!.taskId;
+      assert.notEqual(techId, MEET);
+      const tech = openTasks().find((task) => task.id === techId)!;
+      assert.deepEqual([tech.text, tech.dueDate, tech.dueTimeStart], ['Attend Oracle technical interview (leetcode dsa whiteboard with akshay salvi) (Software Engineer)', '2027-01-07', '15:15']);
+      assert.deepEqual(app.stepTasks!.map((s) => [s.taskId, s.gmailMessageId]), [[MEET, 'g1'], [techId, 'g-tech']]);
+      assert.equal(completed.readCompletedTaskIndex().tasks[MEET], undefined, 'nothing was finished');
+      assert.equal(threads().lastAdvance, undefined, 'no move was made: only a new step');
+      assert.deepEqual(milestones().active.map((m) => [m.occurredAt, m.taskId]), [[TECH_UTC, techId]]);
+      const view = await thread();
+      assert.deepEqual(view.steps.filter((s) => s.open).map((s) => s.taskId).sort(), [MEET, techId].sort(), 'both steps are on the thread');
+      assert.deepEqual(threads().steps, [MEET, techId]);
+      const rounds = view.rounds;
+      assert.deepEqual(rounds.map((r) => [r.name, r.stepTaskId]), [['pre-screen', MEET], [TECH, techId]]);
+
+      // A reschedule of the pre-screen afterwards moves the pre-screen, not the technical interview.
+      const again = await post(emailRoute, { action: 'record', emails: [email({ gmailMessageId: 'g-re', receivedAt: '2026-12-13T09:00:00-05:00', subject: 'Oracle pre-screen moved', interviewRound: 'Pre-Screen', interviewAt: '2026-12-15T10:00:00-05:00' })] });
+      assert.equal(again.status, 200, JSON.stringify(again.body));
+      assert.deepEqual([openTasks().find((task) => task.id === MEET)?.dueDate, openTasks().find((task) => task.id === MEET)?.dueTimeStart], ['2026-12-15', '10:00']);
+      assert.deepEqual([openTasks().find((task) => task.id === techId)?.dueDate, openTasks().find((task) => task.id === techId)?.dueTimeStart], ['2027-01-07', '15:15']);
+      assert.equal(openTasks().filter((task) => task.text.startsWith('Attend ')).length, 2);
+
+      // A pre-screen email after it was held, stating its (past) time, makes no step and moves nothing.
+      const thanks = await post(emailRoute, { action: 'record', emails: [email({ gmailMessageId: 'g-thanks', receivedAt: '2026-12-16T09:00:00-05:00', subject: 'Thanks for the Oracle pre-screen', interviewRound: 'Pre-Screen', interviewAt: '2026-12-15T10:00:00-05:00' })] });
+      assert.equal(thanks.status, 200, JSON.stringify(thanks.body));
+      assert.equal(openTasks().filter((task) => task.text.startsWith('Attend ')).length, 2);
+      assert.deepEqual([openTasks().find((task) => task.id === techId)?.dueDate, openTasks().find((task) => task.id === techId)?.dueTimeStart], ['2027-01-07', '15:15']);
+      assert.equal(application().interviewTask?.taskId, techId);
+    });
+
+    test('the same round named another way is the same round: "Pre-Screen" books "pre-screen"', async () => {
+      writeCase({ updates: [{ ...invite, interviewRound: 'pre-screen' }] });
+      const res = await post(emailRoute, { action: 'record', emails: [email({ interviewRound: 'Pre-Screen', interviewAt: '2026-12-14T11:00:00-05:00', interviewEndsAt: '2026-12-14T11:30:00-05:00' })] });
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      const app = application();
+      assert.equal(completed.readCompletedTaskIndex().tasks[BOOK]?.completedAt, '2026-12-12T00:31:00.000Z', 'done when this email booked it');
+      assert.equal(app.interviewTask?.gmailMessageId, 'g1', 'the meeting stays tied to its round’s invite');
+      assert.equal(threads().lastAdvance?.laterRound, undefined);
+      assert.equal(openTasks().find((task) => task.id === app.interviewTask?.taskId)?.text, 'Attend Oracle pre-screen (Software Engineer)');
+    });
+
+    test('a step made by hand is named by its own round’s emails, never by a later round’s', async () => {
+      // The repair of Dec 14: the technical interview's email is already on the application when the pre-screen's
+      // booking is advanced by hand. The pre-screen meeting's time on the Jobs overview is the pre-screen's.
+      const techStored = { id: 'ut', source: 'email', stage: 'interview', receivedAt: '2026-12-14T21:37:00Z', appliedAt: '2026-12-14T21:37:00Z', gmailMessageId: 'g-tech', interviewRound: TECH, subject: 'Oracle Interview Confirmation' };
+      writeCase({ updates: [...prescreenEmails, techStored] });
+      const res = await post(progressRoute, proofPost());
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      const meetId = res.body.data.advanced.nextTaskId as string;
+      assert.deepEqual(milestones().active.map((m) => [m.occurredAt, m.taskId, (m as { note?: string }).note]), [[MEETING_UTC, meetId, 'pre-screen']]);
+      assert.match(openTasks().find((task) => task.id === meetId)!.notesMarkdown!, /\*\*Round:\*\* pre-screen/);
+      // Then the meeting is held and the technical interview is made by hand, tied to no email: no round name to give.
+      const tech = await advance.advanceThread({ listingId: LISTING, done: { taskId: meetId, proof: 'Held on Zoom' }, next: { text: 'Attend Oracle technical interview', dueDate: '2027-01-07', dueTimeStart: '15:15', dueTimeEnd: '16:15' }, by: 'openclaw' }, new Date('2026-12-14T22:00:00Z'));
+      assert.ok(tech.ok, JSON.stringify(tech));
+      const techMilestone = milestones().active.find((m) => m.taskId === tech.nextTaskId) as { note?: string } | undefined;
+      assert.equal(techMilestone?.note, '');
+      // The thread: the pre-screen at its time, held; the technical interview at its own, on its own round.
+      const view = await thread();
+      assert.deepEqual(view.rounds.map((r) => [r.id, r.name, r.at]), [['int-u1', 'pre-screen', MEETING_UTC], ['int-ut', TECH, TECH_UTC]]);
+      assert.equal(view.rounds[1].stepTaskId, tech.nextTaskId);
+    });
+
+    test('round labels: case, spaces and hyphens do not matter, nor other words for the same kind of round', async () => {
+      const { namesAnotherRound } = await import('../src/lib/interviews/view');
+      assert.equal(namesAnotherRound(['pre-screen'], 'Pre-Screen'), false);
+      assert.equal(namesAnotherRound(['Pre-Screen'], 'prescreen'), false);
+      assert.equal(namesAnotherRound(['pre screen'], 'PRE-SCREEN'), false);
+      assert.equal(namesAnotherRound(['Recruiter Phone Screen'], 'Intro Chat (Recruiter)'), false, 'Roadrunner: one round, two names');
+      assert.equal(namesAnotherRound(['intro call', 'Intro Chat (Recruiter)'], 'Interview w/ Francesca (TAM)'), false, 'Pragmatike: a label of no known kind says nothing');
+      assert.equal(namesAnotherRound([], TECH), false, 'no label on the step: the same round, as before');
+      assert.equal(namesAnotherRound(['pre-screen'], undefined), false, 'no label on the email: the same round, as before');
+      assert.equal(namesAnotherRound(['pre-screen', 'Pre-Screen'], TECH), true);
+      assert.equal(namesAnotherRound(['Technical interview'], 'Onsite'), true);
     });
 
     test('an interview email without a time still makes the booking step', async () => {

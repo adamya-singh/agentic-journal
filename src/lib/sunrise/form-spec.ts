@@ -61,6 +61,7 @@ export type FormMoved = {
   proof: string
   nextDueDate?: string
   nextDueTime?: string // "11:00" or "11:00–11:30"
+  laterRound?: string // the move closed an earlier round's booking step on an email about this later round
   undoable: boolean
 }
 

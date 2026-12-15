@@ -2,6 +2,7 @@ import type { Milestone } from '@/lib/job-overview';
 import type { JobApplicationRecord, JobEmployerUpdate, JobListing } from '@/lib/types';
 import { seasonFor } from './store';
 import { relatedTasks, type TaskLike } from './tasks';
+import { storedSteps } from './thread';
 import type {
   CasebookView, InterviewProcess, InterviewsIndex, NoteView, ProcessApplication, ProcessView, RoundKind, RoundView,
   StoredRound, TimelineEvent, TimelineKind,
@@ -50,6 +51,26 @@ export function kindFromName(name: string): RoundKind {
   return 'other';
 }
 
+/** A round label to compare by: "Pre-Screen", "pre-screen" and "prescreen" are one. */
+const roundKey = (name: string | undefined) => (name ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/**
+ * Whether an email's round label names a different round from the labels the emails of one round carry. Employers
+ * (and the email reader) name one round several ways: Roadrunner's "Recruiter Phone Screen" was booked as "Intro Chat
+ * (Recruiter)", Pragmatike's "intro call" became "Interview w/ Francesca (TAM)". So labels alone that differ in words
+ * are not another round; another round is one whose label is of another known kind ("pre-screen", a screen, then
+ * "Technical interview", a tech round). A side with no label, or only labels of no known kind, says nothing: the same
+ * round is assumed. Two rounds of the same kind ("Technical interview 1", "… 2") are not told apart by this.
+ */
+export function namesAnotherRound(labels: readonly (string | undefined)[], label: string | undefined): boolean {
+  const key = roundKey(label);
+  const known = labels.filter((one): one is string => !!roundKey(one));
+  if (!key || !known.length || known.some((one) => roundKey(one) === key)) return false;
+  const kind = kindFromName(label!);
+  const kinds = new Set(known.map(kindFromName).filter((one) => one !== 'other'));
+  return kind !== 'other' && kinds.size > 0 && !kinds.has(kind);
+}
+
 /** "Michelle Galan <michelle@roadrunner.ai>" → a person; "Roadrunner Hiring Team <no-reply@…>" → nobody. */
 export function senderPerson(from?: string): { name: string; email?: string } | undefined {
   if (!from) return undefined;
@@ -88,8 +109,11 @@ function timelineEvent(update: JobEmployerUpdate, mail: MailLink): TimelineEvent
 
 interface DerivedRound extends RoundView { lastEventAt?: number }
 
-/** OA and interview rounds a Jobs process has been through, from its emails and milestones. */
-export function deriveRounds(updates: JobEmployerUpdate[], milestones: Milestone[]): DerivedRound[] {
+/**
+ * OA and interview rounds a Jobs process has been through, from its emails and milestones. `ties`: the email each
+ * step task was made for (task id → Gmail id), so a step's "scheduled" milestone lands on that email's round.
+ */
+export function deriveRounds(updates: JobEmployerUpdate[], milestones: Milestone[], ties: Record<string, string> = {}): DerivedRound[] {
   const sorted = [...updates].sort((a, b) => epoch(a.receivedAt) - epoch(b.receivedAt));
   const rounds: DerivedRound[] = [];
   for (const u of sorted) {
@@ -102,26 +126,42 @@ export function deriveRounds(updates: JobEmployerUpdate[], milestones: Milestone
     });
   }
   // Interview emails and "scheduled" milestones in time order. Emails before a round's
-  // booked time belong to it; the first one after that time starts the next round.
+  // booked time belong to it; the first one after that time starts the next round, and so
+  // does one that names another round (a technical interview after a pre-screen).
   type Item = { t: number; u?: JobEmployerUpdate; m?: Milestone };
+  const interviews = sorted.filter((u) => u.stage === 'interview');
   const items: Item[] = [
-    ...sorted.filter((u) => u.stage === 'interview').map((u) => ({ t: epoch(u.receivedAt), u })),
+    ...interviews.map((u) => ({ t: epoch(u.receivedAt), u })),
     ...milestones.filter((m) => m.kind === 'interview-scheduled').map((m) => ({ t: epoch(m.createdAt), m })),
   ].sort((a, b) => a.t - b.t);
+  const labels = new Map<DerivedRound, string[]>();
+  /** The round a step's milestone belongs to: the one holding the email its step was made for. */
+  const tiedRound = (m: Milestone) => {
+    const gmailId = m.taskId ? ties[m.taskId] : undefined;
+    const email = gmailId && interviews.find((u) => u.gmailMessageId === gmailId || u.emailMessageIds?.includes(gmailId));
+    return email ? rounds.find((r) => r.kind !== 'oa' && r.updateIds?.includes(email.id)) : undefined;
+  };
   let current: DerivedRound | undefined;
   for (const item of items) {
     const past = current?.at && item.t > epoch(current.at) + 3600e3;
     if (item.u) {
       const u = item.u;
-      if (!current || past) {
+      if (!current || past || namesAnotherRound(labels.get(current) ?? [], u.interviewRound)) {
         current = { id: `int-${u.id}`, name: u.interviewRound || 'Interview', kind: 'other', people: [], state: 'unscheduled', invitedAt: u.receivedAt, noteIds: [], updateIds: [] };
         rounds.push(current);
+        labels.set(current, []);
       } else if (u.interviewRound) current.name = u.interviewRound;
+      if (u.interviewRound) labels.get(current)?.push(u.interviewRound);
       current.updateIds?.push(u.id);
       const person = senderPerson(u.from);
       if (person && !current.people.includes(person.name)) current.people.push(person.name);
       current.lastEventAt = item.t;
     } else if (item.m) {
+      const tied = tiedRound(item.m);
+      if (tied) {
+        tied.at = item.m.occurredAt;
+        continue;
+      }
       if (!current || past || current.at) {
         current = { id: `ms-${item.m.id}`, name: item.m.note || 'Interview', kind: 'other', people: [], state: 'unscheduled', noteIds: [] };
         rounds.push(current);
@@ -214,7 +254,8 @@ export function jobsProcess(
     })),
   ].sort((a, b) => epoch(a.at) - epoch(b.at));
   const notes = noteViews(stored);
-  const rounds = settleStates(overlay(deriveRounds(updates, milestones), stored?.rounds ?? []), notes, now);
+  const ties = Object.fromEntries((app ? storedSteps(app) : []).flatMap((step) => (step.gmailMessageId ? [[step.taskId, step.gmailMessageId]] : [])));
+  const rounds = settleStates(overlay(deriveRounds(updates, milestones, ties), stored?.rounds ?? []), notes, now);
   const rejected = updates.findLast((u) => u.stage === 'rejected');
   const stage = app?.employerStage;
   const outcome: ProcessView['outcome'] = stored?.outcome

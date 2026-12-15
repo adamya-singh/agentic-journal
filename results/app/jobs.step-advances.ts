@@ -119,6 +119,40 @@ export default {
       const row = ((await d.get('/api/jobs/overview')).rows as Row[]).find((r) => r.id === w.jobId);
       expect(!row?.milestones.some((m) => m.kind === 'interview-scheduled'), 'After Undo, the Jobs overview still shows the pre-screen as scheduled.');
     },
+    // The Dec 14 2026 Oracle case: the pre-screen's confirmation carried no time, so its booking step stayed open; the
+    // pre-screen was held, and then the employer confirmed the NEXT round, a technical interview, with its time.
+    async 'a later round’s confirmation arrives while the earlier booking step is still open'(d) {
+      const w = await booking(d);
+      const recruiting = { listingId: w.jobId, stage: 'interview', from: 'Lakeview Systems Recruiting <recruiting@lakeview-systems.example>' };
+      await employerEmails(d, {
+        ...recruiting, interviewRound: 'Pre-screen', receivedAt: bookedAt(d),
+        subject: 'Lakeview Systems Pre-Screen Confirmation', summary: 'Lakeview Systems confirms the pre-screen he booked.',
+      });
+      const technical = { day: d.today(7), start: '15:15', end: '16:15' };
+      const TECH = 'Technical interview (LeetCode DSA whiteboard)';
+      await employerEmails(d, {
+        ...recruiting, interviewRound: TECH, receivedAt: newYork(d.today(-1), '16:37'),
+        subject: 'Lakeview Systems Interview Confirmation', summary: 'Lakeview Systems confirms his technical interview.',
+        interviewAt: newYork(technical.day, technical.start), interviewEndsAt: newYork(technical.day, technical.end),
+      });
+      const at = Date.parse(newYork(technical.day, technical.start));
+      const { all } = await dated(d);
+      const attend = all.find((i) => /^Attend .*technical interview/i.test(i.title));
+      expect(attend, `No “Attend … technical interview” step is on Sunrise after ${BOOKING_COMPANY} confirmed it: ${all.map((i) => `“${i.title}”`).join(', ') || 'nothing dated'}.`);
+      expect(Date.parse(attend.due) === at, `“${attend.title}” stands on Sunrise at ${attend.due}, not at the confirmed ${technical.day} ${technical.start} New York.`);
+
+      const thread = await threadOf(d, w.jobId);
+      const names = thread.rounds.map((r) => `“${r.name}”${r.at ? ` at ${r.at}` : ''} (${r.state})`).join(', ');
+      const tech = thread.rounds.find((r) => /technical/i.test(r.name));
+      expect(tech, `The job’s thread has no technical interview round: ${names}.`);
+      expect(Date.parse(tech.at ?? '') === at, `The job’s thread shows the technical interview at ${tech.at ?? 'no time'}, not at the confirmed ${technical.day} ${technical.start}: ${names}.`);
+      expect(tech.state === 'upcoming', `The job’s thread shows the technical interview, a week away, as ${tech.state}, not upcoming: ${names}.`);
+      expect(tech.stepTaskId === attend.id, `The technical interview round’s step is not “${attend.title}”: ${names}.`);
+      const prescreen = thread.rounds.find((r) => /pre-?screen/i.test(r.name));
+      expect(prescreen && prescreen.id !== tech.id,
+        `The pre-screen is gone from the job’s thread: it was renamed or merged into the technical interview: ${names}.`);
+      expect(prescreen.stepTaskId !== attend.id, `The job’s thread ties “${attend.title}” to the pre-screen round: ${names}.`);
+    },
     async 'the Jobs overview and the thread show the booked time, not an interview held'(d) {
       const w = await booking(d);
       await openClawReports(d, w);

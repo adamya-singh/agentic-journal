@@ -1,4 +1,5 @@
 import { storedSteps, type JobNextStep } from '@/lib/interviews/thread';
+import { namesAnotherRound } from '@/lib/interviews/view';
 import { mutateThreads } from './thread/store';
 import { dayAndTime, isMeetingStep, newYorkDayTime, newYorkInstant, recordInterviewScheduled } from './thread/happened';
 import { randomUUID } from 'crypto';
@@ -34,11 +35,31 @@ function interviewEmails(application: JobApplicationRecord): JobEmployerUpdate[]
     .sort((first, second) => Date.parse(first.receivedAt) - Date.parse(second.receivedAt));
 }
 
-/** The emails since the invite the open task was made for. */
-function taskEmails(application: JobApplicationRecord): JobEmployerUpdate[] {
+/** Where an email is among them, by its id or the id of a copy folded into it; -1 when it is not. */
+const emailIndex = (emails: JobEmployerUpdate[], gmailMessageId: string | undefined) =>
+  gmailMessageId ? emails.findIndex((email) => emailMessageIds(email).includes(gmailMessageId)) : -1;
+
+/**
+ * The emails of one round, from the one at `start` on: they stop at the first that names another round (a technical
+ * interview's confirmation after a pre-screen's invite), so a round never takes a later round's name or emails.
+ */
+function roundRun(emails: JobEmployerUpdate[], start: number): JobEmployerUpdate[] {
+  const run: JobEmployerUpdate[] = [];
+  for (const email of emails.slice(start)) {
+    if (namesAnotherRound(run.map((one) => one.interviewRound), email.interviewRound)) break;
+    run.push(email);
+  }
+  return run;
+}
+
+/**
+ * The emails of the open task's round, from the invite it was made for. `all`: every email since that invite, a
+ * later round's too, as the task's notes list them (the next round's details are kept with the open step).
+ */
+function taskEmails(application: JobApplicationRecord, all = false): JobEmployerUpdate[] {
   const emails = interviewEmails(application);
-  const start = emails.findIndex((email) => email.gmailMessageId === application.interviewTask?.gmailMessageId);
-  return start === -1 ? emails.slice(-1) : emails.slice(start);
+  const start = emailIndex(emails, application.interviewTask?.gmailMessageId);
+  return start === -1 ? emails.slice(-1) : all ? emails.slice(start) : roundRun(emails, start);
 }
 
 const roundOf = (emails: JobEmployerUpdate[]) =>
@@ -47,14 +68,26 @@ const roundOf = (emails: JobEmployerUpdate[]) =>
 /** The round the open interview task's emails name, if any ("Pre-screen"). */
 export const interviewRoundOf = (application: JobApplicationRecord): string | undefined => roundOf(taskEmails(application));
 
+/** The emails of the round a step was made for (from the email its step is tied to); none for a step tied to none. */
+export function stepRoundEmails(application: JobApplicationRecord, taskId: string): JobEmployerUpdate[] {
+  const emails = interviewEmails(application);
+  const start = emailIndex(emails, storedSteps(application).find((step) => step.taskId === taskId)?.gmailMessageId);
+  return start === -1 ? [] : roundRun(emails, start);
+}
+
+/** The round a step was made for, named by the emails of that round only; undefined when it cannot be told. */
+export const stepRoundOf = (application: JobApplicationRecord, taskId: string): string | undefined =>
+  roundOf(stepRoundEmails(application, taskId));
+
 /**
  * The notes of an interview step. `booked`: the step is the meeting (or a later dated step) with its time stated,
  * so there is nothing left to book and no time to record by hand.
  */
 export function buildInterviewNotes(listing: InterviewListing, application: JobApplicationRecord, booked?: BookedStep): string {
-  const emails = taskEmails(application);
+  const emails = taskEmails(application, true);
   const invitation = emails[0];
-  const round = roundOf(emails);
+  // Named by its own round's emails only: a later round's email listed here never names it.
+  const round = roundOf(taskEmails(application));
   const gmail = invitation ? gmailLink(invitation) : undefined;
   const facts = [
     booked
@@ -158,6 +191,8 @@ export const meetingText = (listing: InterviewListing, round: string | undefined
  * new one. An open task whose booked time passed before this email came is
  * that round's, already held: the email is about the next round and gets its
  * own task, whether or not he has marked the last one done yet.
+ * `alongside`: the email is another round's, booked while the open step's meeting is still to come
+ * (thread/advance.ts decides): it gets its own step beside that one, which is left as it is.
  * Returns true when a task was created.
  */
 export function ensureInterviewTask(
@@ -165,11 +200,12 @@ export function ensureInterviewTask(
   listing: InterviewListing,
   invitation: Pick<JobEmployerUpdate, 'gmailMessageId' | 'receivedAt' | 'interviewAt' | 'interviewEndsAt'>,
   now: string,
+  opts: { alongside?: boolean } = {},
 ): boolean {
   ensureCurrentSystemThroughToday();
   const general = readGeneralTasks(LIST_TYPE);
   const open = openInterviewTask(application, general.tasks);
-  if (open && !heldBefore(open, invitation.receivedAt)) {
+  if (open && !opts.alongside && !heldBefore(open, invitation.receivedAt)) {
     const notes = mergeNotes(buildInterviewNotes(listing, application, bookedOf(application, open)), open.notesMarkdown);
     if (notes === open.notesMarkdown) return false;
     open.notesMarkdown = notes;
@@ -183,8 +219,12 @@ export function ensureInterviewTask(
   const inviteId = stored?.gmailMessageId ?? invitation.gmailMessageId;
   // Already turned into a task that has since been done or removed.
   if (inviteId && application.interviewTask?.gmailMessageId === inviteId) return false;
-  const round = roundOf(interviewEmails(application).filter((email) =>
-    Date.parse(email.receivedAt) >= Date.parse(invitation.receivedAt)));
+  // The round this invite's own emails name: a later round's email never names it.
+  const emails = interviewEmails(application);
+  const at = emailIndex(emails, inviteId);
+  const round = roundOf(at !== -1
+    ? roundRun(emails, at)
+    : roundRun(emails.filter((email) => Date.parse(email.receivedAt) >= Date.parse(invitation.receivedAt)), 0));
   // An invite that already carries its time (the employer booked it) has nothing to book: its step is the meeting.
   const time = emailBookedTime(invitation);
   // Read before the pointer moves on: an application from before steps were kept holds its last task only there.

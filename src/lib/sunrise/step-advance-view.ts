@@ -54,6 +54,7 @@ export function formMoved(listingId: string, move: ThreadAdvance): FormMoved | n
   return {
     listingId, by: move.by, at: move.at, doneText: move.doneText, proof: move.proof, undoable: move.undoable,
     ...(move.nextDueDate ? { nextDueDate: move.nextDueDate } : {}), ...(move.nextDueTime ? { nextDueTime: move.nextDueTime } : {}),
+    ...(move.laterRound ? { laterRound: move.laterRound } : {}),
   };
 }
 
@@ -66,11 +67,12 @@ export const stepName = (text: string) => clip(text.replace(/^\s*\[[^\]]*\]\s*/,
 
 /**
  * The line's words, before its Undo: "OpenClaw marked “Schedule Oracle pre-screen” done · Oracle: your slot is
- * booked" (the proof clipped), or "From the employer’s email: “Schedule Oracle pre-screen” done".
+ * booked" (the proof clipped), or "From the employer’s email: “Schedule Oracle pre-screen” done". An email about a
+ * later round that closed an earlier round's booking step says so: it was not that step's confirmation.
  */
-export function movedWords(move: { by: FormMoved['by'] | ThreadAdvance['by']; doneText: string; proof: string }): string {
+export function movedWords(move: { by: FormMoved['by'] | ThreadAdvance['by']; doneText: string; proof: string; laterRound?: string }): string {
   const step = `“${stepName(move.doneText) || 'the last step'}”`;
-  if (move.by === 'email') return `From the employer’s email: ${step} done`;
+  if (move.by === 'email') return move.laterRound ? `From the employer’s email about the next round: ${step} done` : `From the employer’s email: ${step} done`;
   const proof = clip(move.proof, 70);
   return proof ? `OpenClaw marked ${step} done · ${proof}` : `OpenClaw marked ${step} done`;
 }
