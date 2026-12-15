@@ -11,6 +11,9 @@
 //   letter on paper, a slide lit on a stage, a page with a margin, a list to tick), saving itself as he works; with
 //   nothing started it offers to have OpenClaw start it, or to start it himself. Every real link the task has is a
 //   web tab, shown live in OpenClaw's own browser (BrowserSurface); he can paste an address for another.
+//   Any tab closes (its ×, a middle-click, Delete) and comes back from the + menu; tabs are dragged into his own
+//   order; and two can be seen at once, side by side, each side with its own strip (right-click a tab, or drag it to
+//   the edge). How he left them is kept in this browser for the task (lib/workspace-tabs-layout.ts).
 // - Right, OpenClaw's pane, about a third of the width: what it waits on him for (TaskWorkStrip), then his chats
 //   with it about the task (WorkspaceChats). Folded away, the chats' composer stays in one line under the surface.
 //   The sides are dragged wider or narrower by the grips between the panes.
@@ -47,6 +50,11 @@ import { stageChip, stepLabel, stepSheetId, type ThreadWait } from '@/lib/sunris
 import { JOB_THREAD_CSS, shownMove, StepHead, ThreadOverview, ThreadRail, useJobThread, type MoveLine } from './JobThread';
 import { PROJECT_RAIL_CSS, ProjectRail } from './ProjectRail';
 import { sameStep, workChecklist } from '@/lib/task-standing';
+import {
+  closedTabsKey, GROUP_MIN, groupOf, moveTab, nextAfterClose, otherGroup, placeTabs, ratioWithin, readClosedTabs, readTabsLayout, revealTab, settleTabs,
+  showTab, splitTab, tabsLayoutKey, tabsLayoutToStore, viewTabs, withGone, withRatio, type TabGroup, type TabsLayout, type TabsView,
+} from '@/lib/workspace-tabs-layout';
+import { TabMenu, TabStrip, useTabDrag, type DropTarget, type MenuEntry, type StripTab } from './WorkspaceTabs';
 
 const BRIEF_AND_WORK_CSS = `
 /* Daylight, tinted by what the task is: a low sun in its colour, sky above it, and the work on top. */
@@ -455,6 +463,13 @@ const WORKSPACE_CSS = `
 .srw-brief .srp-more .in{grid-template-columns:minmax(0,1fr)}
 .srw-foot{flex:none;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;padding:10px 16px 14px;border-top:1px solid rgba(60,30,10,.1)}
 .srw-mid{position:relative;min-width:0;min-height:0;display:flex;flex-direction:column;padding:8px 0 12px}
+/* The tabs and what they show: one side, or two side by side, each with its own strip over its own surface, and
+   between them a line that is dragged to share the room (double-click: half each). */
+.srw-groups{position:relative;flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr)}
+.srw-group{position:relative;min-width:0;min-height:0;display:flex;flex-direction:column}
+.srw-split::before{display:none}
+/* A side of a split can be narrow: a file's bar wraps its buttons, as on a phone, rather than lose them. */
+.srw-groups.split .srf-head{flex-wrap:wrap;row-gap:6px}
 .ws.wide:not(.brief-on)>.srw-mid{padding-left:12px}
 .ws.wide:not(.chats-on)>.srw-mid{padding-right:12px}
 .srw-tabs{flex:none;display:flex;align-items:flex-end;gap:6px;min-width:0}
@@ -473,6 +488,40 @@ const WORKSPACE_CSS = `
 .srw-tabwrap.closes .srw-tab{padding-right:36px}
 .srp .srw-tabx{position:absolute;right:5px;top:50%;width:26px;height:26px;margin-top:-14px;display:grid;place-items:center;padding:0;border:0;border-radius:50%;background:rgba(34,19,10,.07);color:#5b4230;font:600 17px/1 var(--sans);cursor:pointer}
 .srp .srw-tabx:hover,.srp .srw-tabx:focus-visible{background:rgba(34,19,10,.12);color:#22130a;outline:0}
+/* Every tab closes. A web page's × always shows; the others' on the tab that is showing and under the pointer, in
+   room kept for it so nothing moves. */
+.srw-tab{user-select:none;-webkit-user-select:none}
+.srw-tabwrap.soft .srw-tab{padding-right:31px}
+.srp .srw-tabwrap.soft .srw-tabx{right:5px;width:22px;height:22px;margin-top:-12px;background:transparent;font-size:15px;opacity:0;transition:opacity .12s ease}
+.srw-tabwrap.soft:hover .srw-tabx,.srw-tabwrap.soft.on .srw-tabx,.srw-tabwrap.soft:focus-within .srw-tabx{opacity:1}
+.srp .srw-tabwrap.soft .srw-tabx:hover{background:rgba(34,19,10,.1)}
+/* The side he is not in: its tab is still there, drawn quieter. */
+.srp .srw-tabwrap.dim .srw-tab[aria-selected=true]{color:#6a4a32}
+.srw-tabwrap.dim .srw-tab[aria-selected=true] small{background:rgba(34,19,10,.14);color:#5b4230}
+/* A tab being dragged: it stays put, faint, and a line shows where it lands; on a surface, the part it would take
+   is lit. */
+.srw-tabwrap.lifted{opacity:.4}
+.srw-mark{position:absolute;top:6px;bottom:3px;width:3px;margin-left:-2px;border-radius:2px;background:var(--a);pointer-events:none}
+.srw-drop{position:absolute;inset:0;z-index:4;pointer-events:none;border-radius:14px;background:color-mix(in srgb,var(--a) 13%,transparent);box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--a) 55%,transparent)}
+.srw-drop.left{right:50%}
+.srw-drop.right{left:50%}
+.srw-ghost{position:absolute;z-index:60;max-width:240px;padding:6px 12px;border-radius:10px;pointer-events:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:#fff;border:1px solid rgba(40,22,10,.18);box-shadow:0 14px 28px -14px rgba(40,22,10,.6);font:500 12.5px var(--sans);color:#22130a}
+.srp.tab-dragging,.srp.tab-dragging *{cursor:grabbing!important}
+/* A tab's menu and the + menu: a small card of plain rows. */
+.srw-menu{position:absolute;z-index:70;min-width:210px;max-width:340px;max-height:min(60vh,520px);overflow:auto;padding:5px;border-radius:12px;background:#fff;border:1px solid rgba(40,22,10,.16);box-shadow:0 22px 44px -20px rgba(40,22,10,.6),0 2px 6px -3px rgba(40,22,10,.2)}
+.srp .srw-menu button{display:flex;align-items:center;gap:8px;width:100%;min-height:32px;padding:6px 10px;border:0;border-radius:8px;background:none;color:#22130a;font:13px var(--sans);text-align:left;cursor:pointer}
+.srp .srw-menu button:hover:not(:disabled),.srp .srw-menu button:focus-visible{background:rgba(34,19,10,.07);outline:0}
+.srp .srw-menu button:disabled{opacity:.4;cursor:default}
+.srw-menu button span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.srw-menu small{flex:none;font:500 9px var(--mono);letter-spacing:.08em;text-transform:uppercase;padding:2px 6px;border-radius:999px;background:rgba(34,19,10,.1);color:#5b4230}
+.srw-menu .hd{margin:7px 10px 3px;font:500 9.5px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--a)}
+.srw-menu hr{margin:4px 6px;border:0;border-top:1px solid rgba(60,30,10,.12)}
+/* Every tab closed: what there was, to open again. */
+.srw-none{display:grid;gap:12px;align-content:start;justify-items:start;max-width:56ch;padding-top:6px}
+.srw-none p{margin:0;font-size:15px;color:#5b4230}
+.srw-none ul{margin:0;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:8px}
+.srw-none li button{display:inline-flex;align-items:center;gap:7px}
+.srw-none small{font:500 9px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--a)}
 /* How big the tab that is showing is drawn: his zoom for that one tab. */
 .srw-zoom{flex:none;display:inline-flex;align-items:center;height:34px;margin-bottom:5px;border-radius:11px;border:1px solid rgba(40,22,10,.18);background:linear-gradient(180deg,#fff,#f1ece5);box-shadow:inset 0 1px 0 #fff,0 2px 0 rgba(40,22,10,.1);overflow:hidden}
 .srp .srw-zoom button{height:100%;min-width:30px;padding:0 6px;border:0;background:none;color:#22130a;font:500 15px/1 var(--sans);cursor:pointer}
@@ -542,6 +591,11 @@ const WORKSPACE_CSS = `
 .cols-1 .srw-tabwrap:has(>[aria-selected=true]){max-width:min(190px,100%)}
 .cols-1 .srw-tabwrap.closes .srw-tab{padding-right:40px}
 .srp.cols-1 .srw-tabx{right:0;width:40px;height:44px;margin-top:-22px;border-radius:12px;font-size:20px}
+/* On a phone the other tabs' × is on the tab that is showing only (nothing is under a pointer). */
+.srp.cols-1 .srw-tabwrap.soft .srw-tabx{right:0;width:40px;height:44px;margin-top:-22px;font-size:20px}
+.cols-1 .srw-tabwrap.soft:not(.on) .srw-tabx{display:none}
+.srp.cols-1 .srw-tabwrap.soft:not(.on) .srw-tab{padding-right:12px}
+.srp.cols-1 .srw-menu button{min-height:44px;font-size:15px}
 .srp.cols-1 .srw-ico{height:44px;min-width:44px;margin-bottom:2px;font-size:20px}
 .cols-1 .srw-add{flex:1 1 60%;margin-bottom:2px}
 .cols-1 .srw-add input{height:44px}
@@ -1455,8 +1509,10 @@ function readZooms(key: string): Record<string, number> {
   } catch { return {}; }
 }
 
-// Which sides are open and how wide he dragged them, kept in this browser for every task.
-interface LayoutPrefs { brief?: boolean | undefined; chats?: boolean | undefined; briefW?: number | undefined; chatW?: number | undefined }
+// Which sides are open and how wide he dragged them, kept in this browser for every task. A record's (an
+// experiment's) sides are kept apart (rBrief, rChats): its brief is where its own page puts what it knows, so it
+// opens unless he folded it there.
+interface LayoutPrefs { brief?: boolean | undefined; chats?: boolean | undefined; rBrief?: boolean | undefined; rChats?: boolean | undefined; briefW?: number | undefined; chatW?: number | undefined }
 const LAYOUT_KEY = 'sr-ws-layout';
 const BRIEF_W = { start: 290, min: 240, max: 440 } as const;
 // The chats are wide enough for a coding session's diffs and command output; a width he dragged before still holds.
@@ -1466,9 +1522,10 @@ function readLayout(): LayoutPrefs {
   try {
     const stored: unknown = JSON.parse(window.localStorage.getItem(LAYOUT_KEY) ?? '{}');
     if (typeof stored !== 'object' || stored === null) return {};
-    const { brief, chats, briefW, chatW } = stored as Record<string, unknown>;
+    const { brief, chats, rBrief, rChats, briefW, chatW } = stored as Record<string, unknown>;
     return {
       ...(typeof brief === 'boolean' ? { brief } : {}), ...(typeof chats === 'boolean' ? { chats } : {}),
+      ...(typeof rBrief === 'boolean' ? { rBrief } : {}), ...(typeof rChats === 'boolean' ? { rChats } : {}),
       ...(typeof briefW === 'number' && Number.isFinite(briefW) ? { briefW: within(briefW, BRIEF_W.min, BRIEF_W.max) } : {}),
       ...(typeof chatW === 'number' && Number.isFinite(chatW) ? { chatW: within(chatW, CHAT_W.min, CHAT_W.max) } : {}),
     };
@@ -1477,12 +1534,25 @@ function readLayout(): LayoutPrefs {
 function keepLayout(patch: LayoutPrefs) {
   try { window.localStorage.setItem(LAYOUT_KEY, JSON.stringify({ ...readLayout(), ...patch })); } catch { /* it still holds for this visit */ }
 }
-/** The sides a task opens with: OpenClaw beside the work when there is room for a chat, the brief on a very wide screen; what he last chose wins. */
-function opensFor(sky: number, prefs: LayoutPrefs): { brief: boolean; chats: boolean } {
+// The work keeps this much room between the sides; with both sides open they give way to their narrowest first.
+const WORK_ROOM = 520, WORK_ROOM_BOTH = 420;
+/** Both sides fit beside the work at their narrowest (the brief 240, OpenClaw 320, the work 420 and the grips). */
+const bothFit = (sky: number) => paneWidthFor(sky) >= BRIEF_W.min + 320 + WORK_ROOM_BOTH + 24;
+/**
+ * The sides a workspace opens with: OpenClaw beside the work when there is room for a chat, the brief on a very wide
+ * screen (a record's brief whenever there is room); what he last chose wins. Both open when both fit; when they do
+ * not, a task's brief folds and a record's OpenClaw does.
+ */
+function opensFor(sky: number, prefs: LayoutPrefs, record = false): { brief: boolean; chats: boolean } {
   const pane = paneWidthFor(sky);
   if (sky < 700) return { brief: false, chats: false };
+  if (record) {
+    const brief = prefs.rBrief ?? true;
+    const chats = prefs.rChats ?? (colsFor(sky) === 3 && (prefs.chats ?? pane >= 1000));
+    return { brief, chats: chats && (!brief || bothFit(sky)) };
+  }
   const chats = prefs.chats ?? pane >= 1000;
-  const brief = (prefs.brief ?? pane >= 2000) && (colsFor(sky) === 3 || !chats);
+  const brief = (prefs.brief ?? pane >= 2000) && (bothFit(sky) || !chats);
   return { brief, chats };
 }
 /**
@@ -1490,6 +1560,9 @@ function opensFor(sky: number, prefs: LayoutPrefs): { brief: boolean; chats: boo
  * tabs come after the work's own tab; `ok` badges it done; `about` is what a chat sent from it is about.
  */
 interface PaneSheet { id: string; label: string; tag?: string; node: React.ReactNode; ok?: boolean; late?: boolean; title?: string; about?: ChatSurfaceRef }
+// A tab of the page's own among the workspace's tabs, and what each tab is.
+const sheetTabKey = (id: string) => `sheet:${id}`;
+interface TabEntry { key: string; sheet?: PaneSheet; surface?: Surface }
 // A phone shows one part of the workspace at a time; these are the tabs at its foot.
 const PHONE_TABS = [['brief', 'Brief'], ['work', 'Work'], ['chat', 'Chat']] as const;
 
@@ -1542,22 +1615,17 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
   const [approved, setApproved] = React.useState(false);   // Approve went through; the sky's next read agrees
   const eyebrow = React.useRef<HTMLSpanElement>(null);
   const root = React.useRef<HTMLDivElement>(null);
-  const surfaceBox = React.useRef<HTMLDivElement>(null);
 
-  // How much room there is: the work and OpenClaw side by side with the brief too (3), the brief and OpenClaw
-  // taking turns beside the work (2), or one column on a phone (1). It follows the sky's width, not the pane's
+  // How much room there is: the work and OpenClaw side by side with the brief too (3), the work beside the sides,
+  // which share what room there is (2), or one column on a phone (1). It follows the sky's width, not the pane's
   // own, which is still growing out of the task's form when this first draws.
   const [sky, setSky] = React.useState(() => (typeof window === 'undefined' ? 1800 : window.innerWidth));
   const cols = colsFor(sky);
   const [prefs, setPrefs] = React.useState<LayoutPrefs>(() => (typeof window === 'undefined' ? {} : readLayout()));
   // A record's brief is where its own page puts what it knows, so it opens whenever there is room beside the work.
-  const opensOn = (width: number) => {
-    const usual = opensFor(width, prefs);
-    return record ? { brief: width >= 700, chats: colsFor(width) === 3 && usual.chats } : usual;
-  };
+  const opensOn = (width: number) => opensFor(width, prefs, record);
   const [briefOpen, setBriefOpen] = React.useState(() => opensOn(sky).brief);
   const [chatsOpen, setChatsOpen] = React.useState(() => opensOn(sky).chats);
-  const [surfaceWidth, setSurfaceWidth] = React.useState(0);
   React.useLayoutEffect(() => {
     const el = root.current?.closest<HTMLElement>('.sr-sky');
     if (!el) return;
@@ -1566,16 +1634,9 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
     setSky(first);
     setBriefOpen(opens.brief);
     setChatsOpen(opens.chats);
-    if (colsFor(first) >= 2 && startTab === 'chat') { setChatsOpen(true); if (colsFor(first) === 2) setBriefOpen(false); }
+    if (colsFor(first) >= 2 && startTab === 'chat') { setChatsOpen(true); if (!bothFit(first)) setBriefOpen(false); }
     if (typeof ResizeObserver === 'undefined') return;
     const watch = new ResizeObserver(() => setSky(el.clientWidth));
-    watch.observe(el);
-    return () => watch.disconnect();
-  }, []);
-  React.useEffect(() => {
-    const el = surfaceBox.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const watch = new ResizeObserver(() => setSurfaceWidth(el.clientWidth));
     watch.observe(el);
     return () => watch.disconnect();
   }, []);
@@ -1615,28 +1676,57 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
       setKeyboard(false);
     };
   }, [phone]);
-  // Without room for all three, the brief and OpenClaw take turns beside the work. On a phone each is a tab. What
-  // he opens or folds is how the next task opens too.
+  // Each side opens and folds on its own: both, either or neither. Where both do not fit beside the work, opening
+  // one folds the other. On a phone each is a tab. What he opens or folds is how the next workspace opens too (a
+  // record's, how the next record's does).
+  const roomForBoth = bothFit(sky);
   const keep = (patch: LayoutPrefs) => { setPrefs((was) => ({ ...was, ...patch })); keepLayout(patch); };
-  const showBrief = (on: boolean) => { if (phone) { setTab(on ? 'brief' : 'work'); return; } setBriefOpen(on); keep({ brief: on }); if (on && cols === 2) setChatsOpen(false); };
-  const showChats = (on: boolean) => { if (phone) { setTab(on ? 'chat' : 'work'); return; } setChatsOpen(on); keep({ chats: on }); if (on && cols === 2) setBriefOpen(false); };
+  const showBrief = (on: boolean) => { if (phone) { setTab(on ? 'brief' : 'work'); return; } setBriefOpen(on); keep(record ? { rBrief: on } : { brief: on }); if (on && !roomForBoth) setChatsOpen(false); };
+  const showChats = (on: boolean) => { if (phone) { setTab(on ? 'chat' : 'work'); return; } setChatsOpen(on); keep(record ? { rChats: on } : { chats: on }); if (on && !roomForBoth) setBriefOpen(false); };
   const briefShown = briefOpen || phone;
   const chatsShown = chatsOpen || phone;
-  React.useEffect(() => { if (cols === 2 && briefOpen && chatsOpen) setBriefOpen(false); }, [cols, briefOpen, chatsOpen]);
-  // "Work only" folds both sides for now, and gives them back as they were; it is not how the next task opens.
+  React.useEffect(() => { if (cols >= 2 && !roomForBoth && briefOpen && chatsOpen) setBriefOpen(false); }, [cols, roomForBoth, briefOpen, chatsOpen]);
+  // "Work only" is pressed while both sides are folded. Pressed, it folds both for now; pressed again it gives back
+  // the sides as they last were. It is not how the next task opens.
   const workOnly = !phone && !briefOpen && !chatsOpen;
   const sidesBefore = React.useRef({ brief: false, chats: true });
+  React.useEffect(() => { if (briefOpen || chatsOpen) sidesBefore.current = { brief: briefOpen, chats: chatsOpen }; }, [briefOpen, chatsOpen]);
   const toggleWorkOnly = () => {
-    if (workOnly) { setBriefOpen(sidesBefore.current.brief); setChatsOpen(sidesBefore.current.chats || !sidesBefore.current.brief); return; }
-    sidesBefore.current = { brief: briefOpen, chats: chatsOpen };
+    if (workOnly) {
+      const was = sidesBefore.current;
+      setBriefOpen(was.brief && (roomForBoth || !was.chats));
+      setChatsOpen(was.chats || !was.brief);
+      return;
+    }
     setBriefOpen(false);
     setChatsOpen(false);
   };
+  // Ctrl or ⌘ and B folds or opens the brief, with Alt too OpenClaw (as in Cursor). A page live in OpenClaw's
+  // browser takes its own keys, and a field that writes bold keeps Ctrl B.
+  const sideKeys = React.useRef({ showBrief, showChats, briefOpen, chatsOpen, phone });
+  sideKeys.current = { showBrief, showChats, briefOpen, chatsOpen, phone };
+  React.useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || (event.code !== 'KeyB' && event.key.toLowerCase() !== 'b')) return;
+      const now = sideKeys.current;
+      if (now.phone || !root.current?.isConnected) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest('.srb-screen')) return;
+      if (!event.altKey && target instanceof HTMLElement && target.isContentEditable) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.altKey) now.showChats(!now.chatsOpen);
+      else now.showBrief(!now.briefOpen);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
   // How wide the sides are: where he dragged them, else the brief narrow and OpenClaw about a third. The work
-  // always keeps room of its own.
+  // always keeps room of its own; with both sides open the sides give way first.
   const pane = paneWidthFor(sky);
-  const briefW = Math.min(prefs.briefW ?? BRIEF_W.start, Math.max(BRIEF_W.min, pane - 520 - (chatsOpen ? CHAT_W.min : 0)));
-  const chatW = Math.min(prefs.chatW ?? within(pane * 0.35, 420, 720), Math.max(320, pane - 520 - (briefOpen ? briefW : 0)));
+  const workRoom = briefOpen && chatsOpen ? WORK_ROOM_BOTH : WORK_ROOM;
+  const briefW = Math.min(prefs.briefW ?? BRIEF_W.start, Math.max(BRIEF_W.min, pane - workRoom - (chatsOpen ? (briefOpen ? 320 : CHAT_W.min) : 0)));
+  const chatW = Math.min(prefs.chatW ?? within(pane * 0.35, 420, 720), Math.max(320, pane - workRoom - (briefOpen ? briefW + 24 : 0)));
   const drag = (side: 'brief' | 'chats') => (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     event.preventDefault();
@@ -1788,30 +1878,39 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
     return () => { cancelled = true; };
   }, [taskId]);
   const n = brief?.next;
-  // Tabs he closed that the task itself brings (its links): kept in this browser, so they stay closed the next time.
-  const closedKey = `sr-closed-tabs:${taskId}`;
+  // Tabs he closed, kept in this browser so they stay closed the next time: a link the task itself brings by its
+  // page (pageKey), any other tab (the work, a file, a step, a tab of the page's own) by its key. A page he pasted
+  // is forgotten when closed instead (it stays in the + menu's Closed list, in the tabs' layout).
+  const closedKey = closedTabsKey(taskId);
   const [closed, setClosed] = React.useState<string[]>(() => {
-    try {
-      const stored: unknown = JSON.parse(window.localStorage.getItem(closedKey) ?? '[]');
-      return Array.isArray(stored) ? stored.filter((k): k is string => typeof k === 'string') : [];
-    } catch { return []; }
+    let kept: string[] = [];
+    try { kept = readClosedTabs(JSON.parse(window.localStorage.getItem(closedKey) ?? '[]')); } catch { /* none closed */ }
+    // Opened on a step of a job, or on a step of the work: that tab is open, though he had closed it.
+    const asked = jobMode && step ? sheetTabKey(stepSheetId(step)) : startStep ? 'work' : null;
+    return asked ? kept.filter((key) => key !== asked) : kept;
   });
-  const keepClosed = React.useCallback((next: string[]) => {
-    setClosed(next);
-    try {
-      if (next.length > 0) window.localStorage.setItem(closedKey, JSON.stringify(next.slice(-60)));
-      else window.localStorage.removeItem(closedKey);
-    } catch { /* it still closes for now */ }
+  const keepClosed = React.useCallback((change: (was: string[]) => string[]) => {
+    setClosed((was) => {
+      const next = change(was);
+      if (next === was) return was;
+      try {
+        if (next.length > 0) window.localStorage.setItem(closedKey, JSON.stringify(next.slice(-60)));
+        else window.localStorage.removeItem(closedKey);
+      } catch { /* it still closes for now */ }
+      return next;
+    });
   }, [closedKey]);
   // The work's real files have a tab each; the blocks he works in are the Work tab.
   const rest = React.useMemo(() => (work?.blocks ?? []).filter((block) => block.kind !== 'file'), [work]);
-  const surfaces = React.useMemo<Surface[]>(() => deriveSurfaces({
+  // Every surface the task has, the links he closed too (the + menu offers them again); `surfaces` leaves those out.
+  const allSurfaces = React.useMemo<Surface[]>(() => deriveSurfaces({
     links: brief?.links ?? [],
     next: n ? { label: n.label, ...(n.href ? { href: n.href } : {}) } : null,
     work: work ? { title: work.title, href: work.href, blocks: rest.length } : null,
     pasted,
     files: (work?.blocks ?? []).flatMap((block) => (block.kind === 'file' ? [{ id: block.id, path: block.path, ...(block.label ? { label: block.label } : {}) }] : [])),
-  }).filter((surface) => surface.kind !== 'web' || surface.pasted === true || !closed.includes(pageKey(surface.url))), [brief?.links, n, work, rest, pasted, closed]);
+  }), [brief?.links, n, work, rest, pasted]);
+  const surfaces = React.useMemo<Surface[]>(() => allSurfaces.filter((surface) => surface.kind !== 'web' || surface.pasted === true || !closed.includes(pageKey(surface.url))), [allSurfaces, closed]);
   const hasWork = rest.length > 0;
   // The page of each file he is on.
   const [filePage, setFilePage] = React.useState<Record<string, number>>({});
@@ -1831,17 +1930,50 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
       return next;
     });
   }, [zoomKey]);
-  // He has not chosen a tab until he presses one: until then the task shows where it would open by itself.
-  const [picked, setPicked] = React.useState<string | null>(null);
-  // One of the page's own tabs is showing (null: one of the work's). A job opens on the step it was opened from,
-  // else on its Overview.
-  const [sheetId, setSheetId] = React.useState<string | null>(jobMode ? (step ? stepSheetId(step) : 'overview') : sheets?.[0]?.id ?? null);
+  // How he arranged the tabs (lib/workspace-tabs-layout.ts): their order, the tabs on the right of a split and the
+  // tab each side shows. A side shows where the task would open by itself until he presses a tab there. A job
+  // opened from one of its steps shows that step.
+  const tabsKey = tabsLayoutKey(taskId);
+  const [tabsLayout, setTabsLayout] = React.useState<TabsLayout>(() => {
+    let kept = readTabsLayout(null);
+    try { kept = readTabsLayout(JSON.parse(window.localStorage.getItem(tabsKey) ?? 'null')); } catch { /* as the task opens by itself */ }
+    return jobMode && step ? showTab(kept, sheetTabKey(stepSheetId(step))) : kept;
+  });
+  const storeTabs = React.useCallback((layout: TabsLayout) => {
+    try { window.localStorage.setItem(tabsKey, JSON.stringify(tabsLayoutToStore(layout))); } catch { /* it still holds for this visit */ }
+  }, [tabsKey]);
+  const changeTabs = React.useCallback((change: (was: TabsLayout) => TabsLayout) => {
+    setTabsLayout((was) => {
+      const next = change(was);
+      if (next !== was) storeTabs(next);
+      return next;
+    });
+  }, [storeTabs]);
+  // How wide each side's surface is: a narrow one lays its work out in one column.
+  const [surfaceWidths, setSurfaceWidths] = React.useState<Record<TabGroup, number>>({ left: 0, right: 0 });
+  const surfaceRefs = React.useMemo(() => {
+    const watchers: Partial<Record<TabGroup, ResizeObserver>> = {};
+    const attach = (side: TabGroup) => (el: HTMLDivElement | null) => {
+      watchers[side]?.disconnect();
+      delete watchers[side];
+      const width = el?.clientWidth ?? 0;
+      setSurfaceWidths((was) => (was[side] === width ? was : { ...was, [side]: width }));
+      if (!el || typeof ResizeObserver === 'undefined') return;
+      const watch = new ResizeObserver(() => setSurfaceWidths((was) => (was[side] === el.clientWidth ? was : { ...was, [side]: el.clientWidth })));
+      watch.observe(el);
+      watchers[side] = watch;
+    };
+    return { left: attach('left'), right: attach('right') };
+  }, []);
+  const drawnWidths = Object.values(surfaceWidths).filter((width) => width > 0);
+  const surfaceWidth = drawnWidths.length > 0 ? Math.min(...drawnWidths) : 0;
   // Another step of the same job opened while its workspace is open (a related step in the brief): its tab shows.
   const openedStep = React.useRef(step);
   React.useEffect(() => {
     if (!jobMode || !step || openedStep.current === step) return;
     openedStep.current = step;
-    setSheetId(stepSheetId(step));
+    choose(sheetTabKey(stepSheetId(step)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- choose is stable
   }, [jobMode, step]);
   // A job's tabs of its own: the Overview first, then (after its Work tab) one per step, each badged "task", green when done.
   const [stepBusy, setStepBusy] = React.useState<string | null>(null);
@@ -1851,7 +1983,7 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
   const move = shownMove(thread);
   const moved: MoveLine | null = move && jobMode ? { move, busy: undoingMove, onUndo: () => void undoMove() } : null;
   const jobSheets: PaneSheet[] | undefined = !jobMode ? undefined : [
-    { id: 'overview', label: 'Overview', tag: 'job', node: <ThreadOverview thread={job.thread} waiting={waiting} onAsk={() => askAbout()} onStep={(id) => setSheetId(stepSheetId(id))} moved={moved} /> },
+    { id: 'overview', label: 'Overview', tag: 'job', node: <ThreadOverview thread={job.thread} waiting={waiting} onAsk={() => askAbout()} onStep={(id) => choose(sheetTabKey(stepSheetId(id)))} moved={moved} /> },
     ...(thread?.steps ?? []).map((one): PaneSheet => {
       const label = stepLabel(one, thread?.rounds ?? []);
       return {
@@ -1864,22 +1996,61 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
     }),
   ];
   const allSheets: PaneSheet[] | undefined = jobSheets ?? sheets;
-  // A step that is no longer a tab (let go elsewhere) leaves the job on its Overview.
-  const sheet = allSheets?.find((one) => one.id === sheetId) ?? (jobMode && sheetId !== null ? allSheets?.[0] ?? null : null);
   const settled = brief !== undefined && work !== undefined;
-  const selectedId = picked !== null && surfaces.some((surface) => surface.id === picked) ? picked : settled ? defaultSurfaceId(surfaces, hasWork) : 'work';
-  const selected = surfaces.find((surface) => surface.id === selectedId) ?? surfaces[0];
-  const zoom = selected ? zooms[selected.id] ?? 1 : 1;
-  // Ctrl or ⌘ with the wheel (a pinch on a trackpad) over the tab, or with + - 0 while the pointer is over it or
-  // the caret is in it, zooms that tab and not the whole page.
-  const zoomTarget = React.useRef<string | null>(null);
-  zoomTarget.current = selected?.id ?? null;
-  const overSurface = React.useRef(false);
-  React.useEffect(() => {
-    const el = surfaceBox.current;
+  // Every tab there is, in the order they come by themselves: the page's own first tabs, the work's (its files and
+  // the Work tab, which waits beside the page's own tabs until there is work in it), the page's later tabs (a job's
+  // steps), then the web pages. A tab of the page's own is keyed "sheet:<id>", a surface by its own id.
+  const tabEntries: TabEntry[] = [
+    ...(allSheets ?? []).filter((one) => !one.late).map((one) => ({ key: sheetTabKey(one.id), sheet: one })),
+    ...allSurfaces.filter((surface) => surface.kind !== 'web' && !(allSheets?.length && surface.kind === 'work' && !hasWork)).map((surface) => ({ key: surface.id, surface })),
+    ...(allSheets ?? []).filter((one) => one.late).map((one) => ({ key: sheetTabKey(one.id), sheet: one })),
+    ...allSurfaces.filter((surface) => surface.kind === 'web').map((surface) => ({ key: surface.id, surface })),
+  ];
+  const entryOf = new Map(tabEntries.map((entry) => [entry.key, entry]));
+  const isClosed = (entry: TabEntry) => (entry.surface?.kind === 'web' ? !entry.surface.pasted && closed.includes(pageKey(entry.surface.url)) : closed.includes(entry.key));
+  // In his order, open or closed (a closed tab keeps its place), and the open ones.
+  const allOrder = placeTabs(tabEntries.map((entry) => entry.key), tabsLayout.order);
+  const openTabs = allOrder.filter((key) => { const entry = entryOf.get(key); return !!entry && !isClosed(entry); });
+  // Where the task opens by itself: a job on the step it was opened from (else its Overview), a page with tabs of its
+  // own on the first, else its first file, the work, or its first page.
+  const opening = jobMode ? sheetTabKey(step ? stepSheetId(step) : 'overview') : allSheets?.[0] ? sheetTabKey(allSheets[0].id) : settled ? defaultSurfaceId(surfaces, hasWork) : 'work';
+  const fallback = (keys: string[], side: TabGroup) => (side === 'left' && keys.includes(opening) ? opening : jobMode && side === 'left' && keys.includes(sheetTabKey('overview')) ? sheetTabKey('overview') : keys[0] ?? null);
+  // Two sides are drawn when each is at least GROUP_MIN wide; with less room their tabs share one strip until there is.
+  const [groupsWidth, setGroupsWidth] = React.useState(0);
+  const groupsBox = React.useRef<HTMLDivElement>(null);
+  React.useLayoutEffect(() => {
+    const el = groupsBox.current;
     if (!el) return;
+    setGroupsWidth(el.clientWidth);
+    if (typeof ResizeObserver === 'undefined') return;
+    const watch = new ResizeObserver(() => setGroupsWidth(el.clientWidth));
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
+  const roomForSplit = !phone && groupsWidth >= GROUP_MIN * 2 + 12;
+  const view: TabsView = viewTabs(tabsLayout, openTabs, roomForSplit, fallback);
+  // The side he is in: what a chat sent now is about, and what OpenClaw's activity line speaks of.
+  const front = (view.split ? view.groups.find((one) => one.group === view.active) : undefined) ?? view.groups[0]!;
+  const sheetOf = (key: string | null) => (key ? entryOf.get(key)?.sheet ?? null : null);
+  const surfaceOf = (key: string | null) => (key ? surfaces.find((surface) => surface.id === key) : undefined);
+  const sheet = sheetOf(front.shown);
+  const selected = sheet ? undefined : surfaceOf(front.shown);
+  // Two web pages side by side: OpenClaw's browser paints one page at a time, so the side he is not in waits.
+  const bothWeb = view.split && view.groups.every((one) => one.shown?.startsWith('web:') === true);
+  const tabsNow = React.useRef({ open: openTabs, all: allOrder, view, entryOf });
+  tabsNow.current = { open: openTabs, all: allOrder, view, entryOf };
+  // Ctrl or ⌘ with the wheel (a pinch on a trackpad) over a tab, or with + - 0 while the pointer is over it or the
+  // caret is in it, zooms that tab and not the whole page; with two sides, the tab of the side it is over.
+  const zoomTargets = React.useRef<Partial<Record<TabGroup, string>>>({});
+  zoomTargets.current = Object.fromEntries(view.groups.flatMap((one) => (one.shown && !sheetOf(one.shown) && surfaceOf(one.shown) ? [[one.group, one.shown]] : [])));
+  const overSurface = React.useRef<TabGroup | null>(null);
+  React.useEffect(() => {
+    const el = groupsBox.current;
+    if (!el) return;
+    const sideOf = (node: unknown) => (node instanceof Element ? node.closest<HTMLElement>('.srw-surface[data-group]')?.dataset.group as TabGroup | undefined : undefined);
     const onWheel = (event: WheelEvent) => {
-      const id = zoomTarget.current;
+      const at = sideOf(event.target);
+      const id = at ? zoomTargets.current[at] : undefined;
       if (!(event.ctrlKey || event.metaKey) || !id) return;
       event.preventDefault();
       event.stopPropagation();
@@ -1887,9 +2058,10 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
       changeZoom(id, (from) => from * by);
     };
     const onKey = (event: KeyboardEvent) => {
-      const id = zoomTarget.current;
-      if (!(event.ctrlKey || event.metaKey) || event.altKey || !id) return;
-      if (!overSurface.current && !el.contains(document.activeElement)) return;
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const at = overSurface.current ?? sideOf(document.activeElement);
+      const id = at ? zoomTargets.current[at] : undefined;
+      if (!at || !id) return;
       // A chart you can move around in (experiments/chart-engine.ts) takes these keys itself while it is pointed at or focused.
       if (el.querySelector('.xc-plot:hover, .xc-plot:focus')) return;
       const direction = event.key === '=' || event.key === '+' ? 1 : event.key === '-' || event.key === '_' ? -1 : event.key === '0' ? 0 : null;
@@ -1898,78 +2070,52 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
       event.stopPropagation();
       changeZoom(id, (from) => (direction === 0 ? 1 : zoomStep(from, direction)));
     };
-    const enter = () => { overSurface.current = true; };
-    const leave = () => { overSurface.current = false; };
+    const over = (event: PointerEvent) => { overSurface.current = sideOf(event.target) ?? null; };
+    const leave = () => { overSurface.current = null; };
     el.addEventListener('wheel', onWheel, { passive: false, capture: true });
-    el.addEventListener('pointerenter', enter);
+    el.addEventListener('pointerover', over);
     el.addEventListener('pointerleave', leave);
     window.addEventListener('keydown', onKey, true);
     return () => {
       el.removeEventListener('wheel', onWheel, { capture: true });
-      el.removeEventListener('pointerenter', enter);
+      el.removeEventListener('pointerover', over);
       el.removeEventListener('pointerleave', leave);
       window.removeEventListener('keydown', onKey, true);
     };
   }, [changeZoom]);
-  // With more tabs than fit, the one that is showing is brought into view, and stays there as the room changes.
-  const tablist = React.useRef<HTMLDivElement>(null);
-  React.useEffect(() => {
-    const list = tablist.current;
-    if (!list) return;
-    const bring = () => {
-      const tab = list.querySelector<HTMLElement>('[aria-selected=true]')?.parentElement;
-      if (!tab) return;
-      // A tab wider than the room shows its start, not its end.
-      if (tab.offsetLeft < list.scrollLeft || tab.offsetWidth >= list.clientWidth) list.scrollLeft = tab.offsetLeft;
-      else if (tab.offsetLeft + tab.offsetWidth > list.scrollLeft + list.clientWidth) list.scrollLeft = tab.offsetLeft + tab.offsetWidth - list.clientWidth;
-    };
-    bring();
-    if (typeof ResizeObserver === 'undefined') return;
-    // The room changes with the window; the tab itself changes when its page's title arrives.
-    const watch = new ResizeObserver(bring);
-    watch.observe(list);
-    const shown = list.querySelector<HTMLElement>('[aria-selected=true]')?.parentElement;
-    if (shown) watch.observe(shown);
-    return () => watch.disconnect();
-  }, [selectedId, surfaces.length]);
-  // With more tabs than fit, a mouse wheel over them moves them sideways (and not the page under them).
-  React.useEffect(() => {
-    const list = tablist.current;
-    if (!list) return;
-    const onWheel = (event: WheelEvent) => {
-      if (list.scrollWidth <= list.clientWidth + 1 || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
-      event.preventDefault();
-      list.scrollLeft += event.deltaY;
-    };
-    list.addEventListener('wheel', onWheel, { passive: false });
-    return () => list.removeEventListener('wheel', onWheel);
-  }, []);
   // A page is opened in OpenClaw's browser only once he chooses it; where the task opens by itself does not count.
   const [armed, setArmed] = React.useState<Record<string, true>>({});
   const [opened, setOpened] = React.useState<Record<string, OpenedTab>>({});
   const [pages, setPages] = React.useState<Record<string, { url: string; title: string }>>({});
+  /**
+   * Shows a tab: one he pressed, or one something points at (a chat's link, a step, a file OpenClaw just added). A
+   * tab he had closed opens again. It shows on the side that holds it; one that was not open joins the side he is in.
+   */
   const choose = React.useCallback((id: string) => {
-    setSheetId(null);
-    setPicked(id);
+    const now = tabsNow.current;
+    const web = now.entryOf.get(id)?.surface;
+    const closedAs = web?.kind === 'web' && !web.pasted ? pageKey(web.url) : id;
+    keepClosed((was) => (was.includes(closedAs) ? was.filter((k) => k !== closedAs) : was));
+    changeTabs((was) => revealTab(was, id, now.open.includes(id), now.view.wanted));
     if (id.startsWith('web:')) setArmed((was) => (was[id] ? was : { ...was, [id]: true }));
-  }, []);
+  }, [keepClosed, changeTabs]);
   /** Shows a page as a tab, adding one when the task has no tab for it. Null when it is not a web address. */
   const showPage = React.useCallback((href: string): string | null => {
     const url = safeWebUrl(href);
     if (url === null) return null;
     const key = pageKey(url);
-    // A link of the task's that he had closed is a tab again.
-    if (closed.includes(key)) keepClosed(closed.filter((k) => k !== key));
     const live = Object.entries(pages).find(([, page]) => pageKey(page.url) === key)?.[0];
-    const id = surfaces.find((surface) => surface.kind === 'web' && pageKey(surface.url) === key)?.id ?? live ?? surfaceId(url);
-    if (!surfaces.some((surface) => surface.id === id) && !closed.includes(key)) {
+    // A link of the task's that he had closed is a tab again (choose opens it).
+    const id = allSurfaces.find((surface) => surface.kind === 'web' && pageKey(surface.url) === key)?.id ?? live ?? surfaceId(url);
+    if (!allSurfaces.some((surface) => surface.id === id)) {
       setPasted((was) => [...was, url]);
       tabsTouched.current = Date.now();
       void post('/api/tasks/workspace-tabs', { taskId, action: 'add', url }).catch(() => {});
     }
+    changeTabs((was) => (was.gone.some((page) => pageKey(page.url) === key) ? { ...was, gone: was.gone.filter((page) => pageKey(page.url) !== key) } : was));
     choose(id);
     return id;
-  }, [surfaces, pages, choose, taskId, closed, keepClosed]);
+  }, [allSurfaces, pages, choose, taskId, changeTabs]);
   // ---- The chats. What he is on goes with every message.
   const about = React.useMemo<ChatSurfaceRef | null>(() => {
     // A tab of the page's own says what it is about, if anything (a step of a job: that step's work).
@@ -2056,21 +2202,95 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
   }, []);
   /**
    * Takes a page off the tabs, and closes its tab in OpenClaw's browser when this workspace made it. A page he pasted
-   * is forgotten; one of the task's own links stays closed until he presses that link in the brief again.
+   * is forgotten (the + menu still lists it under Closed); one of the task's own links stays closed until he
+   * presses that link in the brief again, or opens it from the + menu.
    */
   const closeTab = (surface: WebSurface) => {
     if (surface.pasted) {
       setPasted((was) => withoutPastedPage(was, surface.url));
       tabsTouched.current = Date.now();
       void post('/api/tasks/workspace-tabs', { taskId, action: 'remove', url: surface.url }).catch(() => {});
-    } else if (!closed.includes(pageKey(surface.url))) keepClosed([...closed, pageKey(surface.url)]);
+      const label = pages[surface.id]?.title || surface.label;
+      changeTabs((was) => ({ ...was, gone: withGone(was.gone, { url: surface.url, label }) }));
+    } else {
+      const key = pageKey(surface.url);
+      keepClosed((was) => (was.includes(key) ? was : [...was, key]));
+    }
     const tab = opened[surface.id];
     if (tab?.created) void post('/api/openclaw/browser', { action: 'close', targetIds: [tab.targetId] }).catch(() => {});
     const without = <T,>(was: Record<string, T>) => Object.fromEntries(Object.entries(was).filter(([id]) => id !== surface.id));
     setOpened(without);
     setArmed(without);
     setPages(without);
-    if (picked === surface.id) setPicked(null);
+  };
+  /**
+   * Closes tabs (one, the others on its side, those to its right). A side that showed one of them shows its nearest
+   * open neighbour; a side left with none folds into the other.
+   */
+  const closeTabs = (keys: string[]) => {
+    const now = tabsNow.current;
+    const shutting = keys.filter((key) => now.open.includes(key));
+    if (shutting.length === 0) return;
+    const remaining = now.open.filter((key) => !shutting.includes(key));
+    changeTabs((was) => {
+      let next = was;
+      for (const one of now.view.groups) {
+        if (one.shown === null || !shutting.includes(one.shown)) continue;
+        const to = nextAfterClose(one.keys, one.shown, shutting);
+        if (to !== null) next = now.view.split ? { ...next, shown: { ...next.shown, [one.group]: to } } : showTab(next, to);
+      }
+      return settleTabs(next, remaining);
+    });
+    const plain: string[] = [];
+    for (const key of shutting) {
+      const surface = now.entryOf.get(key)?.surface;
+      if (surface?.kind === 'web') closeTab(surface);
+      else plain.push(key);
+    }
+    if (plain.length > 0) keepClosed((was) => [...was.filter((key) => !plain.includes(key)), ...plain]);
+  };
+  // A tab to the other side, or to a side of its own when there is one side ("Open to the side").
+  const toOtherSide = (key: string) => {
+    const now = tabsNow.current;
+    changeTabs((was) => (now.view.split
+      ? settleTabs(moveTab(was, now.all, now.open, key, otherGroup(groupOf(was, key)), null), now.open)
+      : settleTabs(splitTab(was, now.all, now.open, key, 'right', now.view.groups[0]?.shown ?? null), now.open)));
+  };
+  // A dragged tab let go: in front of another tab (on its strip), at the end of the other side, or at an edge of the
+  // one surface, where it opens beside the rest.
+  const dropTab = (key: string, target: DropTarget) => {
+    const now = tabsNow.current;
+    changeTabs((was) => {
+      if (target.kind === 'edge') return settleTabs(splitTab(was, now.all, now.open, key, target.group, now.view.groups[0]?.shown ?? null), now.open);
+      const to = target.kind === 'into' || now.view.split ? target.group : groupOf(was, key);
+      return settleTabs(moveTab(was, now.all, now.open, key, to, target.kind === 'strip' ? target.before : null), now.open);
+    });
+    if (key.startsWith('web:')) setArmed((was) => (was[key] ? was : { ...was, [key]: true }));
+  };
+  const tabDrag = useTabDrag({ root, edges: roomForSplit && !view.split && openTabs.length > 1, groupOf: (key) => groupOf(tabsLayout, key), onDrop: dropTab });
+  // The line between the two sides, dragged; double-clicked, they share the room equally.
+  const dragSplit = (event: React.PointerEvent<HTMLDivElement>) => {
+    const box = groupsBox.current?.getBoundingClientRect();
+    if (event.button !== 0 || !box) return;
+    event.preventDefault();
+    const grip = event.currentTarget;
+    let ratio = tabsLayout.ratio;
+    const move = (e: PointerEvent) => {
+      ratio = ratioWithin((e.clientX - box.left) / box.width, box.width - 12);
+      setTabsLayout((was) => withRatio(was, ratio));
+    };
+    const end = () => {
+      grip.classList.remove('on');
+      grip.removeEventListener('pointermove', move);
+      grip.removeEventListener('pointerup', end);
+      grip.removeEventListener('pointercancel', end);
+      changeTabs((was) => withRatio(was, ratio));
+    };
+    grip.classList.add('on');
+    try { grip.setPointerCapture(event.pointerId); } catch { /* the drag still follows while the pointer is over the line */ }
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointerup', end);
+    grip.addEventListener('pointercancel', end);
   };
   // A link in the brief shows its page here; with a modifier key it opens the ordinary way.
   const linkClick = (href: string) => (event: React.MouseEvent) => {
@@ -2081,7 +2301,7 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
   };
 
   const showSurface = React.useCallback((ref: ChatSurfaceRef) => {
-    if (ref.kind === 'work' && ref.step) setSheetId(stepSheetId(ref.step));
+    if (ref.kind === 'work' && ref.step) choose(sheetTabKey(stepSheetId(ref.step)));
     else if (ref.kind === 'work') choose('work');
     else if (ref.kind === 'file') {
       if (!ref.block) return;
@@ -2091,16 +2311,42 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
     } else if (ref.url) showPage(ref.url);
     if (phone) setTab('work');
   }, [choose, showPage, phone]);
-  const [adding, setAdding] = React.useState(false);
+  // The field for a web address, on the strip of the side whose + was pressed; the page opens on that side.
+  const [adding, setAdding] = React.useState<TabGroup | null>(null);
   const [addText, setAddText] = React.useState('');
   const [addBad, setAddBad] = React.useState(false);
+  const inSide = (side: TabGroup | null) => { if (side && tabsNow.current.view.split) changeTabs((was) => (was.active === side ? was : { ...was, active: side })); };
   const addPage = (event: React.FormEvent) => {
     event.preventDefault();
-    if (showPage(addText) === null) { setAddBad(true); return; }
-    setAdding(false);
+    if (safeWebUrl(addText) === null) { setAddBad(true); return; }
+    inSide(adding);
+    showPage(addText);
+    setAdding(null);
     setAddText('');
     setAddBad(false);
   };
+  // A tab's menu (right-click, the menu key) or the + menu, and where it opens.
+  const [menu, setMenu] = React.useState<{ kind: 'tab'; key: string; at: { x: number; y: number } } | { kind: 'add'; side: TabGroup; at: { x: number; y: number } } | null>(null);
+  const tabMenu = (key: string): MenuEntry[] => {
+    const strip = view.groups.find((one) => one.keys.includes(key)) ?? view.groups[0]!;
+    const at = strip.keys.indexOf(key);
+    return [
+      { label: 'Close', hint: 'Delete, or a middle-click on the tab', onPick: () => closeTabs([key]) },
+      { label: 'Close others', disabled: strip.keys.length < 2, onPick: () => closeTabs(strip.keys.filter((k) => k !== key)) },
+      { label: 'Close to the right', disabled: at === strip.keys.length - 1, onPick: () => closeTabs(strip.keys.slice(at + 1)) },
+      ...(roomForSplit ? [
+        { rule: true as const },
+        view.split
+          ? { label: 'Move to the other side', onPick: () => toOtherSide(key) }
+          : { label: 'Open to the side', disabled: openTabs.length < 2, hint: 'Shows it beside the others, on a side of its own (or drag it to the edge)', onPick: () => toOtherSide(key) },
+      ] : []),
+    ];
+  };
+  const addMenu = (side: TabGroup): MenuEntry[] => [
+    { label: 'Open a web page…', onPick: () => setAdding(side) },
+    { heading: 'Closed' },
+    ...closedList.map((one) => ({ label: one.label, tag: one.tag, onPick: () => { inSide(side); one.reopen(); } })),
+  ];
 
   // The one Done: the brief's foot, the verdict's button and a yes to OpenClaw's "Looks done" all come here.
   const done = async (): Promise<boolean> => {
@@ -2162,7 +2408,7 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
   };
   // A related task in the brief that is a step of this job shows as its tab here.
   const gotoTask = (id: string) => {
-    if (jobMode && thread?.steps.some((one) => one.taskId === id)) { setSheetId(stepSheetId(id)); if (phone) setTab('work'); return; }
+    if (jobMode && thread?.steps.some((one) => one.taskId === id)) { choose(sheetTabKey(stepSheetId(id))); if (phone) setTab('work'); return; }
     onGoto(id);
   };
   // A task OpenClaw added on its own: approved, it is his like any other and stops being drawn as OpenClaw's.
@@ -2197,8 +2443,7 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
     const json = await post('/api/tasks/hook-work', { taskId, action: 'save', blocks }).catch(() => null);
     if (json?.success) {
       setWork((json.data as ResolvedWork | null) ?? { title: short, href: null, blocks, edited: true, baseHash: null, newer: null, startedAt: null, rev: 1, by: 'you' });
-      setSheetId(null);
-      setPicked('work');
+      choose('work');
     }
   };
   const actionDone = (actionId: string) => {
@@ -2249,35 +2494,45 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
       <em>Open the chat</em>
     </button>
   );
-  // One tab of the page's own, and one of the work's surfaces.
-  const sheetTab = (one: PaneSheet) => {
-    const state = one.about ? surfaceActivity(chats.threads, [one.about])?.state : undefined;
-    return (
-      <span key={one.id} role="presentation" className="srw-tabwrap">
-        <button type="button" role="tab" className="srw-tab" aria-selected={one.id === sheet?.id} title={one.title} onClick={() => setSheetId(one.id)}>
-          {one.tag && <small className={one.ok ? 'srw-ok' : undefined}>{one.tag}</small>}
-          <span>{one.label}</span>
-          {state && <i className={`srw-dot ${state}`} role="img" aria-label={state === 'working' ? 'OpenClaw is working on this' : 'OpenClaw answered'} />}
-        </button>
-      </span>
-    );
+  // What a tab says: a tab of the page's own (its tag, green when done) or one of the work's surfaces, and whether a
+  // chat about it has a turn out or an answer waiting.
+  const stripTabOf = (entry: TabEntry): StripTab => {
+    if (entry.sheet) {
+      const one = entry.sheet;
+      return { key: entry.key, label: one.label, tag: one.tag, ok: one.ok, title: one.title, state: one.about ? surfaceActivity(chats.threads, [one.about])?.state : undefined };
+    }
+    const surface = entry.surface!;
+    return {
+      key: entry.key,
+      label: surface.kind === 'web' ? pages[surface.id]?.title || surface.label : surface.kind === 'file' || hasWork ? surface.label : 'Work',
+      tag: surface.kind === 'web' ? 'web' : surface.kind === 'file' ? surface.tag : lead ? WORK_TAGS[lead.kind] : 'work',
+      title: surface.kind === 'web' ? surface.url : surface.kind === 'file' ? `~/.openclaw/workspace/${surface.path}` : surface.label,
+      state: activity[surface.id]?.state,
+      web: surface.kind === 'web',
+    };
   };
-  const surfaceTab = (surface: Surface) => {
-    const name = surface.kind === 'web' ? pages[surface.id]?.title || surface.label : surface.kind === 'file' || hasWork ? surface.label : 'Work';
-    const state = activity[surface.id]?.state;
-    const web = surface.kind === 'web' ? surface : null;
-    return (
-      <span key={surface.id} role="presentation" className={`srw-tabwrap${web ? ' closes' : ''}`}>
-        <button type="button" role="tab" className="srw-tab" aria-selected={!sheet && surface.id === selectedId} title={surface.kind === 'web' ? surface.url : surface.kind === 'file' ? `~/.openclaw/workspace/${surface.path}` : surface.label} onClick={() => choose(surface.id)}
-          onAuxClick={web ? (event) => { if (event.button === 1) { event.preventDefault(); closeTab(web); } } : undefined}
-          onKeyDown={web ? (event) => { if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); closeTab(web); } } : undefined}>
-          <small>{surface.kind === 'web' ? 'web' : surface.kind === 'file' ? surface.tag : lead ? WORK_TAGS[lead.kind] : 'work'}</small>
-          <span>{name}</span>
-          {state && <i className={`srw-dot ${state}`} role="img" aria-label={state === 'working' ? 'OpenClaw is working on this' : 'OpenClaw answered'} />}
-        </button>
-        {web && <button type="button" className="srw-tabx" onClick={() => closeTab(web)} aria-label={`Close ${name}`} title="Close this tab (or middle-click it)">×</button>}
-      </span>
-    );
+  // The tabs he closed, the last first, to open again from the + menu (or from an empty workspace).
+  const closedList: { key: string; label: string; tag: string; reopen: () => void }[] = [
+    ...[...closed].reverse().flatMap((key) => {
+      const link = allSurfaces.find((surface): surface is WebSurface => surface.kind === 'web' && !surface.pasted && pageKey(surface.url) === key);
+      if (link) return [{ key: link.id, label: link.label, tag: 'web', reopen: () => { showPage(link.url); } }];
+      const entry = entryOf.get(key);
+      if (!entry || entry.surface?.kind === 'web') return [];
+      const shown = stripTabOf(entry);
+      return [{ key, label: shown.label, tag: shown.tag ?? 'tab', reopen: () => choose(key) }];
+    }),
+    ...tabsLayout.gone.filter((page) => !pasted.some((url) => pageKey(url) === pageKey(page.url)))
+      .map((page) => ({ key: `gone:${page.url}`, label: page.label, tag: 'web', reopen: () => { showPage(page.url); } })),
+  ];
+  const splitRatio = ratioWithin(tabsLayout.ratio, groupsWidth - 12);
+  // The tab being dragged follows the pointer.
+  const rootBox = tabDrag.drag ? root.current?.getBoundingClientRect() : undefined;
+  // The + button: a field for a web address, or, with tabs he closed, a menu of those and the field.
+  const pressAdd = (side: TabGroup, button: HTMLElement) => {
+    if (closedList.length === 0) { setAdding(side); return; }
+    if (menu?.kind === 'add' && menu.side === side) { setMenu(null); return; }
+    const box = button.getBoundingClientRect();
+    setMenu({ kind: 'add', side, at: { x: box.right - 220, y: box.bottom + 4 } });
   };
 
   // The Chat tab says when a chat waits on him (OpenClaw answered and he has not looked) or has a turn out.
@@ -2310,7 +2565,7 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
       {!phone && (
         <header className="srw-bar">
           {back && <button type="button" className="srw-ico srw-up" onClick={back.onBack} aria-label={`Back to ${back.label}`} title={`Back to ${back.label}`}><span aria-hidden="true">‹</span>{back.label}</button>}
-          <button type="button" className="srw-ico" aria-pressed={briefOpen} onClick={() => showBrief(!briefOpen)} title="The brief: what the Journal and OpenClaw know about this task">
+          <button type="button" className="srw-ico" aria-pressed={briefOpen} onClick={() => showBrief(!briefOpen)} title="The brief: what the Journal and OpenClaw know about this task (Ctrl or ⌘ B)">
             <i className="pane" aria-hidden="true" /><span className="lbl">Brief</span>
           </button>
           <div className="srw-name">
@@ -2335,10 +2590,10 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
             </span>
           )}
           <i className="rule" aria-hidden="true" />
-          <button type="button" className="srw-ico" aria-pressed={workOnly} onClick={toggleWorkOnly} title={workOnly ? 'Bring the sides back' : 'Fold the brief and OpenClaw away: the work alone'}>
+          <button type="button" className="srw-ico" aria-pressed={workOnly} onClick={toggleWorkOnly} title={workOnly ? 'Bring the sides back as they were' : 'Fold the brief and OpenClaw away: the work alone'}>
             <span className="lbl">Work only</span><span aria-hidden="true">⤢</span>
           </button>
-          <button type="button" className="srw-ico" aria-pressed={chatsOpen} onClick={() => showChats(!chatsOpen)} title="OpenClaw: what it waits on you for, and your chats about this task">
+          <button type="button" className="srw-ico" aria-pressed={chatsOpen} onClick={() => showChats(!chatsOpen)} title="OpenClaw: what it waits on you for, and your chats about this task (Ctrl or ⌘ Alt B)">
             {waitsOnYou + chatWaits > 0 ? <i className="srw-dot" aria-hidden="true" /> : chatBusy ? <i className="srw-dot working" aria-hidden="true" /> : null}
             OpenClaw
             {waitsOnYou + chatWaits > 0 && <em className="waiting" role="img" aria-label={`${waitsOnYou + chatWaits} waiting on you`}>{waitsOnYou + chatWaits}</em>}
@@ -2443,35 +2698,27 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
       <div className="srw-mid">
         {thread && <ThreadRail thread={thread} waiting={waiting} />}
         {!thread && project && <ProjectRail project={project} onOpen={gotoTask} />}
-        <div className="srw-tabs">
-          <div ref={tablist} className="srw-tablist" role="tablist" aria-label="What is open for this task">
-            {allSheets?.filter((one) => !one.late).map(sheetTab)}
-            {/* Beside the page's own tabs, the work's tab waits until there is work in it. The page's later tabs
-                (a job's steps) come after the work's own, and the web pages after them. */}
-            {surfaces.filter((surface) => surface.kind !== 'web' && !(allSheets?.length && surface.kind === 'work' && !hasWork)).map(surfaceTab)}
-            {allSheets?.filter((one) => one.late).map(sheetTab)}
-            {surfaces.filter((surface) => surface.kind === 'web').map(surfaceTab)}
-          </div>
-          {!phone && selected && !sheet && (
-            <span className={`srw-zoom${zoom !== 1 ? ' on' : ''}`} role="group" aria-label="Zoom of this tab">
-              <button type="button" onClick={() => changeZoom(selected.id, (from) => zoomStep(from, -1))} disabled={zoom <= ZOOM_MIN} aria-label="Zoom this tab out" title="Zoom this tab out (Ctrl or ⌘ and −, over the tab)">−</button>
-              <button type="button" className="pct" onClick={() => changeZoom(selected.id, () => 1)} disabled={zoom === 1} aria-label={`This tab is at ${Math.round(zoom * 100)}%. Back to 100%.`} title="Back to 100% (Ctrl or ⌘ and 0, over the tab)">{Math.round(zoom * 100)}%</button>
-              <button type="button" onClick={() => changeZoom(selected.id, (from) => zoomStep(from, 1))} disabled={zoom >= ZOOM_MAX} aria-label="Zoom this tab in" title="Zoom this tab in (Ctrl or ⌘ and +, or pinch, over the tab)">+</button>
-            </span>
-          )}
-          {adding ? (
-            <form className="srw-add" onSubmit={addPage}>
-              <input autoFocus value={addText} className={addBad ? 'bad' : undefined} placeholder="Paste a web address" aria-label="A web address to open in OpenClaw’s browser" aria-invalid={addBad}
-                onChange={(e) => { setAddText(e.target.value); setAddBad(false); }}
-                onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape') { setAdding(false); setAddBad(false); } }}
-                onBlur={() => { if (!addText.trim()) setAdding(false); }} />
-            </form>
+        <div ref={groupsBox} className={`srw-groups${view.split ? ' split' : ''}`} style={view.split ? { gridTemplateColumns: `minmax(0,${splitRatio}fr) 12px minmax(0,${1 - splitRatio}fr)` } : undefined}>
+        {view.groups.map((side, i) => {
+          // What this side shows: a tab of the page's own, one of the work's surfaces, or nothing (every tab closed).
+          const sheet = sheetOf(side.shown);
+          const selected = sheet ? undefined : surfaceOf(side.shown);
+          const zoom = selected ? zooms[selected.id] ?? 1 : 1;
+          const doing = selected ? activity[selected.id] : undefined;
+          const surfaceWidth = surfaceWidths[side.group];
+          const dim = view.split && view.active !== side.group;
+          const target = tabDrag.drag?.target;
+          const strip = side.keys.flatMap((key) => { const entry = entryOf.get(key); return entry ? [stripTabOf(entry)] : []; });
+          const body = side.shown === null ? (
+            <div className="srw-work">
+              <div className="srw-none">
+                <p>Every tab here is closed.{closedList.length > 0 ? ' Open one again:' : ''}</p>
+                {closedList.length > 0 && <ul>{closedList.map((one) => <li key={one.key}><button type="button" className="srp-btn quiet" onClick={one.reopen}><small>{one.tag}</small>{one.label}</button></li>)}</ul>}
+                <button type="button" className="srp-btn quiet" onClick={() => setAdding(side.group)}>Open a web page…</button>
+              </div>
+            </div>
           ) : (
-            <button type="button" className="srw-ico" onClick={() => setAdding(true)} aria-label="Open another page in OpenClaw’s browser" title="Open a page in OpenClaw’s browser">+</button>
-          )}
-        </div>
-        <div ref={surfaceBox} className="srw-surface" role="tabpanel" aria-label={sheet?.label ?? selected?.label}>
-          {sheet ? (
+          sheet ? (
             <div className="srw-work">{sheet.node}{phone && tab === 'work' && error && <p className="srp-err" role="alert">{error}</p>}</div>
           ) : selected?.kind === 'web' ? (
             <BrowserSurface
@@ -2483,6 +2730,8 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
               narrow={cols === 1}
               zoom={zoom}
               watching={doing?.state === 'working'}
+              paused={bothWeb && dim}
+              onWake={() => changeTabs((was) => ({ ...was, active: side.group }))}
               onArm={() => choose(selected.id)}
               onOpened={(tab) => setOpened((was) => {
                 const rest = Object.fromEntries(Object.entries(was).filter(([id]) => id !== selected.id));
@@ -2559,7 +2808,49 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
                 {phone && tab === 'work' && error && <p className="srp-err" role="alert">{error}</p>}
               </div>
             </div>
-          )}
+          ));
+          return (
+            <React.Fragment key={side.group}>
+              {i === 1 && (
+                <div className="srw-grip srw-split" role="separator" aria-orientation="vertical" aria-label="Drag to share the room between the two sides. Double-click for half each."
+                  onPointerDown={dragSplit} onDoubleClick={() => changeTabs((was) => withRatio(was, 0.5))} />
+              )}
+              <section className={`srw-group ${side.group}${dim ? ' dim' : ''}`} aria-label={view.split ? (side.group === 'left' ? 'The left side' : 'The right side') : undefined}
+                onPointerDownCapture={() => { if (dim) changeTabs((was) => ({ ...was, active: side.group })); }}
+                onKeyDownCapture={() => { if (dim) changeTabs((was) => ({ ...was, active: side.group })); }}>
+                <TabStrip group={side.group} tabs={strip} shown={side.shown} dim={dim} phone={phone} drag={tabDrag.drag}
+                  label={view.split ? `What is open on the ${side.group} side` : 'What is open for this task'}
+                  onSelect={choose} onClose={(key) => closeTabs([key])} onMenu={(key, at) => setMenu({ kind: 'tab', key, at })}
+                  onDragStart={phone ? undefined : tabDrag.start}>
+                  {!phone && selected && (
+                    <span className={`srw-zoom${zoom !== 1 ? ' on' : ''}`} role="group" aria-label="Zoom of this tab">
+                      <button type="button" onClick={() => changeZoom(selected.id, (from) => zoomStep(from, -1))} disabled={zoom <= ZOOM_MIN} aria-label="Zoom this tab out" title="Zoom this tab out (Ctrl or ⌘ and −, over the tab)">−</button>
+                      <button type="button" className="pct" onClick={() => changeZoom(selected.id, () => 1)} disabled={zoom === 1} aria-label={`This tab is at ${Math.round(zoom * 100)}%. Back to 100%.`} title="Back to 100% (Ctrl or ⌘ and 0, over the tab)">{Math.round(zoom * 100)}%</button>
+                      <button type="button" onClick={() => changeZoom(selected.id, (from) => zoomStep(from, 1))} disabled={zoom >= ZOOM_MAX} aria-label="Zoom this tab in" title="Zoom this tab in (Ctrl or ⌘ and +, or pinch, over the tab)">+</button>
+                    </span>
+                  )}
+                  {adding === side.group ? (
+                    <form className="srw-add" onSubmit={addPage}>
+                      <input autoFocus value={addText} className={addBad ? 'bad' : undefined} placeholder="Paste a web address" aria-label="A web address to open in OpenClaw’s browser" aria-invalid={addBad}
+                        onChange={(e) => { setAddText(e.target.value); setAddBad(false); }}
+                        onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape') { setAdding(null); setAddBad(false); } }}
+                        onBlur={() => { if (!addText.trim()) setAdding(null); }} />
+                    </form>
+                  ) : (
+                    <button type="button" className="srw-ico" data-menu-owner="" onClick={(event) => pressAdd(side.group, event.currentTarget)}
+                      aria-label={closedList.length > 0 ? 'Open a web page, or a tab you closed' : 'Open another page in OpenClaw’s browser'} aria-haspopup={closedList.length > 0 ? 'menu' : undefined}
+                      aria-expanded={menu?.kind === 'add' && menu.side === side.group ? true : undefined}
+                      title={closedList.length > 0 ? 'Open a page in OpenClaw’s browser, or a tab you closed' : 'Open a page in OpenClaw’s browser'}>+</button>
+                  )}
+                </TabStrip>
+                <div ref={surfaceRefs[side.group]} className="srw-surface" role="tabpanel" aria-label={sheet?.label ?? selected?.label} data-dropzone="" data-group={side.group}>
+                  {body}
+                  {target && ((target.kind === 'into' && target.group === side.group) || target.kind === 'edge') && <i className={`srw-drop${target.kind === 'edge' ? ` ${target.group}` : ''}`} aria-hidden="true" />}
+                </div>
+              </section>
+            </React.Fragment>
+          );
+        })}
         </div>
         {!phone && live}
         {!phone && !chatsOpen && <MiniChat chats={chats} code={code} about={about} onOpen={() => showChats(true)} />}
@@ -2591,6 +2882,9 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
         </aside>
       )}
       {phone && tab !== 'chat' && live}
+      {menu?.kind === 'tab' && entryOf.has(menu.key) && <TabMenu key={`tab:${menu.key}`} root={root} at={menu.at} label="This tab" entries={tabMenu(menu.key)} onClose={() => setMenu(null)} />}
+      {menu?.kind === 'add' && <TabMenu key={`add:${menu.side}`} root={root} at={menu.at} label="Open a page or a closed tab" entries={addMenu(menu.side)} onClose={() => setMenu(null)} />}
+      {tabDrag.drag && rootBox && <div className="srw-ghost" style={{ left: tabDrag.drag.x - rootBox.left + 14, top: tabDrag.drag.y - rootBox.top + 16 }} aria-hidden="true">{tabDrag.drag.label}</div>}
       {phone && (
         <nav className="srw-phone" role="tablist" aria-label="This task">
           {PHONE_TABS.map(([id, label]) => (

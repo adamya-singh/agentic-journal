@@ -69,6 +69,12 @@ export const BROWSER_SURFACE_CSS = `
 .cols-1 .srb-type button{height:44px;padding:0 14px;font-size:14px}
 .cols-1 .srb-top a{padding:12px 0;margin:-12px 0}
 .cols-1 .srb-note button{padding:10px 4px;margin:-10px -4px}
+/* Two web tabs side by side: OpenClaw's browser paints one page at a time, so the other waits, its last picture
+   dimmed, until he presses it. */
+.srb-wait{position:absolute;inset:0;z-index:1;display:grid;place-items:center;padding:16px;border:0;cursor:pointer;background:rgba(244,241,236,.72);color:#22130a;font:13.5px var(--sans);text-align:center}
+.srb-wait span{max-width:300px;padding:12px 16px;border-radius:12px;background:#fff;border:1px solid rgba(40,22,10,.16);box-shadow:0 10px 24px -16px rgba(40,22,10,.6)}
+.srb-wait b{display:block;margin-bottom:3px;font-weight:600}
+.srb-wait:hover span{border-color:var(--a)}
 `;
 
 /**
@@ -77,7 +83,7 @@ export const BROWSER_SURFACE_CSS = `
  */
 export interface OpenedTab { targetId: string; host: string; created: boolean }
 
-export function BrowserSurface({ surface, armed, covered, opened, narrow, watching, zoom = 1, onArm, onOpened, onPage }: {
+export function BrowserSurface({ surface, armed, covered, opened, narrow, watching, zoom = 1, paused = false, onArm, onOpened, onPage, onWake }: {
   surface: WebSurface;
   armed: boolean;                 // he chose this page: it may be opened in OpenClaw's browser
   covered: boolean;               // something is drawn over it (the brief, on a phone)
@@ -85,9 +91,11 @@ export function BrowserSurface({ surface, armed, covered, opened, narrow, watchi
   narrow: boolean;
   watching: boolean;              // OpenClaw has a turn out about this page: keep looking at the calm pace
   zoom?: number;                  // how much bigger (or smaller) than fitted he made this tab; 1: as it is
+  paused?: boolean;               // another web page is live beside it: this one waits, and is not opened yet
   onArm: () => void;
   onOpened: (tab: OpenedTab | null) => void;
   onPage: (page: { url: string; title: string }) => void;
+  onWake?: () => void;            // he pressed the waiting page: it is to be the live one
 }) {
   const [opening, setOpening] = React.useState(false);
   const [openError, setOpenError] = React.useState<string | null>(null);
@@ -111,7 +119,7 @@ export function BrowserSurface({ surface, armed, covered, opened, narrow, watchi
   }, []);
 
   const targetId = opened?.targetId ?? null;
-  const active = armed && !covered && onScreen;
+  const active = armed && !covered && onScreen && !paused;
   const { frame, error, live, send, kick, touch } = useBrowserStream({ endpoint: ENDPOINT, targetId, active, pace: watching ? WATCHING : ADAPTIVE, dedupe: true });
 
   const open = React.useCallback(async () => {
@@ -135,10 +143,10 @@ export function BrowserSurface({ surface, armed, covered, opened, narrow, watchi
   // Chosen and not open yet: open it. Once, not on every render; a failure waits for him to retry.
   const tried = React.useRef(false);
   React.useEffect(() => {
-    if (!armed || targetId || tried.current) return;
+    if (!armed || paused || targetId || tried.current) return;
     tried.current = true;
     void open();
-  }, [armed, targetId, open]);
+  }, [armed, paused, targetId, open]);
   // One open at a time: a second press while the first is out would open a second tab, and only
   // the later one would be remembered and closed when he leaves.
   const retry = () => { if (opening) return; onOpened(null); tried.current = true; void open(); };
@@ -154,6 +162,18 @@ export function BrowserSurface({ surface, armed, covered, opened, narrow, watchi
     // Only for the tab this was given when it appeared: a tab opened just now is already in front.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Live again after waiting beside another page: that page's tab is in front there now, so this one is brought
+  // forward before its picture is asked for.
+  const wasPaused = React.useRef(paused);
+  React.useEffect(() => {
+    if (wasPaused.current === paused) return;
+    wasPaused.current = paused;
+    if (paused || !armed || !targetId) return;
+    void fetch(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'show', targetId }) })
+      .then(() => kick())
+      .catch(() => {});
+  }, [paused, armed, targetId, kick]);
 
   const pageUrl = frame?.url ?? '';
   const pageTitle = frame?.title ?? '';
@@ -308,7 +328,7 @@ export function BrowserSurface({ surface, armed, covered, opened, narrow, watchi
   };
 
   const trouble = openError ?? (frame ? null : error);
-  const state = !armed ? 'off' : trouble || error ? 'bad' : live ? 'on' : 'wait';
+  const state = !armed ? 'off' : paused ? 'wait' : trouble || error ? 'bad' : live ? 'on' : 'wait';
   const host = opened?.host;
   const mine = frame?.url || surface.url;
 
@@ -316,7 +336,7 @@ export function BrowserSurface({ surface, armed, covered, opened, narrow, watchi
     <div className="srb" ref={rootRef}>
       <div className="srb-top">
         <span className={`srb-live ${state === 'on' ? 'on' : state === 'bad' ? 'bad' : ''}`} role="status">
-          <i aria-hidden="true" />{state === 'on' ? 'Live' : state === 'bad' ? 'Not reachable' : state === 'off' ? 'Not opened' : opening || !frame ? 'Opening' : 'Paused'}
+          <i aria-hidden="true" />{state === 'on' ? 'Live' : state === 'bad' ? 'Not reachable' : state === 'off' ? 'Not opened' : paused ? 'Waiting' : opening || !frame ? 'Opening' : 'Paused'}
         </span>
         <b>OpenClaw browser</b>
         {host && <span className="h">running on {host}</span>}
@@ -358,6 +378,11 @@ export function BrowserSurface({ surface, armed, covered, opened, narrow, watchi
         }}
         aria-label={frame ? `${pageTitle || surface.label}, live in OpenClaw’s browser. Click to click the page; with it focused, your keys go to the page.` : undefined}
       >
+        {armed && paused && (
+          <button type="button" className="srb-wait" onClick={onWake}>
+            <span><b>Shown one at a time</b>OpenClaw’s browser paints one page at once, and the page beside this one is live. Press to show this one live.</span>
+          </button>
+        )}
         {!armed ? (
           <div className="srb-card">
             <h3>{surface.label}</h3>
@@ -368,7 +393,7 @@ export function BrowserSurface({ surface, armed, covered, opened, narrow, watchi
               <a href={surface.url} target="_blank" rel="noopener noreferrer">Open in your browser ↗</a>
             </div>
           </div>
-        ) : frame ? (
+        ) : frame || paused ? (frame ? (
           <img
             src={frame.src}
             alt={pageTitle || surface.label}
@@ -382,7 +407,7 @@ export function BrowserSurface({ surface, armed, covered, opened, narrow, watchi
               if (point) void send({ type: 'click', ...point });
             }}
           />
-        ) : trouble ? (
+        ) : null) : trouble ? (
           <div className="srb-card" role="alert">
             <h3>OpenClaw’s browser isn’t reachable</h3>
             <p>{trouble}</p>
