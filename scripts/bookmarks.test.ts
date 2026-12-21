@@ -239,6 +239,36 @@ test('malformed page is not committed and budget reservation is retained', async
   assert.equal(readState().job?.status, 'paused');
   assert.ok(status().estimate > 0);
 });
+test('partial per-post errors and >4 media keys do not abort a valid bookmark page, but an empty error page pauses', async () => {
+  await reviewed();
+  await startSync();
+  const p = page(['9', '8']);
+  (p.data[0] as Record<string, unknown>).attachments = {
+    media_keys: ['m1', 'm2', 'm3', 'm4', 'm5'],
+  };
+  await processJob(
+    fake([
+      {
+        ...p,
+        errors: [{ resource_type: 'tweet', resource_id: '7', title: 'Not Found Error' }],
+      },
+    ]),
+  );
+  assert.equal(readState().job?.status, 'completed');
+  assert.deepEqual(Object.keys(readSources()).sort(), ['42:8', '42:9']);
+
+  await startSync();
+  await processJob(
+    fake([
+      {
+        meta: { result_count: 0 },
+        errors: [{ title: 'Service Error' }],
+      },
+    ]),
+  );
+  assert.equal(readState().job?.status, 'paused');
+  assert.match(readState().job!.reason!, /incomplete page/);
+});
 test('budget limits paid fetching but not local reading', async () => {
   await reviewed();
   const s = readState();

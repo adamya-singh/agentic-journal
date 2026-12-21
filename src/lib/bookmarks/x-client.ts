@@ -21,7 +21,7 @@ const postSchema = z.object({
   note_post: noteSchema.optional(),
   note_tweet: noteSchema.optional(),
   entities: entitiesSchema.optional(),
-  attachments: z.object({ media_keys: z.array(z.string()).max(4).optional() }).optional(),
+  attachments: z.object({ media_keys: z.array(z.string()).optional() }).optional(),
 });
 const includesSchema = z.object({
   users: z
@@ -453,13 +453,27 @@ export async function fetchPage(
   }).toString();
   const body = await xRequest(url.href, { headers: { Authorization: `Bearer ${token}` } }, fetcher);
   const parsedPage = pageSchema.safeParse(body);
-  if (!parsedPage.success || parsedPage.data.errors?.length)
+  if (!parsedPage.success) {
+    const issues = parsedPage.error.issues
+      .slice(0, 5)
+      .map((i) => `${i.path.join('.') || '<root>'}:${i.code}`)
+      .join(', ');
+    console.warn(`[bookmarks] pageSchema mismatch: ${issues}`);
     throw new XError(
       'malformed',
       'X returned an incomplete page. Nothing from this page was saved.',
     );
+  }
   const parsed = parsedPage.data,
     data = parsed.data || [];
+  // X returns per-post errors alongside valid data when a bookmarked post or its author/media is deleted or protected.
+  if (parsed.errors?.length && !data.length && !parsed.meta.next_token) {
+    console.warn(`[bookmarks] empty error page: ${errorReason(body) || 'unknown'}`);
+    throw new XError(
+      'malformed',
+      'X returned an incomplete page. Nothing from this page was saved.',
+    );
+  }
   if (data.length !== parsed.meta.result_count || data.length > limit)
     throw new XError('malformed', 'X returned invalid bookmark records.');
   return { data, includes: parsed.includes || {}, next: parsed.meta.next_token };
