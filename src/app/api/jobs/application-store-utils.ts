@@ -354,6 +354,7 @@ export function buildClaimQueuePreview(
 ): JobApplicationQueuePreviewEntry[] {
   const now = new Date();
   const ycPaused = isYcPaused();
+  const companyCooldowns = readActiveCompanyCooldowns(now);
   return listings
     .filter(
       (listing) =>
@@ -362,7 +363,7 @@ export function buildClaimQueuePreview(
     )
     .flatMap((listing) => {
       const application = store.applications[listing.id] ?? createVirtualApplication(listing);
-      if (!isClaimableByWorker(application, listing, now, store.candidateFacts, ycPaused)) {
+      if (!isClaimableByWorker(application, listing, now, store.candidateFacts, ycPaused, companyCooldowns)) {
         return [];
       }
       const priority = claimPriority(application, listing);
@@ -419,6 +420,7 @@ export async function claimNextJobApplication(): Promise<ClaimedJobApplication |
       return null;
     }
     const ycPaused = isYcPaused();
+    const companyCooldowns = readActiveCompanyCooldowns(now);
     const candidates = readJobListings()
       .listings.filter(
         (listing) =>
@@ -427,7 +429,7 @@ export async function claimNextJobApplication(): Promise<ClaimedJobApplication |
       )
       .flatMap((listing) => {
         const application = store.applications[listing.id] ?? createVirtualApplication(listing);
-        if (!isClaimableByWorker(application, listing, now, store.candidateFacts, ycPaused)) {
+        if (!isClaimableByWorker(application, listing, now, store.candidateFacts, ycPaused, companyCooldowns)) {
           return [];
         }
         const priority = claimPriority(application, listing);
@@ -723,6 +725,7 @@ export function hasActionableJobApplications(): boolean {
     return false;
   }
   const ycPaused = isYcPaused();
+  const companyCooldowns = readActiveCompanyCooldowns(now);
   return readJobListings().listings.some((listing) => {
     if (
       (listing.status !== 'saved' && listing.status !== 'starred') ||
@@ -736,6 +739,7 @@ export function hasActionableJobApplications(): boolean {
       now,
       store.candidateFacts,
       ycPaused,
+      companyCooldowns,
     );
   });
 }
@@ -807,17 +811,91 @@ export function hasPendingReviewItems(store: JobApplicationsStoreData, listingId
 export const isYcListing = (listing: { link?: string; source?: { name?: string } }) =>
   /(?:^|[/.])(?:ycombinator\.com|workatastartup\.com)(?:[/:]|$)/i.test(listing.link ?? '') || listing.source?.name === 'Y Combinator';
 
+export interface ActiveCompanyCooldown {
+  company: string;
+  /** ISO timestamp when the cooldown lifts, or null for an indefinite pause. */
+  until: string | null;
+  reason?: string;
+}
+
+/** Normalize a company name for case- and punctuation-insensitive cooldown matching. */
+export function normalizeCompanyCooldownKey(company: string): string {
+  return company
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
 /**
  * review-holds.json in the jobs data folder, read fresh on every call so Adamya changes it without
  * a deploy. A missing or broken file holds nothing.
  */
-function readReviewHolds(): { yc?: unknown; ycPaused?: unknown } {
+function readReviewHolds(): { yc?: unknown; ycPaused?: unknown; companyCooldowns?: unknown } {
   try {
     const holds: unknown = JSON.parse(fs.readFileSync(path.join(JOBS_DIR, 'review-holds.json'), 'utf-8'));
-    return holds && typeof holds === 'object' ? holds : {};
+    return holds && typeof holds === 'object' && !Array.isArray(holds)
+      ? (holds as { yc?: unknown; ycPaused?: unknown; companyCooldowns?: unknown })
+      : {};
   } catch {
     return {};
   }
+}
+
+/**
+ * Active per-company cooldowns from `companyCooldowns` in review-holds.json.
+ * Each entry may be:
+ * - `true` (indefinite pause)
+ * - an ISO date/timestamp string (paused while `now < Date.parse(until)`)
+ * - `{ until?: string | null, paused?: boolean, reason?: string }`
+ * Expired or malformed entries are ignored.
+ */
+export function readActiveCompanyCooldowns(now = new Date()): Map<string, ActiveCompanyCooldown> {
+  const raw = readReviewHolds().companyCooldowns;
+  const active = new Map<string, ActiveCompanyCooldown>();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return active;
+  const nowMs = now.getTime();
+  for (const [company, value] of Object.entries(raw as Record<string, unknown>)) {
+    const key = normalizeCompanyCooldownKey(company);
+    if (!key) continue;
+    if (value === true) {
+      active.set(key, { company: company.trim(), until: null });
+      continue;
+    }
+    if (typeof value === 'string') {
+      const ts = Date.parse(value);
+      if (!Number.isNaN(ts) && ts > nowMs) {
+        active.set(key, { company: company.trim(), until: new Date(ts).toISOString() });
+      }
+      continue;
+    }
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      const entry = value as { until?: unknown; paused?: unknown; reason?: unknown };
+      const reason = typeof entry.reason === 'string' && entry.reason.trim() ? entry.reason.trim() : undefined;
+      if (entry.paused === true || entry.until === null) {
+        active.set(key, { company: company.trim(), until: null, ...(reason ? { reason } : {}) });
+        continue;
+      }
+      if (typeof entry.until === 'string') {
+        const ts = Date.parse(entry.until);
+        if (!Number.isNaN(ts) && ts > nowMs) {
+          active.set(key, {
+            company: company.trim(),
+            until: new Date(ts).toISOString(),
+            ...(reason ? { reason } : {}),
+          });
+        }
+      }
+    }
+  }
+  return active;
+}
+
+export function isCompanyOnCooldown(
+  company: string | undefined,
+  cooldowns: ReadonlyMap<string, ActiveCompanyCooldown> = readActiveCompanyCooldowns(),
+): boolean {
+  if (!company || cooldowns.size === 0) return false;
+  return cooldowns.has(normalizeCompanyCooldownKey(company));
 }
 
 /**
@@ -836,6 +914,20 @@ export function ycPausedListingIds(): Set<string> {
   return new Set(readJobListings().listings.filter(isYcListing).map((listing) => listing.id));
 }
 
+/** The ids of all listings currently paused by `ycPaused` or an active `companyCooldowns` entry. */
+export function pausedListingIds(now = new Date()): Set<string> {
+  const ycPaused = isYcPaused();
+  const companyCooldowns = readActiveCompanyCooldowns(now);
+  if (!ycPaused && companyCooldowns.size === 0) return new Set();
+  return new Set(
+    readJobListings()
+      .listings.filter(
+        (listing) => (ycPaused && isYcListing(listing)) || isCompanyOnCooldown(listing.company, companyCooldowns),
+      )
+      .map((listing) => listing.id),
+  );
+}
+
 /**
  * Adamya sent this application back to the worker himself (approved its review, answered its
  * questions, asked for a redo) since it last stopped to wait for him. Retries of that run count too.
@@ -849,33 +941,68 @@ function resumedByHand(application: Pick<JobApplicationRecord, 'resumeRequestedA
 
 /**
  * What the worker may claim: isApplicationClaimable, and while Y Combinator is paused
- * (`ycPaused`, looked up once by the caller) no YC application unless Adamya resumed it by hand.
+ * (`ycPaused`, looked up once by the caller) or the listing's company is on cooldown
+ * (`companyCooldowns`), none of those applications unless Adamya resumed it by hand.
  */
 export function isClaimableByWorker(
   application: JobApplicationRecord,
-  listing: Pick<JobListing, 'link' | 'source'>,
+  listing: Pick<JobListing, 'link' | 'source'> & { company?: string },
   now: Date,
   facts: CandidateFacts | undefined,
   ycPaused: boolean,
+  companyCooldowns: ReadonlyMap<string, ActiveCompanyCooldown> = readActiveCompanyCooldowns(now),
 ): boolean {
   if (!isApplicationClaimable(application, now, facts)) return false;
-  return !ycPaused || !isYcListing(listing) || resumedByHand(application);
+  const paused = (ycPaused && isYcListing(listing)) || isCompanyOnCooldown(listing.company, companyCooldowns);
+  return !paused || resumedByHand(application);
+}
+
+/** How a finished draft is held (see reviewHoldFor). */
+export interface ReviewHold {
+  notBefore: string | null;
+  paused: boolean;
+  /** The Y Combinator pause holds it with no time. */
+  ycPaused?: true;
+  /** An open-ended company cooldown holds it with no time. */
+  companyCooldown?: { company: string; reason?: string };
 }
 
 /**
  * How a finished draft of this listing is held, from review-holds.json. `{ "yc": "2026-12-07T02:00:00.000Z" }`
  * holds every Y Combinator draft finished before then until then (only the time a new draft may
  * send itself moves; a time already past, or no file, is the usual one day). `{ "ycPaused": true }`
- * holds YC drafts with no time at all (see isYcPaused).
+ * holds YC drafts with no time at all (see isYcPaused). Active `companyCooldowns` hold that
+ * company's drafts until the cooldown lifts (or indefinitely when `until` is null). An indefinite
+ * hold says why: `ycPaused` for the YC pause, `companyCooldown` for a company's open-ended cooldown
+ * (both when both apply).
  */
-export function reviewHoldFor(listingId: string): { notBefore: string | null; paused: boolean } {
+export function reviewHoldFor(listingId: string, now = new Date()): ReviewHold {
   const holds = readReviewHolds();
-  const until = typeof holds.yc === 'string' && !Number.isNaN(Date.parse(holds.yc)) ? holds.yc : null;
-  const paused = holds.ycPaused === true;
-  if (!until && !paused) return { notBefore: null, paused: false };
+  const ycUntil = typeof holds.yc === 'string' && !Number.isNaN(Date.parse(holds.yc)) ? holds.yc : null;
+  const ycPaused = holds.ycPaused === true;
+  const companyCooldowns = readActiveCompanyCooldowns(now);
+  if (!ycUntil && !ycPaused && companyCooldowns.size === 0) return { notBefore: null, paused: false };
   try {
     const listing = readJobListings().listings.find((entry) => entry.id === listingId);
-    return listing && isYcListing(listing) ? { notBefore: until, paused } : { notBefore: null, paused: false };
+    if (!listing) return { notBefore: null, paused: false };
+    const hold: ReviewHold = { notBefore: null, paused: false };
+    if (isYcListing(listing)) {
+      if (ycUntil) hold.notBefore = ycUntil;
+      if (ycPaused) {
+        hold.paused = true;
+        hold.ycPaused = true;
+      }
+    }
+    const cooldown = companyCooldowns.get(normalizeCompanyCooldownKey(listing.company));
+    if (cooldown) {
+      if (cooldown.until === null) {
+        hold.paused = true;
+        hold.companyCooldown = { company: cooldown.company, ...(cooldown.reason ? { reason: cooldown.reason } : {}) };
+      } else if (!hold.notBefore || Date.parse(cooldown.until) > Date.parse(hold.notBefore)) {
+        hold.notBefore = cooldown.until;
+      }
+    }
+    return hold;
   } catch {
     return { notBefore: null, paused: false };
   }
@@ -1159,7 +1286,7 @@ export function releaseApplicationsAnsweredByBank(store: JobApplicationsStoreDat
   let paused: Set<string> | undefined;
   for (const application of Object.values(store.applications)) {
     if (application.status !== 'awaiting-user-input' || application.lease || application.reviewHoldSince) continue;
-    paused ??= ycPausedListingIds();
+    paused ??= pausedListingIds(new Date(now));
     if (paused.has(application.listingId)) continue;
     const filled = application.questions.filter((question) => answerFromMemory(question, store, now));
     if (filled.length === 0) continue;

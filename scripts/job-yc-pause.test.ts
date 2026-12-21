@@ -148,7 +148,7 @@ test('paused, the answer bank does not hand a YC application back; after the pau
 
 test('a finished YC draft is looked up as paused; other listings are not', () => {
   setPaused({ ycPaused: true, yc: '2026-12-07T02:00:00.000Z' });
-  assert.deepEqual(store.reviewHoldFor('yc-new'), { notBefore: '2026-12-07T02:00:00.000Z', paused: true });
+  assert.deepEqual(store.reviewHoldFor('yc-new'), { notBefore: '2026-12-07T02:00:00.000Z', paused: true, ycPaused: true });
   assert.deepEqual(store.reviewHoldFor('plain'), { notBefore: null, paused: false });
   setPaused({ yc: '2026-12-07T02:00:00.000Z' });
   assert.deepEqual(store.reviewHoldFor('yc-new'), { notBefore: '2026-12-07T02:00:00.000Z', paused: false });

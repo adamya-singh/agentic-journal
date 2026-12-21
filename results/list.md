@@ -176,6 +176,7 @@ To turn a result's test off, put `  - disabled YYYY-MM-DD: why` (indented, the d
 - `jobs.applying` The worker is applying: queued postings move every day.
 - `jobs.no-lost-run` No application is left without an outcome after a worker run.
 - `jobs.review-hold` Answers the agent drafted or Simplify filled in wait for my review until the review deadline unless they match my saved answers, and nothing with an unreviewed eligibility answer is ever submitted.
+- `jobs.company-cooldown` While a company is on cooldown, the agent starts no application to it and the wide net adds none of its postings, other companies carry on, and it picks up again when the cooldown ends.
 - `jobs.corrected-used` When I correct an answer, the corrected text is what gets submitted.
 - `jobs.answers-kept` Drafted answers are ones I keep as written.
 - `jobs.answer-scope` An answer I give for one job is not reused on another company's application.

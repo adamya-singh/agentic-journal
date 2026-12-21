@@ -174,7 +174,7 @@ export async function POST(request: NextRequest) {
     }
 
     const cleanupCaptureIds: string[] = [];
-    let reviewHold: { until: string | null; ycPaused?: true } | undefined;
+    let reviewHold: { until: string | null; ycPaused?: true; companyCooldown?: { company: string; reason?: string } } | undefined;
     const result = await mutateJobApplicationsStore<JobApplicationRecord>((store) => {
       const application = requireApplicationLease(
         store.applications[parsed.data.listingId],
@@ -294,8 +294,15 @@ export async function POST(request: NextRequest) {
           const hold = reviewHoldFor(application.listingId);
           const until = holdApplicationForReview(store, application, now, hold.notBefore, hold.paused);
           if (until) reviewHold = { until };
-          // A paused Y Combinator draft is held with no time to send itself; the worker still stops.
-          else if (hold.paused && application.reviewHoldSince === now) reviewHold = { until: null, ycPaused: true };
+          // A draft paused by the Y Combinator pause or an open-ended company cooldown is held with no
+          // time to send itself; the worker still stops. The hold names which pause holds it.
+          else if (hold.paused && application.reviewHoldSince === now) {
+            reviewHold = {
+              until: null,
+              ...(hold.ycPaused ? { ycPaused: true as const } : {}),
+              ...(hold.companyCooldown ? { companyCooldown: hold.companyCooldown } : {}),
+            };
+          }
         }
       }
 

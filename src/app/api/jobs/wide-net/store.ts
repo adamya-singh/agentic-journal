@@ -12,7 +12,14 @@ import {
 import { parseYcJobsPage, selectYcCandidates, YC_JOBS_ORIGIN, YC_JOBS_PAGES, type YcPosting } from '@/lib/job-yc-feed';
 import { deployHoldsWorker } from '@/lib/deploy-hold';
 import type { JobListing } from '@/lib/types';
-import { isYcListing, isYcPaused, readJobApplicationsStore } from '../application-store-utils';
+import {
+  isCompanyOnCooldown,
+  isYcListing,
+  isYcPaused,
+  readActiveCompanyCooldowns,
+  readJobApplicationsStore,
+  type ActiveCompanyCooldown,
+} from '../application-store-utils';
 import { wakeJobApplicationWorkerIfEnabled } from '../application-worker-utils';
 import { readJobListings, writeJobListings } from '../job-store-utils';
 import { cliJudgeDeps, judgeWideNetPostings, screenWideNetPostings, type JudgeDeps } from './judge';
@@ -42,23 +49,29 @@ export function writeWideNetState(state: WideNetState): void {
 }
 
 /**
- * Wide-net postings the worker has not started yet. While Y Combinator is paused its postings are
- * not counted: the worker will not start them, and they would hold the queue full for every other source.
+ * Wide-net postings the worker has not started yet. While Y Combinator is paused or a company is
+ * on cooldown its postings are not counted: the worker will not start them, and they would hold
+ * the queue full for every other source.
  */
 export function countWideNetWaiting(listings: JobListing[]): number {
   const applications = readJobApplicationsStore().applications;
   const ycPaused = isYcPaused();
+  const companyCooldowns = readActiveCompanyCooldowns();
   return listings.filter(
     (listing) =>
       listing.track === 'wide' &&
       (listing.status === 'saved' || listing.status === 'starred') &&
       (applications[listing.id]?.status ?? 'unstarted') === 'unstarted' &&
-      !(ycPaused && isYcListing(listing)),
+      !isPostingPaused(ycPaused, companyCooldowns, listing),
   ).length;
 }
 
-/** A Y Combinator posting while YC is paused: not fetched, offered, judged or added. */
-const pausedYc = (ycPaused: boolean, posting: Parameters<typeof isYcListing>[0]) => ycPaused && isYcListing(posting);
+/** A Y Combinator posting while YC is paused, or any posting from a company on cooldown: not offered, judged, or added. */
+const isPostingPaused = (
+  ycPaused: boolean,
+  companyCooldowns: ReadonlyMap<string, ActiveCompanyCooldown>,
+  posting: Parameters<typeof isYcListing>[0] & { company?: string },
+) => (ycPaused && isYcListing(posting)) || isCompanyOnCooldown(posting.company, companyCooldowns);
 
 async function fetchFeed(): Promise<WideNetFeedEntry[]> {
   const response = await fetch(WIDE_NET_FEED_URL, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS), cache: 'no-store' });
@@ -139,7 +152,9 @@ export function runWideNetImport(
     const settled = new Set<string>();
     const newlyScreened: NonNullable<WideNetState['screened']> = {};
     // While Y Combinator is paused its board is not read and its handed-in postings wait untouched.
+    // Companies on cooldown in review-holds.json are skipped the same way until their cooldown lifts.
     const ycPaused = isYcPaused();
+    const companyCooldowns = readActiveCompanyCooldowns();
     try {
       if (!judge.available()) throw new Error('OpenClaw is not available to judge postings, so nothing was added');
       // A feed that is down does not hold up what the searches handed in.
@@ -157,23 +172,24 @@ export function runWideNetImport(
       // With the wide net's queue full nothing is judged: a pass would have nowhere to go and be judged again.
       const wideHasRoom = WIDE_NET_QUEUE_TARGET - countWideNetWaiting(before) > 0;
       const allOffered = Object.values(readWideNetState().offered ?? {});
-      const offered = wideHasRoom ? allOffered.filter((candidate) => !pausedYc(ycPaused, candidate)) : [];
+      const offered = wideHasRoom ? allOffered.filter((candidate) => !isPostingPaused(ycPaused, companyCooldowns, candidate)) : [];
       if (feedError && offered.length === 0 && ycPostings.length === 0) throw new Error(feedError);
       const screened = keptScreened(readWideNetState().screened, Date.now());
       const notSoftware = new Set(Object.entries(screened).filter(([, entry]) => !entry.software).map(([key]) => key));
       const asKnown = (candidate: WideNetCandidate) => ({ company: candidate.company, positionTitle: candidate.positionTitle, link: candidate.link });
-      // Paused YC postings still count as known, so the feed does not bring the same role in another way.
+      // Paused YC / cooldown postings still count as known, so the feed does not bring the same role in another way.
       const alreadyKnown = known(before, turnedDown).concat((wideHasRoom ? allOffered : offered).map(asKnown));
       // The YC board is small and goes first, so the long SimplifyJobs feed does not crowd it out.
-      const { candidates: fromYc, skipped: ycSkipped } = selectYcCandidates(
+      const { candidates: fromYcAll, skipped: ycSkipped } = selectYcCandidates(
         ycPostings, alreadyKnown, { now: Date.now(), limit: wideHasRoom ? WIDE_NET_SCREEN_PER_RUN : 0, notSoftware },
       );
+      const fromYc = fromYcAll.filter((candidate) => !isPostingPaused(ycPaused, companyCooldowns, candidate));
       const { candidates: fromFeedAll, skipped } = selectWideNetCandidates(
         feed, alreadyKnown.concat(fromYc.map(asKnown)),
         { now: Date.now(), limit: wideHasRoom ? WIDE_NET_SCREEN_PER_RUN : 0, notSoftware },
       );
-      // A feed entry that links to Y Combinator's board is a YC posting too.
-      const fromFeed = fromFeedAll.filter((candidate) => !pausedYc(ycPaused, candidate));
+      // A feed entry that links to Y Combinator's board or belongs to a company on cooldown is skipped too.
+      const fromFeed = fromFeedAll.filter((candidate) => !isPostingPaused(ycPaused, companyCooldowns, candidate));
       for (const reason of Object.keys(skipped) as (keyof typeof skipped)[]) skipped[reason] += ycSkipped[reason];
       // Titles first: OpenClaw says which of the ones it has not seen are software or ML roles.
       const pool = [...offered, ...fromYc, ...fromFeed];
@@ -292,7 +308,9 @@ export function offerPostings(offers: WideNetOffer[]): { outcomes: (OfferOutcome
   const waiting = Object.values(offered).map((candidate) => ({ company: candidate.company, positionTitle: candidate.positionTitle, link: candidate.link }));
   const turnedDown = keptTurnedDown(state.turnedDown, Date.now());
   const ycPaused = isYcPaused();
-  const isPaused = (offer: WideNetOffer) => pausedYc(ycPaused, { link: offer.link, source: { name: offer.source.trim() } });
+  const companyCooldowns = readActiveCompanyCooldowns();
+  const isPaused = (offer: WideNetOffer) =>
+    isPostingPaused(ycPaused, companyCooldowns, { company: offer.company, link: offer.link, source: { name: offer.source.trim() } });
   const { candidates, outcomes } = selectOfferedCandidates(
     offers.filter((offer) => !isPaused(offer)), known(readJobListings().listings, turnedDown).concat(waiting),
   );
@@ -344,8 +362,9 @@ export async function runWideNetImportIfDue(): Promise<void> {
   // Postings a search handed in are judged within minutes; the feed alone is checked a few times a day.
   // Paused Y Combinator postings are not waiting on a check.
   const ycPaused = isYcPaused();
+  const companyCooldowns = readActiveCompanyCooldowns();
   const offersWaiting =
-    Object.values(state.offered ?? {}).some((candidate) => !pausedYc(ycPaused, candidate)) &&
+    Object.values(state.offered ?? {}).some((candidate) => !isPostingPaused(ycPaused, companyCooldowns, candidate)) &&
     countWideNetWaiting(readJobListings().listings) < WIDE_NET_QUEUE_TARGET;
   if (state.lastRun && Date.now() - Date.parse(state.lastRun.at) < (offersWaiting ? OFFER_RUN_AFTER_MS : RUN_EVERY_MS)) return;
   // A queued deploy is about to stop the gateway; a judging turn started now would be cut off.
