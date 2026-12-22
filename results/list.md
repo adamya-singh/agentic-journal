@@ -64,6 +64,7 @@ To turn a result's test off, put `  - disabled YYYY-MM-DD: why` (indented, the d
 - `tasks.page-read` When I ask a task chat about a page I filled in, it has what I filled in.
 - `tasks.merge-combine` A merged task keeps every fact, link and Canvas assignment of both tasks, their chats and work, and adds nothing that was in neither.
 - `tasks.project` Related tasks I group show as one project with one timeline.
+- `tasks.step-follows` When a step of a project is finished, what follows shows on its timeline, dated or waiting on someone.
 - `tasks.agent-project` A project the agent makes is named to me and never holds a single task or a job.
 - `tasks.code-session` A Claude Code or Codex session I open in the workspace starts and streams, and a stopped turn keeps its steps.
 - `tasks.heartbeat` The heartbeat messages me only when something is due, says what, and stays quiet from 11pm to 8am unless it is urgent.
@@ -201,7 +202,7 @@ To turn a result's test off, put `  - disabled YYYY-MM-DD: why` (indented, the d
 - `jobs.final` A submitted or closed application is never re-opened or applied to again.
 - `jobs.blocker-again` A blocker reported again after I answered it waits on me again, once.
 - `jobs.thread` A job's window shows its thread: the finished step and the live next step.
-- `jobs.step-advances` When a step of a job is finished and the next one is known, the finished step is done on time and the next step stands on Sunrise at its own date.
+- `jobs.step-advances` When a step of a job is finished and what follows is known, the finished step is done on time and what follows stands: the next step on Sunrise at its own date, or a wait on whoever it is waiting for.
 - `jobs.casebook` Interviews lists each process with its notes, including the prep, notes and post-mortems the agent writes, never in a separate folder.
 - `jobs.casebook-logo` Each process on Interviews shows its company's logo.
 - `jobs.apply-scope` Only postings I saved or starred, in categories I switched on, are applied to, and only while the worker is on.

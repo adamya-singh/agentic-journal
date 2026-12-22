@@ -52,15 +52,21 @@ export type FormSpec = {
   ask?: FormAsk
 }
 
-/** A job's last move, on the form of the step it made (thread/advance.ts ThreadAdvance, as the line needs it). */
+/**
+ * The move that made this step (tasks/steps/finish.ts StepMove), as its line needs it: a job's by its listing id, any
+ * other task's by the id of the finished task.
+ */
 export type FormMoved = {
-  listingId: string
+  listingId?: string
+  taskId?: string
   by: 'openclaw' | 'email'
   at: string
   doneText: string
   proof: string
   nextDueDate?: string
   nextDueTime?: string // "11:00" or "11:00–11:30"
+  waitingOn?: string // what follows is a wait on someone
+  stillOpen?: boolean // the task itself is what waits: it was not finished
   laterRound?: string // the move closed an earlier round's booking step on an email about this later round
   undoable: boolean
 }

@@ -99,7 +99,7 @@ describe('a job chat says a step took place (the home page and the routes)', () 
     assert.equal(record.status, 'needs-you');
     const pending = record.items.filter((i) => i.status === 'pending');
     assert.equal(pending.length, 1);
-    assert.deepEqual(pending[0].step, { taskId: STEP, completedAt: '2026-12-08T17:13:00.000Z' });
+    assert.deepEqual(pending[0].step, { taskId: STEP, completedAt: '2026-12-08T17:13:00.000Z', waitingOn: WAIT });
     assert.equal(record.waiting?.on, WAIT, 'the wait on the recruiter is kept beside the question');
     assert.notEqual(record.waiting?.partDone, true, 'the job as a whole is not "his part done"');
     const since = record.waiting!.since;

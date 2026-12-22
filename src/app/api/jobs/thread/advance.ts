@@ -8,19 +8,18 @@ import {
 } from '../interview-task-utils';
 import { namesAnotherRound } from '@/lib/interviews/view';
 import { openTaskRefs } from '../../tasks/brief/build';
-import { readCompletedTaskIndex, readGeneralTasks } from '../../tasks/today/today-store-utils';
-import { undoDoneAt } from '../../tasks/done-at/apply';
-import { finishStep, openStep, type FinishResult } from '../../tasks/steps/finish';
+import { readGeneralTasks } from '../../tasks/today/today-store-utils';
+import { finishStep, type FinishOptions, type FinishResult } from '../../tasks/steps/finish';
 import { newYorkInstant } from '../../tasks/steps/time';
-import { removeTask } from '../../tasks/remove/remove';
+import { undoMove, undoProblem, type UndoMoveResult } from '../../tasks/steps/undo';
 import { isMeetingStep, withdrawInterviewScheduled } from './happened';
-import { asStepNext, jobOwner, moveOn, type MoveResult, type StepTime } from './steps';
-import { mutateThreads, readThreads } from './store';
+import { asMove, asStepNext, jobOwner, moveOn, workRecordId, type MoveResult, type StepTime } from './steps';
+import { mutateThreads, readThreads, type ThreadFollows } from './store';
 
 export { moveOn, type MoveResult, type StepTime };
 
 // A job moves from one step to the next in one go: the step that is finished is completed at the time it ended, and
-// the next dated step is made as a real task with its own date and time. OpenClaw does it when it can show proof
+// what follows is set: the next dated step as a real task with its own date and time, or a wait on someone. OpenClaw does it when it can show proof
 // (POST /api/tasks/progress with stepDone), an employer's email does it when it states the booked time, and his yes
 // does it when OpenClaw only said the step took place. "Interview completed" is recorded only when the finished
 // step was the meeting itself: booking a time is not holding the interview.
@@ -32,7 +31,7 @@ export interface AdvanceInput {
   listingId: string;
   /** The finished step. `at`: when it ended (ISO); `proof`: one line saying what shows it. */
   done: { taskId: string; at?: string; proof: string; gmailMessageId?: string };
-  next?: JobNextStep;
+  next?: JobNextStep | ThreadFollows;
   by: AdvanceBy;
   /**
    * The next step is a later round's meeting, told by an employer's email about that round (`gmailMessageId`, its
@@ -57,7 +56,7 @@ export function advanceOn(
   listing: InterviewListing,
   input: AdvanceInput,
   now = new Date(),
-  opts: { answering?: string } = {},
+  opts: FinishOptions = {},
 ): AdvanceResult {
   const { done, next } = input;
   return finishStep(
@@ -68,7 +67,7 @@ export function advanceOn(
 }
 
 /** Advances a job's thread: holds the application for writing, then advanceOn. Never throws for a refusal. */
-export async function advanceThread(input: AdvanceInput, now = new Date(), opts: { answering?: string } = {}): Promise<AdvanceResult> {
+export async function advanceThread(input: AdvanceInput, now = new Date(), opts: FinishOptions = {}): Promise<AdvanceResult> {
   const listing = readJobListings().listings.find((one) => one.id === input.listingId);
   if (!listing) return fail('No job has that listing id.', 404);
   return mutateJobApplicationsStore((store) => {
@@ -91,30 +90,24 @@ export async function moveStep(listingId: string, time: StepTime, now = new Date
 
 // ───────────── undo ─────────────
 
-export type UndoAdvanceResult =
-  | { ok: true; reopenedTaskId?: string; removedTaskId?: string }
-  | { ok: false; error: string; status: number };
-
 /**
  * Takes the last move back: the finished step is open again (the done-at undo), the step it made is removed while
- * it is still open, the application points where it did, and the "scheduled" milestone goes. Refused once the next
+ * it is still open, the wait it replaced returns, the application points where it did, and the "scheduled" milestone
+ * goes. Refused once the next
  * step is done: that is undone first.
  */
-export async function undoAdvance(listingId: string): Promise<UndoAdvanceResult> {
+export async function undoAdvance(listingId: string): Promise<UndoMoveResult> {
   const last = readThreads()[listingId]?.lastAdvance;
   if (!last) return { ok: false, error: 'This job has no move to take back.', status: 404 };
-  if (last.nextTaskId && readCompletedTaskIndex().tasks[last.nextTaskId]) {
-    return { ok: false, error: `The next step, “${clip(last.nextText ?? '', 80)}”, is already done: reopen it first.`, status: 409 };
-  }
+  const move = asMove(last);
+  const problem = undoProblem(move);
+  if (problem) return problem;
   return mutateJobApplicationsStore((store) => {
     const application = store.applications[listingId];
-    let reopenedTaskId: string | undefined;
-    if (last.receipt && undoDoneAt(last.receipt).status === 'undone') reopenedTaskId = last.doneTaskId;
-    let removedTaskId: string | undefined;
-    if (last.nextTaskId) {
+    const undone = undoMove(move, workRecordId(listingId, last.doneTaskId));
+    // A step that stood before the move keeps its ties, as it keeps its task.
+    if (last.nextTaskId && last.nextMade !== false) {
       const nextId = last.nextTaskId;
-      const ref = openStep(nextId);
-      if (ref && removeTask(nextId, ref.listType, { recursive: true }).removed) removedTaskId = nextId;
       withdrawInterviewScheduled(listingId, nextId);
       if (application) {
         application.stepTasks = (application.stepTasks ?? []).filter((step) => step.taskId !== nextId);
@@ -127,10 +120,10 @@ export async function undoAdvance(listingId: string): Promise<UndoAdvanceResult>
     mutateThreads((threads) => {
       const thread = threads[listingId];
       if (!thread) return;
-      if (removedTaskId) thread.steps = (thread.steps ?? []).filter((id) => id !== removedTaskId);
+      if (undone.removedTaskId) thread.steps = (thread.steps ?? []).filter((id) => id !== undone.removedTaskId);
       delete thread.lastAdvance;
     });
-    return { ok: true, ...(reopenedTaskId ? { reopenedTaskId } : {}), ...(removedTaskId ? { removedTaskId } : {}) };
+    return { ok: true, ...undone };
   });
 }
 

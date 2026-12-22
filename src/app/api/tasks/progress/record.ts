@@ -1,10 +1,10 @@
-import { recordProgress, type ProgressEntry } from '@/lib/task-progress';
+import { parseProgress, recordProgress, type ProgressEntry, type ProgressView } from '@/lib/task-progress';
 import type { ListType, Task } from '@/lib/types';
 import { withCliFileLock } from '@/lib/cli-file-lock';
-import { getGeneralTasksFilePath, readGeneralTasks, writeGeneralTasks } from '../today/today-store-utils';
+import { getGeneralTasksFilePath, readCompletedTaskIndex, readGeneralTasks, writeGeneralTasks } from '../today/today-store-utils';
 import { scheduleBriefFills } from '../brief-agent/worker';
 import { listingIdOf } from '@/lib/interviews/thread';
-import { mutateThreads } from '../../jobs/thread/store';
+import { mutateThreads, readThreads } from '../../jobs/thread/store';
 
 /** The task with this id; subtasks are their own entries in the list (with parentTaskId), a nested one is found too. */
 function findTask(tasks: Task[], taskId: string): Task | undefined {
@@ -15,6 +15,20 @@ function findTask(tasks: Task[], taskId: string): Task | undefined {
   }
   return undefined;
 }
+
+/** What holds a task's Progress as it stands: its own notes, open or finished, or what its job thread keeps. */
+export function progressNotes(taskId: string): { listType: ListType; notesMarkdown: string } {
+  const listingId = listingIdOf(taskId);
+  if (listingId) return { listType: 'have-to-do', notesMarkdown: readThreads()[listingId]?.progress ?? '' };
+  for (const listType of ['have-to-do', 'want-to-do'] as const) {
+    const task = findTask(readGeneralTasks(listType).tasks, taskId);
+    if (task) return { listType, notesMarkdown: task.notesMarkdown ?? '' };
+  }
+  const finished = readCompletedTaskIndex().tasks[taskId];
+  return { listType: finished?.listType ?? 'have-to-do', notesMarkdown: finished?.notesMarkdown ?? '' };
+}
+
+export const readTaskProgress = (taskId: string): ProgressView => parseProgress(progressNotes(taskId).notesMarkdown);
 
 /**
  * Adds one entry to a task's "## Progress" notes and has its brief filled again. Shared by POST /api/tasks/progress

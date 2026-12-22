@@ -660,7 +660,7 @@ export function noteChatProgress(asked: string, waitingOn: string | undefined, n
  * A chat said one step of a job took place. Nothing is completed: the thread asks Adamya, and his yes marks that
  * step's task done at the time it ended (the answer route). One question per step; said again, its time is updated.
  */
-export function proposeStepDone(threadId: string, step: { taskId: string; text: string; completedAt: string; next?: JobNextStep }, now = new Date()): NeedsYouItem | null {
+export function proposeStepDone(threadId: string, step: { taskId: string; text: string; completedAt: string; next?: JobNextStep; waitingOn?: string }, now = new Date()): NeedsYouItem | null {
   if (!workTask(threadId)) return null;
   return mutateTaskWork((data) => {
     let record = data.records[threadId];
@@ -672,7 +672,7 @@ export function proposeStepDone(threadId: string, step: { taskId: string; text: 
     const said = record.items.find((item) => item.status === 'pending' && item.step?.taskId === step.taskId);
     const item = said ?? addItem(record, 'done', step.text, now);
     item.text = step.text;
-    item.step = { taskId: step.taskId, completedAt: step.completedAt, ...(step.next ? { next: step.next } : {}) };
+    item.step = { taskId: step.taskId, completedAt: step.completedAt, ...(step.next ? { next: step.next } : {}), ...(step.waitingOn ? { waitingOn: step.waitingOn } : {}) };
     // A run in progress keeps its lease; the question waits beside it.
     if (record.status !== 'needs-you' && record.status !== 'working') setTaskWorkStatus(record, 'needs-you', 'a chat said a step took place', now);
     record.updatedAt = now.toISOString();
@@ -701,6 +701,88 @@ export function settleStepQuestions(recordId: string, taskId: string, why: strin
       }
     }
     return true;
+  });
+}
+
+// ───────────── the wait a finished step leaves (tasks/steps/finish.ts) ─────────────
+
+/** What a record says of a wait, kept with a move so its Undo can put it back. 'none': there was no record. */
+export interface WaitKept { status: TaskWorkStatus | 'none'; waiting?: TaskWork['waiting'] }
+
+export function waitNow(recordId: string): WaitKept {
+  const record = readTaskWorkFile().records[recordId];
+  return { status: record?.status ?? 'none', ...(record?.waiting ? { waiting: record.waiting } : {}) };
+}
+
+/** Why a record cannot keep this wait, in words OpenClaw can act on; null when it can. */
+export function waitProblem(recordId: string, on: string): string | null {
+  if (waitsOnAdamya(on)) return '"waitingOn" is only for someone outside. What waits on Adamya himself goes in "next".';
+  if (waitNow(recordId).status === 'off') return 'Adamya took this back from OpenClaw ("hands off"), so no wait is kept on it. Send it again without "waitingOn".';
+  return workTask(recordId) ? null : 'There is no open work left to keep that wait on. Send it again without "waitingOn".';
+}
+
+/** What follows a finished step is a wait: the reply is looked for, as with a chat's "Waiting on". */
+export function setWait(recordId: string, on: string, now: Date, partDone: boolean): void {
+  noteChatProgress(recordId, on, now, partDone);
+  if (waitNow(recordId).status !== 'working') return;
+  // A run is on it and reports its own outcome: the wait stands beside the run until then.
+  mutateTaskWork((data) => {
+    const record = data.records[recordId];
+    if (record) record.waiting = { ...nextWaiting(record, on, now), ...(partDone ? { partDone: true } : {}) };
+  });
+}
+
+/** The wait is over; an open question or a run keeps the record's status. */
+export function endWait(recordId: string, why: string, now: Date): void {
+  if (!waitNow(recordId).waiting) return;
+  mutateTaskWork((data) => {
+    const record = data.records[recordId];
+    if (!record) return;
+    delete record.waiting;
+    record.updatedAt = now.toISOString();
+    if (record.status !== 'waiting') return;
+    record.lookAgainAfter = new Date(now.getTime() + TASK_WORK_REST_MS).toISOString();
+    setTaskWorkStatus(record, 'resting', why, now);
+  });
+}
+
+/**
+ * A job whose next step now has a date: "his part is done" was said of the step just finished, so it no longer covers
+ * every step of the job, or the new one would show as waiting and not at its own date.
+ */
+export function confineWait(recordId: string, stepId: string): void {
+  const { waiting } = waitNow(recordId);
+  if (!waiting?.partDone || waiting.step) return;
+  mutateTaskWork((data) => { const kept = data.records[recordId]?.waiting; if (kept) kept.step = stepId; });
+}
+
+/**
+ * Undo: the wait that stood before a move stands again. `set` is the wait the move set, if it set one; a wait that
+ * came after the move, or an answer to the move's own, is newer than what Undo knows and is left alone.
+ */
+export function putWaitBack(recordId: string, was: WaitKept, set: string | undefined, now: Date): void {
+  const { waiting } = waitNow(recordId);
+  if (waiting ? waiting.on !== was.waiting?.on && waiting.on !== set : set !== undefined) return;
+  const task = workTask(recordId);
+  mutateTaskWork((data) => {
+    let record = data.records[recordId];
+    if (record?.status === 'off') return;
+    if (was.waiting) {
+      if (!record) {
+        // The finished task's record was forgotten with it, and the task is open again.
+        record = data.records[recordId] = createTaskWork('waiting', { reason: 'handed', grant: 'act-with-approval', why: 'a move was taken back', now });
+        if (task) record.fingerprint = taskFingerprint(task);
+      }
+      record.waiting = was.waiting;
+      if (was.status === 'waiting' && record.status === 'resting') setTaskWorkStatus(record, 'waiting', 'a move was taken back', now);
+    } else if (record) {
+      delete record.waiting;
+      if (record.status === 'waiting') {
+        if (was.status === 'none') { delete data.records[recordId]; return; }
+        setTaskWorkStatus(record, was.status === 'queued' ? 'queued' : 'resting', 'a move was taken back', now);
+      }
+    } else return;
+    record.updatedAt = now.toISOString();
   });
 }
 

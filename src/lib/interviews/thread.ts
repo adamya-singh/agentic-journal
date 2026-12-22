@@ -129,6 +129,8 @@ export interface ThreadAdvance {
   nextDueDate?: string;
   /** "11:00" or "11:00–11:30". */
   nextDueTime?: string;
+  /** What the move left the job waiting on, when no dated step follows. */
+  waitingOn?: string;
   /**
    * Set when an employer's email about a later round (this label) closed an earlier round's booking step that was
    * still open: that email is not the proof the step was booked, only that it was over.
@@ -197,7 +199,7 @@ function roundOfStep(
 export function buildThread(input: {
   process: ProcessView;
   application: Pick<JobApplicationRecord, 'listingId' | 'employerStage' | 'employerUpdates' | 'stepTasks' | 'assessmentTask' | 'interviewTask'>;
-  stored?: { adoptedAt?: string; progress?: string; lastAdvance?: Omit<ThreadAdvance, 'undoable' | 'nextDueTime'> & { next?: JobNextStep; receipt?: unknown } };
+  stored?: { adoptedAt?: string; progress?: string; lastAdvance?: StoredAdvance };
   /** The list each open task is on. */
   listTypes?: Record<string, ListType>;
   waiting?: ThreadWaiting;
@@ -255,12 +257,15 @@ export function buildThread(input: {
   };
 }
 
+/** The parts of a kept move the view reads (app/api/jobs/thread/store.ts has all of it). */
+type StoredAdvance = Omit<ThreadAdvance, 'undoable' | 'nextDueTime' | 'waitingOn'> & { next?: JobNextStep; follows?: { kind: 'wait'; on: string } | { kind: 'nothing' }; receipt?: unknown };
+
 /** The stored move as the workspace shows it. Once the next step is done, the move is no longer taken back. */
 function advanceView(
-  stored: Omit<ThreadAdvance, 'undoable' | 'nextDueTime'> & { next?: JobNextStep; receipt?: unknown },
+  stored: StoredAdvance,
   steps: ThreadStep[],
 ): ThreadAdvance {
-  const { at, by, proof, doneTaskId, doneText, doneAt, nextTaskId, nextText, nextDueDate, next, laterRound } = stored;
+  const { at, by, proof, doneTaskId, doneText, doneAt, nextTaskId, nextText, nextDueDate, next, follows, laterRound } = stored;
   const start = next?.dueTimeStart;
   const nextDueTime = start ? (next?.dueTimeEnd ? `${start}–${next.dueTimeEnd}` : start) : undefined;
   const nextDone = !!nextTaskId && steps.some((step) => step.taskId === nextTaskId && !step.open);
@@ -268,7 +273,8 @@ function advanceView(
     at, by, proof, doneTaskId, doneText, doneAt,
     ...(nextTaskId ? { nextTaskId } : {}), ...(nextText ? { nextText } : {}),
     ...(nextDueDate ? { nextDueDate } : {}), ...(nextDueTime ? { nextDueTime } : {}),
+    ...(follows?.kind === 'wait' ? { waitingOn: follows.on } : {}),
     ...(laterRound ? { laterRound } : {}),
-    undoable: (!!stored.receipt || !!nextTaskId) && !nextDone,
+    undoable: (!!stored.receipt || !!nextTaskId || !!follows) && !nextDone,
   };
 }

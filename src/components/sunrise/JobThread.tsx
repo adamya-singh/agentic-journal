@@ -55,12 +55,13 @@ export const JOB_THREAD_CSS = `
 `;
 
 /**
- * The job's last move, while its line shows: made by OpenClaw or an employer's email, its next step still open,
- * that step not started yet and the move less than a week old (step-advance-view.ts showsMoved).
+ * The job's last move, while its line shows: made by OpenClaw or an employer's email less than a week ago, and what it
+ * led to still stands: a next step that is open and not started yet (step-advance-view.ts showsMoved), or a wait.
  */
 export function shownMove(thread: JobThreadView | null | undefined, now = Date.now()): ThreadAdvance | null {
   const move = thread?.lastAdvance;
   if (!move || !showsMoved(move, now)) return null;
+  if (move.waitingOn) return thread.waiting?.on === move.waitingOn ? move : null;
   return thread.steps.some((step) => step.taskId === move.nextTaskId && step.open) ? move : null;
 }
 
@@ -71,7 +72,7 @@ export function MovedLine({ move, busy, onUndo }: MoveLine) {
     <p className="srw-moved">
       <span title={move.proof}>{movedWords(move)}</span>
       {move.undoable && (
-        <button type="button" onClick={onUndo} disabled={busy} title="Open the last step again and take this one away">{busy ? 'Undoing…' : 'Undo'}</button>
+        <button type="button" onClick={onUndo} disabled={busy} title={move.waitingOn ? 'Open the last step again and end this wait' : 'Open the last step again and take this one away'}>{busy ? 'Undoing…' : 'Undo'}</button>
       )}
     </p>
   );

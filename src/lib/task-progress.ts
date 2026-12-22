@@ -9,7 +9,7 @@
 // Pure: no filesystem, so the route and the tests share it.
 
 export interface ProgressEntry {
-  did: string;                 // what was done, one line
+  did?: string;                // what was done, one line; omitted adds nothing to the log and only sets the two below
   next?: string;               // what comes next; omitted keeps the last one, empty clears it
   waitingOn?: string;          // who or what the task waits on; omitted keeps the last one, empty clears it
 }
@@ -71,10 +71,11 @@ export function recordProgress(notes: string | undefined, entry: ProgressEntry, 
   }
   if (entry.next !== undefined) next = oneLine(entry.next);
   if (entry.waitingOn !== undefined) waitingOn = oneLine(entry.waitingOn);
-  log.push(`- ${MONTHS[now.getMonth()]} ${now.getDate()}: ${oneLine(entry.did)}`);
+  if (entry.did !== undefined) log.push(`- ${MONTHS[now.getMonth()]} ${now.getDate()}: ${oneLine(entry.did)}`);
 
   const build = () => {
-    const section = [PROGRESS_HEADING, ...(next ? [`- **Next:** ${next}`] : []), ...(waitingOn ? [`- **Waiting on:** ${waitingOn}`] : []), ...log];
+    const lines = [...(next ? [`- **Next:** ${next}`] : []), ...(waitingOn ? [`- **Waiting on:** ${waitingOn}`] : []), ...log];
+    const section = lines.length > 0 ? [PROGRESS_HEADING, ...lines] : [];
     const head = before.join('\n').trimEnd();
     const tail = rest.join('\n').trim();
     return [head, section.join('\n'), tail].filter((part) => part !== '').join('\n\n');

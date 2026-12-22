@@ -153,6 +153,34 @@ export default {
         `The pre-screen is gone from the job’s thread: it was renamed or merged into the technical interview: ${names}.`);
       expect(prescreen.stepTaskId !== attend.id, `The job’s thread ties “${attend.title}” to the pre-screen round: ${names}.`);
     },
+    // The Dec 22 2026 Lakeview Systems case: the screen was held, what comes next is the recruiter's to send, and the job stood still.
+    async 'the pre-screen was held yesterday and the recruiter has to write next'(d) {
+      const w = await booking(d);
+      const held = { day: d.today(-1), start: '11:00', end: '11:30' };
+      await d.post('/api/tasks/progress', {
+        taskId: w.job, did: `${BOOKING_COMPANY} confirmed the pre-screen by email.`,
+        stepDone: { taskId: w.stepId, at: bookedAt(d), proof: `${BOOKING_COMPANY} email "Your pre-screen is confirmed"` },
+        nextStep: { text: ATTEND, dueDate: held.day, dueTimeStart: held.start, dueTimeEnd: held.end },
+      });
+      const screen = (await threadOf(d, w.jobId)).steps.find((s) => s.open);
+      expect(screen, 'The booked pre-screen is not an open step of the job before it is reported held.');
+      const on = 'Priya Raman, for the live coding link';
+      await d.post('/api/tasks/progress', {
+        taskId: w.job, did: 'The pre-screen went well; Priya Raman sends the live coding link next.', waitingOn: on,
+        stepDone: { taskId: screen.taskId, proof: 'The call’s transcript, 11:00 to 11:31' },
+      });
+      const thread = await threadOf(d, w.jobId);
+      const done = thread.steps.find((s) => s.taskId === screen.taskId);
+      expect(done && !done.open, `“${screen.text}” is still open after OpenClaw showed it was held.`);
+      expect(Date.parse(done.completedAt ?? '') === Date.parse(newYork(held.day, held.end)),
+        `“${screen.text}” reads done at ${done.completedAt}, not at its end (${held.day} ${held.end} New York).`);
+      expect(thread.waiting?.on === on, `The job waits on “${thread.waiting?.on ?? 'nobody'}” after the pre-screen, not on Priya Raman.`);
+      const { waiting } = (await d.get('/api/tasks/work')).data as { waiting: { taskId: string; on: string }[] };
+      expect(waiting.some((one) => one.taskId === w.job && one.on === on), 'OpenClaw’s tray does not list the job as waiting on Priya Raman.');
+      const { standing, horizon } = await dated(d);
+      const late = [...standing, ...horizon.stale as SkyItem[]].filter((i) => thread.steps.some((s) => s.taskId === i.id));
+      expect(late.length === 0, `Sunrise still shows ${late.map((i) => `“${i.title}”`).join(', ')} for a job that only waits on the recruiter.`);
+    },
     async 'the Jobs overview and the thread show the booked time, not an interview held'(d) {
       const w = await booking(d);
       await openClawReports(d, w);

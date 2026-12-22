@@ -6,7 +6,8 @@
 // its own. The chip that opens it (engine.ts) counts what waits on him.
 import React from 'react';
 import type { NeedsYouItem, TaskWorkStatus } from '@/lib/task-work';
-import { stepUndoOf, type StepUndo } from '@/lib/sunrise/step-advance-view';
+import { movedWords, stepUndoOf, type StepUndo } from '@/lib/sunrise/step-advance-view';
+import type { FormMoved } from '@/lib/sunrise/form-spec';
 import type { SunriseData } from '@/lib/sunrise/data';
 import { TaskWorkItem, type TaskWorkSend } from './TaskWorkStrip';
 import type { WorkerChip } from './engine';
@@ -113,6 +114,10 @@ export const OPENCLAW_TRAY_CSS = `
 .sro-row span{color:#7a6656;font-size:12.5px;overflow-wrap:anywhere}
 .sro-row:hover b,.sro-row:focus-visible b{color:#b0521c}
 .sro-row:focus-visible{outline:none}
+.sro-moved{display:flex;align-items:baseline;gap:10px;padding:7px 2px;border-top:1px solid #efe5d9;font:13px/1.4 var(--sans)}
+.sro-moved:first-child{border-top:0}
+.sro-moved span{flex:1;min-width:0;overflow-wrap:anywhere}
+.sro-moved .sro-more{flex:none;margin:0;padding:0}
 .sro-row b.sro-now{white-space:normal;overflow-wrap:anywhere}
 .sro-now i{display:inline-block;width:8px;height:8px;margin-right:8px;border-radius:50%;background:#14806f;transform:translateY(-1px);animation:srp-pulse 1.1s ease-in-out infinite}
 .sro-sec.sro-ask{display:block}
@@ -147,6 +152,7 @@ export const OPENCLAW_TRAY_CSS = `
 .narrow .sro-row span{font-size:13.5px}
 .narrow .sro-ask>summary{min-height:44px}
 .narrow .sro-more{min-height:44px}
+.narrow .sro-moved{align-items:center;font-size:14px}
 .narrow .sro-sweep p{font-size:14.5px}
 .narrow .sro .srx-text{font-size:15.5px}
 .narrow .sro .srx-acts span{font-size:13.5px}
@@ -176,12 +182,15 @@ const ASK_SHOWN = 8;
  * job that happened is marked done by the answer itself (and, when OpenClaw named the next step, that step made), and
  * `onStepDone` offers its undo, through the route that takes back what the yes did. `threadChats` are the
  * jobs with a chat waiting on him and no open step on the sky to show it; `onOpenChats` opens one on its chats.
+ * `moves` are what OpenClaw finished or set waiting by itself with no next step on the sky to say so, each with its Undo.
  */
-export function OpenClawTray({ worker, onOpenTask, onStepDone, threadChats = [], onOpenChats }: {
+export function OpenClawTray({ worker, onOpenTask, onStepDone, threadChats = [], onOpenChats, moves = [], onUndoMove }: {
   worker: WorkerOverviewState; onOpenTask: (taskId: string) => void;
   onStepDone?: (undo: StepUndo) => void;
   threadChats?: NonNullable<SunriseData['threadChats']>;
   onOpenChats?: (taskId: string) => void;
+  moves?: FormMoved[];
+  onUndoMove?: (moved: FormMoved) => Promise<void>;
 }) {
   const { view, failed, load, setView } = worker;
   const root = React.useRef<HTMLDivElement>(null);
@@ -189,6 +198,7 @@ export function OpenClawTray({ worker, onOpenTask, onStepDone, threadChats = [],
   const [switching, setSwitching] = React.useState(false);
   const [sweepError, setSweepError] = React.useState<string | null>(null);
   const [allAsks, setAllAsks] = React.useState(false);
+  const [undoing, setUndoing] = React.useState<FormMoved | null>(null);
   React.useEffect(() => {
     if (!said) return;
     const timer = window.setTimeout(() => setSaid(null), 7000);
@@ -267,7 +277,7 @@ export function OpenClawTray({ worker, onOpenTask, onStepDone, threadChats = [],
   const waiting = view.waiting ?? [];
   const asks = view.couldAsk ?? [];
   const sweep = view.sweep;
-  const nothing = needsYou.length === 0 && !view.working && waiting.length === 0 && asks.length === 0 && threadChats.length === 0;
+  const nothing = needsYou.length === 0 && !view.working && waiting.length === 0 && asks.length === 0 && threadChats.length === 0 && moves.length === 0;
   const looked = sweep?.sort ? sweep.sort.sorted + sweep.sort.unsorted : 0;
 
   return (
@@ -324,6 +334,22 @@ export function OpenClawTray({ worker, onOpenTask, onStepDone, threadChats = [],
                 <b>{named(w.taskText)}</b>
                 <span>Waiting on {w.on}{when(w.since) ? ` since ${when(w.since)}` : ''}{when(w.checkAfter) ? ` · looks again ${when(w.checkAfter)}` : ''}</span>
               </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {moves.length > 0 && (
+        <section className="sro-sec" aria-label="Moved on by OpenClaw">
+          <h4>Moved on</h4>
+          <div className="sro-rows">
+            {moves.map((moved) => (
+              <div key={`${moved.listingId ?? moved.taskId}|${moved.at}`} className="sro-moved">
+                <span title={moved.proof}>{movedWords(moved)}</span>
+                <button type="button" className="sro-more" disabled={undoing !== null} aria-label={`Undo: ${movedWords(moved)}`}
+                  title={moved.stillOpen ? 'Put it back as it was' : 'Open it again'}
+                  onClick={() => { setUndoing(moved); void onUndoMove?.(moved).then(load).finally(() => setUndoing(null)); }}>{undoing === moved ? 'Undoing…' : 'Undo'}</button>
+              </div>
             ))}
           </div>
         </section>

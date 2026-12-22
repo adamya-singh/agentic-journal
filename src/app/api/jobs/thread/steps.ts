@@ -6,11 +6,12 @@ import { buildInterviewNotes, joinThread, stepRoundOf, type InterviewListing } f
 import { readGeneralTasks, writeGeneralTasks } from '../../tasks/today/today-store-utils';
 import { handleDueDateSetup } from '../../tasks/due-date-utils';
 import { addTaskToCurrent, ensureCurrentSystemThroughToday, refreshActiveDailySnapshots } from '../../tasks/current/current-store-utils';
-import { openStep, type StepNext, type StepOwner } from '../../tasks/steps/finish';
-import { newYorkInstant, whenProblem, type StepWhen } from '../../tasks/steps/time';
+import { openTaskRefs } from '../../tasks/brief/build';
+import { openStep, setTaskWhen, type StepMove, type StepNext, type StepOwner } from '../../tasks/steps/finish';
+import { newYorkInstant, sameWhen, whenProblem, type StepWhen } from '../../tasks/steps/time';
 import type { AdvanceInput } from './advance';
 import { isMeetingStep, recordInterviewCompleted, recordInterviewScheduled } from './happened';
-import { mutateThreads, readThreads } from './store';
+import { mutateThreads, readThreads, type ThreadAdvanceRecord, type ThreadFollows } from './store';
 
 // A job as what a step belongs to (tasks/steps/finish.ts): which tasks are its steps, how its next one is made and
 // tied to the application and its round, and the interview records a finished or booked meeting leaves. Everything
@@ -19,28 +20,38 @@ import { mutateThreads, readThreads } from './store';
 const LIST: ListType = 'have-to-do';
 const clip = (text: string, limit: number) => (text.length <= limit ? text : `${text.slice(0, limit - 1).trimEnd()}…`);
 
-/** A job's next step as what follows a step of any kind. */
-export const asStepNext = (next: JobNextStep): StepNext => ({ ...next, kind: 'step' });
+/** What follows a job's step, as what follows a step of any kind. */
+export const asStepNext = (next: JobNextStep | ThreadFollows): StepNext => ('dueDate' in next ? { ...next, kind: 'step' } : next);
+
+/** The dated step a job's move names; undefined when what follows is no step. */
+export const datedStep = (next: JobNextStep | ThreadFollows | undefined): JobNextStep | undefined => (next && 'dueDate' in next ? next : undefined);
+
+/** A stored move of a job as a move of any kind. */
+export const asMove = ({ next, follows, ...move }: ThreadAdvanceRecord): StepMove => ({ ...move, ...(next ?? follows ? { next: asStepNext((next ?? follows)!) } : {}) });
 
 /** The job a step belongs to, for one move: `input` also says what only a job knows of it (its emails, a later round). */
 export function jobOwner(application: JobApplicationRecord, listing: InterviewListing, input: AdvanceInput, now: Date): StepOwner {
   const { listingId, laterRound } = input;
   const last = readThreads()[listingId]?.lastAdvance;
   const before = { ...(application.interviewTask ? { interviewTask: { ...application.interviewTask } } : {}) };
+  const ids = stepIds(listingId, application);
   let scheduledMilestoneId: string | undefined;
   return {
-    name: 'this job',
-    steps: stepIds(listingId, application),
+    steps: { of: 'this job', ids },
     workId: workRecordId(listingId, input.done.taskId),
-    ...(last ? { lastMove: { ...last, next: last.next && asStepNext(last.next) } } : {}),
+    // The job's own record says what it waits on, so its finished step is done all the same.
+    waitsOpen: false,
+    ...(last ? { lastMove: asMove(last) } : {}),
     stepFinished(step, completedAt) {
       // Only the meeting itself being over is the round held.
       if (isMeetingStep(application, step)) recordInterviewCompleted(listingId, step.id, completedAt);
     },
+    findNext: (next, done) => openTaskRefs().find((ref) => ids.has(ref.task.id) && ref.task.id !== done.id
+      && sameWhen({ dueDate: ref.task.dueDate ?? '', dueTimeStart: ref.task.dueTimeStart }, next))?.task.id,
     makeNext(next, done) {
       const tieOfDone = storedSteps(application).find((step) => step.taskId === done.id);
       const doneKind = tieOfDone?.kind ?? stepKindOf(done.text);
-      const kind: JobStepTask['kind'] = input.next?.kind ?? (doneKind === 'interview' ? 'interview' : 'other');
+      const kind: JobStepTask['kind'] = datedStep(input.next)?.kind ?? (doneKind === 'interview' ? 'interview' : 'other');
       // A booking step's meeting is the same round: it keeps the invite that ties the booking step there. A later
       // round's meeting is tied to the email of that round; any other next step to none.
       const sameRound = !laterRound && doneKind === 'interview' && kind === 'interview' && !isMeetingStep(application, done);
@@ -56,14 +67,14 @@ export function jobOwner(application: JobApplicationRecord, listing: InterviewLi
       return made.taskId;
     },
     moveNext: (taskId, when) => moveOn(application, listing, { taskId, ...when }, now),
-    keepMove(kept) {
+    keepMove({ next, ...kept }) {
       mutateThreads((threads) => {
         const thread = (threads[listingId] ??= {});
         if (thread.adoptedAt && kept.nextTaskId) thread.steps = [...new Set([...(thread.steps ?? []), kept.doneTaskId, kept.nextTaskId])];
         thread.lastAdvance = {
           ...kept,
           // As it was sent, with the kind of step it is.
-          next: input.next,
+          ...(next?.kind === 'step' ? { next: datedStep(input.next) } : next ? { follows: next } : {}),
           before: last?.doneTaskId === kept.doneTaskId ? last.before : before,
           ...(scheduledMilestoneId ? { scheduledMilestoneId } : {}),
           ...(laterRound ? { laterRound: clip(laterRound.name?.trim() || 'the next round', 120) } : {}),
@@ -79,7 +90,7 @@ function stepIds(listingId: string, application: JobApplicationRecord): Set<stri
 }
 
 /** OpenClaw's work on the job is kept under the thread once adopted, else under the step itself. */
-const workRecordId = (listingId: string, stepId: string) => (readThreads()[listingId]?.adoptedAt ? jobThreadId(listingId) : stepId);
+export const workRecordId = (listingId: string, stepId: string) => (readThreads()[listingId]?.adoptedAt ? jobThreadId(listingId) : stepId);
 
 /**
  * Makes the next step the way an invite's task is made (ensureInterviewTask): a have-to-do task at the top of
@@ -136,27 +147,20 @@ export type MoveResult = { ok: true; taskId: string } | { ok: false; error: stri
 export function moveOn(application: JobApplicationRecord, listing: InterviewListing, time: StepTime, now = new Date()): MoveResult {
   const wrong = whenProblem(time);
   if (wrong) return { ok: false, error: `Send { "taskId", "dueDate": "YYYY-MM-DD", "dueTimeStart": "HH:MM", "dueTimeEnd": "HH:MM" }. ${wrong}`, status: 400 };
-  const ref = openStep(time.taskId);
-  if (!ref || !stepIds(application.listingId, application).has(time.taskId)) return { ok: false, error: `${time.taskId} is not an open step of this job.`, status: 404 };
-  const data = readGeneralTasks(ref.listType);
-  const task = data.tasks.find((one) => one.id === time.taskId);
+  if (!openStep(time.taskId) || !stepIds(application.listingId, application).has(time.taskId)) return { ok: false, error: `${time.taskId} is not an open step of this job.`, status: 404 };
+  let meeting = false;
+  const task = setTaskWhen(time.taskId, time, (moved) => {
+    const kind = storedSteps(application).find((step) => step.taskId === moved.id)?.kind ?? stepKindOf(moved.text);
+    meeting = kind === 'interview' && !!moved.dueTimeStart;
+    if (meeting) {
+      application.stepTasks = storedSteps(application).map((step) => (step.taskId === moved.id ? { ...step, meeting: true } : step));
+    }
+    if (application.interviewTask?.taskId === moved.id && isMeetingStep(application, moved)) {
+      moved.notesMarkdown = mergeNotes(buildInterviewNotes(listing, application, { kind, dueDate: time.dueDate, dueTimeStart: moved.dueTimeStart, dueTimeEnd: moved.dueTimeEnd }), moved.notesMarkdown);
+    }
+  });
   if (!task) return { ok: false, error: `${time.taskId} is not an open step of this job.`, status: 404 };
-  const previous = { ...task };
-  task.dueDate = time.dueDate;
-  if (time.dueTimeStart) task.dueTimeStart = time.dueTimeStart; else delete task.dueTimeStart;
-  if (time.dueTimeStart && time.dueTimeEnd) task.dueTimeEnd = time.dueTimeEnd; else delete task.dueTimeEnd;
-  const kind = storedSteps(application).find((step) => step.taskId === task.id)?.kind ?? stepKindOf(task.text);
-  const meeting = kind === 'interview' && !!task.dueTimeStart;
-  if (meeting) {
-    application.stepTasks = storedSteps(application).map((step) => (step.taskId === task.id ? { ...step, meeting: true } : step));
-  }
-  if (application.interviewTask?.taskId === task.id && isMeetingStep(application, task)) {
-    task.notesMarkdown = mergeNotes(buildInterviewNotes(listing, application, { kind, dueDate: task.dueDate, dueTimeStart: task.dueTimeStart, dueTimeEnd: task.dueTimeEnd }), task.notesMarkdown);
-  }
-  writeGeneralTasks(data, ref.listType);
-  handleDueDateSetup(task.dueDate, ref.listType, task, previous);
-  refreshActiveDailySnapshots();
-  if (meeting) recordInterviewScheduled(application.listingId, task.id, newYorkInstant(task.dueDate, task.dueTimeStart!), now, stepRoundOf(application, task.id) ?? '');
+  if (meeting) recordInterviewScheduled(application.listingId, task.id, newYorkInstant(time.dueDate, time.dueTimeStart!), now, stepRoundOf(application, task.id) ?? '');
   // The last move made this step: what it says of the step's time follows it.
   mutateThreads((threads) => {
     const last = threads[application.listingId]?.lastAdvance;

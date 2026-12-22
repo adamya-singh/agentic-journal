@@ -22,7 +22,7 @@ const said = (at: Date) => at.toLocaleString('en-US', { month: 'short', day: 'nu
  * `happened.taskId` names the step when the chat is the thread's. An error says what to send instead.
  */
 export function proposeHappened(
-  input: { asked: string; threadId: string; happened: { taskId?: string; at?: string }; next?: JobNextStep },
+  input: { asked: string; threadId: string; happened: { taskId?: string; at?: string }; next?: JobNextStep; waitingOn?: string },
   now = new Date(),
 ): { ok: true; itemId: string; text: string } | { ok: false; error: string } {
   const listingId = listingIdOf(input.threadId);
@@ -38,7 +38,7 @@ export function proposeHappened(
   // The next step named with it is made by the same yes, so the question says what it will be.
   const next = input.next ? ` Next: ${clip(input.next.text, 90)}, ${dayAndTime(input.next)}.` : '';
   const text = `${clip(ref.task.text, 90)} took place: ${said(endedAt)}.${next}`;
-  const item = proposeStepDone(input.threadId, { taskId: ref.task.id, text, completedAt: endedAt.toISOString(), ...(input.next ? { next: input.next } : {}) }, now);
+  const item = proposeStepDone(input.threadId, { taskId: ref.task.id, text, completedAt: endedAt.toISOString(), ...(input.next ? { next: input.next } : input.waitingOn ? { waitingOn: input.waitingOn } : {}) }, now);
   return item ? { ok: true, itemId: item.id, text } : { ok: false, error: 'OpenClaw’s work on this job is off, so nothing was asked.' };
 }
 

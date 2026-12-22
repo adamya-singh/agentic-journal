@@ -33,8 +33,8 @@ export interface NeedsYouItem {
   standing?: boolean;               // a follow-up sent under his standing permission, not approved one by one
   // A `done` item on a job's thread: one of its steps took place. His yes marks that step's task done at the time
   // it ended (not the time he pressed), and never the thread itself. `next`: the next dated step OpenClaw named with
-  // it, which the same yes creates (app/api/jobs/thread/advance.ts).
-  step?: { taskId: string; completedAt: string; next?: JobNextStep };
+  // it, which the same yes creates (app/api/jobs/thread/advance.ts). `waitingOn`: what the job waits on instead.
+  step?: { taskId: string; completedAt: string; next?: JobNextStep; waitingOn?: string };
 }
 
 /**
@@ -416,10 +416,12 @@ export function migrateWaitOnAdamya(record: TaskWork, now: Date): boolean {
   return true;
 }
 
+/** Who a wait is on, as a record keeps it: it has its own date, so "SoCam (since Nov 13)" is "SoCam". */
+export const waitParty = (said: string) => said.replace(/[\s,;:]*\(?\bsince\b[^()]*\)?\s*$/i, '').trim() || said.trim();
+
 /** The waiting state for `on`: the same party keeps its clock and check count, a new one starts both. */
 export function nextWaiting(record: TaskWork, said: string, now: Date, checkAfter?: string): NonNullable<TaskWork['waiting']> {
-  // The record keeps its own date, so "SoCam (since Nov 13)" is stored as "SoCam": the strip would say it twice.
-  const on = said.replace(/[\s,;:]*\(?\bsince\b[^()]*\)?\s*$/i, '').trim() || said.trim();
+  const on = waitParty(said);
   const same = record.waiting && record.waiting.on.trim().toLowerCase() === on.trim().toLowerCase();
   const since = same ? record.waiting!.since : now.toISOString();
   const checks = same ? record.waiting!.checks : 0;

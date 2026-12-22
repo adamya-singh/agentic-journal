@@ -193,9 +193,12 @@ describe('a job moves from one step to the next', () => {
     const alone = await post(progressRoute, { taskId: JOB, did: 'Booked it.', nextStep: NEXT });
     assert.equal(alone.status, 400);
     assert.match(alone.body.error, /"nextStep" goes with "stepDone".*or with "happened"/);
-    const notAJob = await post(progressRoute, { taskId: OTHER, did: 'Wrote it.', stepDone: { proof: 'the file' } });
+    const notAJob = await post(progressRoute, { taskId: OTHER, did: 'Wrote it.', stepDone: { proof: ' ' } });
     assert.equal(notAJob.status, 400);
-    assert.match(notAJob.body.error, /only for a step of a job's thread/);
+    assert.match(notAJob.body.error, /send only the progress: the task stays open/);
+    const both = await post(progressRoute, proofPost({ waitingOn: WAIT }));
+    assert.equal(both.status, 400);
+    assert.match(both.body.error, /One thing follows a finished step/);
     const badDay = await post(progressRoute, proofPost({ nextStep: { ...NEXT, dueTimeEnd: '10:00' } }));
     assert.equal(badDay.status, 400);
     assert.match(badDay.body.error, /dueTimeEnd must be after dueTimeStart/);

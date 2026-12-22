@@ -40,7 +40,7 @@ finishStep({
   by,                  // 'openclaw' | 'email' | 'adamya'
   next?:               // left out = not known yet
     | { kind: 'step', text, dueDate, dueTimeStart?, dueTimeEnd? }
-    | { kind: 'wait', on, for }        // "Priya Raman", "the live coding link"
+    | { kind: 'wait', on }             // one line: "Priya Raman, for the live coding link"
     | { kind: 'nothing' },
 })
 ```
@@ -49,6 +49,12 @@ It completes the task at the time it ended, sets what follows, settles any open 
 what Undo needs. As today: the same call twice changes nothing, and a meeting cannot finish before it starts unless
 Adamya says so.
 
+Through `POST /api/tasks/progress` there is no new wait field: `stepDone` with `nextStep` is a dated step, with
+`waitingOn` a wait, with `nothingFollows: true` nothing, and alone not known yet. Two of them together are refused
+before anything is written. `happened` keeps asking; its question carries the wait as well as a dated step.
+
+After a move, the "## Progress" of the job or task says only what follows now: an old "Next" or "Waiting on" line goes.
+
 ### What a step belongs to
 
 A step stays an ordinary task. What differs is where the next thing goes, so each kind supplies a small adapter:
@@ -56,17 +62,21 @@ A step stays an ordinary task. What differs is where the next thing goes, so eac
 | Belongs to | A dated next step | A wait | Also does |
 |---|---|---|---|
 | A job | Next step of its thread | On the job, as today | Interview and OA records, round matching, employer emails |
-| A project | A new stop after this one | This task stays open and shows as waiting (`partDone`, as today) | Turns the stop green |
+| A project | A new task on the same list, and a stop right after this one (none when the timeline is full) | This task stays open and shows as waiting (`partDone`, as today) | Turns the stop green |
 | Neither | A new task | Same as a project | Nothing |
 
 Jobs and projects keep their own files. Merging those stores would be a larger migration and is not needed for this.
-A job's last move stays in `threads.json`; the others go in a new `tasks/step-moves.json`.
+A job's last move stays in `threads.json`; the others go in a new `tasks/step-moves.json`,
+each forgotten after a week. Undo is `POST /api/jobs/thread/advance/undo` for a job and `POST /api/tasks/steps/undo` for
+the rest: the finished task opens again, a next task goes only if the move made it, and the wait and Progress lines that
+stood before return.
 
 ### Who may finish a step
 
 The rule already chosen for jobs on Dec 13 now covers every task:
 
-- OpenClaw names the evidence: the step is done at once, with Undo.
+- OpenClaw names the evidence: the step is done at once, with Undo on the next step's form, or in OpenClaw's tray
+  ("Moved on") for a week when no next step is on the sky.
 - It has no evidence: the Journal asks.
 - Adamya says so, or presses Done: it is done.
 

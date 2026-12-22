@@ -33,8 +33,8 @@ import { DailyWorkspace } from './DailyWorkspace';
 import { EXPERIMENTS_CSS } from '@/components/experiments/experiments-css';
 import { PRACTICE_CSS } from '@/components/practice/PracticeSheets';
 import { OPENCLAW_TRAY_CSS, OpenClawTray, useWorkerOverview, workerChip } from './OpenClawTray';
-import { stepAsks, stepName, stepUndoOf, withStepAsks, type StepUndo } from '@/lib/sunrise/step-advance-view';
-import type { FormAsk } from '@/lib/sunrise/form-spec';
+import { stepAsks, stepUndoOf, undoOfMove, withStepAsks, type StepUndo } from '@/lib/sunrise/step-advance-view';
+import type { FormAsk, FormMoved } from '@/lib/sunrise/form-spec';
 
 const serif = Instrument_Serif({ weight: '400', style: ['normal', 'italic'], subsets: ['latin'], variable: '--font-instrument-serif' });
 
@@ -522,13 +522,12 @@ export function SunriseHero() {
     void loadWorker();
     refreshTasks();
   }, [offerStepUndo, refreshTasks, loadWorker]);
-  // The Undo on a step OpenClaw or an employer's email just made: the step before it opens again and this one goes.
-  const undoMove = React.useCallback(async (taskId: string) => {
-    const moved = dataRef.current?.forms[taskId]?.moved;
+  // The Undo on what OpenClaw or an employer's email finished: it opens again, and the step it led to goes.
+  const undoMove = React.useCallback(async (moved: FormMoved | undefined) => {
     if (!moved) return;
-    const json = await post('/api/jobs/thread/advance/undo', { listingId: moved.listingId }).catch(() => null);
-    if (!json?.success) engineRef.current?.toast(json?.error || 'Undo did not go through. Try again.');
-    else engineRef.current?.toast(`Undone: “${stepName(moved.doneText) || 'the last step'}” is open again`);
+    const undo = undoOfMove(moved);
+    const json = await post(undo.url, undo.body).catch(() => null);
+    engineRef.current?.toast(json?.success ? undo.said : json?.error || 'Undo did not go through. Try again.');
     refreshTasks();
   }, [refreshTasks]);
 
@@ -614,7 +613,7 @@ export function SunriseHero() {
   // (the same three the Overdue list offers).
   lateRef.current = (taskId, act, at) => {
     if (act === 'step-yes' || act === 'step-no') { setTaskMenu(null); setLateMenu(null); void answerStep(taskId, act === 'step-yes'); return; }
-    if (act === 'undo-move') { setTaskMenu(null); void undoMove(taskId); return; }
+    if (act === 'undo-move') { setTaskMenu(null); void undoMove(dataRef.current?.forms[taskId]?.moved); return; }
     const hold = horizon?.holds.find((h) => h.id === taskId);
     if (!hold) return;
     setTaskMenu(null);
@@ -684,7 +683,8 @@ export function SunriseHero() {
     // A job's thread opens as the job's workspace, on its Overview.
     <OpenClawTray worker={worker} onOpenTask={(id) => (id.startsWith('job-') ? openTask(id) : openTaskOn(id, 'brief'))}
       onStepDone={(undo) => { offerStepUndo(undo); refreshTasks(); }}
-      threadChats={data.threadChats} onOpenChats={(id) => openTaskOn(id, 'chat')} />
+      threadChats={data.threadChats} onOpenChats={(id) => openTaskOn(id, 'chat')}
+      moves={data.moves} onUndoMove={undoMove} />
   ) : tray === 'holds' ? (
     <>
       <p className="sr-t">Overdue</p>

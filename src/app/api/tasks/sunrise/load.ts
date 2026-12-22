@@ -1,7 +1,7 @@
 import type { SunriseData } from '@/lib/sunrise/data';
 import { localDateIso } from '@/lib/done-at';
 import { shortenTask } from '@/lib/horizon';
-import { formSpecFor, type FormSpec } from '@/lib/sunrise/form-spec';
+import { formSpecFor, type FormMoved, type FormSpec } from '@/lib/sunrise/form-spec';
 import { farsideHalves } from '@/lib/sunrise/farside';
 import { loadHorizon } from '../horizon/load';
 import { loadTaskBriefs } from '../brief/build';
@@ -18,7 +18,12 @@ import { loadFarSide } from '../far/rank';
 import { jobThreadId } from '@/lib/interviews/thread';
 import { readThreads } from '../../jobs/thread/store';
 import { cachedThread } from '../../jobs/thread/load';
-import { formMoved, showsMoved } from '@/lib/sunrise/step-advance-view';
+import { asMove } from '../../jobs/thread/steps';
+import { formMoved, MOVED_SHOWN_MS, showsMoved } from '@/lib/sunrise/step-advance-view';
+import { readCompletedTaskIndex } from '../today/today-store-utils';
+import { readTaskWorkFile } from '../work/store';
+import { readMoves } from '../steps/store';
+import type { StepMove } from '../steps/finish';
 
 export type { SunriseData };
 
@@ -62,20 +67,33 @@ export function loadSunrise(now = new Date()): SunriseData {
     const talk = shows ? skyTalk(chatsTalk(chats[id]), code[id], now.getTime()) : null;
     forms[taskId] = { ...formSpecFor(brief, readBlocks(works[taskId]?.body)), ...(glance.count > 0 ? { chats: glance } : {}), ...(talk ? { talk } : {}) };
   }
-  // A step OpenClaw or an employer's email just made, moving its job on, says so on its form, with its Undo, until
-  // it starts (lib/sunrise/step-advance-view.ts). It is on the sky, so it is still open and the move can be taken back.
-  for (const [listingId, record] of Object.entries(threadRecords)) {
-    const last = record.lastAdvance;
-    if (!last?.nextTaskId || !forms[last.nextTaskId]) continue;
-    const start = last.next?.dueTimeStart;
+  // A step OpenClaw or an employer's email just made says so on its form, with its Undo, until it starts
+  // (lib/sunrise/step-advance-view.ts). What was finished with no next step on the sky is listed in OpenClaw's tray.
+  const moves: FormMoved[] = [];
+  const finished = readCompletedTaskIndex().tasks;
+  const waits = readTaskWorkFile().records;
+  const show = (listingId: string | null, last: StepMove) => {
+    const { next, nextTaskId } = last;
+    const waitingOn = next?.kind === 'wait' ? next.on : undefined;
+    const stillOpen = !listingId && !!waitingOn;
+    // Taken back or carried on another way since: there is nothing left to undo.
+    if (stillOpen ? waits[last.doneTaskId]?.waiting?.on !== waitingOn : !finished[last.doneTaskId]) return;
+    if (nextTaskId && finished[nextTaskId]) return;
+    const start = next?.kind === 'step' ? next.dueTimeStart : undefined;
     const move = {
       at: last.at, by: last.by, proof: last.proof, doneTaskId: last.doneTaskId, doneText: last.doneText, doneAt: last.doneAt,
-      nextTaskId: last.nextTaskId, ...(last.nextDueDate ? { nextDueDate: last.nextDueDate } : {}),
-      ...(start ? { nextDueTime: last.next?.dueTimeEnd ? `${start}–${last.next.dueTimeEnd}` : start } : {}), undoable: true,
+      ...(nextTaskId ? { nextTaskId } : {}), ...(last.nextDueDate ? { nextDueDate: last.nextDueDate } : {}),
+      ...(start && next?.kind === 'step' ? { nextDueTime: next.dueTimeEnd ? `${start}–${next.dueTimeEnd}` : start } : {}),
+      ...(waitingOn ? { waitingOn } : {}), ...(stillOpen ? { stillOpen } : {}), undoable: true,
     };
-    const moved = showsMoved(move, now.getTime()) ? formMoved(listingId, move) : null;
-    if (moved) forms[last.nextTaskId] = { ...forms[last.nextTaskId], moved };
-  }
+    const moved = formMoved(listingId, move);
+    if (!moved) return;
+    if (!nextTaskId || !forms[nextTaskId]) { if (now.getTime() - Date.parse(last.at) <= MOVED_SHOWN_MS) moves.push(moved); }
+    else if (showsMoved(move, now.getTime())) forms[nextTaskId] = { ...forms[nextTaskId], moved };
+  };
+  for (const [listingId, record] of Object.entries(threadRecords)) if (record.lastAdvance) show(listingId, asMove(record.lastAdvance));
+  for (const move of Object.values(readMoves())) show(null, move);
+  moves.sort((a, b) => b.at.localeCompare(a.at));
   // A job with no open step on the sky has no form to carry its chats: one waiting on him is listed in OpenClaw's tray.
   const threadChats: NonNullable<SunriseData['threadChats']> = [];
   for (const [listingId, record] of adopted) {
@@ -98,5 +116,5 @@ export function loadSunrise(now = new Date()): SunriseData {
   }
   const started: Record<string, string> = {};
   for (const record of Object.values(works)) started[record.taskId] = record.startedAt;
-  return { horizon, forms, today, current, started, far, threads, ...(threadChats.length > 0 ? { threadChats } : {}) };
+  return { horizon, forms, today, current, started, far, threads, ...(threadChats.length > 0 ? { threadChats } : {}), ...(moves.length > 0 ? { moves } : {}) };
 }

@@ -38,25 +38,37 @@ export function nextStartMs(move: Pick<ThreadAdvance, 'nextDueDate' | 'nextDueTi
 
 /**
  * Whether the line about a move shows: only a move OpenClaw or an employer's email made (his own yes needs no
- * receipt), that made a next step, until that step starts and for a week at most.
+ * receipt), that made a next step or a wait, until that step starts and for a week at most.
  */
-export function showsMoved(move: Pick<ThreadAdvance, 'at' | 'by' | 'nextTaskId' | 'nextDueDate' | 'nextDueTime'> | undefined, now = Date.now()): boolean {
-  if (!move || move.by === 'adamya' || !move.nextTaskId) return false;
+export function showsMoved(move: Pick<ThreadAdvance, 'at' | 'by' | 'nextTaskId' | 'nextDueDate' | 'nextDueTime' | 'waitingOn'> | undefined, now = Date.now()): boolean {
+  if (!move || move.by === 'adamya' || !(move.nextTaskId || move.waitingOn)) return false;
   const at = Date.parse(move.at);
   if (!Number.isFinite(at) || now - at > MOVED_SHOWN_MS) return false;
   const start = nextStartMs(move);
   return !(Number.isFinite(start) && now >= start);
 }
 
-/** What the sky's route puts on the next step's form: the move, as the line needs it. */
-export function formMoved(listingId: string, move: ThreadAdvance): FormMoved | null {
+/**
+ * What the sky's route puts on the next step's form, or in OpenClaw's tray: the move, as the line needs it.
+ * `listingId` is null for a task that is no step of a job.
+ */
+export function formMoved(listingId: string | null, move: ThreadAdvance & { stillOpen?: boolean }): FormMoved | null {
   if (move.by === 'adamya') return null;
   return {
-    listingId, by: move.by, at: move.at, doneText: move.doneText, proof: move.proof, undoable: move.undoable,
+    ...(listingId ? { listingId } : { taskId: move.doneTaskId }), by: move.by, at: move.at, doneText: move.doneText, proof: move.proof, undoable: move.undoable,
     ...(move.nextDueDate ? { nextDueDate: move.nextDueDate } : {}), ...(move.nextDueTime ? { nextDueTime: move.nextDueTime } : {}),
+    ...(move.waitingOn ? { waitingOn: move.waitingOn } : {}), ...(move.stillOpen ? { stillOpen: true } : {}),
     ...(move.laterRound ? { laterRound: move.laterRound } : {}),
   };
 }
+
+/** The route that takes a move back, and what the page says once it has. */
+export const undoOfMove = (moved: FormMoved): { url: string; body: unknown; said: string } => ({
+  ...(moved.listingId
+    ? { url: '/api/jobs/thread/advance/undo', body: { listingId: moved.listingId } }
+    : { url: '/api/tasks/steps/undo', body: { taskId: moved.taskId } }),
+  said: moved.stillOpen ? `Undone: “${stepName(moved.doneText)}” is as it was` : `Undone: “${stepName(moved.doneText) || 'the last step'}” is open again`,
+});
 
 const clip = (text: string, limit: number) => {
   const clean = text.replace(/\s+/g, ' ').trim();
@@ -68,13 +80,16 @@ export const stepName = (text: string) => clip(text.replace(/^\s*\[[^\]]*\]\s*/,
 /**
  * The line's words, before its Undo: "OpenClaw marked “Schedule Oracle pre-screen” done · Oracle: your slot is
  * booked" (the proof clipped), or "From the employer’s email: “Schedule Oracle pre-screen” done". An email about a
- * later round that closed an earlier round's booking step says so: it was not that step's confirmation.
+ * later round that closed an earlier round's booking step says so: it was not that step's confirmation. A wait that followed is said before the proof.
  */
-export function movedWords(move: { by: FormMoved['by'] | ThreadAdvance['by']; doneText: string; proof: string; laterRound?: string }): string {
+export function movedWords(move: { by: FormMoved['by'] | ThreadAdvance['by']; doneText: string; proof: string; laterRound?: string; waitingOn?: string; stillOpen?: boolean }): string {
   const step = `“${stepName(move.doneText) || 'the last step'}”`;
   if (move.by === 'email') return move.laterRound ? `From the employer’s email about the next round: ${step} done` : `From the employer’s email: ${step} done`;
   const proof = clip(move.proof, 70);
-  return proof ? `OpenClaw marked ${step} done · ${proof}` : `OpenClaw marked ${step} done`;
+  const said = move.waitingOn && move.stillOpen
+    ? `OpenClaw set ${step} waiting on ${clip(move.waitingOn, 80)}`
+    : `OpenClaw marked ${step} done${move.waitingOn ? `, now waiting on ${clip(move.waitingOn, 80)}` : ''}`;
+  return proof ? `${said} · ${proof}` : said;
 }
 
 /** A pending "this step took place" question, by the step's task id, with the work record that holds it. */

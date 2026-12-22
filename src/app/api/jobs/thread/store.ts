@@ -4,14 +4,21 @@ import { jobsDataDir, writeJsonFileAtomic } from '@/lib/backend-data';
 import type { JobApplicationRecord } from '@/lib/types';
 import type { JobNextStep, ThreadAdvance } from '@/lib/interviews/thread';
 import type { DoneReceipt } from '../../tasks/done-at/apply';
+import type { StepMove, StepNext } from '../../tasks/steps/finish';
 
 // What a job's thread keeps beside the casebook (lib/interviews/thread.ts), by listing id. Small and read and
 // written in one go, so the routes that take OpenClaw's progress can use it without waiting on a lock.
 const COMMENT = 'Job threads, by listing id: when a job took over its steps’ workspace (adoptedAt), the step task ids it had then and since (steps), what OpenClaw recorded for it (progress, a "## Progress" section), and its last move from one step to the next (lastAdvance, with what undoes it).';
 
+/** What follows a job's step when it is no dated step: a wait on someone, or nothing. */
+export type ThreadFollows = Exclude<StepNext, { kind: 'step' }>;
+
 /** A job's last move from one step to the next (thread/advance.ts), with what undoing it needs. */
-export interface ThreadAdvanceRecord extends Omit<ThreadAdvance, 'undoable' | 'nextDueTime'> {
+export interface ThreadAdvanceRecord extends Omit<ThreadAdvance, 'undoable' | 'nextDueTime' | 'waitingOn'> {
   next?: JobNextStep;
+  follows?: ThreadFollows;
+  nextMade?: boolean;
+  stood?: StepMove['stood'];
   /** Reopens the finished step. Absent when it was already done before the move (by hand). */
   receipt?: DoneReceipt;
   /** What the application pointed at before, put back on undo. */
