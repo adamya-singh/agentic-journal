@@ -264,12 +264,12 @@ export function ApplicationDetailModal({
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                           {entry.event.stage ? (
                             <EmployerStageBadge stage={entry.event.stage} />
-                          ) : (
+                          ) : entry.event.eventKind !== 'verification-needed' && (
                             <Pill>Reset to applied</Pill>
                           )}
                           {entry.event.eventKind && entry.event.eventKind !== 'stage-change' && (
                             <Pill>
-                              {entry.event.eventKind === 'still-reviewing' ? 'Still reviewing' : 'Reminder'}
+                              {entry.event.eventKind === 'still-reviewing' ? 'Still reviewing' : entry.event.eventKind === 'verification-needed' ? 'Verify your email' : 'Reminder'}
                             </Pill>
                           )}
                           <time className="text-xs text-slate-500 dark:text-slate-400" dateTime={entry.at}>

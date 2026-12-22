@@ -1,6 +1,7 @@
 // Task brief: everything the Journal knows about one task, organized so it can be started from the Horizon.
 // Built on request from the task, its notes, the other tasks in its course or group, its journal history and,
 // for online assessments, the job posting it came from. Pure, so the API route and tests share it.
+import type { PostingGuessView } from '@/lib/posting-guess';
 import type { JobListing, Task } from '@/lib/types';
 import type { ProjectTimeline } from './task-project';
 import type { TaskHook } from '@/lib/shapes/hook';
@@ -80,6 +81,7 @@ export interface TaskBrief {
   hook: TaskHook | null;           // OpenClaw has started the task and left it where to jump in (brief-agent.ts)
   agent: BriefAgentStatus | null;  // OpenClaw's background fill for this task, when there is one
   project?: ProjectTimeline;       // the project this task is one stop of (lib/task-project.ts), drawn the same in each of its tasks
+  postingGuess?: PostingGuessView; // the employer's email it was made from may be about another posting there (lib/posting-guess.ts)
   keptOut?: string;                // a capture the capture pass kept out of Current, while it still is out: the reason it gave
 }
 

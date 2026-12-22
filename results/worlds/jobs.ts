@@ -120,6 +120,24 @@ export const employerEmails = (d: Doors, ...emails: object[]) => d.post('/api/jo
   })),
 });
 
+/** The same report made with the email agent's own CLI (`email_updates.py record --file`), each email just come in. */
+export async function recordsEmails(d: Doors, ...emails: object[]) {
+  const file = await d.agentFile(`email-updates-${Math.random().toString(36).slice(2)}.json`, JSON.stringify({
+    emails: emails.map((email) => {
+      const id = Math.random().toString(36).slice(2);
+      return {
+        gmailMessageId: `m-${id}`, gmailThreadId: `t-${id}`, receivedAt: new Date(Date.now()).toISOString(),
+        from: 'no-reply@employer.example', subject: 'About your application', summary: 'The employer wrote about the application.',
+        relevant: true, ...email,
+      };
+    }),
+  }));
+  return d.cliOnce('agentic-journal-job-email-updates', 'email_updates.py', 'record', '--file', file);
+}
+
+/** What the Journal's Telegram bot sent him so far. */
+export const telegrams = async (d: Doors) => (await d.sent()).filter((s) => s.via === 'telegram').map((s) => s.args[1]);
+
 /** He answers questions on one application, as the application window sends them. */
 export const answers = (d: Doors, listingId: string, responses: object[]) =>
   d.post('/api/jobs/applications/answers', { listingId, responses });

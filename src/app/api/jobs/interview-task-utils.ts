@@ -5,6 +5,7 @@ import { dayAndTime, isMeetingStep, newYorkDayTime, newYorkInstant, recordInterv
 import { randomUUID } from 'crypto';
 import { emailMessageIds } from './email-duplicate-utils';
 import type { JobApplicationRecord, JobEmployerUpdate, JobListing, Task } from '@/lib/types';
+import { guessNote } from './posting-guess-notes';
 import { readGeneralTasks, writeGeneralTasks } from '../tasks/today/today-store-utils';
 import { handleDueDateSetup } from '../tasks/due-date-utils';
 import {
@@ -95,6 +96,7 @@ export function buildInterviewNotes(listing: InterviewListing, application: JobA
       : `- **Reply to book a time:** ${gmail ? link('open the invite in Gmail', gmail) : 'use the invitation email'}`,
     ...(round ? [`- **Round:** ${round}`] : []),
     `- **Role:** ${listing.positionTitle} at ${listing.company}`,
+    ...guessNote(application, 'interview'),
     ...(listing.link ? [`- **Posting:** ${link('job posting', listing.link)}`] : []),
     `- **Application:** ${link('open in Agentic Journal', `/jobs?application=${encodeURIComponent(listing.id)}`)}`,
     ...(application.submittedAt ? [`- **Applied:** ${displayTime(new Date(application.submittedAt))}`] : []),
@@ -162,7 +164,7 @@ export function openInterviewTask(application: JobApplicationRecord, tasks: Task
 }
 
 /** What a meeting step's notes say is booked; none for a booking step. */
-const bookedOf = (application: JobApplicationRecord, task: Task): BookedStep | undefined =>
+export const bookedOf = (application: JobApplicationRecord, task: Task): BookedStep | undefined =>
   isMeetingStep(application, task) && task.dueDate
     ? { kind: 'interview', dueDate: task.dueDate, ...(task.dueTimeStart ? { dueTimeStart: task.dueTimeStart } : {}), ...(task.dueTimeEnd ? { dueTimeEnd: task.dueTimeEnd } : {}) }
     : undefined;

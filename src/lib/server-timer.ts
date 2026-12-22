@@ -3,8 +3,10 @@
 import { recordAssessmentCompletions } from '@/app/api/jobs/assessment-completion-utils';
 import { wakeAssessmentPreviewsIfDue } from '@/app/api/jobs/assessment-preview-utils';
 import { reconcileAndWakeJobApplicationWorker } from '@/app/api/jobs/application-worker-utils';
+import { settleVerifications } from '@/app/api/jobs/verification-settle';
 import { notifyMessagesReadyToSend } from '@/app/api/jobs/applications/message-notify';
 import { notifyApplicationsReadyForReview } from '@/app/api/jobs/applications/review-notify';
+import { sendUrgentNotices } from '@/app/api/jobs/applications/urgent-email-notify';
 import { runWideNetImportIfDue } from '@/app/api/jobs/wide-net/store';
 import { runFarRankIfDue } from '@/app/api/tasks/far/rank';
 import { runLateChecksIfDue } from '@/app/api/tasks/late-check/run';
@@ -55,8 +57,23 @@ async function reconcileTasks(): Promise<void> {
   ]);
 }
 
+/**
+ * Email verifications after a submit: runs that died and ones past their day are settled (a task and a message once
+ * OpenClaw has given up). Then the urgent job messages that have not gone yet: a failed send, or one held overnight.
+ */
+async function settleUrgentJobMail(): Promise<void> {
+  try {
+    await settleVerifications();
+  } catch (error) {
+    console.error('Email verification check failed:', error);
+  }
+  await sendUrgentNotices();
+}
+
 export async function fiveMinutesPass(): Promise<void> {
   recordAssessments();
+  // Before the worker is woken, so a verification due another try is claimable when it is.
+  await settleUrgentJobMail();
   await Promise.allSettled([
     reconcileAndWakeJobApplicationWorker().catch((error) => {
       console.error('Scheduled job application reconcile failed:', error);

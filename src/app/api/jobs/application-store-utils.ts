@@ -53,6 +53,13 @@ import {
   toEmailUpdatesView,
 } from './email-update-utils';
 import { SUBMISSION_CONFIRM_PROMPT } from '@/lib/job-application-cancellation';
+import {
+  nextVerification,
+  normalizeVerification,
+  startVerificationRun,
+  verificationOnly,
+  type VerificationOnly,
+} from './verification-utils';
 
 const JOBS_DIR = jobsDataDir();
 const APPLICATIONS_FILE = path.join(JOBS_DIR, 'applications.json');
@@ -126,6 +133,8 @@ export interface ClaimedJobApplication {
   application: JobApplicationRecord;
   leaseToken: string;
   answerBank: JobApplicationAnswerBankEntry[];
+  /** Only on a verification-only run (verification-utils.ts): the application was sent, its email is to be verified. */
+  verificationOnly?: VerificationOnly;
 }
 
 export function getEmptyJobApplicationsStore(): JobApplicationsStoreData {
@@ -419,6 +428,25 @@ export async function claimNextJobApplication(): Promise<ClaimedJobApplication |
     if (activeLease) {
       return null;
     }
+    // Finishing an application he already sent comes first, and no cooldown, YC pause or category holds it.
+    const verification = nextVerification(store.applications, readJobListings().listings, now);
+    if (verification) {
+      const { application, listing } = verification;
+      const leaseToken = randomUUID();
+      startVerificationRun(application, {
+        token: leaseToken,
+        claimedAt: now.toISOString(),
+        expiresAt: new Date(now.getTime() + LEASE_DURATION_MS).toISOString(),
+      }, now.toISOString());
+      return {
+        candidateContext: JOB_APPLICATION_CANDIDATE_CONTEXT,
+        listing,
+        application,
+        leaseToken,
+        answerBank: [],
+        verificationOnly: verificationOnly(application),
+      };
+    }
     const ycPaused = isYcPaused();
     const companyCooldowns = readActiveCompanyCooldowns(now);
     const candidates = readJobListings()
@@ -710,11 +738,13 @@ export async function reconcileStaleJobApplicationLeases(): Promise<StaleLeaseRe
 
 export function hasActionableJobApplications(): boolean {
   const store = readJobApplicationsStore();
-  if (!store.workerEnabled || store.enabledApplicationCategories.length === 0 || deployHoldsWorker()) {
+  if (!store.workerEnabled || deployHoldsWorker()) {
     return false;
   }
   const now = new Date();
-  if (Object.values(store.applications).some(
+  // An application already sent is finished whatever is enabled for new ones.
+  const applying = store.enabledApplicationCategories.length > 0;
+  if (applying && Object.values(store.applications).some(
     (application) => isTrackerMoveClaimable(application, now),
   )) return true;
   if (
@@ -724,9 +754,12 @@ export function hasActionableJobApplications(): boolean {
   ) {
     return false;
   }
+  const { listings } = readJobListings();
+  if (nextVerification(store.applications, listings, now)) return true;
+  if (!applying) return false;
   const ycPaused = isYcPaused();
   const companyCooldowns = readActiveCompanyCooldowns(now);
-  return readJobListings().listings.some((listing) => {
+  return listings.some((listing) => {
     if (
       (listing.status !== 'saved' && listing.status !== 'starred') ||
       !hasEnabledCategory(listing, store.enabledApplicationCategories)
@@ -2245,6 +2278,8 @@ function normalizeApplicationRecord(
   const employerUpdates = normalizeEmployerUpdates(value.employerUpdates);
   if (employerUpdates.length > 0) record.employerUpdates = employerUpdates;
   if (isJobEmployerStage(value.employerStage)) record.employerStage = value.employerStage;
+  const verification = normalizeVerification(value.verification);
+  if (verification) record.verification = verification;
   if (isRecord(value.assessmentTask)) {
     const taskId = normalizeString(value.assessmentTask.taskId);
     const createdAt = normalizeString(value.assessmentTask.createdAt);

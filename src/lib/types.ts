@@ -295,7 +295,8 @@ export interface AssessmentPreview {
 
 export interface JobEmployerUpdate {
   enrichedAt?: string;
-  eventKind?: 'stage-change' | 'assessment-reminder' | 'still-reviewing';
+  /** verification-needed: sent after a submit, it asks him to verify his email before the application goes on. */
+  eventKind?: 'stage-change' | 'assessment-reminder' | 'still-reviewing' | 'verification-needed';
   assessmentType?: string;
   provider?: string;
   deadline?: string;
@@ -324,6 +325,38 @@ export interface JobEmployerUpdate {
   subject?: string;
   summary?: string;
   confidence?: number;
+  /** The company was certain and the posting was not: the Journal acted on its best guess at once. */
+  postingGuess?: JobPostingGuess;
+}
+
+/** Which other postings an email could be about, and how the question ended. */
+export interface JobPostingGuess {
+  /** The other postings at the same company it could be for (listing ids). */
+  others: string[];
+  /** Set once Adamya or OpenClaw said it is this one, or moved the email here. */
+  settled?: { as: 'confirmed' | 'moved'; at: string; by: 'adamya' | 'openclaw'; from?: string };
+}
+
+/**
+ * The employer asked him to verify his email after the application was sent. The application stays submitted;
+ * while this is `needed` the worker may claim it for a verification-only run.
+ */
+export interface JobApplicationVerification {
+  status: 'needed' | 'verified' | 'failed';
+  /** When the Journal learned of it: the tries and the time limit count from here. */
+  since: string;
+  /** The newest email that asks for it. */
+  email: Pick<JobEmployerUpdate, 'gmailMessageId' | 'gmailThreadId' | 'from' | 'subject'> & { receivedAt: string };
+  /** Runs the worker made for it. */
+  attempts: number;
+  nextRetryAt?: string;
+  /** Why the last run (or the whole thing) did not work. */
+  problem?: string;
+  resolvedAt?: string;
+  /** What the worker saw after the click. */
+  evidence?: string;
+  /** The task made for Adamya when it failed. */
+  taskId?: string;
 }
 
 /** An email OpenClaw could not confidently tie to one posting and stage. */
@@ -449,6 +482,8 @@ export interface JobApplicationRecord {
   simplifySync?: JobApplicationSimplifySync;
   employerStage?: JobEmployerStage;
   employerUpdates?: JobEmployerUpdate[];
+  /** An email verification the employer asked for after the application was sent. */
+  verification?: JobApplicationVerification;
   /** The journal task created when the employer sent an online assessment. */
   assessmentTask?: { taskId: string; createdAt: string; emailDueDate?: string; preview?: AssessmentPreview };
   /** The journal task created when the employer invited Adamya to book an interview. */

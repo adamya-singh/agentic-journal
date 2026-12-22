@@ -3,9 +3,10 @@ import { emailMessageIds, foldEmployerEmail, sameEmployerEmail, sameCandidateEma
 import { after, NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { EventDetailsSchema, eventDetails } from '@/lib/job-event-details';
-import { isEmailTrackable } from '@/lib/job-email-updates';
+import { isEmailTrackable, isInformationalEvent } from '@/lib/job-email-updates';
+import { taskLink } from '@/lib/task-link';
 import type {
-  JobApplicationRecord, JobEmailUpdatesProcessedEntry, JobEmailUpdatesView, JobListing,
+  JobApplicationRecord, JobEmailUpdatesProcessedEntry, JobEmailUpdatesView, JobListing, JobPostingGuess,
 } from '@/lib/types';
 import { readJobListings } from '../../job-store-utils';
 import {
@@ -21,6 +22,7 @@ import {
   JOB_EMAIL_UPDATE_RECEIVED_AUTO_APPLY_CONFIDENCE,
   JOB_EMAIL_UPDATE_AUTO_APPLY_CONFIDENCE,
   JOB_EMAIL_UPDATE_FIRST_POLL_LOOKBACK_MS,
+  JOB_EMAIL_UPDATE_GUESS_CONFIDENCE,
   JOB_EMAIL_UPDATE_POLL_OVERLAP_MS,
   JOB_EMAIL_UPDATE_SUMMARY_MAX_LENGTH,
   markEmailProcessed,
@@ -31,11 +33,18 @@ import { interviewEmailArrived } from '../../thread/advance';
 import { jobThreadId } from '@/lib/interviews/thread';
 import { readThreads } from '../../thread/store';
 import { clearThreadWait } from '../../../tasks/work/actions';
+import { readCompletedTaskIndex } from '../../../tasks/today/today-store-utils';
 import { wakeAssessmentPreviewsIfDue } from '../../assessment-preview-utils';
 import {
   syncJobEmailUpdatesCron,
   wakeJobApplicationWorkerIfEnabled,
 } from '../../application-worker-utils';
+import { certainCompanyPostings, confirmPosting, movePosting, otherPostingsThere, PostingGuessError } from '../../posting-guess';
+import { guessKindOf } from '../../posting-guess-notes';
+import { askForVerification, verificationTarget } from '../../verification-utils';
+import { queueUrgentNotice, sendUrgentNotices } from '../urgent-email-notify';
+
+type EmployerUpdateInput = Parameters<typeof applyEmployerUpdate>[1];
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -79,6 +88,20 @@ const ActionSchema = z.discriminatedUnion('action', [
     listingId: z.string().min(1),
     stage: StageSchema.nullable(),
   }),
+  // A posting the Journal guessed (posting-guess.ts): it is that one, or the email belongs to another posting there.
+  z.object({
+    action: z.literal('confirm-posting'),
+    listingId: z.string().min(1),
+    updateId: z.string().min(1),
+    by: z.enum(['adamya', 'openclaw']).default('adamya'),
+  }),
+  z.object({
+    action: z.literal('move-posting'),
+    listingId: z.string().min(1),
+    updateId: z.string().min(1),
+    toListingId: z.string().min(1),
+    by: z.enum(['adamya', 'openclaw']).default('adamya'),
+  }),
   z.object({ action: z.literal('set-enabled'), enabled: z.boolean() }),
 ]);
 
@@ -87,6 +110,8 @@ export interface JobEmailUpdatesResult {
   /** Applications whose employer stage or history changed. */
   applications: JobApplicationRecord[];
   summary?: { applied: number; queued: number; ignored: number; skipped: number };
+  /** What moving an email to another posting could not take along. */
+  left?: string;
 }
 
 /** When the oldest Submit still waiting for confirmation was clicked. */
@@ -159,6 +184,8 @@ export async function GET(request: NextRequest) {
           linkHost,
           submittedAt: application?.submittedAt ?? application?.submissionAttemptedAt ?? listing.updatedAt,
           employerStage: application?.employerStage ?? null,
+          // An email asking to verify his address after the submit: already on its way (needed), or settled.
+          ...(application?.verification ? { verification: application.verification.status } : {}),
           ...(isAwaitingSubmissionConfirmation(application)
             ? { awaitingSubmissionConfirmation: true }
             : {}),
@@ -195,6 +222,7 @@ export async function POST(request: NextRequest) {
     const input = parsed.data;
     const listings = readJobListings().listings;
     let stageChanged = false;
+    let verificationAsked = false;
     const result = await mutateJobApplicationsStore<JobEmailUpdatesResult>((store) => {
       const state = store.emailUpdates;
       const now = new Date().toISOString();
@@ -205,10 +233,13 @@ export async function POST(request: NextRequest) {
           ? listing
           : undefined;
       };
-      const apply = (listingId: string, update: Parameters<typeof applyEmployerUpdate>[1]) => {
+      const apply = (listingId: string, update: EmployerUpdateInput) => {
         const application = materializeJobApplication(store, listingId);
         const previousStage = application.employerStage;
+        const known = application.employerUpdates?.length ?? 0;
         if (applyEmployerUpdate(application, update, now)) stageChanged = true;
+        // A second copy of an email already recorded is folded into it, and is no news.
+        const isNew = (application.employerUpdates?.length ?? 0) > known;
         // The new Simplify card needs the worker too.
         if (confirmSubmissionFromEmployerEmail(application, now)) stageChanged = true;
         const listing = listings.find((candidate) => candidate.id === listingId);
@@ -233,7 +264,33 @@ export async function POST(request: NextRequest) {
         } catch (error) {
           console.error('Failed to add the interview task:', error);
         }
+        if (update.eventKind === 'verification-needed' && askForVerification(application, {
+          receivedAt: update.receivedAt, gmailMessageId: update.gmailMessageId, gmailThreadId: update.gmailThreadId,
+          from: update.from, subject: update.subject,
+        }, now)) verificationAsked = true;
         changed.set(listingId, application);
+        return { application, isNew };
+      };
+      /** Tells him of an assessment, interview or offer email the agent just read (one he sorted by hand he knows of). */
+      const tell = (listing: JobListing, update: EmployerUpdateInput, application: JobApplicationRecord) => {
+        const kind = guessKindOf(update);
+        if (!kind) return;
+        const taskId = kind === 'assessment' ? application.assessmentTask?.taskId : kind === 'interview' ? application.interviewTask?.taskId : undefined;
+        try {
+          // Employers go on reminding after it was taken.
+          if (update.eventKind === 'assessment-reminder' && taskId && readCompletedTaskIndex().tasks[taskId]) return;
+          queueUrgentNotice({
+            kind, listingId: listing.id, company: listing.company, receivedAt: update.receivedAt,
+            href: taskId ? taskLink(taskId, 'brief') : `/jobs?application=${encodeURIComponent(listing.id)}`,
+            ...(update.eventKind === 'assessment-reminder' ? { reminder: true } : {}),
+            ...(update.postingGuess ? { guess: true } : {}),
+            ...(kind === 'assessment' && update.deadline ? { deadline: update.deadline } : {}),
+            ...(kind === 'interview' && update.interviewAt ? { interviewAt: update.interviewAt } : {}),
+            ...(kind === 'interview' ? { detail: update.interviewRound } : kind === 'assessment' ? { detail: update.assessmentType } : {}),
+          }, new Date(now));
+        } catch (error) {
+          console.error('Failed to queue the message about an employer email:', error);
+        }
       };
 
       if (input.action === 'enrich') {
@@ -277,6 +334,7 @@ export async function POST(request: NextRequest) {
       const unconfirmedSince = earliestUnconfirmedSubmit(store.applications);
       if (input.action === 'record') {
         const summary = { applied: 0, queued: 0, ignored: 0, skipped: 0 };
+        const news: Parameters<typeof tell>[] = [];
         for (const email of input.emails) {
           const handled = state.processed[email.gmailMessageId];
           if (handled && !needsSecondLook(handled, unconfirmedSince)) {
@@ -290,19 +348,38 @@ export async function POST(request: NextRequest) {
           }
           const listing = trackable(email.listingId);
           // The agent only reports; whether an email is trusted enough to act on is decided here.
-          const informational =
-            email.eventKind === 'still-reviewing' || email.eventKind === 'assessment-reminder';
+          const informational = isInformationalEvent(email);
           const confident =
             listing !== undefined &&
             (email.stage !== undefined || informational) &&
-            email.alternatives.length === 0 &&
             email.confidence >= autoApplyConfidenceForStage(email.stage ?? 'assessment');
-          if (confident) {
-            apply(listing.id, {
+          // The company is certain and only the posting is not: what is urgent is acted on now, on the best guess.
+          const postings = !confident && email.confidence >= JOB_EMAIL_UPDATE_GUESS_CONFIDENCE
+            ? certainCompanyPostings(email, trackable) : null;
+          let target = confident ? listing : undefined;
+          let postingGuess: JobPostingGuess | undefined;
+          let missedInvitation = false;
+          if (postings && email.eventKind === 'verification-needed') {
+            const there = postings.length > 1 ? postings : [postings[0], ...otherPostingsThere(postings[0], listings, trackable)];
+            const id = verificationTarget(there.map((one) => ({ listingId: one.id, application: store.applications[one.id] })), email.receivedAt);
+            target = there.find((one) => one.id === id);
+          } else if (postings && guessKindOf({ stage: informational ? null : email.stage ?? null, eventKind: email.eventKind })) {
+            const stageOf = (one: JobListing) => store.applications[one.id]?.employerStage;
+            const reminder = email.eventKind === 'assessment-reminder';
+            // A reminder is about an assessment already there; with none there, it is the first the Journal hears of it.
+            target = (reminder && postings.find((one) => stageOf(one) === 'assessment')) || postings[0];
+            missedInvitation = reminder && ['received', undefined].includes(stageOf(target));
+            const others = postings.length > 1 ? postings.filter((one) => one !== target) : otherPostingsThere(target, listings, trackable);
+            // His only application at that company leaves nothing to choose between.
+            if (others.length > 0) postingGuess = { others: others.map((one) => one.id) };
+          }
+          if (target) {
+            const update: EmployerUpdateInput = {
               ...eventDetails(email),
               ...(email.eventKind ? { enrichedAt: now } : {}),
               source: 'email',
-              stage: informational ? null : email.stage!,
+              stage: missedInvitation ? 'assessment' : informational ? null : email.stage!,
+              ...(missedInvitation ? { eventKind: 'stage-change' as const } : {}),
               receivedAt: email.receivedAt,
               gmailMessageId: email.gmailMessageId,
               ...(email.gmailThreadId ? { gmailThreadId: email.gmailThreadId } : {}),
@@ -310,11 +387,14 @@ export async function POST(request: NextRequest) {
               subject: email.subject,
               summary: email.summary,
               confidence: email.confidence,
-            });
+              ...(postingGuess ? { postingGuess } : {}),
+            };
+            const { application, isNew } = apply(target.id, update);
+            if (isNew) news.push([target, update, application]);
             markEmailProcessed(state, email.gmailMessageId, {
               at: now,
               outcome: 'applied',
-              listingId: listing.id,
+              listingId: target.id,
             });
             summary.applied += 1;
             continue;
@@ -347,6 +427,8 @@ export async function POST(request: NextRequest) {
           summary.queued += 1;
         }
         foldSharedAssessmentTasks(store.applications, listings, now);
+        // After the fold, so the message opens the task that was kept.
+        for (const one of news) tell(...one);
         for (const application of Object.values(store.applications)) {
           if (application.updatedAt === now) changed.set(application.listingId, application);
         }
@@ -368,7 +450,7 @@ export async function POST(request: NextRequest) {
         if (!candidate) throw new Error('Email update not found');
         const resolution = input.resolution;
         if (resolution.kind === 'apply') {
-          const informational=['still-reviewing','assessment-reminder'].includes(candidate.details?.eventKind??'');
+          const informational = isInformationalEvent(candidate.details);
           if(!informational&&!resolution.stage)throw new Error('Choose an employer stage');
           if (!trackable(resolution.listingId))
             throw new Error('Job posting not found among applied postings');
@@ -425,22 +507,38 @@ export async function POST(request: NextRequest) {
         apply(input.listingId, { source: 'manual', stage: input.stage, receivedAt: now });
       }
 
+      if (input.action === 'confirm-posting') {
+        const application = confirmPosting(store, listings, input, now);
+        changed.set(application.listingId, application);
+      }
+
+      let left: string | undefined;
+      if (input.action === 'move-posting') {
+        if (!trackable(input.toListingId)) throw new PostingGuessError('Job posting not found among applied postings', 404);
+        const moved = movePosting(store, listings, input, now);
+        if (moved.stageChanged) stageChanged = true;
+        // The employer wrote about this one: a Submit of it still waiting to be confirmed is.
+        if (confirmSubmissionFromEmployerEmail(moved.to, now)) stageChanged = true;
+        left = moved.left;
+      }
+
       if (input.action === 'set-enabled') {
         state.enabled = input.enabled;
       }
 
-      if (['resolve', 'fold-duplicates', 'set-stage'].includes(input.action)) {
+      if (['resolve', 'fold-duplicates', 'set-stage', 'confirm-posting', 'move-posting'].includes(input.action)) {
         foldSharedAssessmentTasks(store.applications, listings, now);
         for (const application of Object.values(store.applications)) {
           if (application.updatedAt === now) changed.set(application.listingId, application);
         }
       }
-      return { emailUpdates: toEmailUpdatesView(state), applications: [...changed.values()] };
+      return { emailUpdates: toEmailUpdatesView(state), applications: [...changed.values()], ...(left ? { left } : {}) };
     });
 
     const followUps: Array<() => Promise<unknown>> = [];
-    // A stage change queued a Simplify card move; let the worker pick it up now.
-    if (stageChanged) followUps.push(() => wakeJobApplicationWorkerIfEnabled());
+    // A stage change queued a Simplify card move, or an employer wants the email verified: the worker picks it up now.
+    if (stageChanged || verificationAsked) followUps.push(() => wakeJobApplicationWorkerIfEnabled());
+    if (input.action === 'record') followUps.push(() => sendUrgentNotices());
     if (input.action === 'set-enabled') followUps.push(() => syncJobEmailUpdatesCron());
     // A new OA link (from an invitation, a reminder or late enrichment): OpenClaw previews it.
     else followUps.push(() => wakeAssessmentPreviewsIfDue({ force: true }));
@@ -462,7 +560,7 @@ export async function POST(request: NextRequest) {
     console.error('Error updating job email updates:', error);
     return NextResponse.json(
       { success: false, error: message },
-      { status: /not found/i.test(message) ? 404 : 500 },
+      { status: error instanceof PostingGuessError ? error.status : /not found/i.test(message) ? 404 : 500 },
     );
   }
 }

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { resolveAssessmentDeadline } from './assessment-deadline';
-const safeText = z
+/** Words an agent wrote about an email: never a link, a code or a credential. */
+export const safeText = z
   .string()
   .trim()
   .max(500)
@@ -9,7 +10,7 @@ const safeText = z
     'Use a short paraphrase without URLs or credentials',
   );
 export const EventDetailsSchema = z.object({
-  eventKind: z.enum(['stage-change', 'assessment-reminder', 'still-reviewing']).optional(),
+  eventKind: z.enum(['stage-change', 'assessment-reminder', 'still-reviewing', 'verification-needed']).optional(),
   assessmentType: safeText.optional(),
   provider: safeText.optional(),
   deadline: z.string().datetime({ offset: true }).optional(),

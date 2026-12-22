@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { emailMessageIds, sameEmployerEmail, foldEmployerEmail } from './email-duplicate-utils';
 import type { JobApplicationRecord, JobEmployerUpdate, JobListing, Task } from '@/lib/types';
+import { guessNote } from './posting-guess-notes';
 import { readGeneralTasks, writeGeneralTasks, removeTaskIdsFromTodayOverrides } from '../tasks/today/today-store-utils';
 import { handleDueDateSetup } from '../tasks/due-date-utils';
 import {
@@ -92,6 +93,7 @@ export function buildAssessmentNotes(listing: AssessmentListing, application: Jo
     ...(assessmentType ? [`- **Type:** ${assessmentType}`] : []),
     ...(provider ? [`- **Platform:** ${provider}`] : []),
     `- **Role:** ${listing.positionTitle} at ${listing.company}`,
+    ...guessNote(application, 'assessment'),
     ...(listing.link ? [`- **Posting:** ${link('job posting', listing.link)}`] : []),
     `- **Application:** ${link('open in Agentic Journal', `/jobs?application=${encodeURIComponent(listing.id)}`)}`,
     ...(application.submittedAt ? [`- **Applied:** ${displayTime(new Date(application.submittedAt))}`] : []),

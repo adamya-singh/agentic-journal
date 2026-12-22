@@ -182,9 +182,11 @@ To turn a result's test off, put `  - disabled YYYY-MM-DD: why` (indented, the d
 - `jobs.answer-scope` An answer I give for one job is not reused on another company's application.
 - `jobs.resume` The right resume (MLE for ML roles, SWE otherwise, or the one I picked) is uploaded, and nothing is submitted until it is.
 - `jobs.redo` When I send a drafted answer back with instructions, a new draft that follows them, not the old one, comes back for my review, even after a Submit the employer stopped.
-- `jobs.email-read` My inbox is read for employer replies every half hour, spam included, and no job agent ever changes, marks, sends, clicks or deletes anything in it.
+- `jobs.email-read` My inbox is read for employer replies every half hour, spam included, and no job agent ever changes, marks, sends or deletes anything in it, or clicks anything but an employer's verify-your-email link for an application I sent.
 - `jobs.email-stage` Each employer email, spam included and whatever its wording, moves the right application to the right stage.
-- `jobs.email-unclear` An unclear employer email waits for me with a guess, and is never applied on its own.
+- `jobs.email-unclear` An unclear employer email waits for me with a guess and is never applied on its own, except an assessment, interview or offer from a company I surely applied to, which is acted on at once.
+- `jobs.verify-after-submit` When an employer asks me to verify my email after an application is sent, the agent verifies it, and if it cannot I get a task and a message.
+- `jobs.urgent-email-unsure` An assessment or interview email from a company I applied to becomes a dated task and a message at once, even when it is unsure which posting it is for, and says which other postings it could be.
 - `jobs.oa-task` An OA email gives me one OA task with its link and the due date the email states, however many copies arrive.
 - `jobs.oa-done` When I mark an OA task done, the job shows the assessment as completed.
 - `jobs.oa-preview` Before I start an OA, its task tells me the format, time limit and rules, and nothing on its page is started, agreed to or granted for me.

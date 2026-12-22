@@ -1,3 +1,4 @@
+import { isInformationalEvent } from './job-email-updates';
 import { JOB_TRACK_LABELS, JOB_TRACKS } from './types';
 import type { JobEmployerStage, JobEmployerUpdate, JobTrack } from './types';
 import {
@@ -80,8 +81,7 @@ export type OverviewData = Overview & {
   analysis: AnalysisState;
 };
 
-const INFORMATIONAL = ['assessment-reminder', 'still-reviewing'];
-export const informational = (e: JobEmployerUpdate) => INFORMATIONAL.includes(e.eventKind ?? '');
+export const informational = (e: JobEmployerUpdate) => isInformationalEvent(e);
 export const withdrawn = (r: OverviewRow) => r.milestones.some((m) => m.kind === 'withdrawn');
 export const acknowledged = (r: OverviewRow) =>
   r.events.some((e) => e.stage !== null && !informational(e));
@@ -860,7 +860,7 @@ export function attentionItems(
     }
     // An invite to book a time: nothing else surfaces it until a time is recorded.
     const interviewInvite = r.events.findLast(
-      (e) => e.stage === 'interview' && !['assessment-reminder', 'still-reviewing'].includes(e.eventKind ?? ''),
+      (e) => e.stage === 'interview' && !informational(e),
     );
     if (interviewInvite) {
       const inviteAt = epoch(interviewInvite.receivedAt) ?? 0;

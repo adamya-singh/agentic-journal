@@ -15,6 +15,7 @@ import { readCompletedTaskIndex, readGeneralTasks } from '../today/today-store-u
 import { readJobListings } from '../../jobs/job-store-utils';
 import { readJobApplicationsStore } from '../../jobs/application-store-utils';
 import { readAgentRecord, readAgentRecords } from '../brief-agent/store';
+import { postingGuessOf } from '../../jobs/posting-guess';
 import { jobBrief, jobRef } from '../../jobs/thread/brief';
 import { adoptedListingOf, readThreads, type ThreadRecord } from '../../jobs/thread/store';
 import { getCompletedTaskFromIndex } from '../today/today-store-utils';
@@ -218,7 +219,7 @@ export function loadTaskBrief(taskId: string, now = new Date()): TaskBrief | nul
   if (card) return card;
   // So does a job's thread; its brief comes from the casebook.
   const job = jobBrief(taskId, now);
-  if (job) return job;
+  if (job) return withGuess(job);
   let tasks = openTaskRefs();
   // A daily task is not among the open ones; its workspace still gets the rules' brief of it.
   if (!tasks.some((r) => r.task.id === taskId)) {
@@ -231,7 +232,13 @@ export function loadTaskBrief(taskId: string, now = new Date()): TaskBrief | nul
   const task = tasks.find((r) => r.task.id === taskId)!.task;
   const merged = mergeAgentLayer(brief, record, { tasks: new Map(tasks.map((r) => [r.task.id, r])), now });
   const folded = withFolds(standing(merged, task, record, readThreads(), readHookWorkRecords()[taskId]), ruleFolds(now).get(taskId));
-  return withKeptOut(folded, keptOutReasons().get(taskId));
+  return withGuess(withKeptOut(folded, keptOutReasons().get(taskId)));
+}
+
+/** A task made from an employer's email whose posting is a guess says so, until it is confirmed or moved. */
+function withGuess(brief: TaskBrief): TaskBrief {
+  const postingGuess = postingGuessOf(brief.id);
+  return postingGuess ? { ...brief, postingGuess } : brief;
 }
 
 /** Several briefs as the Horizon shows them, by task id: one read of everything, however many tasks. */

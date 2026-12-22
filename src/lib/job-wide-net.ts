@@ -152,6 +152,9 @@ const words = (value: string) =>
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
 
+/** One company, however a posting spells it: "Roblox" and "Roblox Corporation" are the same. */
+export const companyKey = (company: string): string => words(company);
+
 /** Company and title only: the same role in another city is one application's worth of signal. */
 export function roleKey(listing: Pick<JobListing, 'company' | 'positionTitle'>): string {
   return `${words(listing.company)}|${words(listing.positionTitle)}`;

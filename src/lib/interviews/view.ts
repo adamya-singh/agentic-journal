@@ -97,6 +97,7 @@ function timelineEvent(update: JobEmployerUpdate, mail: MailLink): TimelineEvent
   };
   if (update.eventKind === 'assessment-reminder') return { ...base, kind: 'note', label: 'Assessment reminder' };
   if (update.eventKind === 'still-reviewing') return { ...base, kind: 'note', label: 'Still reviewing' };
+  if (update.eventKind === 'verification-needed') return { ...base, kind: 'note', label: 'Asked to verify the email address' };
   switch (update.stage) {
     case 'received': return { ...base, kind: 'received', label: 'Application received' };
     case 'assessment': return { ...base, kind: 'oa', label: update.assessmentType || 'Online assessment invite' };

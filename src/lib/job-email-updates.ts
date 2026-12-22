@@ -1,5 +1,5 @@
 import type {
-  JobApplicationRecord, JobApplicationsViewData, JobEmailUpdatesView, JobEmployerStage, JobListing,
+  JobApplicationRecord, JobApplicationsViewData, JobEmailUpdatesView, JobEmployerStage, JobEmployerUpdate, JobListing,
 } from './types';
 
 export const JOB_EMPLOYER_STAGE_LABELS: Record<JobEmployerStage, string> = {
@@ -9,6 +9,11 @@ export const JOB_EMPLOYER_STAGE_LABELS: Record<JobEmployerStage, string> = {
   offer: 'Offer',
   rejected: 'Rejected',
 };
+
+/** Emails that say something about an application without moving its stage. */
+const INFORMATIONAL_EVENTS: ReadonlySet<string> = new Set(['assessment-reminder', 'still-reviewing', 'verification-needed']);
+export const isInformationalEvent = (event: Pick<JobEmployerUpdate, 'eventKind'> | undefined): boolean =>
+  INFORMATIONAL_EVENTS.has(event?.eventKind ?? '');
 
 /** OpenClaw clicked Submit but never saw the employer confirm it. */
 export function isAwaitingSubmissionConfirmation(application: JobApplicationRecord | undefined): boolean {
@@ -39,6 +44,8 @@ export type JobEmailUpdateRequest =
     resolution: { kind: 'apply'; listingId: string; stage?: JobEmployerStage } | { kind: 'dismiss' };
   }
   | { action: 'set-stage'; listingId: string; stage: JobEmployerStage | null }
+  | { action: 'confirm-posting'; listingId: string; updateId: string; by?: 'adamya' | 'openclaw' }
+  | { action: 'move-posting'; listingId: string; updateId: string; toListingId: string; by?: 'adamya' | 'openclaw' }
   | { action: 'set-enabled'; enabled: boolean };
 
 /** Returned only after the change has been persisted. */

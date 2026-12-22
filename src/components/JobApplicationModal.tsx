@@ -21,9 +21,11 @@ import type {
   JobApplicationResumeVariant,
   JobApplicationScreenshotCapture,
   JobListing,
+  JobApplicationVerification,
   JobEmployerStage,
+  JobEmployerUpdate,
 } from '@/lib/types';
-import { JOB_EMPLOYER_STAGE_LABELS, type JobEmailUpdateRequest } from '@/lib/job-email-updates';
+import { isInformationalEvent, JOB_EMPLOYER_STAGE_LABELS, type JobEmailUpdateRequest } from '@/lib/job-email-updates';
 import { EmployerStageBadge } from './EmployerStageBadge';
 import { SUBMISSION_CONFIRM_PROMPT } from '@/lib/job-application-cancellation';
 import { describeResumeMatch } from '@/lib/job-resume-match';
@@ -40,6 +42,8 @@ interface JobApplicationModalProps {
   application: JobApplicationRecord;
   onClose: () => void;
   onEmailUpdate?: (request: JobEmailUpdateRequest) => Promise<void>;
+  /** Every posting, to name the ones an employer email could also be for. */
+  listings?: JobListing[];
   onSave: (
     listingId: string,
     resumeVariant: JobApplicationResumeVariant,
@@ -76,6 +80,7 @@ export function JobApplicationModal({
   onClose,
   onSave,
   onEmailUpdate,
+  listings,
 }: JobApplicationModalProps) {
   // A redo is OpenClaw's to redraft, not a blank for Adamya, unless he chooses to write it himself.
   const [writingRedos, setWritingRedos] = React.useState<Set<string>>(new Set());
@@ -469,8 +474,10 @@ export function JobApplicationModal({
             </div>
           )}
 
+          {application.verification && <VerificationNote verification={application.verification} running={Boolean(application.lease)} />}
+
           {(application.status === 'submitted' || (application.employerUpdates?.length ?? 0) > 0) && (
-            <EmployerUpdatesSection application={application} onEmailUpdate={onEmailUpdate} />
+            <EmployerUpdatesSection application={application} onEmailUpdate={onEmailUpdate} listings={listings} />
           )}
 
           {application.status === 'closed' && (
@@ -1289,35 +1296,123 @@ function formatDateTime(value: string): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }
 
+/** An email that changes no stage says what it is instead. */
+const informationalLabel = (update: JobEmployerUpdate): string | undefined => (isInformationalEvent(update)
+  ? { 'assessment-reminder': 'Assessment reminder', 'still-reviewing': 'Still reviewing', 'verification-needed': 'Verify your email' }[update.eventKind as string]
+  : undefined);
+
 const EMPLOYER_STAGES = Object.keys(JOB_EMPLOYER_STAGE_LABELS) as JobEmployerStage[];
+
+/** The employer asked him to verify his email after the submit: OpenClaw is on it, it is done, or it is his to do. */
+function VerificationNote({ verification, running }: { verification: JobApplicationVerification; running: boolean }) {
+  const { status, email, resolvedAt, evidence } = verification;
+  const problem = verification.problem?.replace(/\.?$/, '.');
+  if (status === 'verified') {
+    return (
+      <p className="flex gap-2 text-sm text-emerald-700 dark:text-emerald-300">
+        <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+        <span className="min-w-0 break-words">
+          Email verified{resolvedAt ? ` ${formatDateTime(resolvedAt)}` : ''}{evidence ? `: ${evidence}` : ''}
+        </span>
+      </p>
+    );
+  }
+  return (
+    <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+      <strong>{status === 'needed' ? 'The employer wants your email verified' : 'Verify your email yourself'}</strong>
+      <p className="mt-0.5 break-words">
+        {status === 'needed'
+          ? running ? 'OpenClaw is doing it now.' : problem ? `OpenClaw tries again. Last time: ${problem}` : 'OpenClaw does it on its next run.'
+          : `OpenClaw could not do it${problem ? `: ${problem}` : '.'}${verification.taskId ? ' There is a task for it in your list.' : ''}`}
+      </p>
+      <p className="mt-0.5 break-words text-xs opacity-80">Asked {formatDateTime(email.receivedAt)}{email.subject ? ` in “${email.subject}”` : ''}</p>
+    </div>
+  );
+}
+
+/** An email whose posting was a guess: it is this one, or it moves to another. Said in a line once it is settled. */
+function PostingGuessNote({
+  update, listingId, listings, saving, onRequest,
+}: {
+  update: JobEmployerUpdate;
+  listingId: string;
+  listings: JobListing[];
+  saving: boolean;
+  onRequest?: (request: JobEmailUpdateRequest, failed: string) => void;
+}) {
+  const guess = update.postingGuess;
+  if (!guess) return null;
+  const name = (id: string) => {
+    const one = listings.find((listing) => listing.id === id);
+    return one ? `${one.positionTitle}${one.location ? ` (${one.location})` : ''}` : 'another posting';
+  };
+  if (guess.settled) {
+    const who = guess.settled.by === 'openclaw' ? 'OpenClaw' : 'you';
+    return (
+      <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+        {guess.settled.as === 'moved' && guess.settled.from ? `Moved here from ${name(guess.settled.from)} by ${who}.` : `Posting confirmed by ${who}.`}
+      </p>
+    );
+  }
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-amber-800 dark:text-amber-200">
+      <span className="min-w-0 basis-full break-words">The posting is a guess. It could also be for: {guess.others.map(name).join('; ')}.</span>
+      {onRequest && (
+        <>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => onRequest({ action: 'confirm-posting', listingId, updateId: update.id }, 'Failed to confirm the posting')}
+            className="min-h-8 rounded border border-slate-300 bg-white px-2 py-1 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            It is this one
+          </button>
+          <select
+            aria-label="Move this email to another posting"
+            value=""
+            disabled={saving}
+            onChange={(event) => onRequest({ action: 'move-posting', listingId, updateId: update.id, toListingId: event.target.value }, 'Failed to move the email')}
+            className="min-h-8 min-w-0 max-w-full rounded border border-slate-300 bg-white px-2 py-1 text-slate-900 disabled:opacity-50 max-sm:text-base dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+          >
+            <option value="" disabled>Move it to…</option>
+            {guess.others.map((id) => <option key={id} value={id}>{name(id)}</option>)}
+          </select>
+        </>
+      )}
+    </div>
+  );
+}
 
 /** What the employer has said since submission, newest first, with a manual override. */
 function EmployerUpdatesSection({
   application,
   onEmailUpdate,
+  listings = [],
 }: {
   application: JobApplicationRecord;
   onEmailUpdate?: (request: JobEmailUpdateRequest) => Promise<void>;
+  listings?: JobListing[];
 }) {
   const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const updates = [...(application.employerUpdates ?? [])].sort((first, second) =>
     second.receivedAt.localeCompare(first.receivedAt) || second.appliedAt.localeCompare(first.appliedAt));
-  const setStage = async (value: string) => {
+  const send = async (request: JobEmailUpdateRequest, failed: string) => {
     if (!onEmailUpdate || saving) return;
     setSaving(true);
     setError(null);
     try {
-      await onEmailUpdate({
-        action: 'set-stage', listingId: application.listingId,
-        stage: value ? (value as JobEmployerStage) : null,
-      });
+      await onEmailUpdate(request);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Failed to set the stage');
+      setError(caught instanceof Error ? caught.message : failed);
     } finally {
       setSaving(false);
     }
   };
+  const setStage = (value: string) => send({
+    action: 'set-stage', listingId: application.listingId,
+    stage: value ? (value as JobEmployerStage) : null,
+  }, 'Failed to set the stage');
   return (
     <section className="rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-700">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1354,7 +1449,7 @@ function EmployerUpdatesSection({
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                 {update.stage
                   ? <EmployerStageBadge stage={update.stage} />
-                  : <span className="text-xs font-semibold text-slate-500">Reset to applied</span>}
+                  : <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">{informationalLabel(update) ?? 'Reset to applied'}</span>}
                 <time className="text-xs text-slate-500 dark:text-slate-400" dateTime={update.receivedAt}>
                   {formatDateTime(update.receivedAt)}
                 </time>
@@ -1364,6 +1459,7 @@ function EmployerUpdatesSection({
               {update.from && <p className="truncate text-xs text-slate-500 dark:text-slate-400">{update.from}</p>}
               {(update.emailMessageIds?.length ?? 0) > 1 && <p className="mt-0.5 text-xs text-slate-500">Received {update.emailMessageIds!.length} emails; folded into one update.</p>}
               {update.summary && <p className="mt-0.5 break-words text-slate-600 dark:text-slate-300">{update.summary}</p>}
+              <PostingGuessNote update={update} listingId={application.listingId} listings={listings} saving={saving} onRequest={onEmailUpdate ? send : undefined} />
             </li>
           ))}
         </ol>

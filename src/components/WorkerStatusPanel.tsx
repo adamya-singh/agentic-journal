@@ -70,7 +70,8 @@ export function WorkerStatusPanel({
     }
     const leased = Object.values(applications.applications).filter(
       (application) =>
-        application.status === 'in-progress' &&
+        // A submitted application is worked on only to verify the email its employer sent.
+        (application.status === 'in-progress' || application.verification?.status === 'needed') &&
         application.lease &&
         Date.parse(application.lease.expiresAt) > now,
     );

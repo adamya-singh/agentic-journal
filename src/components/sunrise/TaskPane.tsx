@@ -49,6 +49,7 @@ import type { StepUndo } from '@/lib/sunrise/step-advance-view';
 import { stageChip, stepLabel, stepSheetId, type ThreadWait } from '@/lib/sunrise/job-thread-view';
 import { JOB_THREAD_CSS, shownMove, StepHead, ThreadOverview, ThreadRail, useJobThread, type MoveLine } from './JobThread';
 import { PROJECT_RAIL_CSS, ProjectRail } from './ProjectRail';
+import { POSTING_GUESS_CSS, PostingGuessLine } from './PostingGuessLine';
 import { sameStep, workChecklist } from '@/lib/task-standing';
 import {
   closedTabsKey, GROUP_MIN, groupOf, moveTab, nextAfterClose, otherGroup, placeTabs, ratioWithin, readClosedTabs, readTabsLayout, revealTab, settleTabs,
@@ -632,7 +633,7 @@ const WORKSPACE_CSS = `
 .cols-1 .srw-mid>.srk-mini{margin:8px -8px 0}
 `;
 
-const DAYLIGHT_CSS = BRIEF_AND_WORK_CSS + WORKSPACE_CSS + TASK_WORK_CSS + BROWSER_SURFACE_CSS + FILE_SURFACE_CSS + CHATS_CSS + SESSIONS_PANEL_CSS + CODE_SESSIONS_CSS + JOB_THREAD_CSS + PROJECT_RAIL_CSS;
+const DAYLIGHT_CSS = BRIEF_AND_WORK_CSS + WORKSPACE_CSS + TASK_WORK_CSS + BROWSER_SURFACE_CSS + FILE_SURFACE_CSS + CHATS_CSS + SESSIONS_PANEL_CSS + CODE_SESSIONS_CSS + JOB_THREAD_CSS + PROJECT_RAIL_CSS + POSTING_GUESS_CSS;
 // The pane was drawn in daylight. Under the site's dark theme it is the same pane with every colour turned over
 // (lib/dark-css.ts), and so are the brief and the chat inside it, whose styles the cards on the sky also use.
 export const PANE_CSS = DAYLIGHT_CSS
@@ -2158,6 +2159,25 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
     chats.setDraft(chats.draft.trim() ? `${chats.draft.trimEnd()}\n\n${text}` : text);
     window.setTimeout(() => root.current?.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message OpenClaw about this task"]')?.focus(), 60);
   };
+  // A button of the workspace that sends OpenClaw its request itself: a new chat, already asked, which opens.
+  const sendToOpenClaw = async (text: string): Promise<string | null> => {
+    const json = await post('/api/tasks/brief-chat', { action: 'send', taskId, fresh: true, text }).catch(() => null);
+    if (!json?.success) return json?.error || 'That did not go through. Try again.';
+    openers.current.closeSession();
+    showChats(true);
+    openers.current.chat(json.data.id);
+    return null;
+  };
+  // Once OpenClaw settled which posting it is, the task (its title, its job) may have changed with it.
+  const guessed = React.useRef(false);
+  React.useEffect(() => {
+    if (brief === undefined) return;
+    const now = !!brief?.postingGuess;
+    if (guessed.current && !now) { onChanged(); if (jobMode) void job.reload(); }
+    guessed.current = now;
+    // Only when the brief changed: the callbacks are new on every draw.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [brief]);
   React.useEffect(() => {
     if (!startThread) return;
     const linkId = codeLinkOf(startThread);
@@ -2698,6 +2718,7 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
       <div className="srw-mid">
         {thread && <ThreadRail thread={thread} waiting={waiting} />}
         {!thread && project && <ProjectRail project={project} onOpen={gotoTask} />}
+        {brief?.postingGuess && <PostingGuessLine guess={brief.postingGuess} send={sendToOpenClaw} reload={loadBrief} />}
         <div ref={groupsBox} className={`srw-groups${view.split ? ' split' : ''}`} style={view.split ? { gridTemplateColumns: `minmax(0,${splitRatio}fr) 12px minmax(0,${1 - splitRatio}fr)` } : undefined}>
         {view.groups.map((side, i) => {
           // What this side shows: a tab of the page's own, one of the work's surfaces, or nothing (every tab closed).

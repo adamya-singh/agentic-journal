@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { emailMessageIds, foldEmployerEmail, sameEmployerEmail } from './email-duplicate-utils';
 import { eventDetails } from '@/lib/job-event-details';
+import { isInformationalEvent } from '@/lib/job-email-updates';
 import type {
   JobApplicationRecord,
   JobApplicationSimplifySync,
@@ -9,6 +10,7 @@ import type {
   JobEmailUpdatesView,
   JobEmployerStage,
   JobEmployerUpdate,
+  JobPostingGuess,
   JobSimplifyTrackerStatus,
 } from '@/lib/types';
 
@@ -20,12 +22,17 @@ export const JOB_EMPLOYER_STAGES: JobEmployerStage[] = [
   'rejected',
 ];
 
-// An email is applied without confirmation only at or above this confidence,
-// with exactly one matching posting. Everything else waits for the user.
+// An email is applied without confirmation at or above this confidence when it
+// has a matching primary posting (even if alternatives are listed). Everything
+// else waits for the user.
 export const JOB_EMAIL_UPDATE_AUTO_APPLY_CONFIDENCE = 0.85;
 // A plain "application received" notice changes nothing that matters (it never
 // overrides a real stage or moves a Simplify card), so it needs less certainty.
 export const JOB_EMAIL_UPDATE_RECEIVED_AUTO_APPLY_CONFIDENCE = 0.8;
+
+// When the company is certain and only the posting is not, an assessment, interview or offer is acted on at once from
+// this confidence up (posting-guess.ts). Below it the email waits for the user like any other.
+export const JOB_EMAIL_UPDATE_GUESS_CONFIDENCE = 0.6;
 
 export function autoApplyConfidenceForStage(stage: JobEmployerStage): number {
   return stage === 'received'
@@ -80,11 +87,11 @@ export function deriveEmployerStage(updates: JobEmployerUpdate[]): JobEmployerSt
       Date.parse(second.receivedAt) - Date.parse(first.receivedAt) || Date.parse(second.appliedAt) - Date.parse(first.appliedAt),
   );
   for (const update of newestFirst) {
-    if (update.eventKind === 'still-reviewing' || update.eventKind === 'assessment-reminder') continue;
+    if (isInformationalEvent(update)) continue;
     if (update.stage === null) return undefined;
     if (update.stage !== 'received') return update.stage;
   }
-  return newestFirst.some(update => update.stage === 'received' && !['still-reviewing','assessment-reminder'].includes(update.eventKind ?? '')) ? 'received' : undefined;
+  return newestFirst.some(update => update.stage === 'received' && !isInformationalEvent(update)) ? 'received' : undefined;
 }
 
 /** Queue the durable Simplify task that moves this application's card to its new column. */
@@ -108,7 +115,6 @@ export function applyEmployerUpdate(
   update: Omit<JobEmployerUpdate, 'id' | 'appliedAt'>,
   now: string,
 ): boolean {
-  const previous = application.employerStage;
   const duplicate = update.source === 'email' && (application.employerUpdates ?? []).find(event =>
     event.source === 'email' && sameEmployerEmail(event, update));
   if (duplicate) {
@@ -120,7 +126,13 @@ export function applyEmployerUpdate(
     ...(application.employerUpdates ?? []),
     { ...update, id: randomUUID(), appliedAt: now },
   ];
-  const next = deriveEmployerStage(application.employerUpdates);
+  return restage(application, now);
+}
+
+/** Brings the stage in line with the application's emails and queues its Simplify move; true when it changed. */
+export function restage(application: JobApplicationRecord, now: string): boolean {
+  const previous = application.employerStage;
+  const next = deriveEmployerStage(application.employerUpdates ?? []);
   if (next) application.employerStage = next;
   else delete application.employerStage;
   application.updatedAt = now;
@@ -188,8 +200,24 @@ export function normalizeEmployerUpdates(value: unknown): JobEmployerUpdate[] {
       ...(text(entry.subject) ? { subject: text(entry.subject) } : {}),
       ...(text(entry.summary) ? { summary: text(entry.summary) } : {}),
       ...(score !== undefined ? { confidence: score } : {}),
+      ...(isRecord(entry.postingGuess) ? { postingGuess: normalizePostingGuess(entry.postingGuess) } : {}),
     }];
   });
+}
+
+function normalizePostingGuess(value: Record<string, unknown>): JobPostingGuess {
+  const settled = isRecord(value.settled) && text(value.settled.at) ? value.settled : undefined;
+  return {
+    others: Array.isArray(value.others) ? value.others.map(text).filter(Boolean) : [],
+    ...(settled ? {
+      settled: {
+        as: settled.as === 'moved' ? 'moved' : 'confirmed',
+        at: text(settled.at),
+        by: settled.by === 'openclaw' ? 'openclaw' : 'adamya',
+        ...(text(settled.from) ? { from: text(settled.from) } : {}),
+      },
+    } : {}),
+  };
 }
 
 function normalizeCandidate(value: unknown): JobEmailUpdateCandidate[] {

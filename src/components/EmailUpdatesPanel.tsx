@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Mail, X } from 'lucide-react';
-import { isEmailTrackable, JOB_EMPLOYER_STAGE_LABELS, type JobEmailUpdateRequest } from '@/lib/job-email-updates';
+import { isEmailTrackable, isInformationalEvent, JOB_EMPLOYER_STAGE_LABELS, type JobEmailUpdateRequest } from '@/lib/job-email-updates';
 import type {
   JobApplicationsViewData, JobEmailUpdateCandidate, JobEmployerStage, JobListing,
 } from '@/lib/types';
@@ -129,7 +129,7 @@ function CandidateCard({
   const [busy, setBusy] = React.useState<'apply' | 'dismiss' | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const fieldId = `email-update-${candidate.id}`;
-  const informational=['still-reviewing','assessment-reminder'].includes(candidate.details?.eventKind??'');
+  const informational = isInformationalEvent(candidate.details);
 
   const run = async (kind: 'apply' | 'dismiss') => {
     if (!onUpdate || busy) return;

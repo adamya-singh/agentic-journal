@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { after, NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'crypto';
 import { z } from 'zod';
 import { captureSubmissionSnapshot } from '../../application-store-utils';
@@ -7,6 +7,10 @@ import type { JobApplicationQuestion, JobApplicationRecord } from '@/lib/types';
 import { SUBMISSION_CONFIRM_PROMPT } from '@/lib/job-application-cancellation';
 import { normalizeResumeMatch } from '@/lib/job-resume-match';
 import { readJobListings } from '../../job-store-utils';
+import { safeText } from '@/lib/job-event-details';
+import { isVerificationRun, markVerified } from '../../verification-utils';
+import { verificationTryFailed } from '../../verification-settle';
+import { sendUrgentNotices } from '../urgent-email-notify';
 import {
   recordApplicationFailure,
   resetApplicationFailureStreak,
@@ -161,7 +165,18 @@ const UpdateSchema = z.discriminatedUnion('action', [
     resumeName: z.string().optional(),
   }),
   BaseSchema.extend({ action: z.literal('release') }),
+  // Only on a verification-only run (the claim says `verificationOnly`): how it went. No link or code from the email.
+  BaseSchema.extend({ action: z.literal('verified'), evidence: safeText.optional() }),
+  BaseSchema.extend({
+    action: z.literal('verification-failed'),
+    reason: safeText.pipe(z.string().min(1)),
+    // True when a later run could work (the email has not come yet, the page did not load); false when it could not.
+    tryAgain: z.boolean().default(false),
+  }),
 ]);
+
+/** What a verification-only run may send; everything else is about filling in and sending an application. */
+const VERIFICATION_ACTIONS: ReadonlySet<string> = new Set(['verified', 'verification-failed', 'progress', 'release']);
 
 export async function POST(request: NextRequest) {
   try {
@@ -174,6 +189,7 @@ export async function POST(request: NextRequest) {
     }
 
     const cleanupCaptureIds: string[] = [];
+    let asked = false;
     let reviewHold: { until: string | null; ycPaused?: true; companyCooldown?: { company: string; reason?: string } } | undefined;
     const result = await mutateJobApplicationsStore<JobApplicationRecord>((store) => {
       const application = requireApplicationLease(
@@ -181,6 +197,25 @@ export async function POST(request: NextRequest) {
         parsed.data.leaseToken,
       );
       const now = new Date().toISOString();
+      const verifying = isVerificationRun(application);
+      if (verifying && !VERIFICATION_ACTIONS.has(parsed.data.action)) {
+        throw new Error('This is a verification-only run: the application was already submitted. Send "verified" or "verification-failed"');
+      }
+      if (!verifying && (parsed.data.action === 'verified' || parsed.data.action === 'verification-failed')) {
+        throw new Error('This lease is for an application, not for an email verification');
+      }
+      if (parsed.data.action === 'verified') {
+        markVerified(application, parsed.data.evidence, now);
+        return application;
+      }
+      if (parsed.data.action === 'verification-failed' || (verifying && parsed.data.action === 'release')) {
+        const listing = readJobListings().listings.find((candidate) => candidate.id === application.listingId);
+        const [reason, tryAgain] = parsed.data.action === 'verification-failed'
+          ? [parsed.data.reason, parsed.data.tryAgain]
+          : ['The run stopped without saying what happened.', true];
+        asked = verificationTryFailed(application, listing, reason, tryAgain, new Date(now)) === 'asked';
+        return application;
+      }
       // The run got somewhere: earlier failures no longer count as in a row.
       if (['record-questions', 'record-auto-answers', 'awaiting-action', 'submission-attempted', 'submitted', 'closed'].includes(parsed.data.action)) {
         resetApplicationFailureStreak(application);
@@ -502,6 +537,14 @@ export async function POST(request: NextRequest) {
     });
 
     cleanupCaptureIds.forEach(deleteApplicationScreenshotCaptureFiles);
+    if (asked) {
+      try {
+        after(() => sendUrgentNotices());
+      } catch {
+        // No request scope (direct handler invocation): fire and forget.
+        void sendUrgentNotices();
+      }
+    }
     return NextResponse.json({ success: true, application: result, ...(reviewHold ? { reviewHold } : {}) });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to update job application';

@@ -744,6 +744,7 @@ export function JobListings({
           onClose={() => setSelectedApplicationId(null)}
           onSave={onApplicationSave}
           onEmailUpdate={onEmailUpdate}
+          listings={listings}
         />
       )}
     </>

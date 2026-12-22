@@ -1743,14 +1743,15 @@ describe('job application state', () => {
     assert.ok(Math.abs(Date.parse(next.since) - (Date.now() - 6 * 3600_000)) < 60_000);
   });
 
-  test('applies only confident single-posting emails and queues the rest for confirmation', async () => {
+  test('applies confident emails (even with alternatives) and queues the rest for confirmation', async () => {
     await seedSubmitted();
     const response = await postEmailUpdates({
       action: 'record',
       emails: [
         email('confident'),
+        email('confident-alt', { alternatives: ['starred', 'saved-old'] }),
         email('low', { confidence: 0.6, stage: 'rejected' }),
-        email('ambiguous', { alternatives: ['starred', 'saved-old'] }),
+        email('ambiguous', { confidence: 0.6, alternatives: ['starred', 'saved-old'] }),
         email('no-stage', { stage: undefined }),
         email('unknown-posting', { listingId: 'saved-old' }),
         email('newsletter', { relevant: false }),
@@ -1758,12 +1759,13 @@ describe('job application state', () => {
     });
     assert.equal(response.status, 200);
     const body = await response.json();
-    assert.deepEqual(body.summary, { applied: 1, queued: 4, ignored: 1, skipped: 0 });
+    assert.deepEqual(body.summary, { applied: 2, queued: 4, ignored: 1, skipped: 0 });
     assert.equal(body.applications.length, 1);
     assert.equal(body.emailUpdates.processed, undefined);
     let data = store.readJobApplicationsStore();
     assert.equal(data.applications.applied.employerStage, 'interview');
     assert.equal(data.applications.applied.employerUpdates?.[0].gmailMessageId, 'confident');
+    assert.equal(data.applications.applied.employerUpdates?.[1].gmailMessageId, 'confident-alt');
     assert.equal(data.applications.starred.employerStage, undefined);
     assert.ok(data.emailUpdates.lastPolledAt);
     const pending = Object.fromEntries(data.emailUpdates.pending.map((entry) => [entry.gmailMessageId, entry]));
@@ -1779,7 +1781,7 @@ describe('job application state', () => {
     })).json();
     assert.deepEqual(repeat.summary, { applied: 0, queued: 0, ignored: 0, skipped: 2 });
     data = store.readJobApplicationsStore();
-    assert.equal(data.applications.applied.employerUpdates?.length, 1);
+    assert.equal(data.applications.applied.employerUpdates?.length, 2);
     assert.equal(data.emailUpdates.pending.length, 4);
     // The browser never receives the ledger.
     assert.equal('processed' in store.buildJobApplicationsView().emailUpdates, false);
@@ -1982,7 +1984,7 @@ describe('job application state', () => {
   test('confirming, dismissing, and manually correcting employer updates', async () => {
     await seedSubmitted();
     await postEmailUpdates({ action: 'record', emails: [
-      email('pick-me', { alternatives: ['starred'], stage: 'rejected' }),
+      email('pick-me', { confidence: 0.6, alternatives: ['starred'], stage: 'rejected' }),
       email('not-mine', { listingId: undefined, confidence: 0.2 }),
     ] });
     const [pick, other] = store.readJobApplicationsStore().emailUpdates.pending;

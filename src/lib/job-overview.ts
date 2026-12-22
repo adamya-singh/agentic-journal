@@ -1,3 +1,4 @@
+import { isInformationalEvent } from './job-email-updates';
 import type { JobApplicationRecord, JobListing, JobApplicationsStoreData } from './types';
 
 export const CALCULATION_VERSION = '1';
@@ -155,9 +156,7 @@ export function overview(
       ['assessment', 'interview', 'offer', 'rejected'].map((s) => [
         s,
         events.find(
-          (e) =>
-            e.stage === s &&
-            !['assessment-reminder', 'still-reviewing'].includes(e.eventKind ?? ''),
+          (e) => e.stage === s && !isInformationalEvent(e),
         ),
       ]),
     );
@@ -252,9 +251,7 @@ export function groupOpportunities(
         ['assessment', 'interview', 'offer', 'rejected'].map((k) => [
           k,
           events.find(
-            (e) =>
-              e.stage === k &&
-              !['assessment-reminder', 'still-reviewing'].includes(e.eventKind ?? ''),
+            (e) => e.stage === k && !isInformationalEvent(e),
           ),
         ]),
       );
