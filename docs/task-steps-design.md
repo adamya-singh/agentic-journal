@@ -4,7 +4,7 @@ Plan of 2026-12-22, approved the same day. Being built on branch `task-steps`.
 
 ## What it is for
 
-On Dec 14 the Lakeview Systems recruiter screen was held, and its transcript and post-mortem were saved in the Journal. Eight days
+A recruiter screen (here: with Lakeview Systems) was held, and its transcript and notes were saved in the Journal. Days
 later its task was still open and the job had no next step. The Journal can move a job from one step to the next
 (`advanceThread`), but nothing that knew the screen was over called it, and it works for jobs only.
 
@@ -12,8 +12,8 @@ This makes that move a general part of tasks.
 
 **The rule: a step finishes with evidence, and what follows is a dated step, a wait on someone, or nothing.**
 
-For Lakeview Systems, saving the transcript would have finished the screen at 12:36 PM and left the job waiting on Priya Raman for
-the live coding link, with the existing reply checks looking for his email.
+For Lakeview Systems, saving the transcript would have finished the screen when it ended and left the job waiting on
+Priya Raman for the live coding link, with the existing reply checks looking for the email.
 
 ## What is missing today
 
@@ -47,7 +47,7 @@ finishStep({
 
 It completes the task at the time it ended, sets what follows, settles any open "did it take place?" question, and keeps
 what Undo needs. As today: the same call twice changes nothing, and a meeting cannot finish before it starts unless
-Adamya says so. A task with only a deadline can be finished before it.
+Adamya says so. A task with only a deadline can be finished before it, and with no time given it is finished now.
 
 Through `POST /api/tasks/progress` there is no new wait field: `stepDone` with `nextStep` is a dated step, with
 `waitingOn` a wait, with `nothingFollows: true` nothing, and alone not known yet. Two of them together are refused
@@ -61,15 +61,18 @@ A step stays an ordinary task. What differs is where the next thing goes, so eac
 
 | Belongs to | A dated next step | A wait | Also does |
 |---|---|---|---|
-| A job | Next step of its thread | On the job, as today | Interview and OA records, round matching, employer emails |
+| A job | Next step of its thread | On the job, as today | Interview and OA records (only for a step the application stores), round matching, employer emails |
 | A project | A new task on the same list, and a stop right after this one (none when the timeline is full) | This task stays open and shows as waiting (`partDone`, as today) | Turns the stop green |
 | Neither | A new task | Same as a project | Nothing |
 
 Jobs and projects keep their own files. Merging those stores would be a larger migration and is not needed for this.
 A job's last move stays in `threads.json`; the others go in a new `tasks/step-moves.json`,
 each forgotten after a week. Undo is `POST /api/jobs/thread/advance/undo` for a job and `POST /api/tasks/steps/undo` for
-the rest: the finished task opens again, a next task goes only if the move made it, and the wait and Progress lines that
-stood before return.
+the rest: the finished task opens again as it was just before, with OpenClaw's work on it (hands off, a draft to
+approve), and the wait and Progress lines that stood before return. A next task goes only if the move made it and nobody
+changed it since: with another text, note, day, time, a subtask or a task merged into it, it stays and he is told. Once he
+reopened the finished step by hand, the move has nothing left to take back: Undo is refused and no longer offered. The
+move is kept before what follows is set, so when that fails there is an Undo, and the same call again does only the rest.
 
 ### Who may finish a step
 
@@ -109,9 +112,13 @@ A hook on completion is not enough. OpenClaw's Python CLI completes tasks by wri
 1. finds finished job steps whose records were never made, and makes them (as it already does for OAs). Its first run
    writes down every task already finished (`jobs/finished-steps.json`) and never touches those;
 2. finds a meeting step still open 30 minutes after its end (an hour after its start when no end was booked), and asks
-   once whether it took place, saying what it has ("A transcript was saved.", `jobs/thread/took-place.ts`). The question
-   shows on Sunrise the same day and joins the next daily Telegram message. Only meetings that end after the pass's
-   first run are asked about, and one is asked about again only when it moved to a later time;
+   once whether it took place, saying what it has ("A transcript was saved.", `jobs/thread/took-place.ts`). A step
+   the application stores as an interview is one. So is a task a chat wrote down and linked to the job, when its words
+   say the meeting itself and it has a start and an end time (`isMeeting` in `lib/interviews/thread.ts`): a task to
+   prepare for the interview or to say thank you after it is never asked about. The same rule says which finished step
+   shows that a round was held. Written down twice, by an email and by a chat, a meeting is asked about once. The question shows on Sunrise the same day and joins the next
+   daily Telegram message. Only meetings that end after the pass's first run are asked about, and one is asked about
+   again only when it moved to a later time;
 3. takes a question away when its step was finished or let go elsewhere, or its meeting moved to a later time.
 
 A task with that question open gets no late check. In the casebook, a past round with nothing written from it and no
@@ -131,12 +138,8 @@ Each stage is its own commit and leaves the app working.
    counts as evidence. General chats read the `agentic-journal` skill, the task worker skill and OpenClaw's `AGENTS.md`.
    Those are live as soon as they are edited, so their changes wait in `.claude/skill-patches/task-steps/` and are
    applied after the deploy.
-6. **Correct Lakeview Systems** through the new move: screen done Dec 14, 12:36 PM. What follows already stands: Priya answered on
-   Dec 22 and his email made "Schedule Lakeview Systems hiring manager virtual interview", which left the old screen open beside it.
-   Also remove the wrong "interview completed" record from Dec 8, when only availability had been sent. Production data,
-   so only on his yes.
-
-Lakeview Systems can be corrected earlier by hand with the existing job move and a wait, without losing anything here.
+6. **Correct the job this began with** through the new move: finish the screen that is still open at the time it ended,
+   and remove a wrong "interview completed" record. Production data, so only on his yes.
 
 ## How it is checked
 
@@ -165,6 +168,5 @@ rules needed this on Dec 14, when the first real email was matched to the wrong 
 ## Not included
 
 - Merging job threads and projects into one store.
-- Closing a job's open tasks when it is rejected. LSEG was rejected on Dec 21 and its OA task was still open hours later:
-  a real gap, but a separate change.
+- Closing a job's open tasks when it is rejected: a real gap, but a separate change.
 - Repeating tasks and subtasks.

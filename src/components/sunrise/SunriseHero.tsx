@@ -33,7 +33,7 @@ import { DailyWorkspace } from './DailyWorkspace';
 import { EXPERIMENTS_CSS } from '@/components/experiments/experiments-css';
 import { PRACTICE_CSS } from '@/components/practice/PracticeSheets';
 import { OPENCLAW_TRAY_CSS, OpenClawTray, useWorkerOverview, workerChip } from './OpenClawTray';
-import { stepAsks, stepUndoOf, undoOfMove, withStepAsks, type StepUndo } from '@/lib/sunrise/step-advance-view';
+import { keptWords, stepAsks, stepUndoOf, undoOfMove, withStepAsks, type StepUndo } from '@/lib/sunrise/step-advance-view';
 import type { FormAsk, FormMoved } from '@/lib/sunrise/form-spec';
 
 const serif = Instrument_Serif({ weight: '400', style: ['normal', 'italic'], subsets: ['latin'], variable: '--font-instrument-serif' });
@@ -499,6 +499,7 @@ export function SunriseHero() {
     offerUndo(undo.said, async () => {
       const json = await post(undo.url, undo.body).catch(() => null);
       if (!json?.success) engineRef.current?.toast(json?.error || 'Undo did not go through. Try again.');
+      else if (keptWords(json)) engineRef.current?.toast(`Undone${keptWords(json)}`);
       void loadWorker();
     });
   }, [offerUndo, loadWorker]);
@@ -527,7 +528,7 @@ export function SunriseHero() {
     if (!moved) return;
     const undo = undoOfMove(moved);
     const json = await post(undo.url, undo.body).catch(() => null);
-    engineRef.current?.toast(json?.success ? undo.said : json?.error || 'Undo did not go through. Try again.');
+    engineRef.current?.toast(json?.success ? `${undo.said}${keptWords(json)}` : json?.error || 'Undo did not go through. Try again.');
     refreshTasks();
   }, [refreshTasks]);
 

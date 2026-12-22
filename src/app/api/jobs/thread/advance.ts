@@ -9,7 +9,7 @@ import {
 import { namesAnotherRound } from '@/lib/interviews/view';
 import { openTaskRefs } from '../../tasks/brief/build';
 import { readGeneralTasks } from '../../tasks/today/today-store-utils';
-import { finishStep, type FinishOptions, type FinishResult } from '../../tasks/steps/finish';
+import { finishStep, madeAs, openStep, type FinishOptions, type FinishResult } from '../../tasks/steps/finish';
 import { newYorkInstant } from '../../tasks/steps/time';
 import { undoMove, undoProblem, type UndoMoveResult } from '../../tasks/steps/undo';
 import { isMeetingStep, withdrawInterviewScheduled } from './happened';
@@ -92,9 +92,8 @@ export async function moveStep(listingId: string, time: StepTime, now = new Date
 
 /**
  * Takes the last move back: the finished step is open again (the done-at undo), the step it made is removed while
- * it is still open, the wait it replaced returns, the application points where it did, and the "scheduled" milestone
- * goes. Refused once the next
- * step is done: that is undone first.
+ * it is still open and as it was made, the wait it replaced returns, the application points where it did, and the
+ * "scheduled" milestone goes. Refused once the next step is done: that is undone first (undoProblem).
  */
 export async function undoAdvance(listingId: string): Promise<UndoMoveResult> {
   const last = readThreads()[listingId]?.lastAdvance;
@@ -105,8 +104,8 @@ export async function undoAdvance(listingId: string): Promise<UndoMoveResult> {
   return mutateJobApplicationsStore((store) => {
     const application = store.applications[listingId];
     const undone = undoMove(move, workRecordId(listingId, last.doneTaskId));
-    // A step that stood before the move keeps its ties, as it keeps its task.
-    if (last.nextTaskId && last.nextMade !== false) {
+    // A step that stood before the move, or was changed since, keeps its ties, as it keeps its task.
+    if (last.nextTaskId && last.nextMade !== false && !undone.keptTaskId) {
       const nextId = last.nextTaskId;
       withdrawInterviewScheduled(listingId, nextId);
       if (application) {
@@ -200,6 +199,12 @@ export function interviewEmailArrived(
   }
   // Refreshes the open step's notes with this email, or makes the step for a new invite.
   ensureInterviewTask(application, listing, email, now);
+  // The step this very email made has its notes now: that is how the move made it.
+  mutateThreads((threads) => {
+    const last = threads[application.listingId]?.lastAdvance;
+    const next = last?.by === 'email' && last.at === at.toISOString() && last.nextTaskId ? openStep(last.nextTaskId) : null;
+    if (next) last!.made = madeAs(next.task);
+  });
 }
 
 /** The booked time is still to come when the email came. */

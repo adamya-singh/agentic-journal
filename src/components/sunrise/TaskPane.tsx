@@ -45,7 +45,7 @@ import { useCodeSessions } from './code-sessions/useCodeSessions';
 import { codeLinkOf } from '@/lib/code-sessions-ui';
 import { TASK_WORK_CSS, TaskWorkStrip, useTaskWork } from './TaskWorkStrip';
 import type { ThreadStep } from '@/lib/interviews/thread';
-import type { StepUndo } from '@/lib/sunrise/step-advance-view';
+import { keptWords, type StepUndo } from '@/lib/sunrise/step-advance-view';
 import { stageChip, stepLabel, stepSheetId, type ThreadWait } from '@/lib/sunrise/job-thread-view';
 import { JOB_THREAD_CSS, shownMove, StepHead, ThreadOverview, ThreadRail, useJobThread, type MoveLine } from './JobThread';
 import { PROJECT_RAIL_CSS, ProjectRail } from './ProjectRail';
@@ -2410,6 +2410,7 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
     onUndo(said, async () => {
       const json = await post(undo.url, undo.body).catch(() => null);
       if (!json?.success) setError(json?.error || 'Undo did not go through. Try again.');
+      else if (keptWords(json)) setError(`Undone${keptWords(json)}`);
       void job.reload();
     });
     onChanged();
@@ -2423,7 +2424,10 @@ export function TaskPane({ taskId, data, onClose, onGoto, onChanged, onLetGo, on
     const json = await post('/api/jobs/thread/advance/undo', { listingId }).catch(() => null);
     setUndoingMove(false);
     if (!json?.success) setError(json?.error || 'Undo did not go through. Try again.');
-    else onChanged();
+    else {
+      if (keptWords(json)) setError(`Undone${keptWords(json)}`);
+      onChanged();
+    }
     void job.reload();
   };
   // A related task in the brief that is a step of this job shows as its tab here.

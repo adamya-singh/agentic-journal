@@ -46,12 +46,13 @@ const write = (file: Omit<FinishedFile, '_comment'>) => writeJsonFileAtomic(fini
 
 /**
  * Whether what follows a finished step of a job is known: it was named when the step was finished or in a move since,
- * another step of the job is open (an invite may have made one), or the job waits on someone.
+ * another step of the job is open (an invite may have made one), or the job waits on someone. A later move of the job
+ * covers it as well (the step it led to may be finished by the time the pass looks), but not the one that led to it.
  */
-function isKnown(step: FinishedStep, taskId: string, open: ReadonlySet<string>, record: TaskWork | undefined): boolean {
+function isKnown(step: FinishedStep, taskId: string, completedAt: string, open: ReadonlySet<string>, record: TaskWork | undefined): boolean {
   const thread = readThreads()[step.listingId];
   const last = thread?.lastAdvance;
-  const named = !!last && !!(last.next || last.follows) && (last.doneTaskId === taskId || last.at >= step.seenAt);
+  const named = !!last && !!(last.next || last.follows) && (last.doneTaskId === taskId || (last.nextTaskId !== taskId && last.at >= completedAt));
   return named || !!record?.waiting || (thread?.steps ?? []).some((id) => open.has(id));
 }
 
@@ -72,10 +73,11 @@ export function settleFinishedSteps(now = new Date()): string[] {
     if (step.follows === 'asked') step.reopened = true; else delete file.steps[id];
   }
 
+  // Reading the jobs brings the steps their threads keep up to date: a chat's task joins by the link in its notes.
+  const live = new Set(liveJobRefs().map((ref) => ref.task.id));
   const { applications } = readJobApplicationsStore();
   const before = new Set(file.before);
   const records = readTaskWorkFile().records;
-  let live: Set<string> | undefined;
   const ask: { taskId: string; threadId: string }[] = [];
   for (const [taskId, listingIds] of jobsOfSteps(applications)) {
     const task = done[taskId];
@@ -89,12 +91,11 @@ export function settleFinishedSteps(now = new Date()): string[] {
     if (step.follows !== 'open') continue;
     const threadId = jobThreadId(step.listingId);
     const record = records[threadId];
-    live ??= new Set(liveJobRefs().map((ref) => ref.task.id));
     // After an assessment the employer writes next, and the job email run already watches for that.
     const application = applications[step.listingId];
     const kind = (application && storedSteps(application).find((one) => one.taskId === taskId)?.kind) ?? stepKindOf(task.text);
     // A job with an outcome, one with no thread, and one he took back from OpenClaw are not looked into.
-    if (kind === 'assessment' || !live.has(threadId) || record?.status === 'off' || isKnown(step, taskId, open, record)) step.follows = 'known';
+    if (kind === 'assessment' || !live.has(threadId) || record?.status === 'off' || isKnown(step, taskId, task.completedAt, open, record)) step.follows = 'known';
     // A question he has not answered or a run that is still going may say it.
     else if (pendingItems(record).length === 0 && !leaseLive(record, now)) {
       step.follows = 'asked';
@@ -117,7 +118,7 @@ export function whatFollowsRule(threadId: string, record: TaskWork, journalUrl: 
   const steps = Object.entries(readFinished()?.steps ?? {}).filter(([, step]) => step.listingId === listingId && step.follows === 'asked');
   const open = steps.length ? new Set(openTaskRefs().map((ref) => ref.task.id)) : new Set<string>();
   const done = readCompletedTaskIndex().tasks;
-  const [last] = steps.filter(([id, step]) => done[id] && !open.has(id) && !isKnown(step, id, open, record))
+  const [last] = steps.filter(([id, step]) => done[id] && !open.has(id) && !isKnown(step, id, done[id].completedAt, open, record))
     .sort(([a], [b]) => done[b].completedAt.localeCompare(done[a].completedAt));
   if (!last) return null;
   const [taskId] = last;

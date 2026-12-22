@@ -264,7 +264,7 @@ export async function acceptLateCheck(recordId: string, now = new Date()): Promi
       }, now);
       if (!result.ok) throw new Error(result.error);
       const next = result.next ? lateNextWords(result.next) : '';
-      receipt = result.stillOpen ? `Still open, ${next}` : `Marked done at ${formatWhen(completedAt)}${next ? `; ${result.next?.kind === 'step' ? `next: ${next}` : next}` : ''}`;
+      receipt = (result.stillOpen ? `Still open, ${next}` : `Marked done at ${formatWhen(completedAt)}${next ? `; ${result.next?.kind === 'step' ? `next: ${next}` : next}` : ''}`) + (result.waitDropped ? `. ${result.waitDropped}` : '');
     } else if (proposal.verdict === 'let-go') {
       await call(letGoRoute, { taskId: record.taskId, listType: record.listType, reason: `OpenClaw checked: ${proposal.reason}` });
       receipt = 'Let go';

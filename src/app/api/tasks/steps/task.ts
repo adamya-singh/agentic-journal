@@ -2,7 +2,7 @@ import { LABEL_MAX, STOPS_MAX, type ProjectStop, type TaskProject } from '@/lib/
 import { buildNewTask, insertNewTask } from '../add/create';
 import { mergedInto } from '../merge/store';
 import { mutateProjects, readProjects } from '../project/store';
-import { finishStep, openStep, setTaskWhen, type FinishInput, type FinishOptions, type FinishResult, type StepOwner } from './finish';
+import { finishStep, madeAs, openStep, setTaskWhen, type FinishInput, type FinishOptions, type FinishResult, type StepOwner } from './finish';
 import { mutateMoves, readMoves } from './store';
 import { sameWhen } from './time';
 import { undoMove, undoProblem, type UndoMoveResult } from './undo';
@@ -46,9 +46,10 @@ function taskOwner(taskId: string, now: Date): StepOwner {
       }
       return undefined;
     },
-    makeNext(next, done) {
+    makeNext(next, done, id) {
       const built = buildNewTask({ task: next.text.trim(), listType: done.listType, dueDate: next.dueDate, dueTimeStart: next.dueTimeStart, dueTimeEnd: next.dueTimeEnd });
       if (!built.ok) throw new Error(built.error);
+      built.task.id = id;
       const inserted = insertNewTask(built.task, built.listType, '');
       if (!inserted.ok) throw new Error(inserted.error);
       if (stopOf(readProjects(), taskId)) {
@@ -62,15 +63,18 @@ function taskOwner(taskId: string, now: Date): StepOwner {
           return mine.project.id;
         });
       }
-      return built.task.id;
     },
     moveNext(nextId, when) {
-      if (!setTaskWhen(nextId, when)) return { ok: false, error: `${nextId} is no longer an open task.`, status: 404 };
+      const before = openStep(nextId)?.task;
+      const asMade = !!before && madeAs(before) === last?.made;
+      const moved = setTaskWhen(nextId, when);
+      if (!moved) return { ok: false, error: `${nextId} is no longer an open task.`, status: 404 };
       mutateMoves((moves) => {
         const move = moves[taskId];
         if (move?.next?.kind !== 'step') return;
         move.next = { kind: 'step', text: move.next.text, ...when };
         move.nextDueDate = when.dueDate;
+        if (asMade) move.made = madeAs(moved);
       }, now);
       return { ok: true };
     },
@@ -88,7 +92,7 @@ export function finishTask(input: FinishInput, now = new Date(), opts: FinishOpt
   return finishStep(owner, input, now, opts);
 }
 
-/** Takes the last move of such a task back: it is open again or waits no more, and the task and stop it led to go. */
+/** Takes the last move of such a task back: it is open again or waits no more, and the task and stop it led to go, unless that task was changed since. */
 export function undoTask(taskId: string, now = new Date()): UndoMoveResult {
   const move = readMoves()[taskId];
   if (!move) return { ok: false, error: 'There is nothing to take back on this task any more.', status: 404 };
@@ -103,6 +107,7 @@ export function undoTask(taskId: string, now = new Date()): UndoMoveResult {
       project.updatedAt = now.toISOString();
     });
   }
-  mutateMoves((moves) => { delete moves[taskId]; }, now);
+  // With the next task left in place, the move is remembered: finished again, the step leads to that one, not to a second.
+  if (!undone.keptTaskId) mutateMoves((moves) => { delete moves[taskId]; }, now);
   return { ok: true, ...undone };
 }

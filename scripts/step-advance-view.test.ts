@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  formMoved, MOVED_SHOWN_MS, movedWords, newYorkMs, nextStartMs, showsMoved, stepAsks, stepUndoOf, withStepAsks,
+  formMoved, keptWords, MOVED_SHOWN_MS, movedWords, newYorkMs, nextStartMs, showsMoved, stepAsks, stepUndoOf, withStepAsks,
 } from '../src/lib/sunrise/step-advance-view';
 import type { FormMoved, FormSpec } from '../src/lib/sunrise/form-spec';
 import type { ThreadAdvance } from '../src/lib/interviews/thread';
@@ -113,4 +113,11 @@ test('a yes that also made the next step is undone as one move; a yes that only 
   assert.deepEqual(stepUndoOf('book', { receipt, advanced: { doneTaskId: 'book', nextTaskId: 'attend' } }), { url: '/api/tasks/done-at/undo', body: receipt, doneTaskId: 'book', said: 'Done: the step.' });
   assert.equal(stepUndoOf('job-L1', {}), null);
   assert.equal(stepUndoOf('job-L1', undefined), null);
+});
+
+test('what an Undo left standing, and a wait his yes could not keep, are said', () => {
+  assert.equal(keptWords({ data: { kept: '“Walk through” stays, because it was changed since' } }), '. “Walk through” stays, because it was changed since.');
+  assert.equal(keptWords({ data: {} }), '');
+  const waitDropped = 'The wait on Dana is not kept: you took this back from OpenClaw';
+  assert.equal(stepUndoOf('job-x', { advanced: { doneTaskId: 'a', nextTaskId: null, waitDropped } })?.said, `Done: the step. ${waitDropped}.`);
 });

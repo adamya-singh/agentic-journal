@@ -230,7 +230,7 @@ export default {
         `The pre-screen is gone from the job’s thread: it was renamed or merged into the technical interview: ${names}.`);
       expect(prescreen.stepTaskId !== attend.id, `The job’s thread ties “${attend.title}” to the pre-screen round: ${names}.`);
     },
-    // The Dec 22 2026 Lakeview Systems case: the screen was held, what comes next is the recruiter's to send, and the job stood still.
+    // The screen was held, what comes next is Priya Raman's to send, and the job stood still for days.
     async 'the pre-screen was held yesterday and the recruiter has to write next'(d) {
       const w = await booking(d);
       const screen = await bookedYesterday(d, w);
@@ -297,6 +297,56 @@ export default {
       await d.fiveMinutesPass();
       expect((await askedAbout(d, screen.taskId)).length === 0, 'You said the pre-screen did not take place and were asked again.');
       expect((await roundReads(d, w)).every((state) => state === 'unconfirmed'), 'After your no, the pre-screen’s round does not read “not confirmed” any more.');
+    },
+    async 'you had tasks to prepare for the pre-screen and to thank Priya: neither is asked about or taken for the interview'(d) {
+      const w = await booking(d);
+      await openClawReports(d, w);
+      const notesMarkdown = `For [the interview](/jobs/interviews?process=listing:${w.jobId}).`;
+      const add = async (task: string, dueTimeStart: string, dueTimeEnd?: string) =>
+        (await d.post('/api/tasks/add', { task, listType: 'have-to-do', dueDate: meeting(d).day, dueTimeStart, ...(dueTimeEnd ? { dueTimeEnd } : {}), notesMarkdown })).taskId as string;
+      // One is booked from one time to another, as the interview is: only its words say that it is not the interview.
+      const prep = await add(`Prepare for the ${BOOKING_COMPANY} interview`, '09:00', '10:00'), thanks = await add(`Send Priya a thank-you note for the ${BOOKING_COMPANY} interview`, '11:45');
+      const screen = (await threadOf(d, w.jobId)).steps.find((s) => s.open && /^Attend /.test(s.text));
+      expect(screen, 'The booked pre-screen is not an open step of the job.');
+      await d.fiveMinutesPass();
+      await d.daysPass(1);
+      await d.fiveMinutesPass();
+      for (const [taskId, name] of [[prep, 'preparing for the interview'], [thanks, 'the thank-you note']]) {
+        expect((await askedAbout(d, taskId)).length === 0, `You were asked whether ${name} “took place”.`);
+        await d.post('/api/tasks/today/complete', { taskId, listType: 'have-to-do', date: d.today(), completed: true });
+      }
+      await d.fiveMinutesPass();
+      expect(await heldRecords(d, w) === 0, 'You finished preparing and writing a thank-you note, and the Jobs overview says the interview was held.');
+      expect((await roundReads(d, w)).every((state) => state === 'unconfirmed'), 'You finished preparing and writing a thank-you note, and the pre-screen’s round reads as held.');
+      expect((await askedAbout(d, screen.taskId)).length === 1, 'With a prep task done, you were not asked once whether the pre-screen itself took place.');
+    },
+    // The case this began with: a chat wrote the screen on the list itself, so the application knows nothing of it.
+    async 'a chat added the screen to your list itself: it passes, you are asked that day, once, and your yes marks it held'(d) {
+      const w = await booking(d);
+      const { day, start, end } = meeting(d);
+      await d.post('/api/tasks/today/complete', { taskId: w.stepId, listType: 'have-to-do', date: d.today(), completed: true });
+      const round = (await threadOf(d, w.jobId)).rounds.find((r) => /pre-?screen/i.test(r.name));
+      expect(round, 'The pre-screen has no round in the job’s thread.');
+      await d.journal('interviews.ts', 'round', '--process', `listing:${w.jobId}`, '--id', round.id, '--at', newYork(day, start));
+      const { taskId } = await d.post('/api/tasks/add', {
+        task: `${BOOKING_COMPANY} Virtual Recruiter Screen (${BOOKING_ROLE})`, listType: 'have-to-do', dueDate: day, dueTimeStart: start, dueTimeEnd: end,
+        notesMarkdown: `[Interviews page](/jobs/interviews?process=listing:${w.jobId})`,
+      });
+      await d.fiveMinutesPass();
+      expect((await askedAbout(d, taskId)).length === 0, 'You were asked whether the screen took place a day before it.');
+      await d.daysPass(1);
+      await d.fiveMinutesPass();
+      await d.fiveMinutesPass();
+      const questions = await askedAbout(d, taskId);
+      expect(questions.length === 1, `The screen a chat put on your list ended at 11:30, and by 1 PM you were asked ${questions.length} times whether it took place, not once.`);
+      expect((await roundReads(d, w)).every((state) => state === 'unconfirmed'), 'The screen’s round reads as held before you said that it took place.');
+      await d.post('/api/tasks/work/answer', { taskId: w.job, itemId: questions[0].id, decision: 'approve' });
+      const step = (await threadOf(d, w.jobId)).steps.find((s) => s.taskId === taskId);
+      const ended = newYork(d.today(0), end);
+      expect(step && !step.open && Date.parse(step.completedAt ?? '') === Date.parse(ended), `After your yes, the screen is ${step?.open ? 'still open' : `done at ${step?.completedAt}, not at its end (${ended})`}.`);
+      expect((await roundReads(d, w)).every((state) => state === 'done' || state === 'capture'), 'After your yes, the screen’s round does not read as held.');
+      await d.fiveMinutesPass();
+      expect((await askedAbout(d, taskId)).length === 0 && await heldRecords(d, w) === 1, 'After your yes you were asked again, or the Jobs overview does not say once that the screen was held.');
     },
     async 'the pre-screen passes and nothing is saved: your yes marks it done at its end, and its round is confirmed'(d) {
       const w = await booking(d);

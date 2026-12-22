@@ -38,6 +38,9 @@ export function linkedJobs(notes: string | undefined): string[] {
     try { return decodeURIComponent(m[1]); } catch { return m[1]; }
   });
 }
+/** Whether a task's notes link to this job: its application, or its Interviews page by either of its names. */
+export const linksToJob = (notes: string | undefined, listingId: string | undefined, processKey: string): boolean =>
+  linkedJobs(notes).some((id) => (!!listingId && (id === listingId || id === `listing:${listingId}`)) || id === processKey);
 const DAY = 864e5;
 /** A finished task that only names the company counts when it was done while this job was live, a month's slack each side. */
 const NAME_SLACK = 30 * DAY;
@@ -89,7 +92,7 @@ export function relatedTasks(input: {
     const stored = made.get(task.id);
     if (stored) return stored;
     const links = linkedJobs(task.notesMarkdown);
-    if (links.some((id) => (listingId && (id === listingId || id === `listing:${listingId}`)) || id === processKey)) return 'link';
+    if (linksToJob(task.notesMarkdown, listingId, processKey)) return 'link';
     // A task that links to another posting is that posting's, even at the same company.
     if (links.length || !namesCompany(task.text, company)) return undefined;
     // An open task that names the company is about a job still going, not one that ended months ago.

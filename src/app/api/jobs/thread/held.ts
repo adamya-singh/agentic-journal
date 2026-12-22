@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { jobsDataDir } from '@/lib/backend-data';
-import { stepKindOf, storedSteps } from '@/lib/interviews/thread';
+import { isMeeting, saysMeeting, storedSteps } from '@/lib/interviews/thread';
 import type { JobApplicationRecord, Task } from '@/lib/types';
 import { readJobApplicationsStore } from '../application-store-utils';
 import { readExtras, saveJson, tryOverviewLockSync } from '../overview/store';
@@ -15,15 +15,20 @@ import { readThreads, threadsFilePath } from './store';
 
 type StepApplication = Pick<JobApplicationRecord, 'stepTasks' | 'assessmentTask' | 'interviewTask'>;
 
+type StepTask = Pick<Task, 'id' | 'text' | 'dueTimeStart' | 'dueTimeEnd'>;
+const storedStep = (application: StepApplication | undefined, taskId: string) => application && storedSteps(application).find((step) => step.taskId === taskId);
+
+/** Whether a step of a job is the meeting itself (isMeeting), as the application stores it or else from its words and times. */
+export const isMeetingStep = (application: StepApplication | undefined, task: StepTask): boolean => isMeeting(storedStep(application, task.id), task);
+
 /**
- * Whether a step is the meeting itself, so that finishing it means the round was held. Read from data, never from
- * its words: an interview step with a booked time, or one made as the meeting once its time was booked. A booking
- * step (made from an invite, no time) is not one: finishing it only means the time is booked.
+ * Whether a step's time is when it takes place, not a deadline: it is not over before then, and it ended when it was
+ * booked to when nobody says otherwise. A meeting a chat wrote down with only its start is one here too.
  */
-export function isMeetingStep(application: StepApplication | undefined, task: Pick<Task, 'id' | 'text' | 'dueTimeStart'>): boolean {
-  const stored = application ? storedSteps(application).find((step) => step.taskId === task.id) : undefined;
-  if ((stored?.kind ?? stepKindOf(task.text)) !== 'interview') return false;
-  return !!task.dueTimeStart || stored?.meeting === true;
+export function stepTakesPlace(application: StepApplication | undefined, task: StepTask): boolean {
+  if (isMeetingStep(application, task)) return true;
+  const stored = storedStep(application, task.id);
+  return stored?.kind !== 'assessment' && (!!task.dueTimeEnd || (!stored && !!task.dueTimeStart && saysMeeting(task.text)));
 }
 
 /**

@@ -104,7 +104,8 @@ export async function POST(request: NextRequest) {
       result = { ok: false, error: 'The Journal could not finish the step.', status: 500 };
     }
     if (!result.ok) {
-      if (!result.recorded && !record()) return gone();
+      if (!result.recorded && !record() && !result.done) return gone();
+      if (result.done) return NextResponse.json({ success: false, done: true, error: result.error }, { status: result.status });
       return NextResponse.json({ success: false, error: `The progress was recorded, but the step was not moved on. ${result.error}` }, { status: result.status === 500 ? 500 : 400 });
     }
     // Said again, or a new time for the next step: what was done is still worth its line, once.

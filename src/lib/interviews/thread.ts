@@ -57,12 +57,55 @@ export function stepIndex(
   return index;
 }
 
+/** What a task is told to be a meeting by. */
+const MEETING = String.raw`(?:interviews?|intro chat|chat|call|screen|screening|pre-?screen|round|onsite|on-site|meet|meeting)`;
+/** Something to do about an interview, before it or after it: preparing, a thank-you note, an email. */
+const AROUND = /\b(prep|prepar\w+|rehears\w+|mock|thank|thanks|debrief)\b/i;
+const ERRAND = new RegExp(String.raw`^\W*(?:send|e-?mail|write|draft|reply|respond|answer|ask|tell|follow[- ]?up(?!\s+${MEETING}\b)|submit|fill|update|upload|save|review|study|research(?!\s+(?:scientist|engineer|intern|fellow))|read|practi[cs]e|look up|find)\b`, 'i');
+/** Getting the meeting its time, not holding it. */
+const BOOKING = /^\W*(?:(?:re-?)?(?:schedule|scheduling|book|arrange|confirm|pick|choose|set up|move|propose)|booking (?:a|an|the|my|time|slot))\b/i;
+/** Phoning someone ("Call the leasing office"), where "Call with Priya" is the meeting. */
+const PHONING = /^\W*call\s+(?!with\b|w\/|at\b|from\b|[^\p{L}])/iu;
+/** Other things done about a meeting, or with what came of it. Words that are also companies ("Block phone screen") need a small word after them. */
+const HANDLING = /^\W*(?:(?:notes?|summari[sz]e|transcribe|cancel|decline|accept|request|remind|decide|put|add|give|buy|leave|drive|travel|commute|wait)|(?:block|check|log|make|plan|record|test)\s+(?:the|my|an?|for|if|whether|that|on|in|off|out|how|time|\d+))\b/i;
+/** "Interview questions", "call notes": the meeting only says which ones. */
+const ABOUT = new RegExp(String.raw`\b${MEETING}[\s-]+(?:notes?|questions?|practi[cs]e|follow[- ]?up|feedback|recap|summary|transcript|recording|availability|scheduling|slots?|invite|checklist|outfit)\b`, 'i');
+const words = (text: string) => text.replace(/^\s*\[[^\]]*\]\s*/, '');
+const aroundMeeting = (text: string) => AROUND.test(text) || ERRAND.test(words(text));
+
 /** What kind of step a task with no stored tie is, from its words. */
 export function stepKindOf(text: string): JobStepTask['kind'] {
   if (/\b(oa|assessment|take-?home|hackerrank|codesignal)\b/i.test(text)) return 'assessment';
-  if (/\b(interview|intro chat|chat|call|screen|round|onsite|on-site|meet)\b/i.test(text)) return 'interview';
+  if (aroundMeeting(text)) return 'other';
+  if (new RegExp(String.raw`\b${MEETING}\b`, 'i').test(text)) return 'interview';
   return 'other';
 }
+
+/**
+ * Whether a task's words say the meeting itself ("Attend the Lakeview Systems pre-screen", "Call with Priya Raman"), not
+ * booking it, preparing for it or something done after it. What stands in brackets is left out (a role can say anything),
+ * and the meeting is named before any "before", "after", "for" or "from": "Leave for the interview" is not one.
+ */
+export function saysMeeting(text: string): boolean {
+  if (stepKindOf(text) !== 'interview') return false;
+  const said = words(text).replace(/\([^)]*\)/g, ' ');
+  if (ABOUT.test(said) || said.split(/[:;–—]|\s-\s/).some((part) => [ERRAND, BOOKING, PHONING, HANDLING].some((not) => not.test(part)))) return false;
+  const [named] = said.split(/\b(?:before|after|for|from|about|during|until|regarding)\b/i);
+  return new RegExp(String.raw`\b${MEETING}\b`, 'i').test(named);
+}
+
+/** Whether a step that follows booking a time is the meeting: it is, unless its words say something to do about it. */
+export const meetsAfterBooking = (text: string): boolean => !aroundMeeting(text) && !BOOKING.test(words(text)) && stepKindOf(text) !== 'assessment';
+
+/**
+ * Whether a step is the meeting itself, so that he is asked about it once it passed, and finishing it means the round was
+ * held. One the application stores is when it is stored as an interview and has its booked time or was made as the
+ * meeting: a booking step (made from an invite, no time) is not. One it does not store (a chat wrote it down as a task
+ * linked to the job) is when its words say the meeting itself and it is booked from one time to another.
+ */
+export const isMeeting = (stored: JobStepTask | undefined, task: Pick<TaskLike, 'text' | 'dueTimeStart' | 'dueTimeEnd'>): boolean =>
+  stored ? stored.kind === 'interview' && (!!task.dueTimeStart || stored.meeting === true)
+    : !!task.dueTimeStart && !!task.dueTimeEnd && saysMeeting(task.text);
 
 // The thread's "## Progress" section is read as a task's is (lib/task-progress.ts, which writes it).
 export { parseProgress, type ThreadProgress };
@@ -271,12 +314,14 @@ function advanceView(
   const start = next?.dueTimeStart;
   const nextDueTime = start ? (next?.dueTimeEnd ? `${start}–${next.dueTimeEnd}` : start) : undefined;
   const nextDone = !!nextTaskId && steps.some((step) => step.taskId === nextTaskId && !step.open);
+  // Opened again by hand since, and perhaps finished again: that is not the move's to take back (tasks/steps/undo.ts).
+  const reopened = steps.some((step) => step.taskId === doneTaskId && step.completedAt !== doneAt);
   return {
     at, by, proof, doneTaskId, doneText, doneAt, ...(already ? { already } : {}),
     ...(nextTaskId ? { nextTaskId } : {}), ...(nextText ? { nextText } : {}),
     ...(nextDueDate ? { nextDueDate } : {}), ...(nextDueTime ? { nextDueTime } : {}),
     ...(follows?.kind === 'wait' ? { waitingOn: follows.on } : {}),
     ...(laterRound ? { laterRound } : {}),
-    undoable: (!!stored.receipt || !!nextTaskId || !!follows) && !nextDone,
+    undoable: (!!stored.receipt || !!nextTaskId || !!follows) && !nextDone && !reopened,
   };
 }

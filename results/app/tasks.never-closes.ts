@@ -35,5 +35,26 @@ export default {
       const { notesMarkdown: notes = '', ...was } = before!;
       expect(JSON.stringify(after) === JSON.stringify(was) && notesMarkdown.startsWith(notes), 'After Undo, the task is not open again as it was.');
     },
+    async 'finished as of yesterday with a next task: Undo gives back what you added to both since'(d) {
+      const { taskId } = await d.post('/api/tasks/add', { task: 'Send the lease form', listType: 'have-to-do', dueDate: d.today(), notesMarkdown: 'Form from the office.' });
+      await sky(d);   // today's list is written down, with the task as it is now
+      await d.daysPass(1);
+      await d.post('/api/tasks/update', { taskId, listType: 'have-to-do', dueDate: d.today(6), notesMarkdown: 'Form from the office.\n\nGate code 4411.' });
+      const before = await listed(d, taskId) as Record<string, unknown> & { notesMarkdown: string };
+      const evidence = 'Maple Court’s email “Lease form received”';
+      const { data } = await d.post('/api/tasks/progress', {
+        taskId, did: 'The office confirmed the lease form.', stepDone: { at: new Date(Date.parse(`${d.today(-1)}T23:00:00Z`)).toISOString(), proof: evidence },
+        nextStep: { text: 'Walk through the apartment', dueDate: d.today(3) },
+      });
+      const next = data.advanced.nextTaskId as string;
+      await d.post('/api/tasks/add', { task: 'Bring the old keys', listType: 'have-to-do', parentTaskId: next });
+      const undone = (await d.post('/api/tasks/steps/undo', { taskId })).data as { kept?: string };
+      const { notesMarkdown = '', ...after } = await listed(d, taskId) as typeof before | undefined ?? {} as Partial<typeof before>;
+      const { notesMarkdown: notes, ...was } = before;
+      expect(JSON.stringify(after) === JSON.stringify(was) && notesMarkdown.startsWith(notes),
+        `After Undo, the task is not as it was just before OpenClaw finished it: it reads ${JSON.stringify({ ...after, notesMarkdown })}.`);
+      expect(await listed(d, next), 'Undo took away the next task with the subtask you had added to it.');
+      expect(/Walk through the apartment.*stays/.test(undone.kept ?? ''), 'Undo left the next task you had changed and did not say so.');
+    },
   },
 } satisfies AppCheck;

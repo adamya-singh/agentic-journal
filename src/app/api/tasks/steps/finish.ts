@@ -1,14 +1,15 @@
+import { createHash, randomUUID } from 'crypto';
 import type { ListType, Task } from '@/lib/types';
 import { parseProgress, PROGRESS_LINE_MAX } from '@/lib/task-progress';
-import { waitParty } from '@/lib/task-work';
+import { waitParty, type TaskWork } from '@/lib/task-work';
 import { openTaskRefs } from '../brief/build';
 import { applyDoneAt, type DoneReceipt } from '../done-at/apply';
 import { handleDueDateSetup } from '../due-date-utils';
-import { refreshActiveDailySnapshots } from '../current/current-store-utils';
+import { refreshActiveDailySnapshots, removeTaskIdsFromCurrent } from '../current/current-store-utils';
 import { readCompletedTaskIndex, readGeneralTasks, writeGeneralTasks } from '../today/today-store-utils';
 import type { OpenSubtask } from '../today/completion-utils';
 import { readTaskProgress, recordTaskProgress } from '../progress/record';
-import { confineWait, endWait, setWait, settleStepQuestions, waitNow, waitProblem, type WaitKept } from '../work/actions';
+import { confineWait, endWait, setWait, settleStepQuestions, waitNow, waitProblem, waitRefusal, workKept, type WaitKept, type WaitRefusal } from '../work/actions';
 import { dayAndTime, newYorkInstant, sameWhen, stepEndedAt, whenProblem, type StepWhen } from './time';
 
 // Finishing one thing sets up what follows. A step is an ordinary task: it is completed at the time it ended, with
@@ -43,6 +44,8 @@ export interface StepMove {
   nextDueDate?: string;
   /** Whether the move made the next task, or found it standing already. Undo removes only one it made; absent is made. */
   nextMade?: boolean;
+  /** The next task as the move made it (madeAs): once it reads otherwise, Undo leaves it. */
+  made?: string;
   next?: StepNext;
   /** Reopens the finished step. Absent when it was already done before the move (by hand), or stays open and waits. */
   receipt?: DoneReceipt;
@@ -51,9 +54,10 @@ export interface StepMove {
   /**
    * What stood before and the move replaced, for Undo to put back: the wait, and the Progress lines. `after` is the
    * lines as the move left them: one that has changed since is left alone. An employer who wrote has ended the wait,
-   * whatever becomes of the move, so an email's move keeps none.
+   * whatever becomes of the move, so an email's move keeps none. `work`: OpenClaw's work record of a task that was
+   * completed, which is forgotten soon after its task is closed.
    */
-  stood?: { wait?: WaitKept; progress: ProgressFacts; after: ProgressFacts };
+  stood?: { wait?: WaitKept; progress: ProgressFacts; after: ProgressFacts; work?: TaskWork };
 }
 
 export type StepTask = Pick<Task, 'id' | 'text' | 'dueTimeStart'> & { listType: ListType };
@@ -76,8 +80,8 @@ export interface StepOwner {
   stepFinished?(step: StepTask, completedAt: string): void;
   /** An open task that already is the next step, by its id. */
   findNext(next: DatedStep, done: StepTask): string | undefined;
-  /** Makes the task that follows `done` and returns its id. */
-  makeNext(next: DatedStep, done: StepTask): string;
+  /** Makes the task that follows `done`, under this id. When it throws, its own records are as they were before. */
+  makeNext(next: DatedStep, done: StepTask, id: string): void;
   /** The step the last move led to gets another day or time. */
   moveNext(taskId: string, when: StepWhen): { ok: true } | { ok: false; error: string; status: number };
   keepMove(move: StepMove): void;
@@ -110,11 +114,13 @@ export type FinishResult =
     waitingOn?: string;
     /** The step is still open and shows as waiting. */
     stillOpen?: true;
+    /** One sentence for Adamya: the wait his yes asked for could not be kept, and why. The step is done all the same. */
+    waitDropped?: string;
     /** The Progress as it reads now, when the move wrote to it. */
     progress?: { listType: ListType; notesMarkdown: string };
   }
-  /** `recorded`: what was said is in the Progress all the same. */
-  | { ok: false; error: string; status: number; openSubtasks?: OpenSubtask[]; recorded?: true };
+  /** `recorded`: what was said is in the Progress all the same. `done`: the step is done, and only what follows it failed. */
+  | { ok: false; error: string; status: number; openSubtasks?: OpenSubtask[]; recorded?: true; done?: true };
 
 const NEXT_SHAPE = '"nextStep": { "text": "<the next step, in a few words>", "dueDate": "YYYY-MM-DD", "dueTimeStart": "HH:MM", "dueTimeEnd": "HH:MM" } (New York time; the times are optional)';
 
@@ -133,6 +139,19 @@ const DID: Record<StepBy, (step: string, evidence: string) => string> = {
   email: (step, evidence) => `${step} is done, by the employer’s email: ${evidence}`,
   adamya: (step) => `Adamya confirmed: ${step} is done`,
 };
+
+/** Why the wait in his yes is not kept, in words for him. */
+const DROPPED: Record<WaitRefusal, string> = {
+  his: 'what is left is his own to do',
+  off: 'you took this back from OpenClaw',
+  closed: 'OpenClaw no longer works on this',
+};
+
+/** A task as it reads, for telling whether anyone changed it since a move made it. */
+export const madeAs = (task: Task): string => createHash('sha1').update(JSON.stringify([
+  task.text, (task.notesMarkdown ?? '').trim(), task.dueDate ?? '', task.dueTimeStart ?? '', task.dueTimeEnd ?? '',
+  task.projects ?? [], task.parentTaskId ?? '', task.isDaily === true,
+])).digest('hex').slice(0, 16);
 
 /** A dated step as the Next line of a Progress says it. */
 export const nextLine = (next: { text: string } & StepWhen) => clip(`${next.text.trim()}, ${dayAndTime(next)}`, PROGRESS_LINE_MAX);
@@ -183,12 +202,33 @@ function nextProblem(owner: StepOwner, taskId: string, next: StepNext): FinishRe
 
 const factsOf = ({ next, waitingOn }: ProgressFacts): ProgressFacts => ({ ...(next ? { next } : {}), ...(waitingOn ? { waitingOn } : {}) });
 
+/** Takes away what a next step left when making it failed half way, so saying it again does not make a second one. */
+function dropHalfMade(id: string): void {
+  try {
+    const half = openStep(id);
+    if (!half) return;
+    // Off the list first: what failed may be the very thing its other traces are kept in.
+    const data = readGeneralTasks(half.listType);
+    data.tasks = data.tasks.filter((task) => task.id !== id);
+    writeGeneralTasks(data, half.listType);
+    removeTaskIdsFromCurrent(half.listType, [id]);
+    if (half.task.dueDate) handleDueDateSetup(half.task.dueDate, half.listType, { id, text: half.task.text }, half.task);
+    refreshActiveDailySnapshots();
+  } catch (error) {
+    console.error('Task steps: a next step that was only half made could not be removed:', error);
+  }
+}
+
 /** Finishes a step and sets what follows. Saying the same thing twice changes nothing. */
 export function finishStep(owner: StepOwner, input: FinishInput, now = new Date(), opts: FinishOptions = {}): FinishResult {
   const { taskId } = input;
-  const next: StepNext | undefined = input.next?.kind === 'wait' ? { kind: 'wait', on: waitParty(input.next.on) } : input.next;
+  const sent: StepNext | undefined = input.next?.kind === 'wait' ? { kind: 'wait', on: waitParty(input.next.on) } : input.next;
   const evidence = input.evidence.trim();
   if (!evidence) return fail('Say what shows it is finished ("proof"): a confirmation email’s subject, a confirmation page, the file. Without that it stays open.');
+  // His yes finishes the step whatever becomes of the wait that was proposed with it.
+  const refusal = input.by === 'adamya' && sent?.kind === 'wait' && sent.on ? waitRefusal(owner.workId, sent.on) : null;
+  const waitDropped = refusal && sent?.kind === 'wait' ? `The wait on ${sent.on} is not kept: ${DROPPED[refusal]}` : undefined;
+  const next = waitDropped ? undefined : sent;
   if (next) {
     const wrong = nextProblem(owner, taskId, next);
     if (wrong) return wrong;
@@ -202,7 +242,9 @@ export function finishStep(owner: StepOwner, input: FinishInput, now = new Date(
     const list = openTaskRefs().filter((ref) => ids.has(ref.task.id)).map((ref) => `${ref.task.id} (${clip(ref.task.text, 60)})`).join('; ') || 'none';
     return fail(`${taskId} is not a step of ${of}. Name the finished step by its task id. Open steps of ${of}: ${list}.`, 404);
   }
-  const last = owner.lastMove;
+  // Reopened by hand since, and perhaps finished again: the last move's receipt is of a completion that is gone.
+  const last: StepMove | undefined = owner.lastMove?.doneTaskId === taskId && owner.lastMove.receipt && owner.lastMove.receipt.completedAt !== finished?.completedAt
+    ? { ...owner.lastMove, receipt: undefined, already: true } : owner.lastMove;
   const staysOpen = owner.waitsOpen && next?.kind === 'wait';
   const sofar = (move: StepMove) => ({
     ok: true as const, doneTaskId: move.doneTaskId, ...(move.nextTaskId ? { nextTaskId: move.nextTaskId } : {}), ...(move.receipt ? { receipt: move.receipt } : {}),
@@ -239,10 +281,13 @@ export function finishStep(owner: StepOwner, input: FinishInput, now = new Date(
   // A task's Progress is in its own notes, and can only be written while it is open; a job's outlives its steps.
   const ownNotes = workId === taskId;
   const wait = waitNow(workId), progress = factsOf(readTaskProgress(workId));
+  const work = ownNotes ? workKept(workId, input.by === 'email') : undefined;
   const write = () => {
     const did = opts.said?.did ?? (ownNotes ? undefined : DID[input.by](`“${clip(task.text, 120)}”`, clip(evidence, 300)));
+    // Sent again after what follows could not be set: its line is there already.
+    const there = !!goesOn && !goesOn.next && did !== undefined && readTaskProgress(workId).log.at(-1)?.endsWith(did);
     return did === undefined ? null : recordTaskProgress(workId, {
-      did,
+      ...(there ? {} : { did }),
       next: next?.kind === 'step' ? nextLine(next) : opts.said?.next ?? '',
       waitingOn: (next?.kind === 'wait' ? next.on : ownNotes ? '' : waitNow(workId).waiting?.on) ?? '',
     });
@@ -252,9 +297,11 @@ export function finishStep(owner: StepOwner, input: FinishInput, now = new Date(
   let receipt: DoneReceipt | undefined;
   let doneAt = finished?.completedAt ?? now.toISOString();
   let written = ownNotes ? write() : null;
-  if (staysOpen) doneAt = stepEndedAt(task, input.at, now).toISOString();
+  // Without a time said, a meeting ended when it was booked to; what only had a deadline is finished now.
+  const ended = stepEndedAt(owner.takesPlace(task) ? task : {}, input.at, now);
+  if (staysOpen) doneAt = ended.toISOString();
   else if (open) {
-    const result = applyDoneAt({ taskId, listType: open.listType, completedAt: stepEndedAt(open.task, input.at, now), rangeStart: input.from ? new Date(input.from) : null });
+    const result = applyDoneAt({ taskId, listType: open.listType, completedAt: ended, rangeStart: input.from ? new Date(input.from) : null });
     if (result.status !== 'done') {
       const refused = result.status === 'blocked'
         ? fail('It has open subtasks: finish or remove them first, then send this again.', 409, result.openSubtasks)
@@ -268,33 +315,59 @@ export function finishStep(owner: StepOwner, input: FinishInput, now = new Date(
     owner.stepFinished?.(done, doneAt);
   }
 
-  // 2. What follows: a real task, unless one already is it; a wait on the work record; or nothing any more.
-  let nextTaskId: string | undefined;
-  let nextMade = false;
-  if (next?.kind === 'step') {
-    nextTaskId = owner.findNext(next, done);
-    if (!nextTaskId) { nextTaskId = owner.makeNext(next, done); nextMade = true; }
-    // The wait this very step led to is over now that a date came of it, and so is one its employer just wrote about.
-    if (input.by === 'email' || (goesOn?.next?.kind === 'wait' && goesOn.next.on === wait.waiting?.on)) endWait(workId, 'the next step has its date', now);
-    else confineWait(workId, taskId);
-  } else if (next?.kind === 'wait') setWait(workId, next.on, now, owner.waitsOpen);
-  else if (next?.kind === 'nothing') endWait(workId, 'nothing follows the step', now);
-  if (!ownNotes) written = write();
-
-  // 3. What is kept of the move, so it can be shown and taken back. A step he finished himself stays done when
-  // OpenClaw's word on what follows it is taken back.
+  // 2. The move, kept before what follows is set: when that fails he still has the Undo, and the same call sent again
+  // finds the step finished and sets only what is missing. (Taking the completion back here instead would be more
+  // writes, just when one has failed.) A step he finished himself stays done when OpenClaw's word on what follows it
+  // is taken back.
   const already = !open && (last?.doneTaskId !== taskId || last.already || (last.by === 'adamya' && input.by !== 'adamya'));
-  owner.keepMove({
-    at: now.toISOString(), by: input.by, proof: clip(evidence, 300), doneTaskId: taskId, doneText: task.text, doneAt,
-    ...(nextTaskId && next?.kind === 'step' ? { nextTaskId, nextText: next.text.trim(), nextDueDate: next.dueDate, nextMade } : {}),
-    ...(next ? { next } : {}),
-    ...(already ? { already } : receipt ? { receipt } : last?.doneTaskId === taskId && last.receipt ? { receipt: last.receipt } : {}),
+  const kept = goesOn?.stood;
+  const move = (follows: Partial<StepMove> = {}): StepMove => ({
+    at: now.toISOString(), by: input.by, proof: clip(evidence, 300), doneTaskId: taskId, doneText: task.text, doneAt, ...follows,
+    ...(already ? { already } : receipt ? { receipt } : goesOn?.receipt ? { receipt: goesOn.receipt } : {}),
     stood: {
-      ...(input.by === 'email' ? {} : { wait: goesOn?.stood?.wait ?? wait }),
-      progress: input.by === 'email' ? factsOf({ next: progress.next }) : goesOn?.stood?.progress ?? progress,
+      ...(input.by === 'email' ? {} : { wait: kept?.wait ?? wait }),
+      progress: input.by === 'email' ? factsOf({ next: progress.next }) : kept?.progress ?? progress,
       after: written ? factsOf(parseProgress(written.notesMarkdown)) : progress,
+      ...(goesOn ? kept?.work && { work: kept.work } : work && !staysOpen && { work }),
     },
   });
+  if (receipt && next) owner.keepMove(move());
+
+  // 3. What follows: a real task, unless one already is it; a wait on the work record; or nothing any more.
+  let nextTaskId: string | undefined;
+  try {
+    let made: Pick<StepMove, 'nextMade' | 'made'> = { nextMade: false };
+    if (next?.kind === 'step') {
+      // The task this step already led to, when the step was reopened by hand and is finished again.
+      const own = last?.doneTaskId === taskId && last.nextTaskId ? openStep(last.nextTaskId) : null;
+      if (own && sameWhen({ dueDate: own.task.dueDate ?? '', dueTimeStart: own.task.dueTimeStart }, next)) {
+        nextTaskId = own.task.id;
+        made = { nextMade: last?.nextMade, made: last?.made };
+      } else nextTaskId = owner.findNext(next, done);
+      if (!nextTaskId) {
+        const id = randomUUID();
+        try {
+          owner.makeNext(next, done, id);
+        } catch (error) {
+          dropHalfMade(id);
+          throw error;
+        }
+        nextTaskId = id;
+        const task = openStep(id)?.task;
+        made = { nextMade: true, ...(task ? { made: madeAs(task) } : {}) };
+      }
+      // The wait this very step led to is over now that a date came of it, and so is one its employer just wrote about.
+      if (input.by === 'email' || (goesOn?.next?.kind === 'wait' && goesOn.next.on === wait.waiting?.on)) endWait(workId, 'the next step has its date', now);
+      else confineWait(workId, taskId);
+    } else if (next?.kind === 'wait') setWait(workId, next.on, now, owner.waitsOpen);
+    else if (next?.kind === 'nothing') endWait(workId, 'nothing follows the step', now);
+    if (!ownNotes) written = write();
+    owner.keepMove(move({ ...(nextTaskId && next?.kind === 'step' ? { nextTaskId, nextText: next.text.trim(), nextDueDate: next.dueDate, ...made } : {}), ...(next ? { next } : {}) }));
+  } catch (error) {
+    if (staysOpen) throw error;
+    console.error('Task steps: the step is done, but what follows it could not be set:', error);
+    return { ...fail(`“${clip(task.text, 80)}” is done, but what follows it could not be set. Try the same again: only that is left to do.`, 500), done: true, ...(written ? { recorded: true as const } : {}) };
+  }
 
   // 4. A "did it take place?" question about the finished step is answered by the move.
   try {
@@ -305,6 +378,6 @@ export function finishStep(owner: StepOwner, input: FinishInput, now = new Date(
   return {
     ok: true, doneTaskId: taskId, ...(nextTaskId ? { nextTaskId } : {}), ...(receipt ? { receipt } : {}),
     ...(next?.kind === 'wait' ? { waitingOn: next.on } : {}), ...(staysOpen ? { stillOpen: true as const } : {}),
-    ...(written ? { progress: written } : {}),
+    ...(waitDropped ? { waitDropped } : {}), ...(written ? { progress: written } : {}),
   };
 }

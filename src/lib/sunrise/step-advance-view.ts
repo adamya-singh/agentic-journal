@@ -62,6 +62,9 @@ export function formMoved(listingId: string | null, move: ThreadAdvance & { stil
   };
 }
 
+/** What the page adds once a move is taken back whose next step was left standing (`data.kept` of its route). */
+export const keptWords = (json: { data?: { kept?: string | null } | null } | null | undefined): string => (json?.data?.kept ? `. ${json.data.kept}.` : '');
+
 /** The route that takes a move back, and what the page says once it has. */
 export const undoOfMove = (moved: FormMoved): { url: string; body: unknown; said: string } => ({
   ...(moved.listingId
@@ -143,14 +146,14 @@ export interface StepUndo {
  */
 export function stepUndoOf(
   workId: string,
-  data: { receipt?: { taskId: string } | null; advanced?: { doneTaskId: string; nextTaskId: string | null } | null } | null | undefined,
+  data: { receipt?: { taskId: string } | null; advanced?: { doneTaskId: string; nextTaskId: string | null; waitDropped?: string } | null } | null | undefined,
   /** The next step the question named (item.step.next.text), for the words. */
   nextText?: string,
 ): StepUndo | null {
   const listingId = workId.startsWith('job-') && workId.length > 4 ? workId.slice(4) : null;
   if (data?.advanced && listingId) {
     const next = data.advanced.nextTaskId && nextText ? ` Next: ${stepName(nextText).replace(/[.…]+$/, '')}.` : '';
-    return { url: '/api/jobs/thread/advance/undo', body: { listingId }, doneTaskId: data.advanced.doneTaskId, said: `Done: the step.${next}` };
+    return { url: '/api/jobs/thread/advance/undo', body: { listingId }, doneTaskId: data.advanced.doneTaskId, said: `Done: the step.${next}${data.advanced.waitDropped ? ` ${data.advanced.waitDropped}.` : ''}` };
   }
   if (data?.receipt) return { url: '/api/tasks/done-at/undo', body: data.receipt, doneTaskId: data.receipt.taskId, said: 'Done: the step.' };
   return null;

@@ -33,7 +33,7 @@ export async function POST(request: NextRequest) {
     const record = readTaskWorkFile().records[taskId];
     const item = record?.items.find((one) => one.id === parsed.data.itemId);
     let receipt: DoneReceipt | undefined;
-    let advanced: { doneTaskId: string; nextTaskId: string | null } | undefined;
+    let advanced: { doneTaskId: string; nextTaskId: string | null; waitDropped?: string } | undefined;
     const listingId = listingIdOf(taskId);
     // The wait was set when he was asked: his yes keeps the one that stands now, and none if it has ended since.
     const follows = item?.step?.next ?? (item?.step?.waitingOn && record?.waiting ? { kind: 'wait' as const, on: record.waiting.on } : undefined);
@@ -48,7 +48,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ success: false, error: result.error, ...(result.openSubtasks ? { openSubtasks: result.openSubtasks } : {}) }, { status: result.status });
       }
       receipt = result.receipt;
-      advanced = { doneTaskId: result.doneTaskId, nextTaskId: result.nextTaskId ?? null };
+      advanced = { doneTaskId: result.doneTaskId, nextTaskId: result.nextTaskId ?? null, ...(result.waitDropped ? { waitDropped: result.waitDropped } : {}) };
     }
     const data = { ...answerTaskWork(parsed.data), ...(receipt ? { receipt } : {}), ...(advanced ? { advanced } : {}) };
     // His last answer sent the task back to the worker: wake it now. Never throws.

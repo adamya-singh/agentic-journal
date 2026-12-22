@@ -3,7 +3,9 @@ import { listingIdOf, type JobNextStep } from '@/lib/interviews/thread';
 import { readExtras, saveJson, tryOverviewLockSync } from '../overview/store';
 import { openTaskRefs } from '../../tasks/brief/build';
 import { proposeStepDone } from '../../tasks/work/actions';
-import { bookedTime, dayAndTime, stepEndedAt } from '../../tasks/steps/time';
+import { bookedTime, dayAndTime, stepEndedAt, whenProblem } from '../../tasks/steps/time';
+import { readJobApplicationsStore } from '../application-store-utils';
+import { stepTakesPlace } from './held';
 import { readThreads } from './store';
 
 // A step's times and its open task are the same for every kind of step (tasks/steps); the job code takes them from here.
@@ -34,7 +36,11 @@ export function proposeHappened(
     const list = open.map((one) => `${one.task.id} (${clip(one.task.text, 60)})`).join('; ') || 'none';
     return { ok: false, error: `Say which open step took place: "happened": { "taskId": "<step task id>", "at": "<ISO time it ended>" }. Open steps of this job: ${list}.` };
   }
-  const endedAt = stepEndedAt(ref.task, input.happened.at, now);
+  const wrong = input.next && whenProblem(input.next);
+  if (wrong) return { ok: false, error: `"nextStep" is not right: ${wrong}` };
+  // As the move his yes makes records it: a deadline is not when a thing was done.
+  const takesPlace = stepTakesPlace(readJobApplicationsStore().applications[listingId!], ref.task);
+  const endedAt = stepEndedAt(takesPlace ? ref.task : {}, input.happened.at, now);
   // The next step named with it is made by the same yes, so the question says what it will be.
   const next = input.next ? ` Next: ${clip(input.next.text, 90)}, ${dayAndTime(input.next)}.` : '';
   const text = `${clip(ref.task.text, 90)} took place: ${said(endedAt)}.${next}`;

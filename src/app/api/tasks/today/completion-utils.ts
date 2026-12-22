@@ -154,7 +154,12 @@ export function completeTaskForDate(
     null;
   const taskFromGeneral = generalData.tasks.find((task) => task.id === taskId) ?? null;
   const taskFromLegacyDaily = findLegacyDailyTaskById(date, listType, taskId);
-  const taskToComplete = taskFromToday ?? taskFromGeneral ?? taskFromLegacyDaily;
+  // A past day's list is a copy from that day: an open task is completed as it is now, or its notes and date since then
+  // would be lost with it. The day's copy decides for a daily task, and for one that was daily on that day: ticking
+  // that day's occurrence must not take the task off the list.
+  const taskToComplete = taskFromGeneral && !taskFromGeneral.isDaily && !taskFromToday?.isDaily
+    ? taskFromGeneral
+    : taskFromToday ?? taskFromGeneral ?? taskFromLegacyDaily;
 
   if (!taskToComplete) {
     return { status: 'not-found' };

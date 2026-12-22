@@ -24,6 +24,7 @@ import { readCompletedTaskIndex } from '../today/today-store-utils';
 import { readTaskWorkFile } from '../work/store';
 import { readMoves } from '../steps/store';
 import type { StepMove } from '../steps/finish';
+import { moveStands } from '../steps/undo';
 
 export type { SunriseData };
 
@@ -77,7 +78,7 @@ export function loadSunrise(now = new Date()): SunriseData {
     const waitingOn = next?.kind === 'wait' ? next.on : undefined;
     const stillOpen = !listingId && !!waitingOn;
     // Taken back or carried on another way since: there is nothing left to undo.
-    if (stillOpen ? waits[last.doneTaskId]?.waiting?.on !== waitingOn : !finished[last.doneTaskId]) return;
+    if (stillOpen ? waits[last.doneTaskId]?.waiting?.on !== waitingOn : !moveStands(last, finished)) return;
     if (nextTaskId && finished[nextTaskId]) return;
     const start = next?.kind === 'step' ? next.dueTimeStart : undefined;
     const move = {

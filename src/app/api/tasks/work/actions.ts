@@ -745,11 +745,22 @@ export function waitNow(recordId: string): WaitKept {
   return { status: record?.status ?? 'none', ...(record?.waiting ? { waiting: record.waiting } : {}) };
 }
 
-/** Why a record cannot keep this wait, in words OpenClaw can act on; null when it can. */
+/** Why a record cannot keep a wait: it is on Adamya, he said hands off, or there is no open work to keep it on. */
+export type WaitRefusal = 'his' | 'off' | 'closed';
+const WAIT_REFUSED: Record<WaitRefusal, string> = {
+  his: '"waitingOn" is only for someone outside. What waits on Adamya himself goes in "next".',
+  off: 'Adamya took this back from OpenClaw ("hands off"), so no wait is kept on it. Send it again without "waitingOn".',
+  closed: 'There is no open work left to keep that wait on. Send it again without "waitingOn".',
+};
+export function waitRefusal(recordId: string, on: string): WaitRefusal | null {
+  if (waitsOnAdamya(on)) return 'his';
+  if (waitNow(recordId).status === 'off') return 'off';
+  return workTask(recordId) ? null : 'closed';
+}
+/** The same in words OpenClaw can act on; null when the wait can be kept. */
 export function waitProblem(recordId: string, on: string): string | null {
-  if (waitsOnAdamya(on)) return '"waitingOn" is only for someone outside. What waits on Adamya himself goes in "next".';
-  if (waitNow(recordId).status === 'off') return 'Adamya took this back from OpenClaw ("hands off"), so no wait is kept on it. Send it again without "waitingOn".';
-  return workTask(recordId) ? null : 'There is no open work left to keep that wait on. Send it again without "waitingOn".';
+  const refusal = waitRefusal(recordId, on);
+  return refusal && WAIT_REFUSED[refusal];
 }
 
 /** What follows a finished step is a wait: the reply is looked for, as with a chat's "Waiting on". */
@@ -832,6 +843,28 @@ export function putWaitBack(recordId: string, was: WaitKept, set: string | undef
         setTaskWorkStatus(record, was.status === 'queued' ? 'queued' : 'resting', 'a move was taken back', now);
       }
     } else return;
+    record.updatedAt = now.toISOString();
+  });
+}
+
+/**
+ * OpenClaw's record of a task about to be completed, for its Undo: the reconcile forgets a record once its task is
+ * closed. `answered`: the employer's email ends the wait, so a record that only waits is not kept.
+ */
+export function workKept(recordId: string, answered: boolean): TaskWork | undefined {
+  const record = readTaskWorkFile().records[recordId];
+  return record && !(answered && record.status === 'waiting') ? structuredClone(record) : undefined;
+}
+
+/** Undo: the record of a reopened task stands again (hands off, a draft to approve), unless it has one now. */
+export function putWorkBack(recordId: string, was: TaskWork, now: Date): void {
+  mutateTaskWork((data) => {
+    if (data.records[recordId]) return;
+    const record = data.records[recordId] = structuredClone(was);
+    // The run that was on it is over: it may not report any more, so its lease does not come back.
+    delete record.lease;
+    if (record.attempted) askWhetherSent(record, now, { keepStatus: record.status === 'off' });
+    else if (record.status === 'working') setTaskWorkStatus(record, 'queued', 'a move was taken back', now);
     record.updatedAt = now.toISOString();
   });
 }

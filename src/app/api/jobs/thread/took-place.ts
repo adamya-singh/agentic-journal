@@ -1,4 +1,4 @@
-import { jobThreadId } from '@/lib/interviews/thread';
+import { jobThreadId, storedSteps } from '@/lib/interviews/thread';
 import { writtenAfter } from '@/lib/interviews/round-state';
 import { readInterviews } from '@/lib/interviews/store';
 import type { NoteKind } from '@/lib/interviews/types';
@@ -71,15 +71,25 @@ export function askTookPlace(listingId: string, task: Task, now = new Date()): A
   return proposeStepDone(threadId, { taskId: task.id, text, completedAt: end, booked: end }, now, true) ? 'asked' : 'not asked';
 }
 
-/** The open meeting steps of jobs, with the job each is a step of. */
+/**
+ * The open meeting steps of jobs, with the job each is a step of. A meeting can be written down twice, by an email and by
+ * a chat: the one the application stores stands for both, and the other is not asked about, also once that one is done.
+ */
 function openMeetings(): { listingId: string; task: Task }[] {
+  // Reading the jobs brings the steps their threads keep up to date: a chat's task joins by the link in its notes.
+  liveJobRefs();
   const open = new Map(openTaskRefs().map((ref) => [ref.task.id, ref.task]));
+  const done = readCompletedTaskIndex().tasks;
   const { applications } = readJobApplicationsStore();
-  return [...jobsOfSteps(applications)].flatMap(([taskId, listingIds]) => {
-    const task = open.get(taskId);
+  const meetings = [...jobsOfSteps(applications)].flatMap(([taskId, listingIds]) => {
+    const task = open.get(taskId) ?? done[taskId];
     if (!task || !listingIds.some((id) => isMeetingStep(applications[id], task))) return [];
-    return [{ listingId: adoptedListingOf(taskId) ?? listingIds[0], task }];
+    const listingId = adoptedListingOf(taskId) ?? listingIds[0];
+    const stored = listingIds.some((id) => applications[id] && storedSteps(applications[id]).some((step) => step.taskId === taskId));
+    return [{ listingId, task, stored, when: `${listingId} ${task.dueDate} ${task.dueTimeStart}` }];
   });
+  return meetings.filter((one, i) => open.has(one.task.id)
+    && (one.stored || !meetings.some((other, j) => j !== i && other.when === one.when && (other.stored || !open.has(other.task.id) || j < i))));
 }
 
 /** A job's meeting steps that began and are still open, the latest last. */

@@ -18,6 +18,7 @@ export interface ThreadAdvanceRecord extends Omit<ThreadAdvance, 'undoable' | 'n
   next?: JobNextStep;
   follows?: ThreadFollows;
   nextMade?: boolean;
+  made?: string;
   stood?: StepMove['stood'];
   /** Reopens the finished step. Absent when it was already done before the move (by hand). */
   receipt?: DoneReceipt;

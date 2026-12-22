@@ -1,16 +1,16 @@
-import { randomUUID } from 'crypto';
 import type { JobApplicationRecord, JobStepTask, ListType, Task } from '@/lib/types';
-import { jobThreadId, stepKindOf, storedSteps, type JobNextStep } from '@/lib/interviews/thread';
+import { jobThreadId, meetsAfterBooking, saysMeeting, stepKindOf, storedSteps, type JobNextStep } from '@/lib/interviews/thread';
 import { mergeNotes } from '../assessment-task-utils';
 import { buildInterviewNotes, joinThread, stepRoundOf, type InterviewListing } from '../interview-task-utils';
 import { readGeneralTasks, writeGeneralTasks } from '../../tasks/today/today-store-utils';
 import { handleDueDateSetup } from '../../tasks/due-date-utils';
 import { addTaskToCurrent, ensureCurrentSystemThroughToday, refreshActiveDailySnapshots } from '../../tasks/current/current-store-utils';
 import { openTaskRefs } from '../../tasks/brief/build';
-import { openStep, setTaskWhen, type StepMove, type StepNext, type StepOwner } from '../../tasks/steps/finish';
+import { madeAs, openStep, setTaskWhen, type StepMove, type StepNext, type StepOwner } from '../../tasks/steps/finish';
 import { newYorkInstant, sameWhen, whenProblem, type StepWhen } from '../../tasks/steps/time';
 import type { AdvanceInput } from './advance';
 import { isMeetingStep, recordInterviewCompleted, recordInterviewScheduled } from './happened';
+import { stepTakesPlace } from './held';
 import { mutateThreads, readThreads, type ThreadAdvanceRecord, type ThreadFollows } from './store';
 
 // A job as what a step belongs to (tasks/steps/finish.ts): which tasks are its steps, how its next one is made and
@@ -41,7 +41,7 @@ export function jobOwner(application: JobApplicationRecord, listing: InterviewLi
     workId: workRecordId(listingId, input.done.taskId),
     // The job's own record says what it waits on, so its finished step is done all the same.
     waitsOpen: false,
-    takesPlace: (step) => isMeetingStep(application, step),
+    takesPlace: (step) => stepTakesPlace(application, step),
     ...(last ? { lastMove: asMove(last) } : {}),
     stepFinished(step, completedAt) {
       // Only the meeting itself being over is the round held.
@@ -49,13 +49,17 @@ export function jobOwner(application: JobApplicationRecord, listing: InterviewLi
     },
     findNext: (next, done) => openTaskRefs().find((ref) => ids.has(ref.task.id) && ref.task.id !== done.id
       && sameWhen({ dueDate: ref.task.dueDate ?? '', dueTimeStart: ref.task.dueTimeStart }, next))?.task.id,
-    makeNext(next, done) {
+    makeNext(next, done, id) {
       const tieOfDone = storedSteps(application).find((step) => step.taskId === done.id);
       const doneKind = tieOfDone?.kind ?? stepKindOf(done.text);
-      const kind: JobStepTask['kind'] = datedStep(input.next)?.kind ?? (doneKind === 'interview' ? 'interview' : 'other');
+      // What follows booking a time is the meeting, unless it is something to do about it. After anything else only
+      // words that say the meeting itself make it one: a thank-you note after the interview is no interview.
+      const booking = doneKind === 'interview' && !done.dueTimeStart && !tieOfDone?.meeting;
+      const kind: JobStepTask['kind'] = datedStep(input.next)?.kind
+        ?? ((booking ? meetsAfterBooking(next.text) : saysMeeting(next.text)) ? 'interview' : 'other');
       // A booking step's meeting is the same round: it keeps the invite that ties the booking step there. A later
       // round's meeting is tied to the email of that round; any other next step to none.
-      const sameRound = !laterRound && doneKind === 'interview' && kind === 'interview' && !isMeetingStep(application, done);
+      const sameRound = !laterRound && booking && kind === 'interview';
       const tie = laterRound
         ? laterRound.gmailMessageId
         : sameRound
@@ -63,11 +67,22 @@ export function jobOwner(application: JobApplicationRecord, listing: InterviewLi
             ?? (application.interviewTask?.taskId === done.id ? application.interviewTask.gmailMessageId : undefined)
             ?? input.done.gmailMessageId
           : undefined;
-      const made = makeNextStep(application, listing, { ...next, kind }, tie, now);
-      scheduledMilestoneId = made.scheduledMilestoneId;
-      return made.taskId;
+      const { stepTasks, interviewTask } = application;
+      try {
+        scheduledMilestoneId = makeNextStep(application, listing, { ...next, kind }, id, tie, now);
+      } catch (error) {
+        Object.assign(application, { stepTasks, interviewTask });
+        throw error;
+      }
     },
-    moveNext: (taskId, when) => moveOn(application, listing, { taskId, ...when }, now),
+    moveNext(taskId, when) {
+      const before = openStep(taskId)?.task;
+      const asMade = !!before && madeAs(before) === last?.made;
+      const moved = moveOn(application, listing, { taskId, ...when }, now);
+      const task = asMade && moved.ok ? openStep(taskId)?.task : undefined;
+      if (task) mutateThreads((threads) => { const move = threads[listingId]?.lastAdvance; if (move) move.made = madeAs(task); });
+      return moved;
+    },
     keepMove({ next, ...kept }) {
       mutateThreads((threads) => {
         const thread = (threads[listingId] ??= {});
@@ -96,19 +111,19 @@ export const workRecordId = (listingId: string, stepId: string) => (readThreads(
 /**
  * Makes the next step the way an invite's task is made (ensureInterviewTask): a have-to-do task at the top of
  * Current with its day and time, tied to the application and the thread. An interview step becomes the one later
- * emails refresh, and its time goes on the Jobs overview as "interview scheduled".
+ * emails refresh, and its time goes on the Jobs overview as "interview scheduled": that milestone's id is returned.
  */
 function makeNextStep(
   application: JobApplicationRecord,
   listing: InterviewListing,
   next: JobNextStep & { kind: JobStepTask['kind'] },
+  taskId: string,
   /** The email of the round the step is for, when it is known. */
   gmailMessageId: string | undefined,
   now: Date,
-): { taskId: string; scheduledMilestoneId?: string } {
+): string | undefined {
   ensureCurrentSystemThroughToday();
   const at = now.toISOString();
-  const taskId = randomUUID();
   const earlier = storedSteps(application);
   const meeting = next.kind === 'interview' && !!next.dueTimeStart;
   application.stepTasks = [...earlier, { taskId, kind: next.kind, createdAt: at, ...(gmailMessageId ? { gmailMessageId } : {}), ...(meeting ? { meeting: true } : {}) }];
@@ -130,10 +145,9 @@ function makeNextStep(
   addTaskToCurrent(LIST, taskId, 0);
   refreshActiveDailySnapshots();
   // Named by the emails of its own round only; a step tied to no email has no round name to give.
-  const scheduledMilestoneId = meeting
+  return meeting
     ? recordInterviewScheduled(application.listingId, taskId, newYorkInstant(next.dueDate, next.dueTimeStart!), now, stepRoundOf(application, taskId) ?? '')
     : undefined;
-  return { taskId, ...(scheduledMilestoneId ? { scheduledMilestoneId } : {}) };
 }
 
 // ───────────── a new time ─────────────
@@ -151,7 +165,7 @@ export function moveOn(application: JobApplicationRecord, listing: InterviewList
   if (!openStep(time.taskId) || !stepIds(application.listingId, application).has(time.taskId)) return { ok: false, error: `${time.taskId} is not an open step of this job.`, status: 404 };
   let meeting = false;
   const task = setTaskWhen(time.taskId, time, (moved) => {
-    const kind = storedSteps(application).find((step) => step.taskId === moved.id)?.kind ?? stepKindOf(moved.text);
+    const kind = storedSteps(application).find((step) => step.taskId === moved.id)?.kind ?? (saysMeeting(moved.text) ? 'interview' : 'other');
     meeting = kind === 'interview' && !!moved.dueTimeStart;
     if (meeting) {
       application.stepTasks = storedSteps(application).map((step) => (step.taskId === moved.id ? { ...step, meeting: true } : step));

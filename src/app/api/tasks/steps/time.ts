@@ -16,7 +16,9 @@ export interface StepWhen {
 
 /** What is wrong with a day and time as sent; null when nothing is. */
 export function whenProblem(when: StepWhen): string | null {
-  if (!DAY.test(when.dueDate) || !Number.isFinite(Date.parse(`${when.dueDate}T12:00:00Z`))) return `"${when.dueDate}" is not a day.`;
+  // Date.parse takes Feb 31 for Mar 3, so the day has to read back as it was sent.
+  const noon = DAY.test(when.dueDate) ? Date.parse(`${when.dueDate}T12:00:00Z`) : NaN;
+  if (!Number.isFinite(noon) || new Date(noon).toISOString().slice(0, 10) !== when.dueDate) return `"${when.dueDate}" is not a day.`;
   const range = validateDueTimeRange(when.dueTimeStart, when.dueTimeEnd);
   return range.valid ? null : `${range.error}.`;
 }
