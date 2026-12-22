@@ -47,7 +47,7 @@ finishStep({
 
 It completes the task at the time it ended, sets what follows, settles any open "did it take place?" question, and keeps
 what Undo needs. As today: the same call twice changes nothing, and a meeting cannot finish before it starts unless
-Adamya says so.
+Adamya says so. A task with only a deadline can be finished before it.
 
 Through `POST /api/tasks/progress` there is no new wait field: `stepDone` with `nextStep` is a dated step, with
 `waitingOn` a wait, with `nothingFollows: true` nothing, and alone not known yet. Two of them together are refused
@@ -89,7 +89,7 @@ background task worker still asks.
 | Way in | Change |
 |---|---|
 | Progress from any OpenClaw chat | `stepDone` and what follows are accepted on every task |
-| Saving a casebook note | `interviews.ts note` and `POST /api/jobs/interviews` can say which step it finishes and what follows (`interviews/note-step.ts`). If they do not, and that round's step is still open after its start time, the reply says so with the command that finishes it, and the Journal asks. The script saves the note itself and calls the server for the rest: with the server down the note is saved and the reply gives the command to run later |
+| Saving a casebook note | `interviews.ts note` and `POST /api/jobs/interviews` can say which step it finishes and what follows (`interviews/note-step.ts`). If they do not, and that round's step is still open after its start time, the reply says so with the command that finishes it, and the Journal asks once its booked time is over. `interviews.ts show` lists the job's steps with their task ids. The script saves the note itself and calls the server for the rest: with the server down the note is saved and the reply gives the command to run later |
 | Accepting a late check or a "done, but when?" proposal | Goes through `finishStep` (`steps/yes.ts`); the late check may also propose what follows, and says so before he accepts |
 | Done pressed on a task | Same completion as today, and a finished meeting step is recorded as held (`jobs/thread/held.ts`) |
 | Employer email | Unchanged, through the job adapter |
@@ -127,8 +127,10 @@ Each stage is its own commit and leaves the app working.
 3. **Connect the ways in.** Late check, done proposals, plain Done, the CLI catch-up, and the one worker run for a job
    with nothing after it.
 4. **Evidence.** Casebook notes, the same-day question, "not confirmed" rounds.
-5. **Tell OpenClaw.** The chat rules in `task-chat.ts`, the `agentic-journal` skill and OpenClaw's `AGENTS.md`. The skill
-   is live as soon as it is edited, so this comes after the deploy.
+5. **Tell OpenClaw.** The chat rules in `task-chat.ts` say it to a task's own chat, where his plain word ("I did it")
+   counts as evidence. General chats read the `agentic-journal` skill, the task worker skill and OpenClaw's `AGENTS.md`.
+   Those are live as soon as they are edited, so their changes wait in `.claude/skill-patches/task-steps/` and are
+   applied after the deploy.
 6. **Correct Lakeview Systems** through the new move: screen done Dec 14, 12:36 PM. What follows already stands: Priya answered on
    Dec 22 and his email made "Schedule Lakeview Systems hiring manager virtual interview", which left the old screen open beside it.
    Also remove the wrong "interview completed" record from Dec 8, when only availability had been sent. Production data,

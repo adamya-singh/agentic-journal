@@ -69,6 +69,8 @@ export interface StepOwner {
   workId: string;
   /** A step that leads to a wait stays open and shows as waiting, when nothing else would say so. */
   waitsOpen: boolean;
+  /** Whether its time is when it takes place, not a deadline: it cannot be over before then. */
+  takesPlace(step: Task): boolean;
   lastMove?: StepMove;
   /** The step was just completed: the owner's own records of that. */
   stepFinished?(step: StepTask, completedAt: string): void;
@@ -226,8 +228,8 @@ export function finishStep(owner: StepOwner, input: FinishInput, now = new Date(
     }
   }
 
-  // A meeting cannot be over before it starts (he can still say so himself).
-  if (open && input.by !== 'adamya' && open.task.dueDate && open.task.dueTimeStart
+  // A meeting cannot be over before it starts (he can still say so himself). What has a deadline can be finished early.
+  if (open && input.by !== 'adamya' && open.task.dueDate && open.task.dueTimeStart && owner.takesPlace(open.task)
     && newYorkInstant(open.task.dueDate, open.task.dueTimeStart).getTime() > now.getTime()) {
     return fail(`“${clip(open.task.text, 80)}” is booked for ${dayAndTime(open.task as StepWhen)}, which has not come yet, so it cannot be finished. Send "stepDone" for it once it has taken place; if its time changed, tell Adamya.`, 409);
   }

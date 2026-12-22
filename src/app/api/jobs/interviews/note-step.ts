@@ -12,8 +12,8 @@ import { askTookPlace, begunMeetings } from '../thread/took-place';
 
 // A casebook note is evidence that a round was held. Saved with the step it finishes, it makes the same move as an
 // OpenClaw chat does (POST /api/tasks/progress with stepDone), the note being the proof. Saved without one, while that
-// round's meeting step is still open, the answer says so and Adamya is asked. The note is saved before any of this, so
-// nothing here can lose it. The routes and scripts/interviews.ts share it; the script calls the Journal for it, because
+// round's meeting step is still open, the answer says so and Adamya is asked, once the meeting's booked time is over.
+// The note is saved before any of this, so nothing here can lose it. The routes and scripts/interviews.ts share it; the script calls the Journal for it, because
 // the tasks, the applications and OpenClaw's work are locked inside the server and a second process would write past it.
 
 const taskId = z.string().min(1).max(200);
@@ -84,7 +84,12 @@ function leftOpen(process: InterviewProcess, note: StoredNote, now: Date): NoteS
     .at(-1);
   if (!task) return null;
   const asked = askTookPlace(process.listingId, task, now);
-  const answer = { asked: 'Adamya is asked whether it took place', 'asked before': 'Adamya was already asked whether it took place and is not asked again', 'not asked': 'Adamya is not asked about it' }[asked];
+  const answer = {
+    asked: 'Adamya is asked whether it took place',
+    'asked before': 'Adamya was already asked whether it took place and is not asked again',
+    'not over': 'Its booked time is not over; if it is still open after that, Adamya is asked whether it took place',
+    'not asked': 'Adamya is not asked about it',
+  }[asked];
   return {
     said: `The note is saved, but its step ${quoted(task.text)} is still open. ${answer}. If the note shows it was held, finish it: ${finishCommand(process, note, task.id)} and add what follows: ${FOLLOWS}.`,
     taskId: task.id, finished: false, asked: asked === 'asked',

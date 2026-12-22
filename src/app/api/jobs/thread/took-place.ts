@@ -19,9 +19,9 @@ import { cachedThread } from './load';
 import { adoptedListingOf } from './store';
 
 // A meeting's time passed and its step is still open: Adamya is asked whether it took place, with what the Journal has
-// from it. The five-minute pass asks half an hour after its end, and a note saved from it asks at once
-// (interviews/note-step.ts). It is the question a chat's "happened" raises (happened.ts), one per step, and a meeting he
-// was ever asked about is not asked about again unless it moved to a later time.
+// from it, never while it is still on. The five-minute pass asks half an hour after its end, and a note saved once it is
+// over asks at once (interviews/note-step.ts). It is the question a chat's "happened" raises (happened.ts), one per
+// step, and a meeting he was ever asked about is not asked about again unless it moved to a later time.
 
 /** A meeting may run over, and OpenClaw may be saving its transcript. */
 const ASK_AFTER_MS = 30 * 60_000;
@@ -40,15 +40,17 @@ function saved(listingId: string, task: Task, began: Date): string {
   return `${list[0].toUpperCase()}${list.slice(1)} ${kinds.length > 1 || list === 'notes' ? 'were' : 'was'} saved.`;
 }
 
-export type AskedAnswer = 'asked' | 'asked before' | 'not asked';
+export type AskedAnswer = 'asked' | 'asked before' | 'not over' | 'not asked';
 
 /**
  * Asks him whether a meeting step took place. 'asked': the question is open now. 'asked before': he was asked about
- * this meeting, by any door, and has answered. 'not asked': the job is over, not one of its own thread, or taken back.
+ * this meeting, by any door, and has answered. 'not over': its booked time still runs, so the pass asks after it.
+ * 'not asked': the job is over, not one of its own thread, or taken back.
  */
 export function askTookPlace(listingId: string, task: Task, now = new Date()): AskedAnswer {
   const threadId = jobThreadId(listingId);
   const booked = bookedTime(task);
+  if (booked && now < booked.end) return 'not over';
   if (!booked || !liveJobRefs().some((ref) => ref.task.id === threadId)) return 'not asked';
   const record = readTaskWorkFile().records[threadId];
   if (record?.status === 'off') return 'not asked';

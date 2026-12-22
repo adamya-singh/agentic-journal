@@ -3,7 +3,7 @@
 // Writes go straight to the Journal's files (interviews/index.json + notes), so
 // this works while the web server is down.
 //   node scripts/interviews.ts list
-//   node scripts/interviews.ts show --process <id|listing:ID>               (rounds with their ids, notes, people)
+//   node scripts/interviews.ts show --process <id|listing:ID>               (rounds with their ids, the job's steps with their task ids, notes, people)
 //   node scripts/interviews.ts note --process <id|listing:ID> --title "…" --kind prep --round before --file notes.md [--author openclaw]
 //        When the note shows a step of the job is finished (a transcript of the screen), say which, and what follows:
 //          --finishes <step task id> [--ended ISO]   with one of  --waiting-on "Priya Raman, for the coding link"
@@ -144,11 +144,18 @@ try {
     const { buildCasebook } = await import('../src/lib/interviews/view.ts');
     const { readExtras } = await import('../src/app/api/jobs/overview/store.ts');
     const { journalTasks } = await import('../src/app/api/jobs/thread/load.ts');
-    const view = buildCasebook({ index: store.readInterviews(), ...(await listingSource()), milestones: readExtras().milestones, tasks: journalTasks() });
+    const { readThreads } = await import('../src/app/api/jobs/thread/store.ts');
+    const { buildThread } = await import('../src/lib/interviews/thread.ts');
+    const source = await listingSource();
+    const view = buildCasebook({ index: store.readInterviews(), ...source, milestones: readExtras().milestones, tasks: journalTasks() });
     const p = view.processes.find((x) => x.key === want || `listing:${x.listingId}` === want);
     if (!p) throw new Error(`No casebook process for ${want}. A posting appears once the employer replies, or after the first note is saved for it.`);
+    // Built here, not loaded as the server does: loading may write the threads, which only the server may.
+    const application = source.applications[p.listingId ?? ''];
+    const steps = application ? buildThread({ process: p, application, stored: readThreads()[p.listingId!], listTypes: {} }).steps : [];
     out({ key: p.key, company: p.company, role: p.role, season: p.season, outcome: p.outcome.label,
       rounds: p.rounds.map((r) => ({ id: r.id, name: r.name, kind: r.kind, state: r.state, at: r.at })),
+      steps: steps.map((s) => ({ taskId: s.taskId, text: s.text, round: s.roundId, open: s.open, dueDate: s.dueDate, dueTime: s.dueTime })),
       notes: p.notes.map((n) => ({ id: n.id, title: n.title, round: n.round, author: n.author })), people: p.people });
   } else if (command === 'note') {
     const step = noteStep();

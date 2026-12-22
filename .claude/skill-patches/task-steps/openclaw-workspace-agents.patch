@@ -1,0 +1,8 @@
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -10,3 +10,4 @@
+ - **Exception: job interview material does not get a workspace folder.** Prep before a call, notes after it, OA notes and post-mortems go into the Agentic Journal Interviews casebook (`/jobs/interviews`). Write the Markdown to a temp file, then run:
+-  `node /home/openclaw/projects/agentic-journal/scripts/interviews.ts note --process listing:<listingId> --title "<title>" --kind prep|notes|oa|research|post-mortem --round before|after|<roundId> --author openclaw --file <tmp.md>`
++  `node /home/openclaw/projects/agentic-journal/scripts/interviews.ts note --process listing:<listingId> --title "<title>" --kind prep|notes|transcript|oa|research|post-mortem --round before|after|<roundId> --author openclaw --file <tmp.md>`
++  **A note that tells how a round went also finishes that round's step** (notes after it, a transcript, a post-mortem). The `show` command below lists the job's steps with their task ids: add `--finishes <step task id>` and what follows, as one of `--waiting-on "<who has to act next, for what>"`, `--next-step "<text>" --next-date YYYY-MM-DD` (with `--next-start HH:MM --next-end HH:MM`), or `--nothing-follows true`; none of these when it is not known. Then do what the `said` line of the command's reply says, and tell Adamya what was finished.
+   Get round ids with `node /home/openclaw/projects/agentic-journal/scripts/interviews.ts show --process listing:<listingId>`. Use `before` for prep ahead of the first call and `after` for outcomes. Delete the temp file afterwards. Run `node … interviews.ts list` to see existing processes; to edit a note, pass `--note-id`.

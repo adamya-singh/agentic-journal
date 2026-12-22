@@ -449,24 +449,28 @@ function progressRule(taskId: string): string[] {
   return [
     'The one exception, which needs no asking: keep the task up to date with what happens in this chat. Each time you do something for the task (send an email, submit or book something, find out a fact that changes what comes next) or he tells you something happened, record it before you answer, for the whole life of this chat:',
     `curl -s -X POST http://127.0.0.1:3000/api/tasks/progress -H 'Content-Type: application/json' -d '${body}'`,
-    '"did" names the specifics (who, which address, the subject, the amount; for a file you made, its full path). "next" and "waitingOn" are optional and replace the last ones; send "" to clear one. This only adds to the task’s notes under "## Progress".',
+    '"did" names the specifics (who, which address, the subject, the amount; for a file you made, its full path). "next" and "waitingOn" are optional and replace the last ones; send "" to clear one. These three only add to the task’s notes under "## Progress".',
     'You are not running between his messages, so never say you will watch, monitor or check back later. When the next step is waiting for someone outside (a person, an office, a company: a reply, their decision, a date), say so in "waitingOn" and tell him the task now records it; the Journal then looks for their reply.',
     '"waitingOn" is only for someone outside. When it is Adamya you are waiting on (his approval, answer or decision), say so in "next" instead ("Next: Adamya confirms the 3 lenses") and leave "waitingOn" out.',
-    'When his own part is finished and only that wait is left (he submitted, sent or booked what was his to do), add "partDone": true to the call that sets "waitingOn": the task then shows as waiting on them, not as something for him to do. Leave it out while anything is still his to do now.',
-    // A job's thread names which of its steps it was; a task is its own step.
-    `When he tells you a dated thing took place (the interview was held, the exam was sat, the form went in), add "happened": ${taskId.startsWith('job-') ? '{"taskId": "<the id of the step that took place, from the steps listed below>", "at": "<when it ended, ISO time with offset>"}' : '{"at": "<when it ended, ISO time with offset>"}'} to that same call. ${taskId.startsWith('job-') ? 'Without proof you never mark a step done yourself' : 'You never mark a task done yourself'}: the Journal asks him to confirm it, and once only a wait is left it stops counting the date as overdue.`,
-    ...(taskId.startsWith('job-') ? jobStepRule() : []),
-    `Tell him the Journal will ask him to confirm only when the answer to that call has a non-null "data.asked" (the question he will see); when it is null nothing was asked${taskId.startsWith('job-') ? '. A non-null "data.advanced" means the step is marked done ("nextTaskId" is the next step it made): tell him so' : ''}, and when the call fails, say so and send what its error asks for.`,
+    ...finishRule(taskId.startsWith('job-')),
   ];
 }
 
-/** A job's steps: one finished with proof is marked done at once, and the next dated step becomes a task. */
-function jobStepRule(): string[] {
-  const stepDone = JSON.stringify({ taskId: '<the id of the step that is finished>', at: '<when it ended, ISO time with offset>', proof: '<what shows it, one line: the confirmation email and its subject, or the confirmation page>' });
+/**
+ * Finishing a task, or a step of a job: at once when the chat can name what shows it, and what follows in the same
+ * call. His own word is such a thing, since he would not be asked to confirm what he just said.
+ */
+function finishRule(job: boolean): string[] {
+  const at = '<when it ended, ISO time with offset; leave out if not known>';
+  const step = '<the id of the step, from the steps listed below>';
+  const stepDone = JSON.stringify({ ...(job ? { taskId: step } : {}), at, proof: '<what shows it, one line>' });
   const nextStep = JSON.stringify({ text: '<the next step, e.g. Attend Oracle pre-screen>', dueDate: 'YYYY-MM-DD', dueTimeStart: 'HH:MM', dueTimeEnd: 'HH:MM' });
   return [
-    `When a step of this job is finished and you can name the proof (the employer’s confirmation email, a confirmation page), add "stepDone": ${stepDone} to that same call instead of "happened": the Journal marks that step done at once, without asking him.`,
-    `When the next step has a date (the interview he booked, the deadline he was given), also add "nextStep": ${nextStep} (New York time; leave out a time you do not know). It becomes a task of his with that date and time. Send it with "stepDone", or with "happened" when you have no proof: then he is asked, and his yes makes the next step too.`,
+    `Finish ${job ? 'a step of this job' : 'the task'} only when you can name what shows it is finished: a confirmation email and its subject, a confirmation page, the file. His plain word (“I did it”) counts as his own Done: quote it. Then add "stepDone": ${stepDone} to that same call. The Journal marks it done at once, with an Undo for him, so say in your answer what you finished and what shows it. ${job
+      ? `When something suggests a dated step took place but you can name nothing that shows it, send "happened": ${JSON.stringify({ taskId: step, at })} instead, and the Journal asks him.`
+      : 'Without that, leave it open.'}`,
+    `With "stepDone"${job ? ' or "happened"' : ''} say what follows, as one of these: "nextStep": ${nextStep} when it has a date (New York time; leave out a time you do not know), and it becomes a task of his; ${job ? '"waitingOn" when someone outside has to act first' : '"waitingOn" when his part is finished and someone outside has to act first, and the task stays open but shows as waiting on them (without "stepDone" it stays his to do)'}; ${job ? 'or, with "stepDone" only,' : 'or'} "nothingFollows": true when that was the end of it. Never guess what follows: when nobody said it and nothing shows it, send none of these${job ? ' and say so' : ''}.`,
+    `In the answer to that call, a non-null "data.advanced" means it was taken ("nextTaskId" is the next step it made)${job ? ', and a non-null "data.asked" is the question the Journal asks him; when both are null, nothing was finished or asked' : ''}: tell him what it says, no more. When the call fails, say so and send what its error asks for.`,
   ];
 }
 

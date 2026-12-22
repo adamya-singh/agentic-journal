@@ -16,9 +16,9 @@ export default {
       const asked = (await items(d, taskId)).find((i) => i.status === 'pending' && i.text.includes(evidence));
       expect(asked, 'A task that looks finished did not show you the evidence and ask you.');
     },
-    async 'a task chat finishes it: refused without evidence; with it, Sunrise says so and Undo opens it again'(d) {
+    async 'a task chat finishes it before its deadline: refused without evidence; with it, Sunrise says so and Undo opens it again'(d) {
       const { taskId } = await d.post('/api/tasks/add', {
-        task: 'Ask the landlord for the November rent receipt', listType: 'have-to-do', dueDate: d.today(5), notesMarkdown: 'For my records.',
+        task: 'Ask the landlord for the November rent receipt', listType: 'have-to-do', dueDate: d.today(5), dueTimeStart: '23:59', notesMarkdown: 'For my records.',
       });
       const before = await listed(d, taskId);
       const finish = (proof: string) => d.post('/api/tasks/progress', { taskId, did: 'The office sent the November receipt.', stepDone: { proof } }).then(() => true, () => false);

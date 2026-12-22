@@ -34,6 +34,8 @@ function taskOwner(taskId: string, now: Date): StepOwner {
   return {
     workId: taskId,
     waitsOpen: true,
+    // From one time to another is when it is on; one time alone is when it is due.
+    takesPlace: (step) => !!step.dueTimeEnd,
     ...(last ? { lastMove: last } : {}),
     findNext(next) {
       // The next stop that is an open task, when it already is this day and time.

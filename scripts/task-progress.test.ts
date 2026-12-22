@@ -53,6 +53,15 @@ test('a chat is told to record what it does for the task, and not to promise to 
   assert.match(first, /never say you will watch/);
   // waitingOn is for someone outside; waiting on Adamya goes in "next".
   assert.match(first, /"waitingOn" is only for someone outside\. When it is Adamya you are waiting on .*say so in "next" instead \("Next: Adamya confirms the 3 lenses"\)/);
+  // It finishes the task only with something to show for it, his own word included, and says what follows or nothing.
+  assert.match(first, /Finish the task only when you can name what shows it is finished: .*His plain word \(“I did it”\) counts as his own Done/);
+  assert.match(first, /"stepDone": \{"at":.*"proof":/);
+  assert.match(first, /as one of these: "nextStep": .*"waitingOn" when his part is finished.* or "nothingFollows": true .*Never guess what follows/);
+  assert.doesNotMatch(first, /"happened"|"partDone"|never mark/);
+  // A job's chat names the step, and has a question for what nothing shows.
+  const job = buildChatTurnMessage({ brief: { ...brief!, id: 'job-oracle' }, text: 'I booked it', first: true });
+  assert.match(job, /Finish a step of this job only when .*"stepDone": \{"taskId":.*you can name nothing that shows it, send "happened"/);
+  assert.match(job, /With "stepDone" or "happened" say what follows.*"nextStep".*"waitingOn" when someone outside has to act first; or, with "stepDone" only, "nothingFollows"/);
   assert.equal(typedTextOf(first), 'Send both emails');
   assert.doesNotMatch(buildChatTurnMessage({ brief: null, text: 'Hi', first: true }), /api\/tasks\/progress/);
 });

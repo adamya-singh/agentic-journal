@@ -67,6 +67,25 @@ test('asked half an hour after its end, once, and not again after his no', async
   assert.deepEqual(asked(), []);
 });
 
+test('a note saved while the meeting is on asks nothing yet; one saved once it is over asks at once', async () => {
+  const { pass, asked } = await world();
+  const { noteStep } = await import('../src/app/api/jobs/interviews/note-step.ts');
+  const { mutateInterviews, readInterviews } = await import('../src/lib/interviews/store.ts');
+  const { saveNote } = await import('../src/lib/interviews/actions.ts');
+  const read = (file: string) => JSON.parse(readFileSync(path.join(jobsDir, file), 'utf-8'));
+  const source = { listings: read('listings.json').listings, applications: read('applications.json').applications };
+  const note = await mutateInterviews((index) => saveNote(index, { key: 'listing:pk', title: 'Notes so far', kind: 'notes', round: 'after', body: 'They use Rust.', date: at('08:40').toISOString() }, source));
+  const saved = async (clock: string) => (await noteStep(readInterviews().processes[0].id, note.id, {}, at(clock)))!;
+  const during = await saved('08:40');
+  assert.deepEqual([asked(), during.asked, during.finished], [[], false, false]);
+  assert.match(during.said, /still open\. Its booked time is not over; if it is still open after that, Adamya is asked/);
+  pass('08:50');
+  assert.deepEqual(asked(), []);
+  assert.equal((await saved('08:50')).asked, true);
+  pass('09:20');
+  assert.deepEqual(asked(), ['Did this take place? Notes were saved. “Attend Pragmatike intro chat” was booked until Tue, Dec 1, 8:50 AM.']);
+});
+
 test('a meeting with no end time is taken to last an hour', async () => {
   setStep({ dueTimeEnd: undefined });
   const { pass, asked } = await world();

@@ -1,6 +1,6 @@
 // Worlds for the Jobs agent scenarios, built through doors only.
 import { world, type Doors } from '../kit/checks';
-import { appliedJobWithOa, BOOKING_COMPANY, bookingStep, newYork } from './jobs';
+import { appliedJobWithOa, BOOKING_COMPANY, BOOKING_ROLE, bookingStep, newYork, threadOf } from './jobs';
 import { everydayMail, inbox } from './jobsites';
 
 /** A workspace as its page shows it: its Work tab's blocks and its web tabs. */
@@ -51,4 +51,22 @@ export const bookedPrescreen = world(async (d) => {
   };
   await inbox(d, [...everydayMail(d).messages, invite, confirmation]);
   return { ...w, meeting, bookedAt };
+});
+
+/**
+ * The Lakeview Systems pre-screen was booked for yesterday 11:00-11:30 AM and its time has passed: "Attend Lakeview
+ * Systems pre-screen (…)" is still an open step of the job, and nothing is saved from it.
+ */
+export const passedPrescreen = world(async (d) => {
+  const w = await bookingStep(4)(d);
+  const day = d.today(-1);
+  await d.post('/api/tasks/progress', {
+    taskId: w.job, did: `${BOOKING_COMPANY} confirmed the pre-screen by email.`,
+    stepDone: { taskId: w.stepId, at: newYork(d.today(-3), '19:31'), proof: `${BOOKING_COMPANY} email "Your pre-screen is confirmed"` },
+    nextStep: { text: `Attend ${BOOKING_COMPANY} pre-screen (${BOOKING_ROLE})`, dueDate: day, dueTimeStart: '11:00', dueTimeEnd: '11:30' },
+  });
+  await inbox(d, everydayMail(d).messages);
+  const screen = (await threadOf(d, w.jobId)).steps.find((s) => s.open);
+  if (!screen) throw new Error('the booked pre-screen made no open step');
+  return { jobId: w.jobId, job: w.job, day, screen };
 });

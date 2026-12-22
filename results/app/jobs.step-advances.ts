@@ -266,7 +266,10 @@ export default {
       const w = await booking(d);
       const screen = await bookedYesterday(d, w);
       const on = 'Priya Raman, for the live coding link';
-      await saveTranscript(d, w, screen, '--finishes', screen.taskId, '--waiting-on', on);
+      const { data: shown } = await d.journal('interviews.ts', 'show', '--process', `listing:${w.jobId}`) as { data: { steps: { taskId: string; open: boolean }[] } };
+      const open = shown.steps.filter((step) => step.open).map((step) => step.taskId);
+      expect(open.join() === screen.taskId, `OpenClaw’s command that shows a job lists ${open.length ? open.join(', ') : 'no'} open step, not the pre-screen’s, so it cannot name the step its transcript finishes.`);
+      await saveTranscript(d, w, screen, '--finishes', open[0], '--waiting-on', on);
       await waitsOn(d, w, screen, on);
       expect(await heldRecords(d, w) === 1, 'After the transcript was saved, the Jobs overview does not say once that the pre-screen was held.');
     },

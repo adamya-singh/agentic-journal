@@ -41,6 +41,7 @@ export function jobOwner(application: JobApplicationRecord, listing: InterviewLi
     workId: workRecordId(listingId, input.done.taskId),
     // The job's own record says what it waits on, so its finished step is done all the same.
     waitsOpen: false,
+    takesPlace: (step) => isMeetingStep(application, step),
     ...(last ? { lastMove: asMove(last) } : {}),
     stepFinished(step, completedAt) {
       // Only the meeting itself being over is the round held.
