@@ -5,6 +5,11 @@
 //   node scripts/interviews.ts list
 //   node scripts/interviews.ts show --process <id|listing:ID>               (rounds with their ids, notes, people)
 //   node scripts/interviews.ts note --process <id|listing:ID> --title "…" --kind prep --round before --file notes.md [--author openclaw]
+//        When the note shows a step of the job is finished (a transcript of the screen), say which, and what follows:
+//          --finishes <step task id> [--ended ISO]   with one of  --waiting-on "Priya Raman, for the coding link"
+//          --next-step "…" --next-date YYYY-MM-DD [--next-start HH:MM --next-end HH:MM]   --nothing-follows true
+//        The Journal then marks the step done and sets what follows; it must be running for that, not for saving the note.
+//        For a note already saved: --note-id <id> instead of --title and --file.
 //   node scripts/interviews.ts round --process <id|listing:ID> --id <roundId> [--name …] [--at ISO] [--time "1:00 PM"] [--duration "15 min"] [--people "A,B"]
 //   node scripts/interviews.ts person --process <id|listing:ID> --name "…" [--role …] [--email …]
 //   node scripts/interviews.ts domain --company "…" --domain example.com [--if-missing true]   (also fetches the logo)
@@ -35,6 +40,58 @@ async function listingSource() {
   const { readJobListings } = await import('../src/app/api/jobs/job-store-utils.ts');
   const { readJobApplicationsStore } = await import('../src/app/api/jobs/application-store-utils.ts');
   return { listings: readJobListings().listings, applications: readJobApplicationsStore().applications };
+}
+
+type SavedNote = import('../src/lib/interviews/types.ts').StoredNote;
+
+/** The note with the process it is in, as the index has them. */
+function savedNote(key: string, noteId: string) {
+  const process = store.readInterviews().processes.find((p) => p.id === key || `listing:${p.listingId}` === key);
+  const note = process?.notes.find((n) => n.id === noteId);
+  if (!process || !note) throw new Error('Note not found');
+  return { process, note };
+}
+
+/** Which step the note finishes and what follows, as the options say it. */
+function noteStep() {
+  const finishes = opt('finishes');
+  return {
+    ...(finishes ? { finishes: { taskId: finishes, ...(opt('ended') ? { at: opt('ended') } : {}) } } : {}),
+    ...(opt('next-step') ? { nextStep: {
+      text: opt('next-step'), dueDate: opt('next-date'), ...(opt('next-start') ? { dueTimeStart: opt('next-start') } : {}), ...(opt('next-end') ? { dueTimeEnd: opt('next-end') } : {}),
+    } } : {}),
+    ...(opt('waiting-on') ? { waitingOn: opt('waiting-on') } : {}),
+    ...(opt('nothing-follows') === 'true' ? { nothingFollows: true } : {}),
+  };
+}
+
+const STEP_OPTIONS = ['finishes', 'ended', 'waiting-on', 'next-step', 'next-date', 'next-start', 'next-end', 'nothing-follows'];
+
+/**
+ * The note is saved; what it does to its job's step is the server's to do (the tasks and OpenClaw's work are locked
+ * inside it), so the Journal is told. When it does not answer, the output says what was not done and what to run again.
+ */
+async function tellJournal(processId: string, note: SavedNote, step: ReturnType<typeof noteStep>) {
+  const names = Object.keys(step).length > 0;
+  // Prep tells nothing about a step: the Journal is not asked.
+  if (!names && note.round === 'before' && note.kind !== 'transcript' && note.kind !== 'post-mortem') return {};
+  const journal = process.env.AGENTIC_JOURNAL_URL || 'http://127.0.0.1:3000';
+  const quoted = (value: string) => (/^[\w:.+-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`);
+  const again = `node scripts/interviews.ts note --process ${processId} --note-id ${note.id}${STEP_OPTIONS.map((name) => (opt(name) ? ` --${name} ${quoted(opt(name)!)}` : '')).join('')}`;
+  const notDone = names ? 'its step was not finished and what follows was not set' : 'whether its step is still open was not looked at';
+  try {
+    const response = await fetch(new URL('/api/jobs/interviews', journal), {
+      method: 'POST', headers: { 'content-type': 'application/json', origin: new URL(journal).origin }, signal: AbortSignal.timeout(30_000),
+      body: JSON.stringify({ action: 'note-saved', process: processId, noteId: note.id, ...step }),
+    });
+    const answer = await response.json().catch(() => null) as { success?: boolean; error?: string; data?: { step: { said: string; finished: boolean; asked: boolean } | null } } | null;
+    if (!response.ok || !answer?.success) {
+      return { said: `The note is saved, but ${notDone}: ${answer?.error ?? `the Journal answered ${response.status}`}. Correct it and run: ${again}`, finished: false };
+    }
+    return answer.data?.step ?? {};
+  } catch {
+    return { said: `The note is saved, but the Journal did not answer, so ${notDone}. Once it is up, run: ${again}`, finished: false };
+  }
 }
 
 async function importSeason(from: string) {
@@ -86,13 +143,20 @@ try {
     const want = need('process');
     const { buildCasebook } = await import('../src/lib/interviews/view.ts');
     const { readExtras } = await import('../src/app/api/jobs/overview/store.ts');
-    const view = buildCasebook({ index: store.readInterviews(), ...(await listingSource()), milestones: readExtras().milestones });
+    const { journalTasks } = await import('../src/app/api/jobs/thread/load.ts');
+    const view = buildCasebook({ index: store.readInterviews(), ...(await listingSource()), milestones: readExtras().milestones, tasks: journalTasks() });
     const p = view.processes.find((x) => x.key === want || `listing:${x.listingId}` === want);
     if (!p) throw new Error(`No casebook process for ${want}. A posting appears once the employer replies, or after the first note is saved for it.`);
     out({ key: p.key, company: p.company, role: p.role, season: p.season, outcome: p.outcome.label,
       rounds: p.rounds.map((r) => ({ id: r.id, name: r.name, kind: r.kind, state: r.state, at: r.at })),
       notes: p.notes.map((n) => ({ id: n.id, title: n.title, round: n.round, author: n.author })), people: p.people });
   } else if (command === 'note') {
+    const step = noteStep();
+    const saved = opt('note-id') && !opt('file') ? savedNote(need('process'), need('note-id')) : undefined;
+    if (saved) {
+      out({ id: saved.note.id, file: saved.note.file, bytes: saved.note.bytes, ...(await tellJournal(saved.process.id, saved.note, step)) });
+      process.exit(0);
+    }
     const body = fs.readFileSync(need('file'), 'utf8');
     const source = await listingSource();
     const kind = (opt('kind') ?? 'notes') as import('../src/lib/interviews/types.ts').NoteKind;
@@ -101,7 +165,8 @@ try {
       key: need('process'), noteId: opt('note-id'), title: opt('title'), kind, round: opt('round') ?? 'before', body,
       author: (opt('author') ?? 'openclaw') as 'openclaw', date: opt('date'),
     }, source));
-    out({ id: note.id, file: note.file, bytes: note.bytes });
+    const { process: { id } } = savedNote(need('process'), note.id);
+    out({ id: note.id, file: note.file, bytes: note.bytes, ...(await tellJournal(id, note, step)) });
   } else if (command === 'round') {
     const source = await listingSource();
     const round = await store.mutateInterviews((index) => actions.setRound(index, need('process'), {

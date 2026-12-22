@@ -654,7 +654,7 @@ export function SunriseHero() {
     };
   }, [lateMenu]);
   const lateHold = lateMenu && horizon ? horizon.holds.find((h) => h.id === lateMenu.taskId) ?? null : null;
-  // A task's check as LateCheck draws it, and whether Check is offered (not while one is open).
+  // A task's check as LateCheck draws it, and whether Check is offered (not while one is open, nor while he is asked whether it took place).
   const checkOf = (taskId: string) => lateCheckFor(checks, taskId);
   const lateCheckView = (taskId: string) => {
     const record = checkOf(taskId), ask = checkAsk[taskId];
@@ -666,7 +666,7 @@ export function SunriseHero() {
   };
   const canCheck = (taskId: string) => {
     const record = checkOf(taskId);
-    return !checkAsk[taskId]?.starting && (!record || record.status === 'accepted');
+    return !asks[taskId] && !checkAsk[taskId]?.starting && (!record || record.status === 'accepted');
   };
   // Overdue tasks whose check waits on him: counted on the Overdue chip and listed first. They stay red.
   const checkedIds = horizon ? lateCheckedIds(checks, [...horizon.holds, ...horizon.stale].map((h) => h.id)) : new Set<string>();

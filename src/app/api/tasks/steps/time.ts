@@ -25,6 +25,22 @@ export function whenProblem(when: StepWhen): string | null {
 export const sameWhen = (a: StepWhen | undefined, b: StepWhen) =>
   !!a && a.dueDate === b.dueDate && (a.dueTimeStart ?? '') === (b.dueTimeStart ?? '');
 
+/** How long a meeting booked without an end is taken to last: most first calls are 30 minutes, technical ones an hour. */
+const MEETING_MINUTES = 60;
+
+/**
+ * When a step's booked time starts and ends, as instants: a start with no end lasts MEETING_MINUTES, and a day with no
+ * time is the whole day. Null without a day.
+ */
+export function bookedTime(task: Pick<Task, 'dueDate' | 'dueTimeStart' | 'dueTimeEnd'>): { start: Date; end: Date } | null {
+  const { dueDate, dueTimeStart, dueTimeEnd } = task;
+  if (!dueDate || !DAY.test(dueDate)) return null;
+  const start = newYorkInstant(dueDate, dueTimeStart ?? '00:00');
+  const end = dueTimeStart && dueTimeEnd ? newYorkInstant(dueDate, dueTimeEnd)
+    : new Date(dueTimeStart ? start.getTime() + MEETING_MINUTES * 60_000 : newYorkInstant(dueDate, '23:59').getTime());
+  return { start, end };
+}
+
 /** When a step ended: the time said, else the end of its time range, else its start; never later than now. */
 export function stepEndedAt(task: Pick<Task, 'dueDate' | 'dueTimeStart' | 'dueTimeEnd'>, at: string | undefined, now: Date): Date {
   const told = Date.parse(at ?? '');

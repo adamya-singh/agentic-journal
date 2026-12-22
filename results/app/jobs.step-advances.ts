@@ -62,6 +62,45 @@ const doneFromCli = (d: Doors, taskId: string) =>
 const heldRecords = async (d: Doors, w: W) =>
   ((await d.get('/api/jobs/overview')).rows as Row[]).find((r) => r.id === w.jobId)?.milestones.filter((m) => m.kind === 'interview-completed').length ?? 0;
 
+/** OpenClaw saves the pre-screen's transcript with the Journal's command, as a chat about anything can. Its answer. */
+async function saveTranscript(d: Doors, w: W, screen: { taskId: string }, ...more: string[]) {
+  const round = (await threadOf(d, w.jobId)).rounds.find((r) => r.stepTaskId === screen.taskId);
+  expect(round, 'The pre-screen has no round in the job’s thread to save its transcript on.');
+  const file = await d.agentFile('interviews/lakeview-pre-screen.md', '# Pre-screen\n\n[11:00] Priya: Thanks for joining.\n[11:31] Priya: I will send the live coding link.\n');
+  const { data } = await d.journal('interviews.ts', 'note', '--process', `listing:${w.jobId}`, '--title', 'Pre-screen transcript', '--kind', 'transcript', '--round', round.id, '--file', file, ...more);
+  const { processes } = (await d.get('/api/jobs/interviews')).data as { processes: { listingId?: string; notes: { title: string }[] }[] };
+  expect(processes.find((p) => p.listingId === w.jobId)?.notes.some((n) => n.title === 'Pre-screen transcript'), 'The transcript OpenClaw saved is not on the job’s Interviews page.');
+  return data as { said?: string };
+}
+/** The questions waiting for him about this step. */
+const askedAbout = async (d: Doors, taskId: string) =>
+  ((await d.get('/api/tasks/work')).data.needsYou as { items: { id: string; text: string; step?: { taskId: string } }[] }[])
+    .flatMap((group) => group.items).filter((i) => i.step?.taskId === taskId);
+/** How the pre-screen's round reads on the Interviews page and in the job's Overview. */
+async function roundReads(d: Doors, w: W): Promise<string[]> {
+  type Rounds = { rounds: { name: string; state: string }[] };
+  const page = ((await d.get('/api/jobs/interviews')).data.processes as (Rounds & { listingId?: string })[]).find((p) => p.listingId === w.jobId);
+  return [page, await threadOf(d, w.jobId)].map((shown) => shown?.rounds.find((r) => /pre-?screen/i.test(r.name))?.state ?? 'gone');
+}
+/** The pre-screen is booked for tomorrow 11:00-11:30 and passes with nothing saved from it: it is 1 PM that day. */
+async function passesInSilence(d: Doors, w: W) {
+  await openClawReports(d, w);
+  const screen = (await threadOf(d, w.jobId)).steps.find((s) => s.open);
+  expect(screen, 'The booked pre-screen is not an open step of the job.');
+  await d.fiveMinutesPass();
+  expect((await askedAbout(d, screen.taskId)).length === 0, 'You were asked whether the pre-screen took place a day before it.');
+  await d.daysPass(1);
+  await d.fiveMinutesPass();
+  await d.fiveMinutesPass();
+  await d.fiveMinutesPass();
+  const questions = await askedAbout(d, screen.taskId);
+  expect(questions.length === 1, `The pre-screen ended at 11:30 with nothing saved from it, and by 1 PM you were asked ${questions.length} times whether it took place, not once.`);
+  expect((await threadOf(d, w.jobId)).steps.find((s) => s.taskId === screen.taskId)?.open, 'The pre-screen was marked done before you said that it took place.');
+  const reads = await roundReads(d, w);
+  expect(reads.every((state) => state === 'unconfirmed'), `Nothing shows that the pre-screen took place, and its round does not read “not confirmed” (Interviews page: ${reads[0]}; job’s Overview: ${reads[1]}).`);
+  return { screen, question: questions[0] };
+}
+
 /** Every task on the dated side of the sky, overdue and waiting ones included. */
 async function dated(d: Doors) {
   const { horizon } = await sky(d);
@@ -98,6 +137,8 @@ async function advanced(d: Doors, w: W, at: { day: string; start: string; end?: 
 
 export default {
   result: 'jobs.step-advances',
+  // After a meeting of the morning, so that a day later its end is over the same day.
+  clock: '13:00',
   ways: {
     async 'OpenClaw reports the booking with the confirmation email as proof, twice'(d) {
       const w = await booking(d);
@@ -220,6 +261,48 @@ export default {
       await d.post('/api/tasks/late-check', { action: 'accept', id });
       await waitsOn(d, w, screen, on);
       expect(await heldRecords(d, w) === 1, 'After you accepted the check, the Jobs overview does not say once that the pre-screen was held.');
+    },
+    async 'OpenClaw saves the pre-screen’s transcript and says which step it finishes and who writes next'(d) {
+      const w = await booking(d);
+      const screen = await bookedYesterday(d, w);
+      const on = 'Priya Raman, for the live coding link';
+      await saveTranscript(d, w, screen, '--finishes', screen.taskId, '--waiting-on', on);
+      await waitsOn(d, w, screen, on);
+      expect(await heldRecords(d, w) === 1, 'After the transcript was saved, the Jobs overview does not say once that the pre-screen was held.');
+    },
+    async 'OpenClaw saves the transcript without naming the step: it is told the step is open, you are asked, and the command it is given finishes it'(d) {
+      const w = await booking(d);
+      const screen = await bookedYesterday(d, w);
+      const { said = '' } = await saveTranscript(d, w, screen);
+      expect(/still open/.test(said) && !said.includes('\n'), `The command’s answer does not say in one line that the pre-screen’s step is still open: “${said}”.`);
+      const [question, ...others] = await askedAbout(d, screen.taskId);
+      expect(question && !others.length && /transcript/i.test(question.text), `A transcript was saved while the pre-screen’s step is open, and you were not asked once, naming it, whether it took place (${question?.text ?? 'no question'}).`);
+      expect((await threadOf(d, w.jobId)).steps.find((s) => s.taskId === screen.taskId)?.open, 'The pre-screen was marked done by a note that did not name it.');
+      const command = /node scripts\/interviews\.ts (note .*?--finishes \S+)/.exec(said)?.[1];
+      expect(command, `The answer does not give the command that finishes the step: “${said}”.`);
+      const on = 'Priya Raman, for the live coding link';
+      await d.journal('interviews.ts', ...command.split(' '), '--waiting-on', on);
+      await waitsOn(d, w, screen, on);
+      expect((await askedAbout(d, screen.taskId)).length === 0, 'You are still asked whether the pre-screen took place after its step was finished.');
+    },
+    async 'the pre-screen passes and nothing is saved: you are asked that day, once, and not again after your no'(d) {
+      const w = await booking(d);
+      const { screen, question } = await passesInSilence(d, w);
+      await d.post('/api/tasks/work/answer', { taskId: w.job, itemId: question.id, decision: 'decline' });
+      await d.fiveMinutesPass();
+      await d.daysPass(1);
+      await d.fiveMinutesPass();
+      expect((await askedAbout(d, screen.taskId)).length === 0, 'You said the pre-screen did not take place and were asked again.');
+      expect((await roundReads(d, w)).every((state) => state === 'unconfirmed'), 'After your no, the pre-screen’s round does not read “not confirmed” any more.');
+    },
+    async 'the pre-screen passes and nothing is saved: your yes marks it done at its end, and its round is confirmed'(d) {
+      const w = await booking(d);
+      const { screen, question } = await passesInSilence(d, w);
+      const ended = newYork(d.today(0), '11:30');
+      await d.post('/api/tasks/work/answer', { taskId: w.job, itemId: question.id, decision: 'approve' });
+      const step = (await threadOf(d, w.jobId)).steps.find((s) => s.taskId === screen.taskId);
+      expect(step && !step.open && Date.parse(step.completedAt ?? '') === Date.parse(ended), `After your yes, the pre-screen is ${step?.open ? 'still open' : `done at ${step?.completedAt}, not at its end (${ended})`}.`);
+      expect((await roundReads(d, w)).every((state) => state === 'done' || state === 'capture'), 'After your yes, the pre-screen’s round still reads “not confirmed”.');
     },
     async 'OpenClaw’s command line marks the pre-screen done: five minutes later it reads held, and OpenClaw is given the job once to find what follows'(d) {
       const w = await booking(d);

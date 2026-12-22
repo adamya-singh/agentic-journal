@@ -125,7 +125,7 @@ function Ico({ name }: { name: IconName }) {
 }
 
 const ROUND_STATE: Record<JobThreadView['rounds'][number]['state'], string> = {
-  done: 'done', upcoming: 'booked', capture: 'done, not written up', unscheduled: 'not booked', unrecorded: 'not recorded', cancelled: 'cancelled',
+  done: 'done', upcoming: 'booked', capture: 'done, not written up', unconfirmed: 'not confirmed', unscheduled: 'not booked', unrecorded: 'not recorded', cancelled: 'cancelled',
 };
 /** A progress line as plain words with its bold kept: "**Screen** done" → <b>Screen</b> done. */
 const boldOf = (text: string) => text.split(/(\*\*[^*\n]+?\*\*)/g).map((piece, i) => (i % 2 === 1 ? <b key={i}>{piece.slice(2, -2)}</b> : piece));

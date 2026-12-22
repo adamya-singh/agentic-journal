@@ -105,7 +105,7 @@ export const CASEBOOK_CSS = missionBase('cb') + `
 .cb .rnd.unscheduled .node,.cb .rnd.upcoming .node{box-shadow:inset 0 0 0 1.5px var(--line2);color:var(--ink2)}
 .cb .rnd.cancelled .node{box-shadow:inset 0 0 0 1.5px var(--c-reject);color:var(--c-reject);opacity:.7}
 .cb .rnd.capture .node{background:var(--now);color:var(--bg);box-shadow:0 0 0 6px color-mix(in srgb,var(--now) 18%,transparent),0 0 30px var(--now)}
-.cb .rnd.unrecorded .node{box-shadow:inset 0 0 0 1.5px var(--c-oa);color:var(--c-oa)}
+.cb .rnd.unrecorded .node,.cb .rnd.unconfirmed .node{box-shadow:inset 0 0 0 1.5px var(--c-oa);color:var(--c-oa)}
 .cb .rbox{border-radius:18px;padding:15px 17px;display:grid;gap:12px;min-width:0;position:relative;overflow:hidden}
 .cb .rbox::before{content:"";position:absolute;left:0;top:0;right:0;height:2px;background:linear-gradient(90deg,var(--k),transparent 70%);opacity:.7}
 .cb .rtop{display:flex;flex-wrap:wrap;gap:8px 12px;justify-content:space-between;align-items:flex-start}

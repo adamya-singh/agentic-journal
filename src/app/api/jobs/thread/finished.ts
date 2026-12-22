@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { jobsDataDir, writeJsonFileAtomic } from '@/lib/backend-data';
-import { jobThreadId, listingIdOf } from '@/lib/interviews/thread';
+import { jobThreadId, listingIdOf, stepKindOf, storedSteps } from '@/lib/interviews/thread';
 import { leaseLive, pendingItems, type TaskWork } from '@/lib/task-work';
 import { openTaskRefs } from '../../tasks/brief/build';
 import { newYorkDayTime, dayAndTime } from '../../tasks/steps/time';
@@ -24,6 +24,7 @@ interface FinishedStep {
   listingId: string;
   /** When the pass first saw it finished. */
   seenAt: string;
+  /** 'known' also stands for a step nothing is asked about. */
   follows: 'open' | 'known' | 'asked';
   /** It was open again after that: finished once more, its records are made again, but nothing is asked twice. */
   reopened?: true;
@@ -39,6 +40,8 @@ function readFinished(): FinishedFile | null {
   if (!Array.isArray(file.before) || !file.steps) throw new Error('finished-steps.json is not what the pass writes');
   return file;
 }
+/** When the pass first ran; null before that. What was over by then is left alone. */
+export const finishedSince = (): string | null => readFinished()?.since ?? null;
 const write = (file: Omit<FinishedFile, '_comment'>) => writeJsonFileAtomic(finishedFilePath(), { _comment: COMMENT, ...file } satisfies FinishedFile);
 
 /**
@@ -87,8 +90,11 @@ export function settleFinishedSteps(now = new Date()): string[] {
     const threadId = jobThreadId(step.listingId);
     const record = records[threadId];
     live ??= new Set(liveJobRefs().map((ref) => ref.task.id));
+    // After an assessment the employer writes next, and the job email run already watches for that.
+    const application = applications[step.listingId];
+    const kind = (application && storedSteps(application).find((one) => one.taskId === taskId)?.kind) ?? stepKindOf(task.text);
     // A job with an outcome, one with no thread, and one he took back from OpenClaw are not looked into.
-    if (!live.has(threadId) || record?.status === 'off' || isKnown(step, taskId, open, record)) step.follows = 'known';
+    if (kind === 'assessment' || !live.has(threadId) || record?.status === 'off' || isKnown(step, taskId, open, record)) step.follows = 'known';
     // A question he has not answered or a run that is still going may say it.
     else if (pendingItems(record).length === 0 && !leaseLive(record, now)) {
       step.follows = 'asked';

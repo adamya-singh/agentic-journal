@@ -3,7 +3,7 @@ import { listingIdOf, type JobNextStep } from '@/lib/interviews/thread';
 import { readExtras, saveJson, tryOverviewLockSync } from '../overview/store';
 import { openTaskRefs } from '../../tasks/brief/build';
 import { proposeStepDone } from '../../tasks/work/actions';
-import { dayAndTime, stepEndedAt } from '../../tasks/steps/time';
+import { bookedTime, dayAndTime, stepEndedAt } from '../../tasks/steps/time';
 import { readThreads } from './store';
 
 // A step's times and its open task are the same for every kind of step (tasks/steps); the job code takes them from here.
@@ -38,7 +38,7 @@ export function proposeHappened(
   // The next step named with it is made by the same yes, so the question says what it will be.
   const next = input.next ? ` Next: ${clip(input.next.text, 90)}, ${dayAndTime(input.next)}.` : '';
   const text = `${clip(ref.task.text, 90)} took place: ${said(endedAt)}.${next}`;
-  const item = proposeStepDone(input.threadId, { taskId: ref.task.id, text, completedAt: endedAt.toISOString(), ...(input.next ? { next: input.next } : input.waitingOn ? { waitingOn: input.waitingOn } : {}) }, now);
+  const item = proposeStepDone(input.threadId, { taskId: ref.task.id, text, completedAt: endedAt.toISOString(), booked: bookedTime(ref.task)?.end.toISOString(), ...(input.next ? { next: input.next } : input.waitingOn ? { waitingOn: input.waitingOn } : {}) }, now);
   return item ? { ok: true, itemId: item.id, text } : { ok: false, error: 'OpenClaw’s work on this job is off, so nothing was asked.' };
 }
 

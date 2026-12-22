@@ -348,12 +348,21 @@ export function updateTaskWork(body: TaskWorkUpdate, now = new Date()) {
         record.waiting = nextWaiting(record, body.on, now, body.checkAfter);
         setTaskWorkStatus(record, 'waiting', `waiting on ${body.on}`, now, 'worker');
         break;
-      case 'rest':
+      case 'rest': {
+        // A wait set during this run is what the run found out: resting would lose it, and nobody would look for the
+        // reply. A wait from before the run is over when the run says there is nothing to do.
+        const { waiting } = record;
+        if (waiting && record.lease?.waitSet) {
+          close(record, now, task, true);
+          setTaskWorkStatus(record, 'waiting', `waiting on ${waiting.on}`, now, 'worker');
+          break;
+        }
         delete record.waiting;
         record.lookAgainAfter = body.lookAgainAfter ?? new Date(now.getTime() + TASK_WORK_REST_MS).toISOString();
         close(record, now, task, true);
         setTaskWorkStatus(record, 'resting', body.why, now, 'worker');
         break;
+      }
       case 'continue':
         // Back in line behind what Adamya handed over, ready at once.
         record.reason = 'retry';
@@ -669,24 +678,34 @@ export function noteChatProgress(asked: string, waitingOn: string | undefined, n
 }
 
 /**
- * A chat said one step of a job took place. Nothing is completed: the thread asks Adamya, and his yes marks that
- * step's task done at the time it ended (the answer route). One question per step; said again, its time is updated.
+ * A chat said one step of a job took place, or its booked time passed (`passed`, jobs/thread/took-place.ts). Nothing is
+ * completed: the thread asks Adamya, and his yes marks that step's task done at the time it ended (the answer route).
+ * One question per step; said again, its time is updated. `booked`: when the step's booked time ends, if it has one.
  */
-export function proposeStepDone(threadId: string, step: { taskId: string; text: string; completedAt: string; next?: JobNextStep; waitingOn?: string }, now = new Date()): NeedsYouItem | null {
+export function proposeStepDone(
+  threadId: string,
+  step: { taskId: string; text: string; completedAt: string; next?: JobNextStep; waitingOn?: string; booked?: string },
+  now = new Date(),
+  passed = false,
+): NeedsYouItem | null {
+  const why = passed ? 'the time of a step passed' : 'a chat said a step took place';
   if (!workTask(threadId)) return null;
   return mutateTaskWork((data) => {
     let record = data.records[threadId];
     if (record?.status === 'off') return null;
     if (!record) {
-      record = data.records[threadId] = createTaskWork('needs-you', { reason: 'handed', grant: 'act-with-approval', why: 'a chat said a step took place', now });
-      record.handedAt = now.toISOString();
+      // Nobody handed the job over when only its time passed: then a run may look and prepare, no more.
+      record = data.records[threadId] = createTaskWork('needs-you', { reason: passed ? 'what-follows' : 'handed', grant: passed ? 'prepare' : 'act-with-approval', why, now });
+      if (!passed) record.handedAt = now.toISOString();
     }
     const said = record.items.find((item) => item.status === 'pending' && item.step?.taskId === step.taskId);
     const item = said ?? addItem(record, 'done', step.text, now);
     item.text = step.text;
     item.step = { taskId: step.taskId, completedAt: step.completedAt, ...(step.next ? { next: step.next } : {}), ...(step.waitingOn ? { waitingOn: step.waitingOn } : {}) };
-    // A run in progress keeps its lease; the question waits beside it.
-    if (record.status !== 'needs-you' && record.status !== 'working') setTaskWorkStatus(record, 'needs-you', 'a chat said a step took place', now);
+    record.stepsAsked = { ...record.stepsAsked, [step.taskId]: step.booked ?? '' };
+    // A run in progress keeps its lease, and a job in line for one keeps its place when only a time passed: the
+    // question waits beside it.
+    if (record.status !== 'needs-you' && record.status !== 'working' && !(passed && record.status === 'queued')) setTaskWorkStatus(record, 'needs-you', why, now);
     record.updatedAt = now.toISOString();
     return structuredClone(item);
   });
@@ -737,10 +756,12 @@ export function waitProblem(recordId: string, on: string): string | null {
 export function setWait(recordId: string, on: string, now: Date, partDone: boolean): void {
   noteChatProgress(recordId, on, now, partDone);
   if (waitNow(recordId).status !== 'working') return;
-  // A run is on it and reports its own outcome: the wait stands beside the run until then.
+  // A run is on it and reports its own outcome: the wait stands beside the run until then, and after it.
   mutateTaskWork((data) => {
     const record = data.records[recordId];
-    if (record) record.waiting = { ...nextWaiting(record, on, now), ...(partDone ? { partDone: true } : {}) };
+    if (!record) return;
+    record.waiting = { ...nextWaiting(record, on, now), ...(partDone ? { partDone: true } : {}) };
+    if (record.lease) record.lease.waitSet = true;
   });
 }
 

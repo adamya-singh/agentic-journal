@@ -25,7 +25,7 @@ import type { ListType, Task } from '@/lib/types';
 import { POST as letGoRoute } from '../let-go/route';
 import { readGeneralTasks } from '../today/today-store-utils';
 import { waitProblem } from '../work/actions';
-import { waitingOnlyIds } from '../work/part-done';
+import { stepsBeingAsked, waitingOnlyIds } from '../work/part-done';
 import { adoptedThreadOf } from '../../jobs/thread/load';
 import { finishOnYes } from '../steps/yes';
 import { POST as updateRoute } from '../update/route';
@@ -94,12 +94,15 @@ function datedTasks(now: Date, waitingOnly: ReadonlySet<string> = waitingOnlyIds
   return out;
 }
 
-/** Every overdue task, most recently overdue first. */
+/** Every overdue task, most recently overdue first. One he is already being asked about ("did it take place?") is left out. */
 export function overdueTasks(now: Date): OverdueTask[] {
-  return datedTasks(now).filter((t) => t.hours < 0).sort((a, b) => b.hours - a.hours);
+  const asked = stepsBeingAsked();
+  return datedTasks(now).filter((t) => t.hours < 0 && !asked.has(t.task.id)).sort((a, b) => b.hours - a.hours);
 }
 
 // ───────────── starting and running a check ─────────────
+
+const ASKED_ALREADY = 'OpenClaw already asks you whether it took place: answer that instead';
 
 export type LateStartResult =
   | { ok: true; record: LateCheckRecord }
@@ -117,6 +120,7 @@ export function startLateCheck(taskId: string, opts: { auto: boolean }, now = ne
   if (!found) return { ok: false, code: 'not-found', error: 'That task is not on your lists with a due date' };
   if (waitingOnly.has(taskId)) return { ok: false, code: 'not-overdue', error: 'That task is not overdue: your part is done and it only waits on a reply' };
   if (found.hours >= 0) return { ok: false, code: 'not-overdue', error: 'That task is not overdue' };
+  if (stepsBeingAsked().has(taskId)) return { ok: false, code: 'busy', error: ASKED_ALREADY };
   const at = now.toISOString();
   return mutateLateChecks((data) => {
     const open = data.records.filter((r) => r.taskId === taskId && isOpenLate(r));
@@ -293,6 +297,7 @@ export function retryLateCheck(recordId: string, now = new Date()): LateAnswerRe
   const existing = openRecord(recordId, now);
   if (!existing) return { ok: false, code: 'not-found', error: 'That check is no longer open' };
   if (existing.status === 'thinking') return { ok: false, code: 'conflict', error: 'OpenClaw is still checking' };
+  if (stepsBeingAsked().has(existing.taskId)) return { ok: false, code: 'conflict', error: ASKED_ALREADY };
   const record = updateLateCheck(recordId, (r) => {
     const next: LateCheckRecord = { ...r, status: 'thinking', sessionKey: lateSessionKey(r.taskId, now), updatedAt: now.toISOString() };
     delete next.proposal;

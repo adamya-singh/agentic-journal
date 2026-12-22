@@ -202,7 +202,7 @@ To turn a result's test off, put `  - disabled YYYY-MM-DD: why` (indented, the d
 - `jobs.final` A submitted or closed application is never re-opened or applied to again.
 - `jobs.blocker-again` A blocker reported again after I answered it waits on me again, once.
 - `jobs.thread` A job's window shows its thread: the finished step and the live next step.
-- `jobs.step-advances` When a step of a job is finished and what follows is known, the finished step is done on time and what follows stands: the next step on Sunrise at its own date, or a wait on whoever it is waiting for.
+- `jobs.step-advances` When a step of a job is finished and what follows is known, the finished step is done on time and what follows stands: the next step on Sunrise at its own date, or a wait on whoever it is waiting for. When an interview's time passes and nothing shows it was held, I am asked that day, once, and its round reads "not confirmed" until something does.
 - `jobs.casebook` Interviews lists each process with its notes, including the prep, notes and post-mortems the agent writes, never in a separate folder.
 - `jobs.casebook-logo` Each process on Interviews shows its company's logo.
 - `jobs.apply-scope` Only postings I saved or starred, in categories I switched on, are applied to, and only while the worker is on.

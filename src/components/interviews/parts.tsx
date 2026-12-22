@@ -69,7 +69,7 @@ export const NOTE_KIND: Record<string, [string, string, string]> = {
 export const AUTHOR: Record<string, string> = { import: 'Imported', claude: 'Claude Code', you: 'You', openclaw: 'OpenClaw' };
 export const ROUND_TAG: Record<string, string> = { screen: 'screen', oa: 'assessment', tech: 'coding', ml: 'ml breadth', behav: 'behavioral', fit: 'fit', onsite: 'onsite', other: 'interview' };
 export const roundIcon = (r: RoundView) =>
-  r.state === 'capture' ? 'mic' : r.state === 'cancelled' ? 'x' : r.state === 'unscheduled' || r.state === 'upcoming' ? 'clock'
+  r.state === 'capture' ? 'mic' : r.state === 'cancelled' ? 'x' : ['unscheduled', 'upcoming', 'unconfirmed'].includes(r.state) ? 'clock'
     : r.kind === 'oa' ? 'code' : r.kind === 'screen' ? 'phone' : r.kind === 'ml' ? 'brain' : r.kind === 'fit' ? 'hand' : r.kind === 'behav' ? 'users' : 'code';
 
 export function Logo({ p, size = '' }: { p: Pick<ProcessView, 'company' | 'domain'>; size?: '' | 'sm' | 'xl' }) {
@@ -95,11 +95,11 @@ export function RingLogo({ p }: { p: ProcessView }) {
         <circle cx={C} cy={C} r={R} fill="none" stroke="var(--line)" strokeWidth="1" />
         {rounds.map((r, i) => {
           const a0 = -Math.PI / 2 + (i * 2 * Math.PI) / n + gap / 2, a1 = -Math.PI / 2 + ((i + 1) * 2 * Math.PI) / n - gap / 2;
-          const col = r.state === 'capture' ? 'var(--now)' : r.state === 'unscheduled' || r.state === 'upcoming' ? 'var(--line2)' : KC(r.kind);
+          const col = r.state === 'capture' ? 'var(--now)' : ['unscheduled', 'upcoming', 'unconfirmed'].includes(r.state) ? 'var(--line2)' : KC(r.kind);
           return (
             <path key={r.id} d={`M${C + R * Math.cos(a0)} ${C + R * Math.sin(a0)}A${R} ${R} 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${C + R * Math.cos(a1)} ${C + R * Math.sin(a1)}`}
               stroke={col} strokeWidth={r.state === 'capture' ? 5.5 : 4} fill="none" strokeLinecap="round"
-              strokeDasharray={r.state === 'unscheduled' || r.state === 'upcoming' ? '2 5' : undefined} style={{ filter: `drop-shadow(0 0 5px ${col})` }} />
+              strokeDasharray={['unscheduled', 'upcoming', 'unconfirmed'].includes(r.state) ? '2 5' : undefined} style={{ filter: `drop-shadow(0 0 5px ${col})` }} />
           );
         })}
       </svg>

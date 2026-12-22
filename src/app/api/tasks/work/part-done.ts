@@ -59,6 +59,11 @@ export function waitingOnlyTasks(): Map<string, TaskWait> {
   return out;
 }
 
+/** The steps of jobs he is being asked about ("did it take place?"), by task id. */
+export function stepsBeingAsked(records = readTaskWorkFile().records): Set<string> {
+  return new Set(Object.values(records).flatMap((record) => (record.items ?? []).flatMap((item) => (item.status === 'pending' && item.kind === 'done' && item.step ? [item.step.taskId] : []))));
+}
+
 /** Ids of the tasks that only wait (waitingOnlyTasks). */
 export function waitingOnlyIds(): Set<string> {
   return new Set(waitingOnlyTasks().keys());

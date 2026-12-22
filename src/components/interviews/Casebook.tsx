@@ -3,6 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import type { CasebookView, InterviewQuestion, NoteKind, NoteView, ProcessTask, ProcessView, RoundView } from '@/lib/interviews/types';
+import { toWriteUp } from '@/lib/interviews/round-state';
 import { describeResumeMatch } from '@/lib/job-resume-match';
 import { CASEBOOK_CSS } from './casebook-css';
 import {
@@ -29,15 +30,17 @@ const post = <T,>(body: unknown) => api<T>('/api/jobs/interviews', { method: 'PO
 const sid = (p: ProcessView) => (p.listingId ? `L:${p.listingId}` : p.key);
 const lastAt = (p: ProcessView) => p.events[p.events.length - 1]?.at ?? p.appliedAt ?? '';
 const byRecent = (a: ProcessView, b: ProcessView) => (toDate(lastAt(b))?.getTime() ?? 0) - (toDate(lastAt(a))?.getTime() ?? 0);
-const isNow = (p: ProcessView) => p.rounds.some((r) => r.state === 'capture' || r.state === 'upcoming');
+const isNow = (p: ProcessView) => p.rounds.some((r) => toWriteUp(r, Date.now()) || r.state === 'upcoming');
 const called = (p: ProcessView) => p.rounds.some((r) => r.kind !== 'oa' && ['done', 'capture'].includes(r.state));
+/** A call's time passed and nothing shows it was held: not counted as one, and not said to have had none. */
+const unconfirmed = (p: ProcessView) => p.rounds.some((r) => r.state === 'unconfirmed');
 
 function groups(ps: ProcessView[]): [string, ProcessView[], boolean][] {
   const now = ps.filter(isNow);
   const needs = ps.filter((p) => !isNow(p) && p.outcome.kind === 'open');
   const rest = ps.filter((p) => !now.includes(p) && !needs.includes(p));
   const offers = rest.filter((p) => p.outcome.kind === 'offer');
-  const deep = rest.filter((p) => p.outcome.kind !== 'offer' && called(p));
+  const deep = rest.filter((p) => p.outcome.kind !== 'offer' && (called(p) || unconfirmed(p)));
   const early = rest.filter((p) => !offers.includes(p) && !deep.includes(p));
   return [
     ['Now', now.sort(byRecent), false], ['Needs a check-in', needs.sort(byRecent), false], ['Offers', offers.sort(byRecent), false],
@@ -188,6 +191,7 @@ function ProcessList(props: {
     if (cap) return <span className="w now">call {ago(cap.at, now)}</span>;
     const up = p.rounds.find((r) => r.state === 'upcoming');
     if (up) return <span className="w now">{fmt(up.at, now)} {fmtTime(up.at)}</span>;
+    if (unconfirmed(p)) return <span className="w warn">not confirmed</span>;
     if (p.rounds.some((r) => r.state === 'unrecorded')) return <span className="w warn">OA unrecorded</span>;
     if (p.rounds.some((r) => r.state === 'unscheduled')) return <span className="w warn">no time set</span>;
     return <span className="w">{fmt(lastAt(p), now)}</span>;
@@ -320,7 +324,7 @@ function CaseFile({ p, data, now, doc, openDoc, reload, composing, setComposing 
           {p.rounds.map((r) => (
             <div key={r.id} className={`rnd ${r.state}`} style={{ ['--k' as string]: r.state === 'capture' ? 'var(--now)' : KC(r.kind) }}>
               <span className="node"><Icon name={roundIcon(r)} /></span>
-              {r.state === 'capture'
+              {toWriteUp(r, now.getTime())
                 ? <Capture p={p} r={r} now={now} onDone={reload} />
                 : <RoundCard p={p} r={r} now={now} questions={questions.filter((x) => x.round === r.id)} doc={doc} openDoc={openDoc} reload={reload} />}
             </div>
@@ -369,6 +373,7 @@ function RoundCard({ p, r, now, questions, doc, openDoc, reload }: {
       {r.note && <div className="rnote">{r.note}</div>}
       {r.state === 'cancelled' && <div className="rnote" style={{ color: 'var(--c-reject)' }}>Cancelled before it happened.</div>}
       {r.state === 'upcoming' && <div className="rnote" style={{ color: 'var(--now)' }}>Booked for {fmtLong(r.at)} {fmtTime(r.at)}</div>}
+      {r.state === 'unconfirmed' && <div className="rnote" style={{ color: 'var(--c-oa)' }}>Not confirmed: its time passed, and nothing here shows it was held.</div>}
       {r.state === 'unrecorded' && (
         <div style={{ display: 'grid', gap: 10 }}>
           <div className="rnote" style={{ color: 'var(--c-oa)' }}>Invited {fmt(r.at, now)} · completion not recorded.</div>
@@ -542,7 +547,7 @@ function Capture({ p, r, now, onDone }: { p: ProcessView; r: RoundView; now: Dat
         <div>
           <span className="kind solid" style={{ ['--k' as string]: 'var(--now)' }}><Icon name="mic" small />Write it up</span>
           <h3>{r.name}{r.people.length ? ` with ${r.people[0].split(' ')[0]}` : ''}</h3>
-          <div className="sub"><span className="pulse" />Ended {ago(r.at, now)}{r.duration ? ` · ${r.duration}` : ''}</div>
+          <div className="sub"><span className="pulse" />{r.state === 'unconfirmed' ? <>Not confirmed · booked for {fmtLong(r.at)} {fmtTime(r.at)}</> : <>Ended {ago(r.at, now)}</>}{r.duration ? ` · ${r.duration}` : ''}</div>
         </div>
         <button type="button" className="btn pri" disabled={!words} onClick={async () => {
           if (timer.current) clearTimeout(timer.current);
@@ -563,7 +568,7 @@ function Capture({ p, r, now, onDone }: { p: ProcessView; r: RoundView; now: Dat
 
 function NewNote({ p, onDone }: { p: ProcessView; onDone: (noteId?: string) => void }) {
   const [title, setTitle] = React.useState('');
-  const [round, setRound] = React.useState(p.rounds.find((r) => r.state === 'capture')?.id ?? 'before');
+  const [round, setRound] = React.useState(p.rounds.find((r) => toWriteUp(r, Date.now()))?.id ?? 'before');
   const [kind, setKind] = React.useState<NoteKind>('notes');
   const [body, setBody] = React.useState('');
   const [err, setErr] = React.useState<string | null>(null);

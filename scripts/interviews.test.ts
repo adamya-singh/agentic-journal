@@ -39,7 +39,7 @@ test('one booking thread becomes one round, named by the latest email, with the 
   assert.deepEqual(two.map((r) => [r.id, r.at, r.kind]), [['int-u1', '2026-10-22T13:00:00-04:00', 'screen'], ['int-u4', undefined, 'tech']]);
 });
 
-test('a finished call with no notes asks to be written up, and stops asking once notes exist', async () => {
+test('a call whose time passed is not confirmed until a note is written from it or its record says it was held', async () => {
   const { buildCasebook } = await import('../src/lib/interviews/view.ts');
   const { EMPTY_INDEX } = await import('../src/lib/interviews/store.ts');
   const index = structuredClone(EMPTY_INDEX);
@@ -51,7 +51,26 @@ test('a finished call with no notes asks to be written up, and stops asking once
   assert.equal(p.key, '2026-27/roadrunner-fde');
   assert.equal(p.domain, 'roadrunner.ai');
   assert.equal(p.rounds[0].name, 'Intro chat');
-  assert.equal(p.rounds[0].state, 'capture');
+  assert.equal(p.rounds[0].state, 'unconfirmed');
+  // The job's Overview says it was held: it is done, and still asks to be written up while it is recent.
+  const held = { rr: [{ id: 'm1', kind: 'interview-completed' as const, occurredAt: '2026-10-22T13:15:00-04:00', createdAt: '2026-10-22T13:20:00-04:00', source: 'manual' as const, note: '' }] };
+  const state = (over: Partial<Parameters<typeof buildCasebook>[0]>) => buildCasebook({ index, listings: [listing], applications: { rr: app }, milestones: {}, now, ...over }).processes[0].rounds[0].state;
+  assert.equal(state({ milestones: held }), 'capture');
+  assert.equal(state({ milestones: held, now: now + 5 * 864e5 }), 'done');
+  // A finished meeting step of the job at the round's time says so too; finishing the booking of it does not.
+  const step = (meeting: boolean) => ({ rr: { ...app, stepTasks: [{ taskId: 't1', kind: 'interview' as const, createdAt: '', ...(meeting ? { meeting: true as const } : {}) }] } });
+  const task = { id: 't1', text: 'Roadrunner intro chat', completed: true, completedAt: '2026-10-22T17:15:00Z', dueDate: '2026-10-22' };
+  assert.equal(state({ applications: step(true), tasks: { open: [], done: { t1: { ...task, dueTimeStart: '13:00' } } }, now: now + 5 * 864e5 }), 'done');
+  assert.equal(state({ applications: step(false), tasks: { open: [], done: { t1: task } }, now: now + 5 * 864e5 }), 'unconfirmed');
+  // A step made from the invite, with no time of its own, says so only when it was finished after the round began.
+  const invited = (completedAt: string) => ({ applications: { rr: { ...app, stepTasks: [{ taskId: 't1', kind: 'interview' as const, createdAt: '', gmailMessageId: 'g2' }], employerUpdates: updates.map((u) => (u.id === 'u2' ? { ...u, gmailMessageId: 'g2' } : u)) } }, tasks: { open: [], done: { t1: { ...task, dueDate: '2026-10-20', completedAt } } }, now: now + 5 * 864e5 });
+  assert.equal(state(invited('2026-10-20T15:00:00Z')), 'unconfirmed');
+  assert.equal(state(invited('2026-10-22T18:00:00Z')), 'done');
+  // Prep for the round, and a note from before it, say nothing about it.
+  const noted = (kind: 'prep' | 'notes', date: string) => ({ ...index, processes: [{ ...index.processes[0], notes: [{ id: 'n0', title: 'n', kind, round: 'int-u1', date, author: 'you' as const, file: 'n.md', bytes: 1 }] }] });
+  assert.equal(state({ index: noted('prep', '2026-10-22T18:00:00Z') }), 'unconfirmed');
+  assert.equal(state({ index: noted('notes', '2026-10-21T18:00:00Z') }), 'unconfirmed');
+  assert.equal(state({ index: noted('notes', '2026-10-22T18:00:00Z') }), 'done');
   assert.equal(p.people.length, 1, 'stored and emailed Michelle Galan merge');
   assert.equal(p.outcome.label, 'Interviewing');
   assert.equal(view.seasons[0].id, '2026-27');

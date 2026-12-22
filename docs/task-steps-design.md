@@ -89,16 +89,17 @@ background task worker still asks.
 | Way in | Change |
 |---|---|
 | Progress from any OpenClaw chat | `stepDone` and what follows are accepted on every task |
-| Saving a casebook note | `interviews.ts note` can say which step it finishes and what follows. If it does not, and that round's step is still open after its start time, the reply says so and the Journal asks |
+| Saving a casebook note | `interviews.ts note` and `POST /api/jobs/interviews` can say which step it finishes and what follows (`interviews/note-step.ts`). If they do not, and that round's step is still open after its start time, the reply says so with the command that finishes it, and the Journal asks. The script saves the note itself and calls the server for the rest: with the server down the note is saved and the reply gives the command to run later |
 | Accepting a late check or a "done, but when?" proposal | Goes through `finishStep` (`steps/yes.ts`); the late check may also propose what follows, and says so before he accepts |
 | Done pressed on a task | Same completion as today, and a finished meeting step is recorded as held (`jobs/thread/held.ts`) |
 | Employer email | Unchanged, through the job adapter |
 
 **If what follows is not known**, a job is queued once for the existing task worker, which reads the casebook and email and
 sets it. An ordinary task just finishes; nothing is asked. The five-minute pass decides this, for steps finished in any
-way: nothing was named, no other step of the job is open, it waits on nobody, no question or run is open on it, and the
+way: the step was no online assessment (the employer writes next, and the job email run watches for that), nothing was
+named, no other step of the job is open, it waits on nobody, no question or run is open on it, and the
 job is neither over nor taken back ("hands off"). The claim's own `rules` tell the worker which step is done and the one
-call that sets what follows, so its skill does not change.
+call that sets what follows, so its skill does not change. A wait set during a run stays when the run closes with `rest`.
 
 ### The five-minute pass catches the rest
 
@@ -107,11 +108,14 @@ A hook on completion is not enough. OpenClaw's Python CLI completes tasks by wri
 
 1. finds finished job steps whose records were never made, and makes them (as it already does for OAs). Its first run
    writes down every task already finished (`jobs/finished-steps.json`) and never touches those;
-2. finds a meeting step still open 30 minutes after its end, and asks once whether it took place, saying what it has
-   ("a transcript was saved"). The question shows on Sunrise the same day and joins the next daily Telegram message.
+2. finds a meeting step still open 30 minutes after its end (an hour after its start when no end was booked), and asks
+   once whether it took place, saying what it has ("A transcript was saved.", `jobs/thread/took-place.ts`). The question
+   shows on Sunrise the same day and joins the next daily Telegram message. Only meetings that end after the pass's
+   first run are asked about, and one is asked about again only when it moved to a later time;
+3. takes a question away when its step was finished or let go elsewhere, or its meeting moved to a later time.
 
-A task with that question open gets no late check. In the casebook, a past round with no note and no finished step reads
-"not confirmed" instead of done. Imported 2025-26 rounds stay as they are.
+A task with that question open gets no late check. In the casebook, a past round with nothing written from it and no
+finished step reads "not confirmed" instead of done, and is not counted as a call. Imported 2025-26 rounds stay as they are.
 
 ## Build order
 

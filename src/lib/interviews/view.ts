@@ -2,7 +2,8 @@ import type { Milestone } from '@/lib/job-overview';
 import type { JobApplicationRecord, JobEmployerUpdate, JobListing } from '@/lib/types';
 import { seasonFor } from './store';
 import { relatedTasks, type TaskLike } from './tasks';
-import { storedSteps } from './thread';
+import { CAPTURE_WINDOW_MS, newYorkWhen, writtenAfter } from './round-state';
+import { stepKindOf, storedSteps } from './thread';
 import type {
   CasebookView, InterviewProcess, InterviewsIndex, NoteView, ProcessApplication, ProcessView, RoundKind, RoundView,
   StoredRound, TimelineEvent, TimelineKind,
@@ -29,9 +30,6 @@ const dueDay = (iso: string) =>
 // Jobs data. Rounds for a Jobs process are derived from employer emails and
 // overview milestones; anything stored under the same round id overrides them.
 
-const DAY = 864e5;
-/** A round that ended this recently with no notes asks to be written up. */
-export const CAPTURE_WINDOW_MS = 3 * DAY;
 const HEARD_BACK = new Set(['assessment', 'interview', 'offer', 'rejected']);
 const NOT_A_PERSON = /\b(team|hiring|recruit(ing|ment)?|careers?|talent|no-?reply|notifications?|jobs|people ops|university)\b/i;
 const OUTCOME_LABEL = { offer: 'Offer', rejected: 'Rejected', 'no-reply': 'No reply', withdrawn: 'Withdrawn' } as const;
@@ -191,7 +189,45 @@ function overlay(rounds: RoundView[], stored: StoredRound[]): RoundView[] {
 const dropUndefined = <T extends object>(value: T) =>
   Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as Partial<T>;
 
-function settleStates(rounds: RoundView[], notes: NoteView[], now: number): RoundView[] {
+/**
+ * The rounds that a record shows were held: a finished meeting step of the job at the round's day and time; a step made
+ * from the round's invite with no time of its own, finished once the round had begun (before that it is only booked);
+ * and an "interview completed" milestone, which belongs to the last round begun by then.
+ */
+function heldRounds(
+  rounds: RoundView[], milestones: Milestone[], app: JobApplicationRecord | undefined, tasks: ProcessView['tasks'], done: Record<string, TaskLike>,
+): Set<string> {
+  const held = new Set<string>();
+  const booked = rounds.filter((r) => r.kind !== 'oa' && r.at).sort((a, b) => epoch(a.at) - epoch(b.at));
+  const steps = app ? storedSteps(app) : [];
+  const meetings = [
+    ...steps.flatMap((step) => {
+      const task = done[step.taskId];
+      const meeting = !!task?.dueTimeStart || step.meeting === true;
+      return task && step.kind === 'interview' ? [{ id: task.id, meeting, day: task.dueDate, time: task.dueTimeStart, gmailId: step.gmailMessageId, doneAt: task.completedAt }] : [];
+    }),
+    ...tasks.filter((t) => t.done && t.via === 'link' && t.dueTime && stepKindOf(t.text) === 'interview')
+      .map((t) => ({ id: t.id, meeting: true, day: t.dueDate, time: t.dueTime!.slice(0, 5), gmailId: undefined, doneAt: t.completedAt })),
+  ];
+  const placed = new Set<string>();
+  for (const { id, meeting, day, time, gmailId, doneAt } of meetings) {
+    const that = meeting ? booked.filter((r) => newYorkWhen(r.at)?.day === day) : [];
+    const email = gmailId ? app?.employerUpdates?.find((u) => u.gmailMessageId === gmailId || u.emailMessageIds?.includes(gmailId)) : undefined;
+    const round = that.find((r) => newYorkWhen(r.at)?.time === time) ?? (that.length === 1 ? that[0] : undefined)
+      ?? (email && booked.find((r) => r.updateIds?.includes(email.id) && (meeting || epoch(doneAt) >= epoch(r.at))));
+    if (!round) continue;
+    held.add(round.id);
+    placed.add(id);
+  }
+  for (const m of milestones) {
+    if (m.kind !== 'interview-completed' || (m.taskId && placed.has(m.taskId))) continue;
+    const round = booked.findLast((r) => epoch(r.at) <= epoch(m.occurredAt)) ?? booked.find((r) => newYorkWhen(r.at)?.day === newYorkWhen(m.occurredAt)?.day);
+    if (round) held.add(round.id);
+  }
+  return held;
+}
+
+function settleStates(rounds: RoundView[], notes: NoteView[], now: number, held: ReadonlySet<string> = new Set()): RoundView[] {
   return rounds
     .map((r) => {
       const noteIds = notes.filter((n) => n.round === r.id && !n.draft).map((n) => n.id);
@@ -201,7 +237,10 @@ function settleStates(rounds: RoundView[], notes: NoteView[], now: number): Roun
       else if (r.at) {
         const t = epoch(r.at);
         if (t > now) state = 'upcoming';
-        else state = !noteIds.length && now - t < CAPTURE_WINDOW_MS ? 'capture' : 'done';
+        else if (notes.some((n) => noteIds.includes(n.id) && writtenAfter(n, r.at!))) state = 'done';
+        // Its time passing is no sign that it was held.
+        else if (!held.has(r.id)) state = 'unconfirmed';
+        else state = now - t < CAPTURE_WINDOW_MS ? 'capture' : 'done';
       } else if (r.state === 'unscheduled') state = 'unscheduled';
       return { ...r, state, noteIds };
     })
@@ -210,7 +249,7 @@ function settleStates(rounds: RoundView[], notes: NoteView[], now: number): Roun
 
 export function reachOf(view: Pick<ProcessView, 'outcome' | 'rounds'>): number {
   if (view.outcome.kind === 'offer') return 1;
-  const live = view.rounds.filter((r) => !['cancelled', 'unscheduled', 'upcoming'].includes(r.state));
+  const live = view.rounds.filter((r) => !['cancelled', 'unscheduled', 'upcoming', 'unconfirmed'].includes(r.state));
   const oa = live.some((r) => r.kind === 'oa') ? 1 : 0;
   const calls = live.filter((r) => r.kind !== 'oa').length;
   return Math.min(0.92, 0.12 + oa * 0.12 + calls * 0.17);
@@ -256,7 +295,6 @@ export function jobsProcess(
   ].sort((a, b) => epoch(a.at) - epoch(b.at));
   const notes = noteViews(stored);
   const ties = Object.fromEntries((app ? storedSteps(app) : []).flatMap((step) => (step.gmailMessageId ? [[step.taskId, step.gmailMessageId]] : [])));
-  const rounds = settleStates(overlay(deriveRounds(updates, milestones, ties), stored?.rounds ?? []), notes, now);
   const rejected = updates.findLast((u) => u.stage === 'rejected');
   const stage = app?.employerStage;
   const outcome: ProcessView['outcome'] = stored?.outcome
@@ -266,9 +304,16 @@ export function jobsProcess(
       : stage === 'rejected'
         ? { kind: 'rejected', label: 'Rejected', at: rejected?.receivedAt, note: rejected?.outcomeReason }
         : { kind: 'open', label: stage === 'interview' ? 'Interviewing' : stage === 'assessment' ? 'Assessment' : 'Applied' };
+  const key = stored?.id ?? `listing:${listing.id}`;
+  const about = relatedTasks({
+    company: listing.company, listingId: listing.id, processKey: key, application: app,
+    from: appliedAt ?? updates[0]?.receivedAt, ...(outcome.kind !== 'open' ? { until: outcome.at } : {}), now, ...tasks,
+  });
+  const named = overlay(deriveRounds(updates, milestones, ties), stored?.rounds ?? []);
+  const rounds = settleStates(named, notes, now, heldRounds(named, milestones, app, about, tasks.done));
   const senders = updates.map((u) => senderPerson(u.from)).filter((p): p is { name: string; email?: string } => !!p);
   const view: ProcessView = {
-    key: stored?.id ?? `listing:${listing.id}`,
+    key,
     season: stored?.season ?? seasonFor(appliedAt ?? updates[0]?.receivedAt ?? listing.savedAt),
     source: 'jobs',
     listingId: listing.id,
@@ -288,12 +333,8 @@ export function jobsProcess(
     reach: 0,
     postingUrl: listing.link,
     ...(app ? { application: applicationOf(listing, app) } : {}),
-    tasks: [],
+    tasks: about,
   };
-  view.tasks = relatedTasks({
-    company: view.company, listingId: listing.id, processKey: view.key, application: app,
-    from: appliedAt ?? updates[0]?.receivedAt, ...(outcome.kind !== 'open' ? { until: outcome.at } : {}), now, ...tasks,
-  });
   view.reach = reachOf(view);
   return view;
 }

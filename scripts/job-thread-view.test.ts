@@ -62,6 +62,14 @@ test('a captured or unrecorded round counts as done; a booked one is where the j
   assert.deepEqual(stops.slice(1).map((s) => [s.label, s.note, s.state]), [['Screen', 'yesterday', 'did'], ['OA', 'not booked', 'did'], ['Onsite', 'Dec 4', 'now']]);
 });
 
+test('a round that passed without a sign it was held is not ticked and says so; the job is there only while nothing came after it', () => {
+  const passed = round('r1', 'Screen', 'unconfirmed', '2026-11-30T15:00:00Z');
+  const said = (...args: Parameters<typeof railStops>) => railStops(...args).slice(1).map((s) => [s.label, s.note, s.state]);
+  assert.deepEqual(said(thread([passed]), null, NOW), [['Screen', 'yesterday · not confirmed', 'now']]);
+  assert.deepEqual(said(thread([passed, round('r2', 'Onsite', 'upcoming', '2026-12-04T15:00:00Z')]), null, NOW), [['Screen', 'yesterday · not confirmed', ''], ['Onsite', 'Dec 4', 'now']]);
+  assert.deepEqual(said(thread([passed]), wait, NOW).map((s) => s[2]), ['', 'now']);
+});
+
 test('when every round is done and the job waits, the wait is the last stop and the one it is at', () => {
   const stops = railStops(thread([round('r1', 'Recruiter screen', 'done', '2026-12-01T13:30:00Z')]), wait, NOW);
   assert.deepEqual(stops.at(-1), { key: 'waiting', label: 'HUD review', note: 'waiting on Francesca', state: 'now' });

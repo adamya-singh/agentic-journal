@@ -28,22 +28,25 @@ export interface RailStop { key: string; label: string; note: string; state: 'di
 /**
  * The stops of the rounds rail: when he applied, then each round. Done rounds are ticked; the first one that is
  * not done is where the job is now. When every round is done and the job waits on someone, the wait is the last
- * stop and the one it is at.
+ * stop and the one it is at. A round whose time passed without a sign that it was held is not ticked and says so; the
+ * job is there only while nothing came after it.
  */
 export function railStops(thread: Pick<JobThreadView, 'rounds' | 'steps' | 'stageLabel' | 'appliedAt'>, waiting: ThreadWait | null, now = Date.now()): RailStop[] {
   const stops: RailStop[] = [];
   if (thread.appliedAt) stops.push({ key: 'applied', label: 'Applied', note: dayWords(thread.appliedAt, now), state: 'did' });
   let here = false;
-  for (const round of thread.rounds) {
+  for (const [i, round] of thread.rounds.entries()) {
     const done = roundDone(round);
+    const passed = round.state === 'unconfirmed';
+    const behind = passed && (!!waiting || i < thread.rounds.length - 1);
     const step = round.stepTaskId ? thread.steps.find((one) => one.taskId === round.stepTaskId) : undefined;
     const date = round.at ? dayWords(round.at, now) : 'not booked';
     stops.push({
       key: round.id, label: round.name,
-      note: step && !step.open && done ? `${date} · task done` : date,
-      state: done ? 'did' : here ? '' : 'now',
+      note: passed ? `${date} · not confirmed` : step && !step.open && done ? `${date} · task done` : date,
+      state: done ? 'did' : here || behind ? '' : 'now',
     });
-    if (!done) here = true;
+    if (!done && !behind) here = true;
   }
   if (!here && waiting) stops.push({ key: 'waiting', label: thread.stageLabel, note: `waiting on ${partyName(waiting.on)}`, state: 'now' });
   return stops;

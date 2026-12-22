@@ -17,7 +17,7 @@ const clip = (text: string, limit: number) => (text.length <= limit ? text : `${
 const title = (thread: JobThreadView) => `${thread.company}: ${thread.role}`;
 
 const ROUND_STATE: Record<JobThreadView['rounds'][number]['state'], string> = {
-  done: 'done', upcoming: 'booked', capture: 'done, not written up', unscheduled: 'not booked', unrecorded: 'not recorded', cancelled: 'cancelled',
+  done: 'done', upcoming: 'booked', capture: 'done, not written up', unconfirmed: 'its time passed, not confirmed that it took place', unscheduled: 'not booked', unrecorded: 'not recorded', cancelled: 'cancelled',
 };
 
 /**

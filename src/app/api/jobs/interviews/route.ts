@@ -13,6 +13,7 @@ import { mutateInterviews, readInterviews } from '@/lib/interviews/store';
 import { buildCasebook } from '@/lib/interviews/view';
 import { addPerson, NOTE_KINDS, resolveFlag, saveNote, setDomain, setRound } from '@/lib/interviews/actions';
 import type { NoteKind } from '@/lib/interviews/types';
+import { noteStep, NoteStepSchema } from './note-step';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -38,7 +39,9 @@ const ActionSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('save-note'), process: Key, noteId: z.string().max(200).optional(), title: z.string().trim().max(200).optional(),
     kind: z.enum(NOTE_KINDS as [NoteKind, ...NoteKind[]]).optional(), round: z.string().max(200).optional(), body: z.string().max(400_000),
-  }),
+  }).merge(NoteStepSchema),
+  // A note scripts/interviews.ts saved itself (it works while the server is down): what it does to its job's steps.
+  z.object({ action: z.literal('note-saved'), process: Key, noteId: z.string().min(1).max(200) }).merge(NoteStepSchema),
   z.object({
     action: z.literal('set-round'), process: Key, id: z.string().min(1).max(200), name: z.string().trim().max(120).optional(),
     at: z.string().datetime({ offset: true }).optional(), time: z.string().max(60).optional(), duration: z.string().max(60).optional(),
@@ -58,32 +61,35 @@ export async function POST(request: NextRequest) {
     const message = error instanceof z.ZodError ? error.errors[0]?.message : 'Invalid request';
     return NextResponse.json({ success: false, error: message }, { status: 400 });
   }
+  if (input.action === 'note-saved') return NextResponse.json({ success: true, data: { step: await noteStep(input.process, input.noteId, input) } });
+  const change = input;
   try {
     const src = source();
     const data = await mutateInterviews((index) => {
-      switch (input.action) {
+      switch (change.action) {
         case 'save-note': {
-          const note = saveNote(index, { key: input.process, noteId: input.noteId, title: input.title, kind: input.kind, round: input.round, body: input.body, author: 'you' }, src);
+          const note = saveNote(index, { key: change.process, noteId: change.noteId, title: change.title, kind: change.kind, round: change.round, body: change.body, author: 'you' }, src);
           const process = index.processes.find((p) => p.notes.includes(note))!;
           return { processId: process.id, note: { id: note.id, bytes: note.bytes } };
         }
         case 'set-round': {
-          const { process, ...rest } = input;
+          const { process, ...rest } = change;
           const { action, ...round } = rest;
           void action;
           return { round: setRound(index, process, round, src) };
         }
         case 'add-person':
-          addPerson(index, input.process, { name: input.name, role: input.role, email: input.email }, src);
+          addPerson(index, change.process, { name: change.name, role: change.role, email: change.email }, src);
           return { ok: true };
         case 'resolve-flag':
-          resolveFlag(index, input.process, input.flagId, input.option);
+          resolveFlag(index, change.process, change.flagId, change.option);
           return { ok: true };
         case 'set-domain':
-          return { domain: setDomain(index, input.company, input.domain) };
+          return { domain: setDomain(index, change.company, change.domain) };
       }
     });
-    return NextResponse.json({ success: true, data });
+    const step = change.action === 'save-note' && data.note ? await noteStep(data.processId, data.note.id, change) : null;
+    return NextResponse.json({ success: true, data: step ? { ...data, step } : data });
   } catch (error) {
     return NextResponse.json({ success: false, error: error instanceof Error ? error.message : 'That did not save' }, { status: 400 });
   }

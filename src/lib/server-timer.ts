@@ -3,6 +3,7 @@
 import { recordAssessmentCompletions } from '@/app/api/jobs/assessment-completion-utils';
 import { wakeAssessmentPreviewsIfDue } from '@/app/api/jobs/assessment-preview-utils';
 import { settleFinishedSteps } from '@/app/api/jobs/thread/finished';
+import { askPassedMeetings } from '@/app/api/jobs/thread/took-place';
 import { reconcileAndWakeJobApplicationWorker } from '@/app/api/jobs/application-worker-utils';
 import { settleVerifications } from '@/app/api/jobs/verification-settle';
 import { notifyMessagesReadyToSend } from '@/app/api/jobs/applications/message-notify';
@@ -28,13 +29,19 @@ export function recordAssessments(): void {
 
 /**
  * Steps of jobs finished anywhere, the CLI's own writes included: their records are made, and a job left with nothing
- * after its finished step is given once to the task worker, which is woken later in the pass.
+ * after its finished step is given once to the task worker, which is woken later in the pass. Then the meetings whose
+ * time passed with their step still open: he is asked once whether each took place.
  */
 function settleSteps(): void {
   try {
     settleFinishedSteps();
   } catch (error) {
     console.error('Finished job steps could not be settled:', error);
+  }
+  try {
+    askPassedMeetings();
+  } catch (error) {
+    console.error('Whether a meeting took place could not be asked:', error);
   }
 }
 

@@ -107,7 +107,11 @@ export interface InterviewsIndex {
 
 // ---------- what the page gets ----------
 
-export type RoundState = 'done' | 'upcoming' | 'capture' | 'unscheduled' | 'unrecorded' | 'cancelled';
+/**
+ * 'done': written up, or its meeting step is finished. 'capture': its step finished lately, with nothing written yet.
+ * 'unconfirmed': its time passed and nothing shows it was held. 'unrecorded': an assessment nobody recorded as done.
+ */
+export type RoundState = 'done' | 'upcoming' | 'capture' | 'unconfirmed' | 'unscheduled' | 'unrecorded' | 'cancelled';
 
 export interface RoundView {
   id: string;

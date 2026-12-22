@@ -52,7 +52,11 @@ export interface TaskWorkStanding {
   lastAt?: string;                  // when the latest one was started
 }
 
-export interface TaskWorkLease { token: string; claimedAt: string; expiresAt: string }
+export interface TaskWorkLease {
+  token: string; claimedAt: string; expiresAt: string;
+  /** Something it finished during this run left a wait: closing the run with `rest` keeps that wait. */
+  waitSet?: true;
+}
 
 export interface TaskWorkHistoryEntry { at: string; from: TaskWorkStatus | 'none'; to: TaskWorkStatus; why: string }
 
@@ -66,6 +70,9 @@ export interface TaskWork {
   // its date (part-done.ts). step: on a job's thread, the step whose tab said so (else every step of the job).
   waiting?: { on: string; since: string; checkAfter: string; checks: number; partDone?: boolean; step?: string };
   items: NeedsYouItem[];
+  // On a job's thread: the steps he was ever asked "did it take place?" about, each with the end its booked time had
+  // then ('' for none). Kept when the question is settled, so no one asks about the same meeting again.
+  stepsAsked?: Record<string, string>;
   failures: number;                 // runs in a row that ended without an outcome
   lastError?: string;
   nextRetryAt?: string;
