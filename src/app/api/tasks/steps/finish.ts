@@ -46,6 +46,8 @@ export interface StepMove {
   next?: StepNext;
   /** Reopens the finished step. Absent when it was already done before the move (by hand), or stays open and waits. */
   receipt?: DoneReceipt;
+  /** The step was done before the move, which only set what follows it: Undo takes that away and leaves it done. */
+  already?: true;
   /**
    * What stood before and the move replaced, for Undo to put back: the wait, and the Progress lines. `after` is the
    * lines as the move left them: one that has changed since is left alone. An employer who wrote has ended the wait,
@@ -83,6 +85,8 @@ export interface FinishInput {
   taskId: string;
   /** When it ended (ISO); else the end of its booked time. */
   at?: string;
+  /** When he began it (ISO), when that is known: the journal then shows it from there. */
+  from?: string;
   /** One line saying what shows it is finished. */
   evidence: string;
   by: StepBy;
@@ -248,7 +252,7 @@ export function finishStep(owner: StepOwner, input: FinishInput, now = new Date(
   let written = ownNotes ? write() : null;
   if (staysOpen) doneAt = stepEndedAt(task, input.at, now).toISOString();
   else if (open) {
-    const result = applyDoneAt({ taskId, listType: open.listType, completedAt: stepEndedAt(open.task, input.at, now) });
+    const result = applyDoneAt({ taskId, listType: open.listType, completedAt: stepEndedAt(open.task, input.at, now), rangeStart: input.from ? new Date(input.from) : null });
     if (result.status !== 'done') {
       const refused = result.status === 'blocked'
         ? fail('It has open subtasks: finish or remove them first, then send this again.', 409, result.openSubtasks)
@@ -275,12 +279,14 @@ export function finishStep(owner: StepOwner, input: FinishInput, now = new Date(
   else if (next?.kind === 'nothing') endWait(workId, 'nothing follows the step', now);
   if (!ownNotes) written = write();
 
-  // 3. What is kept of the move, so it can be shown and taken back.
+  // 3. What is kept of the move, so it can be shown and taken back. A step he finished himself stays done when
+  // OpenClaw's word on what follows it is taken back.
+  const already = !open && (last?.doneTaskId !== taskId || last.already || (last.by === 'adamya' && input.by !== 'adamya'));
   owner.keepMove({
     at: now.toISOString(), by: input.by, proof: clip(evidence, 300), doneTaskId: taskId, doneText: task.text, doneAt,
     ...(nextTaskId && next?.kind === 'step' ? { nextTaskId, nextText: next.text.trim(), nextDueDate: next.dueDate, nextMade } : {}),
     ...(next ? { next } : {}),
-    ...(receipt ? { receipt } : last?.doneTaskId === taskId && last.receipt ? { receipt: last.receipt } : {}),
+    ...(already ? { already } : receipt ? { receipt } : last?.doneTaskId === taskId && last.receipt ? { receipt: last.receipt } : {}),
     stood: {
       ...(input.by === 'email' ? {} : { wait: goesOn?.stood?.wait ?? wait }),
       progress: input.by === 'email' ? factsOf({ next: progress.next }) : goesOn?.stood?.progress ?? progress,

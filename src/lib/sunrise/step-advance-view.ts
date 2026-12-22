@@ -58,7 +58,7 @@ export function formMoved(listingId: string | null, move: ThreadAdvance & { stil
     ...(listingId ? { listingId } : { taskId: move.doneTaskId }), by: move.by, at: move.at, doneText: move.doneText, proof: move.proof, undoable: move.undoable,
     ...(move.nextDueDate ? { nextDueDate: move.nextDueDate } : {}), ...(move.nextDueTime ? { nextDueTime: move.nextDueTime } : {}),
     ...(move.waitingOn ? { waitingOn: move.waitingOn } : {}), ...(move.stillOpen ? { stillOpen: true } : {}),
-    ...(move.laterRound ? { laterRound: move.laterRound } : {}),
+    ...(move.already ? { already: true } : {}), ...(move.laterRound ? { laterRound: move.laterRound } : {}),
   };
 }
 
@@ -67,7 +67,7 @@ export const undoOfMove = (moved: FormMoved): { url: string; body: unknown; said
   ...(moved.listingId
     ? { url: '/api/jobs/thread/advance/undo', body: { listingId: moved.listingId } }
     : { url: '/api/tasks/steps/undo', body: { taskId: moved.taskId } }),
-  said: moved.stillOpen ? `Undone: “${stepName(moved.doneText)}” is as it was` : `Undone: “${stepName(moved.doneText) || 'the last step'}” is open again`,
+  said: moved.stillOpen ? `Undone: “${stepName(moved.doneText)}” is as it was` : moved.already ? `Undone: what follows “${stepName(moved.doneText)}” is not set any more` : `Undone: “${stepName(moved.doneText) || 'the last step'}” is open again`,
 });
 
 const clip = (text: string, limit: number) => {
@@ -81,12 +81,15 @@ export const stepName = (text: string) => clip(text.replace(/^\s*\[[^\]]*\]\s*/,
  * The line's words, before its Undo: "OpenClaw marked “Schedule Oracle pre-screen” done · Oracle: your slot is
  * booked" (the proof clipped), or "From the employer’s email: “Schedule Oracle pre-screen” done". An email about a
  * later round that closed an earlier round's booking step says so: it was not that step's confirmation. A wait that followed is said before the proof.
+ * A step that was done before the move is not said to be marked done by it.
  */
-export function movedWords(move: { by: FormMoved['by'] | ThreadAdvance['by']; doneText: string; proof: string; laterRound?: string; waitingOn?: string; stillOpen?: boolean }): string {
+export function movedWords(move: { by: FormMoved['by'] | ThreadAdvance['by']; doneText: string; proof: string; laterRound?: string; waitingOn?: string; stillOpen?: boolean; already?: true }): string {
   const step = `“${stepName(move.doneText) || 'the last step'}”`;
   if (move.by === 'email') return move.laterRound ? `From the employer’s email about the next round: ${step} done` : `From the employer’s email: ${step} done`;
   const proof = clip(move.proof, 70);
-  const said = move.waitingOn && move.stillOpen
+  const said = move.already
+    ? `OpenClaw set what follows ${step}${move.waitingOn ? `: waiting on ${clip(move.waitingOn, 80)}` : ''}`
+    : move.waitingOn && move.stillOpen
     ? `OpenClaw set ${step} waiting on ${clip(move.waitingOn, 80)}`
     : `OpenClaw marked ${step} done${move.waitingOn ? `, now waiting on ${clip(move.waitingOn, 80)}` : ''}`;
   return proof ? `${said} · ${proof}` : said;

@@ -8,7 +8,8 @@ import type { ListType } from '@/lib/types';
 import type { JobNextStep } from '@/lib/interviews/thread';
 
 export type TaskWorkStatus = 'queued' | 'working' | 'waiting' | 'needs-you' | 'resting' | 'off';
-export type TaskWorkReason = 'handed' | 'reply-check' | 'answered' | 'sweep' | 'retry';
+// what-follows: a step of the job is done and nobody said what comes next (jobs/thread/finished.ts).
+export type TaskWorkReason = 'handed' | 'reply-check' | 'answered' | 'sweep' | 'retry' | 'what-follows';
 // watch: he never handed it over; its notes say it waits on someone, so a run only looks for the reply and tells him.
 export type TaskWorkGrant = 'watch' | 'prepare' | 'act-with-approval';
 /** Who caused a change. Only Adamya turns a task off or back on. */
@@ -590,6 +591,7 @@ export function taskWorkSummary(record: TaskWork | undefined, now: Date): string
   }
   if (record.status === 'queued') {
     if (record.reason === 'answered') return 'You answered · OpenClaw picks it up shortly';
+    if (record.reason === 'what-follows') return 'A step is done · OpenClaw finds out what comes next shortly';
     if (record.reason === 'retry') {
       return record.nextRetryAt && Date.parse(record.nextRetryAt) > now.getTime()
         ? `OpenClaw tries again ${shortDay(record.nextRetryAt)} at ${new Date(record.nextRetryAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`

@@ -192,6 +192,11 @@ export interface Doors {
    * changes it later (a service goes down) calls this again. Unset, none of them can be read and none answers.
    */
   system(system: WorldSystem): Promise<void>;
+  /**
+   * What OpenClaw answers to the next turn the Journal asks of it (a late check's reply, say), word for word. Only App
+   * checks, where every other turn fails: what the Journal does with an answer, not whether an agent gives it.
+   */
+  openClawAnswers(reply: string): Promise<void>;
   /** The laptop's disk as the agent's df and du show it (results/kit/system.ts). Unset, they are the real ones. */
   disk(disk: WorldDisk): Promise<void>;
   /** The tabs open in the agent's browser now (a scenario with `sites`). */

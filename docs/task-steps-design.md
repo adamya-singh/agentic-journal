@@ -80,7 +80,9 @@ The rule already chosen for jobs on Dec 13 now covers every task:
 - It has no evidence: the Journal asks.
 - Adamya says so, or presses Done: it is done.
 
-**This is a change for ordinary tasks**, which OpenClaw may not complete today.
+**This is a change for ordinary tasks**, which OpenClaw could not complete before. Adamya chose it on Dec 22: a finish
+that names no evidence is refused, and what OpenClaw completes shows on Sunrise with its evidence and an Undo. The
+background task worker still asks.
 
 ### Every way in leads to it
 
@@ -88,19 +90,23 @@ The rule already chosen for jobs on Dec 13 now covers every task:
 |---|---|
 | Progress from any OpenClaw chat | `stepDone` and what follows are accepted on every task |
 | Saving a casebook note | `interviews.ts note` can say which step it finishes and what follows. If it does not, and that round's step is still open after its start time, the reply says so and the Journal asks |
-| Accepting a late check or a "done, but when?" proposal | Goes through `finishStep`; the late check may also propose what follows |
-| Done pressed on a task | Same completion as today, then the adapter does its records |
+| Accepting a late check or a "done, but when?" proposal | Goes through `finishStep` (`steps/yes.ts`); the late check may also propose what follows, and says so before he accepts |
+| Done pressed on a task | Same completion as today, and a finished meeting step is recorded as held (`jobs/thread/held.ts`) |
 | Employer email | Unchanged, through the job adapter |
 
 **If what follows is not known**, a job is queued once for the existing task worker, which reads the casebook and email and
-sets it. An ordinary task just finishes; nothing is asked.
+sets it. An ordinary task just finishes; nothing is asked. The five-minute pass decides this, for steps finished in any
+way: nothing was named, no other step of the job is open, it waits on nobody, no question or run is open on it, and the
+job is neither over nor taken back ("hands off"). The claim's own `rules` tell the worker which step is done and the one
+call that sets what follows, so its skill does not change.
 
 ### The five-minute pass catches the rest
 
 A hook on completion is not enough. OpenClaw's Python CLI completes tasks by writing the files itself, and
 `interviews.ts` writes notes with the server down. So the existing pass in `lib/server-timer.ts` also:
 
-1. finds finished job steps whose records were never made, and makes them (as it already does for OAs);
+1. finds finished job steps whose records were never made, and makes them (as it already does for OAs). Its first run
+   writes down every task already finished (`jobs/finished-steps.json`) and never touches those;
 2. finds a meeting step still open 30 minutes after its end, and asks once whether it took place, saying what it has
    ("a transcript was saved"). The question shows on Sunrise the same day and joins the next daily Telegram message.
 
@@ -145,7 +151,8 @@ rules needed this on Dec 14, when the first real email was matched to the wrong 
   writes records that are safe to write twice. It never calls `finishStep`, and never takes the applications lock, which
   an employer email already holds at that point.
 - **Too many questions.** One per step, for meetings only, never again once answered.
-- **A flood on the first run.** The pass starts from its deploy time and leaves older steps alone.
+- **A flood on the first run.** The pass starts from its first run after the deploy and leaves older steps alone, by id
+  and not by date: a completion can be backdated.
 - **Other work in progress.** The main checkout has uncommitted changes in `TaskPane.tsx`, and the `learn-principles`
   session is active. Build this in its own worktree.
 

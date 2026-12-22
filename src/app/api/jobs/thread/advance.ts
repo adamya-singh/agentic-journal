@@ -29,8 +29,8 @@ const LIST: ListType = 'have-to-do';
 
 export interface AdvanceInput {
   listingId: string;
-  /** The finished step. `at`: when it ended (ISO); `proof`: one line saying what shows it. */
-  done: { taskId: string; at?: string; proof: string; gmailMessageId?: string };
+  /** The finished step. `at`: when it ended (ISO), `from`: when he began it; `proof`: one line saying what shows it. */
+  done: { taskId: string; at?: string; from?: string; proof: string; gmailMessageId?: string };
   next?: JobNextStep | ThreadFollows;
   by: AdvanceBy;
   /**
@@ -61,7 +61,7 @@ export function advanceOn(
   const { done, next } = input;
   return finishStep(
     jobOwner(application, listing, input, now),
-    { taskId: done.taskId, at: done.at, evidence: done.proof, by: input.by, ...(next ? { next: asStepNext(next) } : {}) },
+    { taskId: done.taskId, at: done.at, from: done.from, evidence: done.proof, by: input.by, ...(next ? { next: asStepNext(next) } : {}) },
     now, opts,
   );
 }

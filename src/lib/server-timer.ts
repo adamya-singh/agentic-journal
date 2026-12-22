@@ -2,6 +2,7 @@
 // runs it on demand (POST /__test/five-minutes-pass). Every part runs; the pass ends when all of them have settled.
 import { recordAssessmentCompletions } from '@/app/api/jobs/assessment-completion-utils';
 import { wakeAssessmentPreviewsIfDue } from '@/app/api/jobs/assessment-preview-utils';
+import { settleFinishedSteps } from '@/app/api/jobs/thread/finished';
 import { reconcileAndWakeJobApplicationWorker } from '@/app/api/jobs/application-worker-utils';
 import { settleVerifications } from '@/app/api/jobs/verification-settle';
 import { notifyMessagesReadyToSend } from '@/app/api/jobs/applications/message-notify';
@@ -22,6 +23,18 @@ export function recordAssessments(): void {
     recordAssessmentCompletions();
   } catch (error) {
     console.error('OA completion sync failed:', error);
+  }
+}
+
+/**
+ * Steps of jobs finished anywhere, the CLI's own writes included: their records are made, and a job left with nothing
+ * after its finished step is given once to the task worker, which is woken later in the pass.
+ */
+function settleSteps(): void {
+  try {
+    settleFinishedSteps();
+  } catch (error) {
+    console.error('Finished job steps could not be settled:', error);
   }
 }
 
@@ -72,6 +85,7 @@ async function settleUrgentJobMail(): Promise<void> {
 
 export async function fiveMinutesPass(): Promise<void> {
   recordAssessments();
+  settleSteps();
   // Before the worker is woken, so a verification due another try is claimable when it is.
   await settleUrgentJobMail();
   await Promise.allSettled([

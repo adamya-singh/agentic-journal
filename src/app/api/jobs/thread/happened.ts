@@ -1,6 +1,5 @@
 import { randomUUID } from 'crypto';
-import type { JobApplicationRecord, Task } from '@/lib/types';
-import { listingIdOf, stepKindOf, storedSteps, type JobNextStep } from '@/lib/interviews/thread';
+import { listingIdOf, type JobNextStep } from '@/lib/interviews/thread';
 import { readExtras, saveJson, tryOverviewLockSync } from '../overview/store';
 import { openTaskRefs } from '../../tasks/brief/build';
 import { proposeStepDone } from '../../tasks/work/actions';
@@ -10,6 +9,7 @@ import { readThreads } from './store';
 // A step's times and its open task are the same for every kind of step (tasks/steps); the job code takes them from here.
 export { dayAndTime, newYorkDayTime, newYorkInstant, stepEndedAt } from '../../tasks/steps/time';
 export { openStep } from '../../tasks/steps/finish';
+export { isMeetingStep, recordInterviewCompleted } from './held';
 
 // A step of a job took place. OpenClaw only says so (a chat posts `happened` with its progress); the thread then
 // asks Adamya, and his yes marks the step's task done at the time it ended, which is what this works out.
@@ -40,35 +40,6 @@ export function proposeHappened(
   const text = `${clip(ref.task.text, 90)} took place: ${said(endedAt)}.${next}`;
   const item = proposeStepDone(input.threadId, { taskId: ref.task.id, text, completedAt: endedAt.toISOString(), ...(input.next ? { next: input.next } : input.waitingOn ? { waitingOn: input.waitingOn } : {}) }, now);
   return item ? { ok: true, itemId: item.id, text } : { ok: false, error: 'OpenClaw’s work on this job is off, so nothing was asked.' };
-}
-
-/**
- * Whether a step is the meeting itself, so that finishing it means the round was held. Read from data, never from
- * its words: an interview step with a booked time, or one made as the meeting once its time was booked. A booking
- * step (made from an invite, no time) is not one: finishing it only means the time is booked.
- */
-export function isMeetingStep(application: Pick<JobApplicationRecord, 'stepTasks' | 'assessmentTask' | 'interviewTask'> | undefined, task: Pick<Task, 'id' | 'text' | 'dueTimeStart'>): boolean {
-  const stored = application ? storedSteps(application).find((step) => step.taskId === task.id) : undefined;
-  if ((stored?.kind ?? stepKindOf(task.text)) !== 'interview') return false;
-  return !!task.dueTimeStart || stored?.meeting === true;
-}
-
-/**
- * A finished interview step is the record that the round took place: the job's Overview gets an "interview
- * completed" milestone at that time, tied to the task, so undoing the completion takes it back
- * (withdrawAssessmentCompletion removes the task-made completion milestones of that task).
- */
-export function recordInterviewCompleted(listingId: string, taskId: string, completedAt: string): boolean {
-  return tryOverviewLockSync('overview-metadata', () => {
-    const data = readExtras();
-    const list = data.milestones[listingId] ?? [];
-    // The step's own "scheduled" milestone is not a completion: only another "completed" one stops this.
-    if (list.some((m) => m.source === 'task' && m.taskId === taskId && m.kind === 'interview-completed' && !list.some((n) => n.supersedes === m.id))) return false;
-    list.push({ id: randomUUID(), kind: 'interview-completed', occurredAt: completedAt, createdAt: new Date().toISOString(), source: 'task', taskId, note: '' });
-    data.milestones[listingId] = list;
-    saveJson('overview-metadata.json', data);
-    return true;
-  }) ?? false;
 }
 
 // ───────────── a booked time ─────────────

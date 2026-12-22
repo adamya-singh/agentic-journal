@@ -25,14 +25,16 @@ import {
   recordAssessmentCompletions,
   withdrawAssessmentCompletion,
 } from '../../jobs/assessment-completion-utils';
+import { recordInterviewCompletions } from '../../jobs/thread/held';
 
-// An OA task is the application's record that the assessment was taken. Never fails a completion:
-// the server's reconcile tick records anything missed here.
-function syncAssessmentMilestone(run: () => unknown): void {
+// A finished OA task is the application's record that the assessment was taken, and a finished meeting step that the
+// round was held. Never fails a completion: the server's reconcile tick records anything missed here. A move that
+// finishes the task runs this too, so it only writes records that may be written twice (jobs/thread/held.ts).
+function syncJobRecords(run: () => unknown): void {
   try {
     run();
   } catch (error) {
-    console.error('OA completion was not recorded on the application:', error);
+    console.error('A finished task was not recorded on its application:', error);
   }
 }
 
@@ -184,7 +186,8 @@ export function completeTaskForDate(
   // without this, the next today/list read re-staged it and the next rollover
   // removed it again (visible flapping).
   syncStagedJournalFromSnapshots(date);
-  syncAssessmentMilestone(() => recordAssessmentCompletions(taskId));
+  syncJobRecords(() => recordAssessmentCompletions(taskId));
+  syncJobRecords(() => recordInterviewCompletions(taskId));
 
   return {
     status: 'completed',
@@ -255,7 +258,7 @@ export function uncompleteTaskForDate(date: string, listType: ListType, taskId: 
     }
   }
   restoreUncompletedTask(date, listType, taskId);
-  syncAssessmentMilestone(() => withdrawAssessmentCompletion(taskId));
+  syncJobRecords(() => withdrawAssessmentCompletion(taskId));
 
   return { status: 'uncompleted', wasDaily };
 }

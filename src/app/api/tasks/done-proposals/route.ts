@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { buildDonePrompt, buildDoneReplyPrompt, extractJsonObject, validateReply } from '@/lib/done-at';
 import { isOpenClawCliAvailable } from '@/lib/openclaw-cron';
 import { runOpenClawAgentTurn } from '@/lib/openclaw-agent';
-import { applyDoneAt } from '../done-at/apply';
+import { finishOnYes } from '../steps/yes';
 import {
   failTurn,
   mutateProposals,
@@ -143,18 +143,16 @@ export async function POST(request: NextRequest) {
     if (existing.status !== 'proposed' || !existing.proposal) {
       return NextResponse.json({ success: false, error: 'There is no proposal to accept yet' }, { status: 409 });
     }
-    const result = applyDoneAt({
+    const { proposal } = existing;
+    const told = existing.messages.filter((m) => m.role === 'you').map((m) => m.text).join(' / ');
+    const result = await finishOnYes({
       taskId: existing.taskId,
       listType: existing.listType,
-      completedAt: new Date(existing.proposal.completedAt),
-      rangeStart: existing.proposal.rangeStart ? new Date(existing.proposal.rangeStart) : null,
-    });
-    if (result.status !== 'done') {
-      const error = result.status === 'blocked'
-        ? 'Finish its subtasks first'
-        : result.status === 'not-found' ? 'That task is no longer on your lists' : 'That task is already done';
-      return NextResponse.json({ success: false, error }, { status: 409 });
-    }
+      completedAt: new Date(proposal.completedAt),
+      rangeStart: proposal.rangeStart ? new Date(proposal.rangeStart) : null,
+      evidence: `Adamya said when it was done: “${told}”${proposal.note ? ` (${proposal.note})` : ''}`,
+    }, now);
+    if (!result.ok) return NextResponse.json({ success: false, error: result.error }, { status: 409 });
     updateRecord(body.id, (r) => ({ ...r, status: 'accepted', receipt: result.receipt, updatedAt: now.toISOString() }));
     return NextResponse.json({ success: true, receipt: result.receipt });
   } catch (error) {

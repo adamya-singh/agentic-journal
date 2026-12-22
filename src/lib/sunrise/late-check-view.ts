@@ -2,7 +2,7 @@
 // check is a task's, and how many wait on him. Pure, so the hero, LateCheck.tsx and the tests share it.
 // Nothing here changes a task: only his press on Accept (POST /api/tasks/late-check accept) does.
 import { formatWhen } from '@/lib/done-at';
-import type { LateProposal } from '@/lib/late-check';
+import type { LateNext, LateProposal } from '@/lib/late-check';
 
 /** The parts of a check record this view reads (LateCheckRecord in src/app/api/tasks/late-check/store.ts). */
 export interface LateCheckRef {
@@ -19,12 +19,28 @@ export function lateDayLabel(day: string): string {
   return formatWhen(new Date(y, m - 1, d)).replace(/, .*$/, '');
 }
 
-/** The verdict as one plain sentence. */
-export function lateVerdictLine(p: Pick<LateProposal, 'verdict' | 'completedAt' | 'dueDate'>): string {
+/** "11:00 AM" from "11:00". */
+function clock(time: string): string {
+  const [h, m] = time.split(':').map(Number);
+  return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+}
+
+/** What follows a finished task, in a few words: "“Attend the call”, Mon Dec 14, 11:00 AM" or "waiting on Dana Whitfield". */
+export function lateNextWords(next: LateNext): string {
+  if (next.kind === 'wait') return `waiting on ${next.on}`;
+  if (next.kind === 'nothing') return 'nothing follows';
+  return `“${next.text}”, ${lateDayLabel(next.dueDate)}${next.dueTimeStart ? `, ${clock(next.dueTimeStart)}` : ''}`;
+}
+
+/** The verdict as one plain sentence, and what his yes sets after it. */
+export function lateVerdictLine(p: Pick<LateProposal, 'verdict' | 'completedAt' | 'dueDate' | 'next' | 'stillOpen'>): string {
   switch (p.verdict) {
     case 'done': {
       const at = p.completedAt ? new Date(p.completedAt) : null;
-      return at && !Number.isNaN(at.getTime()) ? `Looks done ${formatWhen(at)}.` : 'Looks done.';
+      const when = at && !Number.isNaN(at.getTime()) ? ` ${formatWhen(at)}` : '';
+      const ends = (text: string) => (/[.…!?]$/.test(text) ? text : `${text}.`);
+      if (p.stillOpen && p.next?.kind === 'wait') return ends(`Your part looks done${when}. It stays open, ${lateNextWords(p.next)}`);
+      return `Looks done${when}.${p.next ? ` ${ends(p.next.kind === 'nothing' ? 'Nothing follows' : `Next: ${lateNextWords(p.next)}`)}` : ''}`;
     }
     case 'let-go':
       return 'No longer worth doing.';
@@ -36,9 +52,11 @@ export function lateVerdictLine(p: Pick<LateProposal, 'verdict' | 'completedAt' 
 }
 
 /** What Accept says it will do. */
-export function lateAcceptLabel(p: Pick<LateProposal, 'verdict' | 'dueDate'>): string {
+export function lateAcceptLabel(p: Pick<LateProposal, 'verdict' | 'dueDate' | 'next' | 'stillOpen'>): string {
   switch (p.verdict) {
-    case 'done': return 'Mark done';
+    case 'done':
+      if (p.stillOpen) return 'Set it waiting';
+      return p.next?.kind === 'step' ? 'Mark done, add next' : p.next?.kind === 'wait' ? 'Mark done and wait' : 'Mark done';
     case 'let-go': return 'Let go';
     case 'new-date': return p.dueDate ? `Move to ${lateDayLabel(p.dueDate)}` : 'Move it';
     default: return 'Keep it';

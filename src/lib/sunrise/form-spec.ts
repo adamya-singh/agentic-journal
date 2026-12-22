@@ -67,6 +67,7 @@ export type FormMoved = {
   nextDueTime?: string // "11:00" or "11:00–11:30"
   waitingOn?: string // what follows is a wait on someone
   stillOpen?: boolean // the task itself is what waits: it was not finished
+  already?: true // it was done before the move, which only set what follows it
   laterRound?: string // the move closed an earlier round's booking step on an email about this later round
   undoable: boolean
 }

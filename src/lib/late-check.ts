@@ -3,10 +3,17 @@
 // Pure: no filesystem and no CLI, so the runner (src/app/api/tasks/late-check/run.ts), the route and the tests share it.
 import { z } from 'zod';
 import { formatWhen, localDateIso } from '@/lib/done-at';
-import { localDay, quietHours } from '@/lib/task-work';
+import { validateDueTimeRange } from '@/lib/due-time';
+import { localDay, quietHours, waitParty, waitsOnAdamya } from '@/lib/task-work';
 
 export type LateVerdict = 'done' | 'let-go' | 'new-date' | 'keep';
 export const LATE_VERDICTS: readonly LateVerdict[] = ['done', 'let-go', 'new-date', 'keep'];
+
+/** What follows a finished task: a dated step, a wait on someone outside ("Dana Whitfield, for the date"), or nothing. */
+export type LateNext =
+  | { kind: 'step'; text: string; dueDate: string; dueTimeStart?: string; dueTimeEnd?: string }
+  | { kind: 'wait'; on: string }
+  | { kind: 'nothing' };
 
 export interface LateProposal {
   verdict: LateVerdict;
@@ -14,6 +21,8 @@ export interface LateProposal {
   dueDate?: string;       // YYYY-MM-DD; only for `new-date`, today or later
   reason: string;         // one or two plain sentences, at most 240 chars
   evidence: string[];     // at most 4 lines, each one fact it read, at most 160 chars
+  next?: LateNext;        // only for `done`: what his yes sets with it; absent when it is not known
+  stillOpen?: true;       // only with a wait: the task is no step of a job, so his yes keeps it open and waiting
 }
 
 export const LATE_AUTO_AFTER_DAYS = 3;
@@ -26,6 +35,7 @@ const REASON_MAX = 240;
 const EVIDENCE_MAX = 4;
 const EVIDENCE_LINE_MAX = 160;
 const NOTES_CHARS = 1200;
+const NEXT_TEXT_MAX = 200;
 const FUTURE_SLACK_MS = 5 * 60_000;
 const MAX_DONE_PAST_DAYS = 365;
 const DAY_MS = 864e5;
@@ -62,6 +72,7 @@ ${notesHead || '(none)'}
 
 Choose ONE verdict:
 - "done": you found evidence it was already done (a submission on Canvas, a sent email, a completed assessment). Give "completedAt", when it was done, as ISO 8601 with offset; not in the future.
+  If you also read what comes after it, add "next", exactly one of: {"kind":"step","text":"<the next thing to do, in a few words>","dueDate":"YYYY-MM-DD","dueTimeStart":"HH:MM","dueTimeEnd":"HH:MM"} for a dated step (New York time; leave the times out when there are none), {"kind":"wait","on":"<who has to act next, and for what>"} when someone other than Adamya has to act first, or {"kind":"nothing"} when it clearly ends here. His yes sets it. Leave "next" out when you did not read it; never guess it.
 - "let-go": it is no longer possible or worth doing: the window closed, it was cancelled, or something else superseded it.
 - "new-date": it is still worth doing and there is a real new date to aim for (an extension, a late-work deadline, a rescheduled date). Give "dueDate" as YYYY-MM-DD, today or later, and say in "reason" where that date comes from.
 - "keep": it still matters and nothing you found changes it.
@@ -70,7 +81,7 @@ Choose ONE verdict:
 "reason": one or two plain sentences for Adamya, at most ${REASON_MAX} characters.
 
 Reply with ONLY one JSON object, no prose and no code fence:
-{"verdict":"done"|"let-go"|"new-date"|"keep","completedAt":"<ISO 8601, only for done>","dueDate":"<YYYY-MM-DD, only for new-date>","reason":"<plain words>","evidence":["<fact you read, with its date>"]}`;
+{"verdict":"done"|"let-go"|"new-date"|"keep","completedAt":"<ISO 8601, only for done>","dueDate":"<YYYY-MM-DD, only for new-date>","reason":"<plain words>","evidence":["<fact you read, with its date>"],"next":<only for done, and only when you read it>}`;
 }
 
 /** "10 days", "2 days", "20 hours": how long it has been overdue, for the prompt. */
@@ -94,13 +105,39 @@ const ReplySchema = z.object({
   dueDate: z.string().nullable().optional(),
   reason: z.string(),
   evidence: z.array(z.string()).nullable().optional(),
+  next: z.unknown(),
 });
+const NextSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('step'), text: z.string(), dueDate: z.string(),
+    dueTimeStart: z.string().nullable().optional(), dueTimeEnd: z.string().nullable().optional(),
+  }),
+  z.object({ kind: z.literal('wait'), on: z.string() }),
+  z.object({ kind: z.literal('nothing') }),
+]);
 
 function isRealDay(s: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
   const [y, m, d] = s.split('-').map(Number);
   const date = new Date(y, m - 1, d);
   return date.getFullYear() === y && date.getMonth() === m - 1 && date.getDate() === d;
+}
+
+/** What follows, as the reply says it. Anything that is not a usable one is not known: the verdict still stands. */
+function readNext(raw: unknown, now: Date): LateNext | undefined {
+  const parsed = NextSchema.safeParse(raw);
+  if (!parsed.success) return undefined;
+  const next = parsed.data;
+  if (next.kind === 'nothing') return next;
+  if (next.kind === 'wait') {
+    const on = clip(waitParty(oneLine(next.on)), EVIDENCE_LINE_MAX);
+    // What waits on Adamya himself is something for him to do, not a reply to look for.
+    return on && !waitsOnAdamya(on) ? { kind: 'wait', on } : undefined;
+  }
+  const text = clip(oneLine(next.text), NEXT_TEXT_MAX), dueDate = next.dueDate.trim();
+  const dueTimeStart = next.dueTimeStart?.trim() || undefined, dueTimeEnd = next.dueTimeEnd?.trim() || undefined;
+  if (!text || !isRealDay(dueDate) || dueDate < localDateIso(now) || !validateDueTimeRange(dueTimeStart, dueTimeEnd).valid) return undefined;
+  return { kind: 'step', text, dueDate, ...(dueTimeStart ? { dueTimeStart } : {}), ...(dueTimeEnd ? { dueTimeEnd } : {}) };
 }
 
 /** Checks OpenClaw's reply: one verdict, what that verdict needs, a time that is not in the future, a date not past. */
@@ -122,6 +159,8 @@ export function validateLateCheckReply(raw: unknown, now: Date): { ok: true; pro
     if (at.getTime() > now.getTime() + FUTURE_SLACK_MS) return { ok: false, problem: 'completedAt is in the future' };
     if (now.getTime() - at.getTime() > MAX_DONE_PAST_DAYS * DAY_MS) return { ok: false, problem: 'completedAt is too far back' };
     proposal.completedAt = at.toISOString();
+    const next = readNext(value.next, now);
+    if (next) proposal.next = next;
   }
   if (value.verdict === 'new-date') {
     const day = (value.dueDate ?? '').trim();

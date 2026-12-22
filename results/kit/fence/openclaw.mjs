@@ -5,9 +5,10 @@
 // a task chat can be set to. `sessions --active <minutes> --json` lists the chats of the world's session stores
 // (~/.openclaw/agents/<agent>/sessions/sessions.json in the fake home: each session's key and its `updatedAt`, ms, as
 // OpenClaw keeps them) that moved within those minutes, none when there are none. `health --json` is the gateway's
-// health as the world gave the laptop's services (results/kit/system.ts); with none given it fails. Anything else
+// health as the world gave the laptop's services (results/kit/system.ts); with none given it fails. An agent turn
+// is answered once with what the world said OpenClaw answers next (Doors.openClawAnswers), else it fails. Anything else
 // fails. The Journal runs it as `node openclaw.mjs <args>` and as a program.
-import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 const args = process.argv.slice(2);
@@ -15,6 +16,7 @@ appendFileSync(process.env.RESULTS_SENT, JSON.stringify({ by: 'journal', via: 'o
 
 const table = join(dirname(process.env.RESULTS_SENT), 'crons.json');
 const jobs = existsSync(table) ? JSON.parse(readFileSync(table, 'utf-8')) : [];
+const answer = join(dirname(process.env.RESULTS_SENT), 'answer.txt');
 const save = () => writeFileSync(table, JSON.stringify(jobs));
 const job = jobs.find((one) => one.id === args[2]);
 
@@ -61,7 +63,11 @@ else if (args[0] === 'health') {
   }
   console.log(JSON.stringify({ count: sessions.length, sessions }));
 }
-else {
+else if (args[0] === 'agent' && existsSync(answer)) {
+  const text = readFileSync(answer, 'utf-8');
+  unlinkSync(answer);
+  console.log(JSON.stringify({ status: 'ok', result: { payloads: [{ text }] } }));
+} else {
   console.error('openclaw: not available to the test Journal');
   process.exit(1);
 }

@@ -52,6 +52,8 @@ import { recordTaskProgress } from '../progress/record';
 import { liveJobRefs } from '../../jobs/thread/brief';
 import { adoptedThreadOf } from '../../jobs/thread/load';
 import { adoptedStepIds } from '../../jobs/thread/store';
+import { whatFollowsRule } from '../../jobs/thread/finished';
+import { JOURNAL_LOOPBACK } from '@/lib/same-origin';
 import { mutateTaskWork, readTaskWorkFile, type TaskWorkFile } from './store';
 
 const RELEASE_RETRY_MS = 30 * 60_000;
@@ -185,6 +187,16 @@ function compassForAgents(): string {
   }
 }
 
+/** Never keeps a run from starting. */
+function followsRule(taskId: string, record: TaskWork): string | null {
+  try {
+    return whatFollowsRule(taskId, record, JOURNAL_LOOPBACK);
+  } catch (error) {
+    console.error('Task work claim: what follows the finished step could not be read:', error);
+    return null;
+  }
+}
+
 export function claimTaskWork(now = new Date()) {
   if (taskWorkDisabled() || browserTaken(now)) return null;
   const { refs, byId } = openTasks();
@@ -239,7 +251,7 @@ export function claimTaskWork(now = new Date()) {
     waiting: r.waiting ?? null,
     failures: r.failures,
     lastError: r.lastError ?? null,
-    rules: [...TASK_WORK_RULES, ...[standingRule(r), watchRule(r)].filter((rule): rule is string => !!rule)],
+    rules: [...TASK_WORK_RULES, ...[standingRule(r), watchRule(r), followsRule(claimed.taskId, r)].filter((rule): rule is string => !!rule)],
     handedFor: r.handedFor?.text ?? null,
     standing: r.standing ? { to: r.standing.to, subject: r.standing.subject ?? null, left: standingLeft(r) } : null,
     compassForAgents: compassForAgents(),
@@ -729,6 +741,23 @@ export function setWait(recordId: string, on: string, now: Date, partDone: boole
   mutateTaskWork((data) => {
     const record = data.records[recordId];
     if (record) record.waiting = { ...nextWaiting(record, on, now), ...(partDone ? { partDone: true } : {}) };
+  });
+}
+
+/**
+ * A step of a job is finished and nobody said what follows it: a run finds out (the claim tells it how,
+ * jobs/thread/finished.ts). A job already in line is not put there again; it is told all the same.
+ */
+export function queueWhatFollows(threadId: string, why: string, now = new Date()): void {
+  if (!workTask(threadId)) return;
+  mutateTaskWork((data) => {
+    const record = data.records[threadId];
+    if (record?.status === 'off' || record?.status === 'queued' || record?.status === 'working') return;
+    // Nobody handed the job over, so without a record it may only look and prepare.
+    if (!record) { data.records[threadId] = createTaskWork('queued', { reason: 'what-follows', grant: 'prepare', why, now }); return; }
+    record.reason = 'what-follows';
+    delete record.nextRetryAt;
+    setTaskWorkStatus(record, 'queued', why, now);
   });
 }
 

@@ -96,7 +96,7 @@ export function movedLine(spec: FormSpec): HTMLElement | null {
     const undo = el('button', 'tk-act undo', 'Undo')
     undo.type = 'button'
     undo.dataset['act'] = 'undo-move'
-    undo.title = 'Open the last step again and take this one away'
+    undo.title = moved.already ? 'Take this step away' : 'Open the last step again and take this one away'
     undo.setAttribute('aria-label', `Undo: ${movedWords(moved)}`)
     line.append(undo)
   }

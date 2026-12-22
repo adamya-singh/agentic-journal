@@ -1,5 +1,6 @@
 import { expect, type AppCheck, type Doors } from '../kit/checks';
 import { sky } from '../worlds/home';
+import { claimTask, workReport } from '../worlds/tasks';
 import { BOOKING_COMPANY, BOOKING_ROLE, bookingStep, employerEmails, newYork, threadOf } from '../worlds/jobs';
 
 // The Dec 11 2026 case, with dates moved to now: Lakeview Systems invited him to a pre-screen three days ago, which
@@ -25,6 +26,41 @@ const openClawReports = (d: Doors, w: W) => d.post('/api/tasks/progress', {
   stepDone: { taskId: w.stepId, at: bookedAt(d), proof: `${BOOKING_COMPANY} email "Your pre-screen is confirmed"` },
   nextStep: { text: ATTEND, dueDate: meeting(d).day, dueTimeStart: meeting(d).start, dueTimeEnd: meeting(d).end },
 });
+
+/** The pre-screen was booked for yesterday 11:00-11:30 AM New York, and is still an open step of the job. */
+const held = (d: Doors) => ({ day: d.today(-1), start: '11:00', end: '11:30' });
+async function bookedYesterday(d: Doors, w: W) {
+  await d.post('/api/tasks/progress', {
+    taskId: w.job, did: `${BOOKING_COMPANY} confirmed the pre-screen by email.`,
+    stepDone: { taskId: w.stepId, at: bookedAt(d), proof: `${BOOKING_COMPANY} email "Your pre-screen is confirmed"` },
+    nextStep: { text: ATTEND, dueDate: held(d).day, dueTimeStart: held(d).start, dueTimeEnd: held(d).end },
+  });
+  const screen = (await threadOf(d, w.jobId)).steps.find((s) => s.open);
+  expect(screen, 'The booked pre-screen is not an open step of the job before it is reported held.');
+  return screen;
+}
+
+/** The pre-screen is done at its end, and the job waits on `on`: in its thread, in OpenClaw's tray, and nowhere as late. */
+async function waitsOn(d: Doors, w: W, screen: { taskId: string; text: string }, on: string) {
+  const thread = await threadOf(d, w.jobId);
+  const done = thread.steps.find((s) => s.taskId === screen.taskId);
+  expect(done && !done.open, `“${screen.text}” is still open after it was shown to be held.`);
+  expect(Date.parse(done.completedAt ?? '') === Date.parse(newYork(held(d).day, held(d).end)),
+    `“${screen.text}” reads done at ${done.completedAt}, not at its end (${held(d).day} ${held(d).end} New York).`);
+  expect(thread.waiting?.on === on, `The job waits on “${thread.waiting?.on ?? 'nobody'}” after the pre-screen, not on Priya Raman.`);
+  const { waiting } = (await d.get('/api/tasks/work')).data as { waiting: { taskId: string; on: string }[] };
+  expect(waiting.some((one) => one.taskId === w.job && one.on === on), 'OpenClaw’s tray does not list the job as waiting on Priya Raman.');
+  const { standing, horizon } = await dated(d);
+  const late = [...standing, ...horizon.stale as SkyItem[]].filter((i) => thread.steps.some((s) => s.taskId === i.id));
+  expect(late.length === 0, `Sunrise still shows ${late.map((i) => `“${i.title}”`).join(', ')} for a job that only waits on the recruiter.`);
+}
+
+/** OpenClaw's Python CLI marks a step done, writing the files itself: nothing on the Journal's server sees it. */
+const doneFromCli = (d: Doors, taskId: string) =>
+  d.cli('agentic-journal', 'tools.py', 'set-completed', '--task-id', taskId, '--list-type', 'have-to-do', '--date', d.today(), '--completed', 'true');
+/** How often the Jobs overview says the interview was held. */
+const heldRecords = async (d: Doors, w: W) =>
+  ((await d.get('/api/jobs/overview')).rows as Row[]).find((r) => r.id === w.jobId)?.milestones.filter((m) => m.kind === 'interview-completed').length ?? 0;
 
 /** Every task on the dated side of the sky, overdue and waiting ones included. */
 async function dated(d: Doors) {
@@ -156,30 +192,60 @@ export default {
     // The Dec 22 2026 Lakeview Systems case: the screen was held, what comes next is the recruiter's to send, and the job stood still.
     async 'the pre-screen was held yesterday and the recruiter has to write next'(d) {
       const w = await booking(d);
-      const held = { day: d.today(-1), start: '11:00', end: '11:30' };
-      await d.post('/api/tasks/progress', {
-        taskId: w.job, did: `${BOOKING_COMPANY} confirmed the pre-screen by email.`,
-        stepDone: { taskId: w.stepId, at: bookedAt(d), proof: `${BOOKING_COMPANY} email "Your pre-screen is confirmed"` },
-        nextStep: { text: ATTEND, dueDate: held.day, dueTimeStart: held.start, dueTimeEnd: held.end },
-      });
-      const screen = (await threadOf(d, w.jobId)).steps.find((s) => s.open);
-      expect(screen, 'The booked pre-screen is not an open step of the job before it is reported held.');
+      const screen = await bookedYesterday(d, w);
       const on = 'Priya Raman, for the live coding link';
       await d.post('/api/tasks/progress', {
         taskId: w.job, did: 'The pre-screen went well; Priya Raman sends the live coding link next.', waitingOn: on,
         stepDone: { taskId: screen.taskId, proof: 'The call’s transcript, 11:00 to 11:31' },
       });
-      const thread = await threadOf(d, w.jobId);
-      const done = thread.steps.find((s) => s.taskId === screen.taskId);
-      expect(done && !done.open, `“${screen.text}” is still open after OpenClaw showed it was held.`);
-      expect(Date.parse(done.completedAt ?? '') === Date.parse(newYork(held.day, held.end)),
-        `“${screen.text}” reads done at ${done.completedAt}, not at its end (${held.day} ${held.end} New York).`);
-      expect(thread.waiting?.on === on, `The job waits on “${thread.waiting?.on ?? 'nobody'}” after the pre-screen, not on Priya Raman.`);
-      const { waiting } = (await d.get('/api/tasks/work')).data as { waiting: { taskId: string; on: string }[] };
-      expect(waiting.some((one) => one.taskId === w.job && one.on === on), 'OpenClaw’s tray does not list the job as waiting on Priya Raman.');
-      const { standing, horizon } = await dated(d);
-      const late = [...standing, ...horizon.stale as SkyItem[]].filter((i) => thread.steps.some((s) => s.taskId === i.id));
-      expect(late.length === 0, `Sunrise still shows ${late.map((i) => `“${i.title}”`).join(', ')} for a job that only waits on the recruiter.`);
+      await waitsOn(d, w, screen, on);
+    },
+    async 'he accepts OpenClaw’s check on the overdue pre-screen: it was held, and the recruiter has to write next'(d) {
+      const w = await booking(d);
+      const screen = await bookedYesterday(d, w);
+      const on = 'Priya Raman, for the live coding link';
+      await d.openClawAnswers(JSON.stringify({
+        verdict: 'done', completedAt: newYork(held(d).day, held(d).end), reason: 'The pre-screen was held yesterday.',
+        evidence: ['Omi transcript of the call, 11:00 to 11:31'], next: { kind: 'wait', on },
+      }));
+      const { id } = (await d.post('/api/tasks/late-check', { action: 'create', taskId: screen.taskId })).record;
+      let check: { status: string } | undefined;
+      for (let tries = 0; tries < 40; tries++) {
+        check = ((await d.get('/api/tasks/late-check')).data.records as { id: string; status: string }[]).find((r) => r.id === id);
+        if (check?.status !== 'thinking') break;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      expect(check?.status === 'proposed', `OpenClaw’s check on the pre-screen was not put to you (${check?.status ?? 'gone'}).`);
+      expect((await threadOf(d, w.jobId)).steps.find((s) => s.taskId === screen.taskId)?.open, `“${screen.text}” was marked done before you accepted the check.`);
+      await d.post('/api/tasks/late-check', { action: 'accept', id });
+      await waitsOn(d, w, screen, on);
+      expect(await heldRecords(d, w) === 1, 'After you accepted the check, the Jobs overview does not say once that the pre-screen was held.');
+    },
+    async 'OpenClaw’s command line marks the pre-screen done: five minutes later it reads held, and OpenClaw is given the job once to find what follows'(d) {
+      const w = await booking(d);
+      const screen = await bookedYesterday(d, w);
+      await d.fiveMinutesPass();
+      expect(!(await claimTask(d)), 'OpenClaw was given a job to work on before anything was finished.');
+      await doneFromCli(d, screen.taskId);
+      await d.fiveMinutesPass();
+      const records = await heldRecords(d, w);
+      expect(records === 1, `Five minutes after the command line marked “${screen.text}” done, the Jobs overview says ${records} times that it was held, not once.`);
+      const claim = (await d.post('/api/tasks/work/claim', {})).data as { taskId: string; lease: { token: string }; rules: string[] } | null;
+      expect(claim?.taskId === w.job, `“${screen.text}” is done and nobody said what follows, and OpenClaw was not given the job to find out (${claim ? `it was given ${claim.taskId}` : 'nothing to do'}).`);
+      expect(claim.rules.some((rule) => rule.includes(screen.taskId) && rule.includes('/api/tasks/progress')), 'OpenClaw was given the job without being told which step is done and how to say what follows it.');
+      await workReport(d, { taskId: claim.taskId, token: claim.lease.token }, 'rest', { why: 'Nothing found on what comes next.' });
+      await d.fiveMinutesPass();
+      await d.fiveMinutesPass();
+      expect(!(await claimTask(d)), 'OpenClaw looked once for what follows the pre-screen and was given the job again for the same step.');
+      expect(await heldRecords(d, w) === 1, 'The Jobs overview says more than once that the pre-screen was held.');
+    },
+    async 'a pre-screen finished before the Journal began to look at finished steps is left alone'(d) {
+      const w = await booking(d);
+      const screen = await bookedYesterday(d, w);
+      await doneFromCli(d, screen.taskId);
+      await d.fiveMinutesPass();
+      await d.fiveMinutesPass();
+      expect(await heldRecords(d, w) === 0 && !(await claimTask(d)), 'A step finished before the Journal’s first look at finished steps was recorded again or handed to OpenClaw.');
     },
     async 'the Jobs overview and the thread show the booked time, not an interview held'(d) {
       const w = await booking(d);

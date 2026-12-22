@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { undoDoneAt } from '../apply';
+import { undoFinished } from '../../steps/yes';
 
 const ReceiptSchema = z.object({
   taskId: z.string().min(1),
@@ -16,7 +16,8 @@ const ReceiptSchema = z.object({
 /**
  * POST /api/tasks/done-at/undo
  * Body: the receipt returned by /api/tasks/done-at (or by accepting a proposal).
- * Un-completes the task and removes the journal entry it logged.
+ * Un-completes the task and removes the journal entry it logged. A receipt his yes to a proposal gave takes back the
+ * whole move that yes made (what it set to follow, a job's records).
  */
 export async function POST(request: NextRequest) {
   try {
@@ -24,8 +25,9 @@ export async function POST(request: NextRequest) {
     if (!parsed.success) {
       return NextResponse.json({ success: false, error: 'A done receipt is required' }, { status: 400 });
     }
-    const result = undoDoneAt(parsed.data);
-    return NextResponse.json({ success: result.status === 'undone', status: result.status });
+    const result = await undoFinished(parsed.data);
+    if (!result.ok) return NextResponse.json({ success: false, error: result.error }, { status: result.status });
+    return NextResponse.json({ success: result.undone, status: result.undone ? 'undone' : 'not-found' });
   } catch (error) {
     console.error('Error undoing done-at:', error);
     return NextResponse.json({ success: false, error: 'Internal server error' }, { status: 500 });

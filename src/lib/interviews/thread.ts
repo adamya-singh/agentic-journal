@@ -124,6 +124,8 @@ export interface ThreadAdvance {
   doneText: string;
   /** When the finished step ended, as its task records it. */
   doneAt: string;
+  /** The step was done before the move, which only set what follows it. */
+  already?: true;
   nextTaskId?: string;
   nextText?: string;
   nextDueDate?: string;
@@ -265,12 +267,12 @@ function advanceView(
   stored: StoredAdvance,
   steps: ThreadStep[],
 ): ThreadAdvance {
-  const { at, by, proof, doneTaskId, doneText, doneAt, nextTaskId, nextText, nextDueDate, next, follows, laterRound } = stored;
+  const { at, by, proof, doneTaskId, doneText, doneAt, nextTaskId, nextText, nextDueDate, next, follows, laterRound, already } = stored;
   const start = next?.dueTimeStart;
   const nextDueTime = start ? (next?.dueTimeEnd ? `${start}–${next.dueTimeEnd}` : start) : undefined;
   const nextDone = !!nextTaskId && steps.some((step) => step.taskId === nextTaskId && !step.open);
   return {
-    at, by, proof, doneTaskId, doneText, doneAt,
+    at, by, proof, doneTaskId, doneText, doneAt, ...(already ? { already } : {}),
     ...(nextTaskId ? { nextTaskId } : {}), ...(nextText ? { nextText } : {}),
     ...(nextDueDate ? { nextDueDate } : {}), ...(nextDueTime ? { nextDueTime } : {}),
     ...(follows?.kind === 'wait' ? { waitingOn: follows.on } : {}),

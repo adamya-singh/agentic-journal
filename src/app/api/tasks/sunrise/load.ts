@@ -84,7 +84,7 @@ export function loadSunrise(now = new Date()): SunriseData {
       at: last.at, by: last.by, proof: last.proof, doneTaskId: last.doneTaskId, doneText: last.doneText, doneAt: last.doneAt,
       ...(nextTaskId ? { nextTaskId } : {}), ...(last.nextDueDate ? { nextDueDate: last.nextDueDate } : {}),
       ...(start && next?.kind === 'step' ? { nextDueTime: next.dueTimeEnd ? `${start}–${next.dueTimeEnd}` : start } : {}),
-      ...(waitingOn ? { waitingOn } : {}), ...(stillOpen ? { stillOpen } : {}), undoable: true,
+      ...(waitingOn ? { waitingOn } : {}), ...(stillOpen ? { stillOpen } : {}), ...(last.already ? { already: last.already } : {}), undoable: true,
     };
     const moved = formMoved(listingId, move);
     if (!moved) return;

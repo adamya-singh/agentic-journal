@@ -1,21 +1,13 @@
 import { randomUUID } from 'crypto';
-import fs from 'fs';
-import path from 'path';
 import { epoch, type Milestone } from '@/lib/job-overview';
-import { jobsDataDir } from '@/lib/backend-data';
 import { readJobApplicationsStore } from './application-store-utils';
 import { currentAssessment } from './assessment-task-utils';
 import { readExtras, saveJson, tryOverviewLockSync } from './overview/store';
+import { namedInJobs } from './thread/held';
 import { readCompletedTaskIndex } from '../tasks/today/today-store-utils';
 
 const METADATA = 'overview-metadata.json';
 const active = (list: Milestone[]) => list.filter((m) => !list.some((n) => n.supersedes === m.id));
-
-/** Most completed tasks are not OA tasks; a text search spares parsing the whole applications store. */
-function namedInApplications(taskId: string): boolean {
-  const file = path.join(jobsDataDir(), 'applications.json');
-  return fs.existsSync(file) && fs.readFileSync(file, 'utf-8').includes(taskId);
-}
 
 /**
  * Completing an OA's journal task is the record that the assessment was taken: every application
@@ -26,7 +18,7 @@ function namedInApplications(taskId: string): boolean {
  * Returns how many milestones were added.
  */
 export function recordAssessmentCompletions(taskId?: string): number {
-  if (taskId && !namedInApplications(taskId)) return 0;
+  if (taskId && !namedInJobs(taskId)) return 0;
   const completed = readCompletedTaskIndex().tasks;
   const due = Object.values(readJobApplicationsStore().applications).flatMap((application) => {
     const id = application.assessmentTask?.taskId;
@@ -63,12 +55,12 @@ export function recordAssessmentCompletions(taskId?: string): number {
 }
 
 /**
- * The OA task was un-completed: the milestone its completion recorded goes too. Milestones recorded
+ * An OA task or a meeting step was un-completed: the milestone its completion recorded goes too. Milestones recorded
  * by hand stay, and so does one that has since been corrected. A meeting step's "interview scheduled"
  * milestone stays: reopening the step does not unbook it. Returns how many were removed.
  */
 export function withdrawAssessmentCompletion(taskId: string): number {
-  if (!namedInApplications(taskId)) return 0;
+  if (!namedInJobs(taskId)) return 0;
   return tryOverviewLockSync('overview-metadata', () => {
     const data = readExtras();
     let removed = 0;

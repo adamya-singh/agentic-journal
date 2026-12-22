@@ -72,7 +72,7 @@ export function MovedLine({ move, busy, onUndo }: MoveLine) {
     <p className="srw-moved">
       <span title={move.proof}>{movedWords(move)}</span>
       {move.undoable && (
-        <button type="button" onClick={onUndo} disabled={busy} title={move.waitingOn ? 'Open the last step again and end this wait' : 'Open the last step again and take this one away'}>{busy ? 'Undoing…' : 'Undo'}</button>
+        <button type="button" onClick={onUndo} disabled={busy} title={`${move.already ? '' : 'Open the last step again and '}${move.waitingOn ? `${move.already ? 'End' : 'end'} this wait` : `${move.already ? 'Take' : 'take'} this one away`}`}>{busy ? 'Undoing…' : 'Undo'}</button>
       )}
     </p>
   );

@@ -5,6 +5,7 @@
 // about the task changes until he accepts. LATE_CHECK_DISABLED=1 turns the automatic runs off.
 import { NextRequest } from 'next/server';
 import { extractJsonObject, formatWhen, localDateIso } from '@/lib/done-at';
+import { lateNextWords } from '@/lib/sunrise/late-check-view';
 import { impliedOaDue, parseDue, shortenTask } from '@/lib/horizon';
 import {
   buildLateCheckPrompt,
@@ -21,10 +22,12 @@ import { runOpenClawAgentTurn } from '@/lib/openclaw-agent';
 import { isOpenClawCliAvailable } from '@/lib/openclaw-cron';
 import { JOURNAL_LOOPBACK } from '@/lib/same-origin';
 import type { ListType, Task } from '@/lib/types';
-import { applyDoneAt } from '../done-at/apply';
 import { POST as letGoRoute } from '../let-go/route';
 import { readGeneralTasks } from '../today/today-store-utils';
+import { waitProblem } from '../work/actions';
 import { waitingOnlyIds } from '../work/part-done';
+import { adoptedThreadOf } from '../../jobs/thread/load';
+import { finishOnYes } from '../steps/yes';
 import { POST as updateRoute } from '../update/route';
 import {
   isOpenLate,
@@ -192,7 +195,14 @@ export async function runLateCheckTurn(recordId: string, deps: LateCheckDeps = l
       settle(recordId, sessionKey, { status: 'failed', error: 'OpenClaw’s answer couldn’t be read.' }, clock());
       return;
     }
-    settle(recordId, sessionKey, { status: 'proposed', proposal: checked.proposal, error: undefined }, clock());
+    const { proposal } = checked;
+    if (proposal.next?.kind === 'wait') {
+      const threadId = adoptedThreadOf(record.taskId);
+      // A wait no record can keep (he said hands off, the job is closed) is not offered.
+      if (waitProblem(threadId ?? record.taskId, proposal.next.on)) delete proposal.next;
+      else if (!threadId) proposal.stillOpen = true;
+    }
+    settle(recordId, sessionKey, { status: 'proposed', proposal, error: undefined }, clock());
   } catch (error) {
     console.error(`late-check ${recordId}: failed:`, error);
     try {
@@ -228,7 +238,8 @@ function shortDay(day: string): string {
 }
 
 /**
- * Applies the proposal: done → completed at that time (and logged in that day's journal); let-go → taken out with
+ * Applies the proposal: done → completed at that time (and logged in that day's journal), with what follows it when
+ * the check named that; let-go → taken out with
  * the reason "OpenClaw checked: …"; new-date → the due date moves (the due time stays); keep → nothing. The record
  * becomes accepted with a one-line receipt. If applying fails the record stays proposed and the error is returned.
  */
@@ -243,13 +254,13 @@ export async function acceptLateCheck(recordId: string, now = new Date()): Promi
     if (proposal.verdict === 'done') {
       const completedAt = new Date(proposal.completedAt ?? '');
       if (Number.isNaN(completedAt.getTime())) throw new Error('The proposal has no finish time');
-      const result = applyDoneAt({ taskId: record.taskId, listType: record.listType, completedAt });
-      if (result.status !== 'done') {
-        throw new Error(result.status === 'blocked'
-          ? 'Finish its subtasks first'
-          : result.status === 'not-found' ? 'That task is no longer on your lists' : 'That task is already done');
-      }
-      receipt = `Marked done at ${formatWhen(completedAt)}`;
+      const result = await finishOnYes({
+        taskId: record.taskId, listType: record.listType, completedAt, evidence: proposal.evidence.join('; ') || proposal.reason,
+        ...(proposal.next ? { next: proposal.next } : {}),
+      }, now);
+      if (!result.ok) throw new Error(result.error);
+      const next = result.next ? lateNextWords(result.next) : '';
+      receipt = result.stillOpen ? `Still open, ${next}` : `Marked done at ${formatWhen(completedAt)}${next ? `; ${result.next?.kind === 'step' ? `next: ${next}` : next}` : ''}`;
     } else if (proposal.verdict === 'let-go') {
       await call(letGoRoute, { taskId: record.taskId, listType: record.listType, reason: `OpenClaw checked: ${proposal.reason}` });
       receipt = 'Let go';

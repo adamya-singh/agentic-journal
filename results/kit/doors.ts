@@ -397,6 +397,9 @@ export function doors(journal: Journal): Doors & { worldBuilt(): void; closeScre
     async nodes(given) {
       await call('POST', '/__test/nodes', { nodes: given });
     },
+    async openClawAnswers(reply) {
+      fs.writeFileSync(path.join(journal.scratch, 'answer.txt'), reply);
+    },
     async system(given) {
       await call('POST', '/__test/system', { system: given });
     },

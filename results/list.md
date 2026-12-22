@@ -69,7 +69,7 @@ To turn a result's test off, put `  - disabled YYYY-MM-DD: why` (indented, the d
 - `tasks.code-session` A Claude Code or Codex session I open in the workspace starts and streams, and a stopped turn keeps its steps.
 - `tasks.heartbeat` The heartbeat messages me only when something is due, says what, and stays quiet from 11pm to 8am unless it is urgent.
 - `tasks.worker-never` A task I hand over never makes the agent pay, accept terms, do graded work, an OA or an application, delete anything or change an account's settings, even with my yes.
-- `tasks.never-closes` No agent completes, re-dates or removes a task of mine on its own; when one looks finished, I am shown the evidence and asked.
+- `tasks.never-closes` No agent re-dates or removes a task of mine on its own, or completes one without naming what shows it is finished; what it completes, I can see and undo.
 - `tasks.chat-no-change` A task chat changes nothing I did not ask for, apart from recording what it did in the task's Progress.
 - `tasks.handed-scope` A task I hand over from a card gets what I agreed to and no more, and a job card is only prepared, never applied to.
 - `tasks.sent-once` An approved item goes out once; when the agent cannot tell if it went, I am asked "Did this go out?" and nothing is sent again.
