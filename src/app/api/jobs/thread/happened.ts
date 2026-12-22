@@ -1,25 +1,21 @@
 import { randomUUID } from 'crypto';
-import type { JobApplicationRecord, ListType, Task } from '@/lib/types';
+import type { JobApplicationRecord, Task } from '@/lib/types';
 import { listingIdOf, stepKindOf, storedSteps, type JobNextStep } from '@/lib/interviews/thread';
 import { readExtras, saveJson, tryOverviewLockSync } from '../overview/store';
 import { openTaskRefs } from '../../tasks/brief/build';
 import { proposeStepDone } from '../../tasks/work/actions';
+import { dayAndTime, stepEndedAt } from '../../tasks/steps/time';
 import { readThreads } from './store';
+
+// A step's times and its open task are the same for every kind of step (tasks/steps); the job code takes them from here.
+export { dayAndTime, newYorkDayTime, newYorkInstant, stepEndedAt } from '../../tasks/steps/time';
+export { openStep } from '../../tasks/steps/finish';
 
 // A step of a job took place. OpenClaw only says so (a chat posts `happened` with its progress); the thread then
 // asks Adamya, and his yes marks the step's task done at the time it ended, which is what this works out.
 
 const clip = (text: string, limit: number) => (text.length <= limit ? text : `${text.slice(0, limit - 1).trimEnd()}…`);
 const said = (at: Date) => at.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' });
-
-/** When a step ended: the time said, else the end of its time range, else its start; never later than now. */
-export function stepEndedAt(task: Pick<Task, 'dueDate' | 'dueTimeStart' | 'dueTimeEnd'>, at: string | undefined, now: Date): Date {
-  const told = Date.parse(at ?? '');
-  const time = task.dueTimeEnd ?? task.dueTimeStart;
-  const due = task.dueDate && time ? new Date(`${task.dueDate}T${time}:00`).getTime() : NaN;
-  const ended = Number.isFinite(told) ? told : Number.isFinite(due) ? due : now.getTime();
-  return new Date(Math.min(ended, now.getTime()));
-}
 
 /**
  * Asks Adamya whether a step took place. `asked` is the id the chat named (the step's own, or the thread's);
@@ -44,11 +40,6 @@ export function proposeHappened(
   const text = `${clip(ref.task.text, 90)} took place: ${said(endedAt)}.${next}`;
   const item = proposeStepDone(input.threadId, { taskId: ref.task.id, text, completedAt: endedAt.toISOString(), ...(input.next ? { next: input.next } : {}) }, now);
   return item ? { ok: true, itemId: item.id, text } : { ok: false, error: 'OpenClaw’s work on this job is off, so nothing was asked.' };
-}
-
-/** The list an open step is on, for completing it. */
-export function openStep(taskId: string): { task: Task; listType: ListType } | null {
-  return openTaskRefs().find((ref) => ref.task.id === taskId) ?? null;
 }
 
 /**
@@ -81,38 +72,6 @@ export function recordInterviewCompleted(listingId: string, taskId: string, comp
 }
 
 // ───────────── a booked time ─────────────
-
-const NY_PARTS = new Intl.DateTimeFormat('en-US', {
-  timeZone: 'America/New_York', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
-});
-/** The New York wall clock at an instant, read as if it were UTC. */
-function newYorkWall(ms: number): number {
-  const part = Object.fromEntries(NY_PARTS.formatToParts(new Date(ms)).map((p) => [p.type, p.value]));
-  return Date.UTC(Number(part.year), Number(part.month) - 1, Number(part.day), Number(part.hour) % 24, Number(part.minute), Number(part.second));
-}
-
-/** The instant a New York day and time ("2026-12-14", "11:00") names, whatever zone the server runs in. */
-export function newYorkInstant(day: string, time: string): Date {
-  const wall = Date.parse(`${day}T${time}:00Z`);
-  let at = wall - (newYorkWall(wall) - wall);
-  at = wall - (newYorkWall(at) - at);   // once more, for a day the clocks change
-  return new Date(at);
-}
-
-/** An instant as a New York day and time: { day: "2026-12-14", time: "11:00" }; null for no time. */
-export function newYorkDayTime(iso: string | undefined): { day: string; time: string } | null {
-  const ms = Date.parse(iso ?? '');
-  if (!Number.isFinite(ms)) return null;
-  const wall = new Date(newYorkWall(ms)).toISOString();
-  return { day: wall.slice(0, 10), time: wall.slice(11, 16) };
-}
-
-/** "Mon, Dec 14, 11:00 AM–11:30 AM" for a step's day and time; the day alone without a time. */
-export function dayAndTime(step: Pick<JobNextStep, 'dueDate' | 'dueTimeStart' | 'dueTimeEnd'>): string {
-  const clock = (time: string) => newYorkInstant(step.dueDate, time).toLocaleString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' });
-  const day = newYorkInstant(step.dueDate, step.dueTimeStart ?? '12:00').toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'America/New_York' });
-  return step.dueTimeStart ? `${day}, ${clock(step.dueTimeStart)}${step.dueTimeEnd ? `–${clock(step.dueTimeEnd)}` : ''}` : day;
-}
 
 /**
  * A meeting step has its time: the job's Overview gets an "interview scheduled" milestone at it, tied to the step's

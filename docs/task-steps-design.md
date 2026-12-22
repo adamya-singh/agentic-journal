@@ -1,0 +1,147 @@
+# Task steps: finishing one thing sets up what follows
+
+Plan of 2026-12-22, approved the same day. Being built on branch `task-steps`.
+
+## What it is for
+
+On Dec 14 the Lakeview Systems recruiter screen was held, and its transcript and post-mortem were saved in the Journal. Eight days
+later its task was still open and the job had no next step. The Journal can move a job from one step to the next
+(`advanceThread`), but nothing that knew the screen was over called it, and it works for jobs only.
+
+This makes that move a general part of tasks.
+
+**The rule: a step finishes with evidence, and what follows is a dated step, a wait on someone, or nothing.**
+
+For Lakeview Systems, saving the transcript would have finished the screen at 12:36 PM and left the job waiting on Priya Raman for
+the live coding link, with the existing reply checks looking for his email.
+
+## What is missing today
+
+| Gap | Where it shows |
+|---|---|
+| The move exists only for jobs | `POST /api/tasks/progress` refuses `stepDone` and `nextStep` on any other task |
+| Finishing a task moves nothing on | `completeTaskForDate` has one follow-up, the "assessment completed" record for an OA |
+| Evidence does not reach the step | `saveNote` writes the casebook only; the late check's Accept calls `applyDoneAt`, not the move |
+| What follows must have a date | `checkNext` refuses a next step with no day; a wait is a separate field a chat must remember |
+| "Done" can mean only that time passed | `settleStates` (`lib/interviews/view.ts`) calls a past round done with nothing to show for it |
+| General OpenClaw chats are not told | Only job chats and the task worker's skill mention `stepDone` |
+
+## The design
+
+### One move
+
+`finishStep`, in a new `src/app/api/tasks/steps/`, takes over the general half of `advanceOn`:
+
+```ts
+finishStep({
+  taskId,
+  at?,                 // when it ended; else the end of its booked time
+  evidence,            // one line: what shows it, with a link when there is one
+  by,                  // 'openclaw' | 'email' | 'adamya'
+  next?:               // left out = not known yet
+    | { kind: 'step', text, dueDate, dueTimeStart?, dueTimeEnd? }
+    | { kind: 'wait', on, for }        // "Priya Raman", "the live coding link"
+    | { kind: 'nothing' },
+})
+```
+
+It completes the task at the time it ended, sets what follows, settles any open "did it take place?" question, and keeps
+what Undo needs. As today: the same call twice changes nothing, and a meeting cannot finish before it starts unless
+Adamya says so.
+
+### What a step belongs to
+
+A step stays an ordinary task. What differs is where the next thing goes, so each kind supplies a small adapter:
+
+| Belongs to | A dated next step | A wait | Also does |
+|---|---|---|---|
+| A job | Next step of its thread | On the job, as today | Interview and OA records, round matching, employer emails |
+| A project | A new stop after this one | This task stays open and shows as waiting (`partDone`, as today) | Turns the stop green |
+| Neither | A new task | Same as a project | Nothing |
+
+Jobs and projects keep their own files. Merging those stores would be a larger migration and is not needed for this.
+A job's last move stays in `threads.json`; the others go in a new `tasks/step-moves.json`.
+
+### Who may finish a step
+
+The rule already chosen for jobs on Dec 13 now covers every task:
+
+- OpenClaw names the evidence: the step is done at once, with Undo.
+- It has no evidence: the Journal asks.
+- Adamya says so, or presses Done: it is done.
+
+**This is a change for ordinary tasks**, which OpenClaw may not complete today.
+
+### Every way in leads to it
+
+| Way in | Change |
+|---|---|
+| Progress from any OpenClaw chat | `stepDone` and what follows are accepted on every task |
+| Saving a casebook note | `interviews.ts note` can say which step it finishes and what follows. If it does not, and that round's step is still open after its start time, the reply says so and the Journal asks |
+| Accepting a late check or a "done, but when?" proposal | Goes through `finishStep`; the late check may also propose what follows |
+| Done pressed on a task | Same completion as today, then the adapter does its records |
+| Employer email | Unchanged, through the job adapter |
+
+**If what follows is not known**, a job is queued once for the existing task worker, which reads the casebook and email and
+sets it. An ordinary task just finishes; nothing is asked.
+
+### The five-minute pass catches the rest
+
+A hook on completion is not enough. OpenClaw's Python CLI completes tasks by writing the files itself, and
+`interviews.ts` writes notes with the server down. So the existing pass in `lib/server-timer.ts` also:
+
+1. finds finished job steps whose records were never made, and makes them (as it already does for OAs);
+2. finds a meeting step still open 30 minutes after its end, and asks once whether it took place, saying what it has
+   ("a transcript was saved"). The question shows on Sunrise the same day and joins the next daily Telegram message.
+
+A task with that question open gets no late check. In the casebook, a past round with no note and no finished step reads
+"not confirmed" instead of done. Imported 2025-26 rounds stay as they are.
+
+## Build order
+
+Each stage is its own commit and leaves the app working.
+
+1. **Move the code, change nothing.** `finishStep` and the job adapter; `advanceThread` becomes a thin caller. The four
+   job-step test files and the `jobs.step-advances`, `jobs.thread` and `home.job-rail` checks must pass unedited.
+2. **Waits and other tasks.** `next` accepts a wait; `progress` accepts it on every task; project adapter; Undo for both.
+3. **Connect the ways in.** Late check, done proposals, plain Done, the CLI catch-up, and the one worker run for a job
+   with nothing after it.
+4. **Evidence.** Casebook notes, the same-day question, "not confirmed" rounds.
+5. **Tell OpenClaw.** The chat rules in `task-chat.ts`, the `agentic-journal` skill and OpenClaw's `AGENTS.md`. The skill
+   is live as soon as it is edited, so this comes after the deploy.
+6. **Correct Lakeview Systems** through the new move: screen done Dec 14, 12:36 PM. What follows already stands: Priya answered on
+   Dec 22 and his email made "Schedule Lakeview Systems hiring manager virtual interview", which left the old screen open beside it.
+   Also remove the wrong "interview completed" record from Dec 8, when only availability had been sent. Production data,
+   so only on his yes.
+
+Lakeview Systems can be corrected earlier by hand with the existing job move and a wait, without losing anything here.
+
+## How it is checked
+
+Result tests, both accepted by him on Dec 22:
+
+- `jobs.step-advances`, sentence widened to include waits, with new ways: a transcript saved from a general chat; a late
+  check accepted; a step completed by the CLI; a round that passed with nothing saved asks the same day, once.
+- New `tasks.step-follows`: "When a step of a project is finished, what follows shows on its timeline, dated or waiting
+  on someone." Worth it because `tasks.project` checks only that the tasks show as one timeline, not that it moves on.
+
+Before stage 3 is deployed, run the new pass on a copy of the real data and read every change it would make. The email
+rules needed this on Dec 14, when the first real email was matched to the wrong round.
+
+## Risks
+
+- **Job steps work today.** Stage 1 moves them with tests unedited, and nothing else lands with it.
+- **A loop or a lock.** `finishStep` completes a task, and completing runs the adapter. So the adapter's follow-up only
+  writes records that are safe to write twice. It never calls `finishStep`, and never takes the applications lock, which
+  an employer email already holds at that point.
+- **Too many questions.** One per step, for meetings only, never again once answered.
+- **A flood on the first run.** The pass starts from its deploy time and leaves older steps alone.
+- **Other work in progress.** The main checkout has uncommitted changes in `TaskPane.tsx`, and the `learn-principles`
+  session is active. Build this in its own worktree.
+
+## Not included
+
+- Merging job threads and projects into one store.
+- Closing a job's open tasks when it is rejected. LSEG was rejected on Dec 21 and its OA task was still open hours later:
+  a real gap, but a separate change.
+- Repeating tasks and subtasks.
