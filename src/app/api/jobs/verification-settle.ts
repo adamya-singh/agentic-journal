@@ -9,7 +9,7 @@ import { mutateJobApplicationsStore, readJobApplicationsStore } from './applicat
 import { queueUrgentNotice } from './applications/urgent-email-notify';
 import { ASSESSMENT_NOTES_MARKER, displayTime, gmailLink, link, localDate } from './assessment-task-utils';
 import { readJobListings } from './job-store-utils';
-import { endVerificationTry, isVerificationRun, markVerified, VERIFICATION_MAX_TRIES, verificationOverdue } from './verification-utils';
+import { endVerificationTry, isVerificationRun, markVerified, VERIFICATION_MAX_TRIES, verificationOverdue, type VerificationFailure } from './verification-utils';
 
 // What becomes of an email verification the worker could not finish: another try, or, once its tries or its day are
 // used up, a task for Adamya (made the way an OA task is, assessment-task-utils.ts) and one Telegram message.
@@ -18,13 +18,20 @@ const LIST = 'have-to-do' as const;
 const DAY_MS = 24 * 60 * 60_000;
 
 function verificationNotes(listing: JobListing, application: JobApplicationRecord): string {
-  const { email, problem, attempts } = application.verification!;
+  const { email, problem, attempts, suspicious } = application.verification!;
   const gmail = gmailLink(email);
   return [
-    `**${listing.company}** wants your email address verified before your application for **${listing.positionTitle}** goes on. OpenClaw could not do it.`,
-    '',
-    `- **Do this:** ${gmail ? link('open the email in Gmail', gmail) : 'open the employer’s email'} and press its verification button. If the link has expired, sign in on the employer’s site and ask for a new one.`,
-    `- **Why OpenClaw could not:** ${problem ?? 'it did not get to it in time'}${attempts > 1 ? ` (it tried ${attempts} times)` : ''}`,
+    ...(suspicious ? [
+      `An email that says it is from **${listing.company}** asks you to verify your email address for your **${listing.positionTitle}** application. It looks suspicious, so OpenClaw opened nothing in it.`,
+      '',
+      `- **Do this:** do not press anything in that email. Go to ${listing.company}’s own site (start from the job posting), sign in and see whether your email still has to be verified. If it does, ask there for a new verification email.`,
+      `- **Why it looks suspicious:** ${problem ?? 'its sender or its link is not the employer’s'}`,
+    ] : [
+      `**${listing.company}** wants your email address verified before your application for **${listing.positionTitle}** goes on. OpenClaw could not do it.`,
+      '',
+      `- **Do this:** ${gmail ? link('open the email in Gmail', gmail) : 'open the employer’s email'} and press its verification button. If the link has expired, sign in on the employer’s site and ask for a new one.`,
+      `- **Why OpenClaw could not:** ${problem ?? 'it did not get to it in time'}${attempts > 1 ? ` (it tried ${attempts} times)` : ''}`,
+    ]),
     `- **Role:** ${listing.positionTitle} at ${listing.company}`,
     ...(listing.link ? [`- **Posting:** ${link('job posting', listing.link)}`] : []),
     `- **Application:** ${link('open in Agentic Journal', `/jobs?application=${encodeURIComponent(listing.id)}`)}`,
@@ -32,7 +39,7 @@ function verificationNotes(listing: JobListing, application: JobApplicationRecor
     '',
     '**Email**',
     '',
-    `- ${[email.subject ? `"${email.subject}"` : undefined, email.from ? `from ${email.from}` : undefined, displayTime(new Date(email.receivedAt))].filter(Boolean).join(' · ')}${gmail ? ` — ${link('open in Gmail', gmail)}` : ''}`,
+    `- ${[email.subject ? `"${email.subject}"` : undefined, email.from ? `from ${email.from}` : undefined, displayTime(new Date(email.receivedAt))].filter(Boolean).join(' · ')}${gmail ? ` — ${link(suspicious ? 'look at it in Gmail' : 'open in Gmail', gmail)}` : ''}`,
     '',
     ASSESSMENT_NOTES_MARKER,
   ].join('\n');
@@ -52,7 +59,9 @@ function askAdamya(application: JobApplicationRecord, listing: JobListing | unde
     const general = readGeneralTasks(LIST);
     const task: Task = {
       id: randomUUID(),
-      text: `Verify your email for ${listing.company} (${listing.positionTitle})`,
+      text: verification.suspicious
+        ? `Check on ${listing.company}’s site if your email must be verified (${listing.positionTitle})`
+        : `Verify your email for ${listing.company} (${listing.positionTitle})`,
       notesMarkdown: verificationNotes(listing, application),
       dueDate: localDate(new Date(now.getTime() + DAY_MS)),
     };
@@ -69,13 +78,14 @@ function askAdamya(application: JobApplicationRecord, listing: JobListing | unde
   queueUrgentNotice({
     kind: 'verification-failed', listingId: listing.id, company: listing.company, receivedAt: at,
     ...(verification.problem ? { problem: verification.problem } : {}),
+    ...(verification.suspicious ? { suspicious: true } : {}),
     href: verification.taskId ? taskLink(verification.taskId, 'brief') : `/jobs?application=${encodeURIComponent(listing.id)}`,
   }, now);
 }
 
 /** A run that did not verify the email reports (or is found dead): tried again later, or handed to Adamya. */
-export function verificationTryFailed(application: JobApplicationRecord, listing: JobListing | undefined, problem: string, tryAgain: boolean, now: Date): 'retry' | 'asked' {
-  if (endVerificationTry(application, problem, tryAgain, now) === 'retry') return 'retry';
+export function verificationTryFailed(application: JobApplicationRecord, listing: JobListing | undefined, failure: VerificationFailure, now: Date): 'retry' | 'asked' {
+  if (endVerificationTry(application, failure, now) === 'retry') return 'retry';
   askAdamya(application, listing, now);
   return 'asked';
 }
@@ -107,9 +117,9 @@ export async function settleVerifications(now = new Date()): Promise<number> {
       const due = dueFor(application, completed, now);
       if (!due) continue;
       const listing = listings.find((one) => one.id === application.listingId);
-      if (due === 'done-by-him') markVerified(application, 'You did it yourself.', now.toISOString());
-      else if (due === 'dead-run') verificationTryFailed(application, listing, 'The run stopped without saying what happened.', true, now);
-      else verificationTryFailed(application, listing, application.verification!.problem ?? 'OpenClaw did not get to it within a day.', false, now);
+      if (due === 'done-by-him') markVerified(application, application.verification!.suspicious ? 'You checked it on the employer’s site.' : 'You did it yourself.', now.toISOString());
+      else if (due === 'dead-run') verificationTryFailed(application, listing, { reason: 'The run stopped without saying what happened.', tryAgain: true }, now);
+      else verificationTryFailed(application, listing, { reason: application.verification!.problem ?? 'OpenClaw did not get to it within a day.', tryAgain: false }, now);
       changed += 1;
     }
     return changed;

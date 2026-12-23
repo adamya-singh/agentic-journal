@@ -316,6 +316,9 @@ export function stopBrowser(): number {
 /** The ports the agent's programs may reach for the browser (its DevTools), when one runs. */
 export const browserPorts = (): number[] => (running ? [CDP_PORT] : []);
 
+/** The made-up hosts its sites serve (example names, in no DNS), for the fence to find when OpenClaw looks them up. */
+export const madeUpHosts = (): string[] => [...(running?.byHost.keys() ?? [])].filter((host) => /(^|[.-])example\.(com|net|org)$/.test(host));
+
 type Config = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 /** The tools of OpenClaw's "ui" group but the browser (src/agents/tool-catalog.ts): still denied with a browser on. */

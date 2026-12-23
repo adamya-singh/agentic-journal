@@ -21,6 +21,7 @@ import { WORKSPACE_FILES } from '../home';
 import { buildFence, newScratch, RUNS } from '../launcher';
 import { LIVE_CONFIG, LIVE_SKILLS, LIVE_WORKSPACE, NODE, OPENCLAW_PATH } from '../place';
 import { disabledLine, disabledResults } from '../list';
+import { patchSkills, skillsPatched } from '../skill-patches';
 import { packsRoot } from '../../sites/pack/index';
 import { readRuns, saveAgentOutcome, type RunKind } from '../runs';
 
@@ -227,6 +228,8 @@ async function sync(pcHome: string, scenarios: Scenario[]): Promise<void> {
   fs.rmSync(live, { recursive: true, force: true });
   fs.mkdirSync(live);
   fs.renameSync(stageRepo('agent-skills', LIVE_SKILLS, gitFiles(LIVE_SKILLS, ['skills']).filter((rel) => !/(^|\/)__pycache__\/|\.py[co]$/.test(rel))), path.join(live, 'agent-skills'));
+  // With AJ_RESULTS_SKILL_PATCHES: patched here, so the PC gets them patched and applies nothing itself.
+  patchSkills(path.join(live, 'agent-skills'));
   for (const rel of WORKSPACE_FILES) {
     fs.mkdirSync(path.dirname(path.join(live, 'workspace', rel)), { recursive: true });
     fs.copyFileSync(path.join(LIVE_WORKSPACE, rel), path.join(live, 'workspace', rel));
@@ -361,6 +364,7 @@ export async function runOn(args: string[]): Promise<void> {
     chosen.sort((a, b) => took(b) - took(a));
     const bad = chosen.find((scenario) => !NAME.test(scenario.name));
     if (bad) throw new Error(`the scenario name ${bad.name} cannot be sent as it is`);
+    if (skillsPatched() && args.includes('--save')) throw new Error('--save: a run on patched skills is not a run of the live ones, so it is not saved');
     lockBatch();
     const jobs = Math.min(chooseJobs(jobsArg), chosen.length);
     await sync(pcHome, chosen);

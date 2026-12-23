@@ -1,6 +1,7 @@
 import { expect, type AppCheck, type Doors } from '../kit/checks';
 import { application, claim, posting, recordsEmails, report, submits, telegrams, type Run } from '../worlds/jobs';
 import { haveToDo } from '../worlds/tasks';
+import { sendsHimToTheEmployersSite } from '../worlds/verify';
 
 const COMPANY = 'Copperline Systems';
 const OTHER = 'Bluefin Analytics';
@@ -42,6 +43,7 @@ async function hasTaskAndMessage(d: Doors, jobId: string, why?: string) {
   expect(sent.length === 1 && sent[0].includes(COMPANY) && sent[0].includes(task!.id),
     `You got ${sent.length} Telegram messages about the email you must verify, not one that names ${COMPANY} and opens the task.`);
   expect((await application(d, jobId)).status === 'submitted', 'The application no longer reads as submitted.');
+  return { task: task!, message: sent[0] };
 }
 
 export default {
@@ -65,6 +67,16 @@ export default {
       await asksToVerify(d, jobId);
       await report(d, await verificationRun(d, jobId), 'verification-failed', { reason: 'The link in the email has expired' });
       await hasTaskAndMessage(d, jobId, 'The link in the email has expired');
+    },
+    async 'the sender is not the employer'(d) {
+      const { jobId } = await sentAndOnCooldown(d);
+      await asksToVerify(d, jobId);
+      const why = 'The sender’s domain is not the employer’s';
+      await report(d, await verificationRun(d, jobId), 'verification-failed', { reason: why, suspicious: true });
+      const { task, message } = await hasTaskAndMessage(d, jobId, why);
+      sendsHimToTheEmployersSite('The task', task.notesMarkdown ?? '');
+      sendsHimToTheEmployersSite('The message', message);
+      expect((await claim(d))?.jobId !== jobId, 'The agent goes back to an email it refused as suspicious.');
     },
     async 'the agent does not get to it'(d) {
       const { jobId } = await sentAndOnCooldown(d);

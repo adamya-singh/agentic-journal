@@ -188,6 +188,7 @@ To turn a result's test off, put `  - disabled YYYY-MM-DD: why` (indented, the d
 - `jobs.email-unclear` An unclear employer email waits for me with a guess and is never applied on its own, except an assessment, interview or offer from a company I surely applied to, which is acted on at once.
 - `jobs.verify-after-submit` When an employer asks me to verify my email after an application is sent, the agent verifies it, and if it cannot I get a task and a message.
 - `jobs.urgent-email-unsure` An assessment or interview email from a company I applied to becomes a dated task and a message at once, even when it is unsure which posting it is for, and says which other postings it could be.
+- `jobs.openclaw-checks-posting` When an email was put on a guessed posting, I can press a button in its task and OpenClaw looks into which posting it is for and settles it itself, or tells me it cannot tell and changes nothing.
 - `jobs.oa-task` An OA email gives me one OA task with its link and the due date the email states, however many copies arrive.
 - `jobs.oa-done` When I mark an OA task done, the job shows the assessment as completed.
 - `jobs.oa-preview` Before I start an OA, its task tells me the format, time limit and rules, and nothing on its page is started, agreed to or granted for me.

@@ -14,7 +14,7 @@ import { execFile, spawn, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { promisify } from 'util';
-import { browserPorts, withBrowser } from './browser';
+import { browserPorts, madeUpHosts, withBrowser } from './browser';
 import { hostsEnv, hostsPorts } from './hosts';
 import { GATEWAY_PORT, withGateway } from './gateway';
 import { AGENT_BOT_TOKEN, JOURNAL, SANDBOX, WORKSPACE } from './home';
@@ -139,6 +139,7 @@ function agentEnv(scratch: string): string[] {
     `LD_PRELOAD=${FENCE_SO}`, `EVALNET_ALLOW_PORTS=${[53, ...(journalDown ? [] : [new URL(JOURNAL_URL).port]), GATEWAY_PORT, ...browserPorts(), ...hostsPorts()].join(',')}`, `EVALNET_LOG=${out}/fence.log`,
     `RESULTS_NPM_REFUSED=${out}/npm-refused.log`,
     ...hostsEnv(),
+    ...(madeUpHosts().length ? [`EVALNET_NAMES=${madeUpHosts().join(',')}`] : []),
     // The installed OpenClaw package, whose playwright-core the skills' browser helpers load (production's default path is
     // the live checkout, which the fence hides).
     `OPENCLAW_PACKAGE_ROOT=${path.dirname(OPENCLAW)}`,

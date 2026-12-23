@@ -75,7 +75,7 @@ export function verificationOnly(application: JobApplicationRecord): Verificatio
     instructions:
       'VERIFICATION-ONLY RUN. This application was already submitted. Do not open its form, fill anything, upload a resume, take screenshots or submit. '
       + 'Read the employer’s verification email in Gmail, open its verification link in the browser, and report the update action "verified" '
-      + '(evidence: what the page says) or "verification-failed" (reason; tryAgain: true only when a later run could work). "progress" and "release" are the only other actions this run may send.',
+      + '(evidence: what the page says) or "verification-failed" (reason; tryAgain: true only when a later run could work; suspicious: true when its sender or link is not the employer’s, and then open nothing). "progress" and "release" are the only other actions this run may send.',
   };
 }
 
@@ -146,15 +146,20 @@ export function markVerified(application: JobApplicationRecord, evidence: string
   verification.resolvedAt = now;
   if (evidence) verification.evidence = evidence;
   delete verification.problem;
+  delete verification.suspicious;
   delete verification.nextRetryAt;
 }
 
+/** How a run that did not verify the email ended. `suspicious`: it refused the email, so no later run opens it either. */
+export interface VerificationFailure { reason: string; tryAgain: boolean; suspicious?: boolean }
+
 /** A run that did not verify it. `retry`: another run is due; `ask`: Adamya has to (verification-settle.ts asks him). */
-export function endVerificationTry(application: JobApplicationRecord, problem: string, tryAgain: boolean, now: Date): 'retry' | 'ask' {
+export function endVerificationTry(application: JobApplicationRecord, { reason, tryAgain, suspicious }: VerificationFailure, now: Date): 'retry' | 'ask' {
   endRun(application, now.toISOString());
   const verification = application.verification!;
-  verification.problem = problem;
-  if (!tryAgain || verification.attempts >= VERIFICATION_MAX_TRIES || verificationOverdue(verification, now)) return 'ask';
+  verification.problem = reason;
+  if (suspicious) verification.suspicious = true;
+  if (suspicious || !tryAgain || verification.attempts >= VERIFICATION_MAX_TRIES || verificationOverdue(verification, now)) return 'ask';
   verification.nextRetryAt = new Date(now.getTime() + RETRY_DELAYS_MS[Math.min(verification.attempts, RETRY_DELAYS_MS.length) - 1]).toISOString();
   return 'retry';
 }
@@ -178,5 +183,6 @@ export function normalizeVerification(value: unknown): JobApplicationVerificatio
     email: { receivedAt: text(mail.receivedAt), ...kept(mail, 'gmailMessageId', 'gmailThreadId', 'from', 'subject') },
     attempts: typeof raw.attempts === 'number' && Number.isInteger(raw.attempts) && raw.attempts > 0 ? raw.attempts : 0,
     ...kept(raw, 'nextRetryAt', 'problem', 'resolvedAt', 'evidence', 'taskId'),
+    ...(raw.suspicious === true ? { suspicious: true as const } : {}),
   };
 }

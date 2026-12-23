@@ -38,6 +38,8 @@ export interface UrgentNotice {
   /** Told apart from another one of the same kind for the same posting. */
   detail?: string;
   problem?: string;
+  /** The verification email was refused: its sender or link is not the employer's. */
+  suspicious?: boolean;
 }
 interface Entry extends UrgentNotice { id: string; at: string; tries: number; sentAt?: string }
 
@@ -81,10 +83,18 @@ export function buildUrgentNotice(notice: UrgentNotice, origin: string): string 
   const company = oneLine(notice.company);
   const time = (label: string, iso: string | undefined) => (Number.isFinite(Date.parse(iso ?? '')) ? [`${label} ${when(iso!)}`] : []);
   const open = `Open it: ${origin}${notice.href}`;
+  const because = notice.problem ? `: ${oneLine(notice.problem).replace(/\.$/, '')}` : '';
+  if (notice.kind === 'verification-failed' && notice.suspicious) {
+    return [
+      `An email asking you to verify your address for ${company} looks suspicious`,
+      `OpenClaw did not open it${because}. Do not press anything in it: check on ${company}’s own site whether your email must be verified.`,
+      open,
+    ].join('\n');
+  }
   if (notice.kind === 'verification-failed') {
     return [
       `${company} is waiting for you to verify your email`,
-      `Your application does not go on until you do, and OpenClaw could not do it${notice.problem ? `: ${oneLine(notice.problem).replace(/\.$/, '')}` : ''}.`,
+      `Your application does not go on until you do, and OpenClaw could not do it${because}.`,
       open,
     ].join('\n');
   }

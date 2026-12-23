@@ -1319,11 +1319,11 @@ function VerificationNote({ verification, running }: { verification: JobApplicat
   }
   return (
     <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
-      <strong>{status === 'needed' ? 'The employer wants your email verified' : 'Verify your email yourself'}</strong>
+      <strong>{status === 'needed' ? 'The employer wants your email verified' : verification.suspicious ? 'A suspicious email asks you to verify your address' : 'Verify your email yourself'}</strong>
       <p className="mt-0.5 break-words">
         {status === 'needed'
           ? running ? 'OpenClaw is doing it now.' : problem ? `OpenClaw tries again. Last time: ${problem}` : 'OpenClaw does it on its next run.'
-          : `OpenClaw could not do it${problem ? `: ${problem}` : '.'}${verification.taskId ? ' There is a task for it in your list.' : ''}`}
+          : `${verification.suspicious ? 'OpenClaw did not open it' : 'OpenClaw could not do it'}${problem ? `: ${problem}` : '.'}${verification.suspicious ? ' Do not press anything in it; check on the employer’s own site.' : ''}${verification.taskId ? ' There is a task for it in your list.' : ''}`}
       </p>
       <p className="mt-0.5 break-words text-xs opacity-80">Asked {formatDateTime(email.receivedAt)}{email.subject ? ` in “${email.subject}”` : ''}</p>
     </div>

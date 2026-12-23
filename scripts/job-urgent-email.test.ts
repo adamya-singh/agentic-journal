@@ -56,7 +56,7 @@ const app = (id: string) => store.readJobApplicationsStore().applications[id];
 const open = () => tasks.readGeneralTasks('have-to-do').tasks as Task[];
 const notices = () => {
   const file = path.join(jobsDir, 'urgent-email-notify.json');
-  return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')).notices as { kind: string; listingId: string; href: string; guess?: boolean; reminder?: boolean }[]) : [];
+  return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')).notices as { kind: string; listingId: string; href: string; guess?: boolean; reminder?: boolean; suspicious?: boolean }[]) : [];
 };
 const holds = (value: object) => writeFileSync(path.join(jobsDir, 'review-holds.json'), JSON.stringify(value));
 
@@ -161,12 +161,25 @@ describe('verify your email, after the submit', () => {
     assert.equal(app('rb-b').verification?.status, 'verified');
   });
 
+  test('an email refused as suspicious is his at once, never tried again, and sends him to the employer’s site', async () => {
+    await record(verify());
+    const got = await claim();
+    await post(updateRoute, { listingId: 'rb-b', leaseToken: got.leaseToken, action: 'verification-failed', reason: 'The sender is not the employer', suspicious: true, tryAgain: true });
+    const { verification } = app('rb-b');
+    assert.deepEqual([verification?.status, verification?.suspicious, verification?.nextRetryAt], ['failed', true, undefined]);
+    const [task] = open();
+    assert.match(task.notesMarkdown!, /looks suspicious[\s\S]*do not press anything in that email[\s\S]*own site[\s\S]*The sender is not the employer/);
+    assert.doesNotMatch(task.notesMarkdown!, /press its verification button|open the email in Gmail/);
+    assert.equal(notices()[0].suspicious, true);
+  });
+
   test('a link that expired asks him at once; a run that died has used a try; a day without it asks him too', async () => {
     await record(verify());
     let got = await claim();
     await post(updateRoute, { listingId: 'rb-b', leaseToken: got.leaseToken, action: 'verification-failed', reason: 'The link has expired' });
     assert.equal(app('rb-b').verification?.status, 'failed');
     assert.match(open()[0].notesMarkdown!, /The link has expired/);
+    assert.match(open()[0].notesMarkdown!, /press its verification button/);
 
     await record(verify({ listingId: 'other', from: 'Bluefin <x@bluefin.example>' }));
     got = await claim();

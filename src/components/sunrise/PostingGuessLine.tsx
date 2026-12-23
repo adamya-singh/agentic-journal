@@ -4,7 +4,7 @@ import React from 'react';
 import { confirmPostingRequest, guessWords, type PostingGuessView } from '@/lib/posting-guess';
 
 // The line above a task's work while the posting its email is for is a guess: what it could also be for, and the
-// button that has OpenClaw find out. It goes once the posting is confirmed or the email is moved.
+// button that has OpenClaw find out. It goes once OpenClaw (or he) has settled it.
 
 export const POSTING_GUESS_CSS = `
 .srw-guess{flex:none;display:flex;align-items:center;gap:8px 14px;margin:8px 0 0;padding:9px 12px 9px 14px;border-radius:12px;border:1px solid rgba(60,30,10,.14);background:rgba(255,255,255,.62);color:#3a2415;font:400 13px/1.45 var(--sans)}
@@ -42,7 +42,7 @@ export function PostingGuessLine({ guess, send, reload }: {
     <div className="srw-guess" role="group" aria-label="Which posting this is for">
       <p><b>The posting is a guess.</b> {guessWords(guess)}{problem && <span role="alert"> {problem}</span>}</p>
       <button type="button" className="srp-btn quiet" disabled={phase !== 'idle'} onClick={() => void ask()}>
-        {phase === 'sending' ? 'Asking…' : phase === 'asked' ? 'OpenClaw is looking' : 'Have OpenClaw confirm which posting'}
+        {phase === 'sending' ? 'Asking…' : phase === 'asked' ? 'OpenClaw is looking' : 'Have OpenClaw check which posting'}
       </button>
     </div>
   );

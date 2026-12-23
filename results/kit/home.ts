@@ -5,6 +5,7 @@ import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { assertOwnSandbox, LIVE_HOME, LIVE_SKILLS, LIVE_WORKSPACE, NODE, PORT, SANDBOX } from './place';
+import { patchSkills } from './skill-patches';
 
 export { PORT, SANDBOX };
 export const JOURNAL = `${SANDBOX}/projects/agentic-journal`;
@@ -104,6 +105,7 @@ export function buildHome({ results = false }: { results?: boolean } = {}): void
   assertOwnSandbox(SANDBOX);
   fs.rmSync(SANDBOX, { recursive: true, force: true });
   for (const rel of gitFiles(LIVE_SKILLS, ['skills'])) copy(path.join(LIVE_SKILLS, rel), path.join(SANDBOX, 'agent-skills', rel));
+  patchSkills(path.join(SANDBOX, 'agent-skills'));
   fs.mkdirSync(path.join(WORKSPACE, 'skills'), { recursive: true });
   // The workspace's skills are links into the skills checkout, as in production.
   for (const name of fs.readdirSync(path.join(LIVE_WORKSPACE, 'skills'))) {

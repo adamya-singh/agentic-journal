@@ -10,6 +10,8 @@
 // its agent/ folder, for the owner; the checks never read them).
 // A sentence whose test is off (disabled in results/list.md) is not judged: it prints "<result>: disabled (why)" and is
 // never saved. A scenario whose every sentence is off is skipped when all run, and still runs when named.
+// With AJ_RESULTS_SKILL_PATCHES=<folder> the run's own copy of the skills gets that folder's patches first
+// (results/kit/skill-patches.ts); such a run cannot be saved.
 // A coding agent scenario (`kind: 'code'`) runs Claude Code in a throwaway git repo instead, with no test Journal
 // (results/kit/code.ts); it runs on this laptop only.
 import { execFileSync } from 'child_process';
@@ -28,6 +30,7 @@ import { relocated } from './home';
 import { buildFence, clockOffset, newScratch, refused, startJournal } from './launcher';
 import { disabledLine, disabledResults, readList } from './list';
 import { runOn } from './pc/laptop';
+import { skillsPatched } from './skill-patches';
 import { saveAgentOutcome } from './runs';
 import { num, plural } from './words';
 
@@ -235,6 +238,7 @@ const save = args.includes('--save') && !standIn;
 // --on pc: the same runs on the PC, several at once (results/kit/pc).
 if (args.includes('--on') || args.includes('--fetch')) await runOn(args);
 else try {
+  if (save && skillsPatched()) throw new Error('--save: a run on patched skills is not a run of the live ones, so it is not saved');
   const named = args.find((arg) => !arg.startsWith('--'));
   const scenarios = await loadScenarios(named);
   if (scenarios.some((scenario) => !isCodeScenario(scenario))) buildFence();

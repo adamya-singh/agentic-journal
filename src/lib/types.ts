@@ -352,6 +352,8 @@ export interface JobApplicationVerification {
   nextRetryAt?: string;
   /** Why the last run (or the whole thing) did not work. */
   problem?: string;
+  /** The worker refused the email: its sender or link is not the employer's. He is never told to press its button. */
+  suspicious?: true;
   resolvedAt?: string;
   /** What the worker saw after the click. */
   evidence?: string;

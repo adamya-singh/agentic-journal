@@ -172,6 +172,8 @@ const UpdateSchema = z.discriminatedUnion('action', [
     reason: safeText.pipe(z.string().min(1)),
     // True when a later run could work (the email has not come yet, the page did not load); false when it could not.
     tryAgain: z.boolean().default(false),
+    // True when the email was refused because its sender or link is not the employer's: it is never tried again.
+    suspicious: z.boolean().default(false),
   }),
 ]);
 
@@ -210,10 +212,10 @@ export async function POST(request: NextRequest) {
       }
       if (parsed.data.action === 'verification-failed' || (verifying && parsed.data.action === 'release')) {
         const listing = readJobListings().listings.find((candidate) => candidate.id === application.listingId);
-        const [reason, tryAgain] = parsed.data.action === 'verification-failed'
-          ? [parsed.data.reason, parsed.data.tryAgain]
-          : ['The run stopped without saying what happened.', true];
-        asked = verificationTryFailed(application, listing, reason, tryAgain, new Date(now)) === 'asked';
+        const failure = parsed.data.action === 'verification-failed'
+          ? parsed.data
+          : { reason: 'The run stopped without saying what happened.', tryAgain: true };
+        asked = verificationTryFailed(application, listing, failure, new Date(now)) === 'asked';
         return application;
       }
       // The run got somewhere: earlier failures no longer count as in a row.
