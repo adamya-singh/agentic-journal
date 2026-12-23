@@ -25,6 +25,15 @@ const finished = (d: Doors, w: W, follows: Record<string, unknown>) => d.post('/
   stepDone: { proof: 'Landlord email “Notice received”' }, ...follows,
 });
 
+/** His Done on the card that says the step looks done; its Undo. */
+async function pressDone(d: Doors, w: W): Promise<() => Promise<unknown>> {
+  const cards = ((await d.get('/api/tasks/late-check')).data.records as { id: string; taskId: string; status: string }[]).filter((r) => r.taskId === w.ids[0] && r.status === 'proposed');
+  expect(cards.length === 1, `“Give notice to the landlord” looks finished, and Sunrise asks you about it ${cards.length} times, not once.`);
+  const { undo: receipt } = await d.post('/api/tasks/late-check', { action: 'accept', id: cards[0].id });
+  expect(receipt, 'Done on the card came with no Undo.');
+  return () => d.post('/api/tasks/done-at/undo', receipt);
+}
+
 /** Adamya's Undo, on the line that says what OpenClaw did: on the next step's form, or in OpenClaw's tray. */
 async function undo(d: Doors, w: W) {
   const { forms, moves = [] } = await sky(d) as { forms: Record<string, { moved?: { taskId?: string } }>; moves?: { taskId?: string }[] };
@@ -36,19 +45,21 @@ async function undo(d: Doors, w: W) {
 export default {
   result: 'tasks.step-follows',
   ways: {
-    async 'the landlord sets a walkthrough: it is the next stop at its date, and Undo takes it off'(d) {
+    async 'the landlord sets a walkthrough: with your Done it is the next stop at its date, and Undo takes it off'(d) {
       const w = await movingOut(d);
       const before = drawn(await timeline(d, w.ids[1]));
       const day = d.today(3);
       const walkthrough = { nextStep: { text: 'Walk through the apartment with the landlord', dueDate: day, dueTimeStart: '16:00' } };
       await finished(d, w, walkthrough);
       await finished(d, w, walkthrough);
+      expect(drawn(await timeline(d, w.ids[1])) === before, 'The timeline changed before you said the step is done.');
+      const takeBack = await pressDone(d, w);
       const stops = await timeline(d, w.ids[1]);
       expect(stops[0]?.key === w.ids[0] && stops[0].state === 'did', `“Give Notice” is not done on the timeline: ${drawn(stops)}.`);
       expect(stops.length === 4 && stops[1].state === 'now' && stops[1].note === `due ${words(day)}` && stops[2].key === w.ids[1] && stops[3].key === w.ids[2],
         `The walkthrough on ${words(day)} is not the one next stop after “Give Notice” on the timeline: ${drawn(stops)}.`);
       expect(await onSky(d, stops[1].key), 'The walkthrough is on the timeline but not on Sunrise.');
-      await undo(d, w);
+      await takeBack();
       const after = drawn(await timeline(d, w.ids[1]));
       expect(after === before, `Undo did not put the timeline back. Before: ${before}. After: ${after}.`);
       expect(!(await onSky(d, stops[1].key)), 'After Undo, the walkthrough is still on Sunrise.');

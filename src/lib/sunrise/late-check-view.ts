@@ -3,6 +3,7 @@
 // Nothing here changes a task: only his press on Accept (POST /api/tasks/late-check accept) does.
 import { formatWhen } from '@/lib/done-at';
 import type { LateNext, LateProposal } from '@/lib/late-check';
+import type { FormAsk } from './form-spec';
 
 /** The parts of a check record this view reads (LateCheckRecord in src/app/api/tasks/late-check/store.ts). */
 export interface LateCheckRef {
@@ -10,6 +11,8 @@ export interface LateCheckRef {
   status: 'thinking' | 'proposed' | 'failed' | 'accepted' | 'declined';
   createdAt: string;
   proposal?: LateProposal;
+  /** Set on a "looks done" card: evidence from a chat, answered with Done or Not yet. */
+  card?: object;
 }
 
 /** "Fri Dec 4" from "2026-12-04", read as a local day. */
@@ -51,6 +54,11 @@ export function lateVerdictLine(p: Pick<LateProposal, 'verdict' | 'completedAt' 
   }
 }
 
+/** A "looks done" card in one line: when, what follows, and what shows it. */
+export function cardAskText(p: Pick<LateProposal, 'verdict' | 'completedAt' | 'next' | 'evidence'>): string {
+  return `${lateVerdictLine(p)} ${p.evidence.join(' · ')}`.trim();
+}
+
 /** What Accept says it will do. */
 export function lateAcceptLabel(p: Pick<LateProposal, 'verdict' | 'dueDate' | 'next' | 'stillOpen'>): string {
   switch (p.verdict) {
@@ -78,6 +86,15 @@ export function lateCheckedIds(records: readonly LateCheckRef[], taskIds: readon
   const ids = new Set<string>();
   for (const id of taskIds) if (lateCheckFor(records, id)?.status === 'proposed') ids.add(id);
   return ids;
+}
+
+/** The "looks done" cards waiting on him, oldest first. */
+export const lateCards = <T extends LateCheckRef>(records: readonly T[]): T[] => records.filter((r) => r.card !== undefined && r.status === 'proposed');
+
+/** Those cards by task, as its form in the sky asks them. */
+export function cardAsks(records: readonly (LateCheckRef & { id: string })[]): Record<string, FormAsk> {
+  return Object.fromEntries(lateCards(records).flatMap((r) => (r.proposal
+    ? [[r.taskId, { workId: r.taskId, itemId: r.id, text: cardAskText(r.proposal), card: true as const, ...(r.proposal.next?.kind === 'step' ? { next: r.proposal.next.text } : {}) }]] : [])));
 }
 
 /** Tasks with a proposal waiting first, each group in its own order. */

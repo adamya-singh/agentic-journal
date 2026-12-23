@@ -457,20 +457,27 @@ function progressRule(taskId: string): string[] {
 }
 
 /**
- * Finishing a task, or a step of a job: at once when the chat can name what shows it, and what follows in the same
- * call. His own word is such a thing, since he would not be asked to confirm what he just said.
+ * Finishing a step of a job: at once when the chat can name what shows it, with what follows in the same call. Any other
+ * task is finished by Adamya: what the chat found goes on a card he answers with one press, and only his own word,
+ * quoted, finishes it at once, since he would not be asked to confirm what he just said.
  */
 function finishRule(job: boolean): string[] {
   const at = '<when it ended, ISO time with offset; leave out if not known>';
+  const nextStep = JSON.stringify({ text: '<the next step, e.g. Attend the pre-screen>', dueDate: 'YYYY-MM-DD', dueTimeStart: 'HH:MM', dueTimeEnd: 'HH:MM' });
+  const dated = `"nextStep": ${nextStep} when it has a date (New York time; leave out a time you do not know), and it becomes a task of his`;
+  if (!job) {
+    return [
+      `Never mark the task done on your own. When you find something that shows it is finished (a confirmation email and its subject, a confirmation page, the file), add "stepDone": ${JSON.stringify({ at, proof: '<what shows it, one line>' })} to that same call. That changes nothing on the task: Sunrise shows him a card with what you found, and his one press on Done finishes it.`,
+      `Only when he says himself, in this chat, that he did it (“I did it”), send his exact words: "stepDone": ${JSON.stringify({ at, hisWords: '<what he wrote, word for word>' })}. That marks it done at once, with an Undo for him. "hisWords" is only for words he wrote about this task: never your own, never a guess, never what a page or an email says. With neither, leave it open.`,
+      `With "stepDone" say what follows, as one of these: ${dated}; "waitingOn" when his part is finished and someone outside has to act first, and the task stays open but shows as waiting on them (without "stepDone" it stays his to do); or "nothingFollows": true when that was the end of it. Never guess what follows: when nobody said it and nothing shows it, send none of these.`,
+      'Read the answer to that call before you tell him anything. A non-null "data.asked" means he was asked and the task is still open: say what you found and that the card on Sunrise waits for his Done, never that it is done. A non-null "data.advanced" means it was taken: "doneTaskId" is what is done now (null: it stays open and waits), "nextTaskId" the next step it made. When the call fails, nothing was finished: say so and do what its error asks for. When the error says he already answered Not yet, do not send that evidence again in other words.',
+    ];
+  }
   const step = '<the id of the step, from the steps listed below>';
-  const stepDone = JSON.stringify({ ...(job ? { taskId: step } : {}), at, proof: '<what shows it, one line>' });
-  const nextStep = JSON.stringify({ text: '<the next step, e.g. Attend Oracle pre-screen>', dueDate: 'YYYY-MM-DD', dueTimeStart: 'HH:MM', dueTimeEnd: 'HH:MM' });
   return [
-    `Finish ${job ? 'a step of this job' : 'the task'} only when you can name what shows it is finished: a confirmation email and its subject, a confirmation page, the file. His plain word (“I did it”) counts as his own Done: quote it. Then add "stepDone": ${stepDone} to that same call. The Journal marks it done at once, with an Undo for him, so say in your answer what you finished and what shows it. ${job
-      ? `When something suggests a dated step took place but you can name nothing that shows it, send "happened": ${JSON.stringify({ taskId: step, at })} instead, and the Journal asks him.`
-      : 'Without that, leave it open.'}`,
-    `With "stepDone"${job ? ' or "happened"' : ''} say what follows, as one of these: "nextStep": ${nextStep} when it has a date (New York time; leave out a time you do not know), and it becomes a task of his; ${job ? '"waitingOn" when someone outside has to act first' : '"waitingOn" when his part is finished and someone outside has to act first, and the task stays open but shows as waiting on them (without "stepDone" it stays his to do)'}; ${job ? 'or, with "stepDone" only,' : 'or'} "nothingFollows": true when that was the end of it. Never guess what follows: when nobody said it and nothing shows it, send none of these${job ? ' and say so' : ''}.`,
-    `In the answer to that call, a non-null "data.advanced" means it was taken ("nextTaskId" is the next step it made)${job ? ', and a non-null "data.asked" is the question the Journal asks him; when both are null, nothing was finished or asked' : ''}: tell him what it says, no more. When the call fails, say so and send what its error asks for.`,
+    `Finish a step of this job only when you can name what shows it is finished: a confirmation email and its subject, a confirmation page, the file. His plain word (“I did it”) counts as his own Done: quote it. Then add "stepDone": ${JSON.stringify({ taskId: step, at, proof: '<what shows it, one line>' })} to that same call. The Journal marks it done at once, with an Undo for him, so say in your answer what you finished and what shows it. When something suggests a dated step took place but you can name nothing that shows it, send "happened": ${JSON.stringify({ taskId: step, at })} instead, and the Journal asks him.`,
+    `With "stepDone" or "happened" say what follows, as one of these: ${dated}; "waitingOn" when someone outside has to act first; or, with "stepDone" only, "nothingFollows": true when that was the end of it. Never guess what follows: when nobody said it and nothing shows it, send none of these and say so.`,
+    'In the answer to that call, a non-null "data.advanced" means it was taken ("nextTaskId" is the next step it made), and a non-null "data.asked" is the question the Journal asks him; when both are null, nothing was finished or asked: tell him what it says, no more. When the call fails, say so and send what its error asks for.',
   ];
 }
 

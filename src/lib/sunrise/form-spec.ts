@@ -47,8 +47,8 @@ export type FormSpec = {
   // This task is the step OpenClaw or an employer's email just made, moving its job on: the line that says so, with
   // its Undo (lib/sunrise/step-advance-view.ts). The route adds it from the job's thread while the line still shows.
   moved?: FormMoved
-  // OpenClaw asks whether this step took place: its card asks it in place of the overdue row. The page adds it from
-  // OpenClaw's overview (GET /api/tasks/work); the route never does.
+  // OpenClaw asks whether this step took place, or shows that the task looks done: its card asks it in place of the
+  // overdue row. The page adds it from OpenClaw's overview (GET /api/tasks/work) and the checks; the route never does.
   ask?: FormAsk
 }
 
@@ -72,8 +72,11 @@ export type FormMoved = {
   undoable: boolean
 }
 
-/** A pending "this step took place" question: the work record it is on (a task's id, or "job-<listingId>"), and its words. */
-export type FormAsk = {workId: string, itemId: string, text: string, next?: string}
+/**
+ * A pending "this step took place" question: the work record it is on (a task's id, or "job-<listingId>"), and its words.
+ * `card`: a "looks done" card instead (tasks/late-check/card.ts), whose id is `itemId`.
+ */
+export type FormAsk = {workId: string, itemId: string, text: string, next?: string, card?: true}
 
 const kindWords: Record<BriefKind, string> = {
   assessment: 'assessment', exam: 'exam', assignment: 'assignment', 'catch-up': 'catch-up', presentation: 'talk', reading: 'reading',

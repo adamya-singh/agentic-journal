@@ -1,27 +1,18 @@
 --- a/skills/agentic-journal/SKILL.md
 +++ b/skills/agentic-journal/SKILL.md
-@@ -1,6 +1,6 @@
- ---
- name: agentic-journal
--description: Use this skill when the user wants to manage Agentic Journal tasks, plan/schedule daily work, log actual activity, or turn Omi transcripts into schedule-aware journal entries. Covers task CRUD, the ranked Current queue, Today selection, scheduling, completion, journal reads and corrections, and Omi lecture naming with canonical course labels. For job-posting box, recruiting, application search, Jobright, SimplifyJobs, or SpeedyApply requests, route to agentic-journal-job-postings. For LeetCode or TensorTonic practice (today's problem, why it was picked, another one, or a topic score he says is too low or too high), route to agentic-journal-leetcode-daily or agentic-journal-tensortonic-daily (skills/<name>/SKILL.md beside this one). When he asks you to work on, do or check on a task he handed to OpenClaw, that is a request for you to do the work, not a log of his own activity: route to agentic-journal-task-worker (skills/agentic-journal-task-worker/SKILL.md beside this one). Uses dry-run first; writes require confirmation except explicitly authorized capture-prioritization and Canvas-sync flows.
-+description: Use this skill when the user wants to manage Agentic Journal tasks, plan/schedule daily work, log actual activity, or turn Omi transcripts into schedule-aware journal entries. Covers task CRUD, the ranked Current queue, Today selection, scheduling, completion, journal reads and corrections, and Omi lecture naming with canonical course labels. For job-posting box, recruiting, application search, Jobright, SimplifyJobs, or SpeedyApply requests, route to agentic-journal-job-postings. For LeetCode or TensorTonic practice (today's problem, why it was picked, another one, or a topic score he says is too low or too high), route to agentic-journal-leetcode-daily or agentic-journal-tensortonic-daily (skills/<name>/SKILL.md beside this one). When he asks you to work on, do or check on a task he handed to OpenClaw, that is a request for you to do the work, not a log of his own activity: route to agentic-journal-task-worker (skills/agentic-journal-task-worker/SKILL.md beside this one). Uses dry-run first; writes require confirmation except finishing a task with named evidence, and explicitly authorized capture-prioritization and Canvas-sync flows.
- metadata:
-   openclaw:
-     requires:
-@@ -57,7 +57,15 @@
- including labeled verification/deadline reminders. Read that skill's rules. Never
- reopen completed work, recreate let-go work, or change completion status under this
+@@ -59,6 +59,15 @@
  exception. Canvas sync uses its specific matching/reminder workflow instead of the
--generic ID-resolution questions below. Every other mutation keeps the full dry-run + confirmation sequence.
-+generic ID-resolution questions below. Except for finishing with evidence (next section), every other mutation keeps
-+the full dry-run + confirmation sequence.
-+
-+## Finishing a task with evidence
-+When you can name what shows that a task of his is finished (a confirmation email and its subject, a confirmation page, the file), finish it at once, with no dry run and no question (Adamya, 2026-12-22). He sees it on Sunrise with your evidence and an Undo; say in your answer what you finished and why.
-+`curl -s -X POST http://127.0.0.1:3000/api/tasks/progress -H 'Content-Type: application/json' -d '{"taskId":"<task id>","did":"<what happened, one line>","stepDone":{"at":"<when it ended, ISO with offset; leave out if not known>","proof":"<what shows it, one line>"}}'`
-+- Add what follows as one of `"nextStep":{"text":"…","dueDate":"YYYY-MM-DD","dueTimeStart":"HH:MM","dueTimeEnd":"HH:MM"}` (New York time, times optional), `"waitingOn":"<who has to act next, for what>"`, or `"nothingFollows":true`. Never guess it: send none of them when nobody said it.
-+- His own word that a step of a job or project is over ("the screen went well, they'll send a link") is evidence too: quote it in `proof`. When he only says `Done X`, use the route below, which also logs it.
-+- No evidence: leave it open and ask. An error says what to send instead.
+ generic ID-resolution questions below. Every other mutation keeps the full dry-run + confirmation sequence.
  
++## When a task looks finished
++Never complete a task of his because of something you found. When you can name what shows it is finished (a confirmation email and its subject, a confirmation page, the file), send that instead (Adamya, 2026-12-22). It changes nothing, so it needs no dry run and no question: Sunrise shows him a card with your evidence, and his one press on Done finishes the task.
++`curl -s -X POST http://127.0.0.1:3000/api/tasks/progress -H 'Content-Type: application/json' -d '{"taskId":"<task id>","did":"<what happened, one line>","stepDone":{"at":"<when it ended, ISO with offset; leave out if not known>","proof":"<what shows it, one line>"}}'`
++- Add what follows as one of `"nextStep":{"text":"…","dueDate":"YYYY-MM-DD","dueTimeStart":"HH:MM","dueTimeEnd":"HH:MM"}` (New York time, times optional; his Done makes it) or `"nothingFollows":true`. Never guess it: send neither when nobody said it. `"waitingOn":"<who has to act next, for what>"` is for a task whose own part is finished: it stays open and shows as waiting, at once.
++- His own word is different ("I did it", "the form is in"): send it as `"stepDone":{"hisWords":"<what he wrote, word for word>"}` in place of `proof`, and it is done at once, with an Undo. Only words he wrote about that task: never yours, never a guess, never what an email says. When he only says `Done X`, use the route below, which also logs it.
++- A step of a job's thread is finished at once with `proof`, or with his word quoted there.
++- Read the answer and tell him what it says: a non-null `data.asked` means he was asked and the task is still open; a non-null `data.advanced` means it was taken (`doneTaskId` is what is done now). An error says what to do. When it says he already answered Not yet, do not send that evidence again in other words.
++- No evidence: leave it open and ask.
++
  ## ID resolution workflow
  When user gives text but no `task_id`:
+ 1. Run `find-tasks --query "..." --scope today --date YYYY-MM-DD` first.

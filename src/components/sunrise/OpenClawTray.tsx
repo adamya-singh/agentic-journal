@@ -182,15 +182,17 @@ const ASK_SHOWN = 8;
  * job that happened is marked done by the answer itself (and, when OpenClaw named the next step, that step made), and
  * `onStepDone` offers its undo, through the route that takes back what the yes did. `threadChats` are the
  * jobs with a chat waiting on him and no open step on the sky to show it; `onOpenChats` opens one on its chats.
+ * `cards` are the tasks that look done, by what a chat found, each with its Done and Not yet (LateCheck.tsx).
  * `moves` are what OpenClaw finished or set waiting by itself with no next step on the sky to say so, each with its Undo.
  */
-export function OpenClawTray({ worker, onOpenTask, onStepDone, threadChats = [], onOpenChats, moves = [], onUndoMove }: {
+export function OpenClawTray({ worker, onOpenTask, onStepDone, threadChats = [], onOpenChats, moves = [], onUndoMove, cards = [] }: {
   worker: WorkerOverviewState; onOpenTask: (taskId: string) => void;
   onStepDone?: (undo: StepUndo) => void;
   threadChats?: NonNullable<SunriseData['threadChats']>;
   onOpenChats?: (taskId: string) => void;
   moves?: FormMoved[];
   onUndoMove?: (moved: FormMoved) => Promise<void>;
+  cards?: { taskId: string; title: string; view: React.ReactNode }[];
 }) {
   const { view, failed, load, setView } = worker;
   const root = React.useRef<HTMLDivElement>(null);
@@ -277,7 +279,7 @@ export function OpenClawTray({ worker, onOpenTask, onStepDone, threadChats = [],
   const waiting = view.waiting ?? [];
   const asks = view.couldAsk ?? [];
   const sweep = view.sweep;
-  const nothing = needsYou.length === 0 && !view.working && waiting.length === 0 && asks.length === 0 && threadChats.length === 0 && moves.length === 0;
+  const nothing = needsYou.length === 0 && cards.length === 0 && !view.working && waiting.length === 0 && asks.length === 0 && threadChats.length === 0 && moves.length === 0;
   const looked = sweep?.sort ? sweep.sort.sorted + sweep.sort.unsorted : 0;
 
   return (
@@ -286,9 +288,15 @@ export function OpenClawTray({ worker, onOpenTask, onStepDone, threadChats = [],
       {failed && <p className="sro-err" role="alert">Could not read the latest from OpenClaw. This is what it said last.</p>}
       {nothing && <p className="sro-empty">Nothing from OpenClaw needs you.</p>}
 
-      {needsYou.length > 0 && (
+      {(needsYou.length > 0 || cards.length > 0) && (
         <section className="sro-sec" aria-label="Needs you">
           <h4>Needs you</h4>
+          {cards.map((card) => (
+            <div key={`card-${card.taskId}`} className="sro-task">
+              <button type="button" className="sro-name" title={card.title} onClick={() => onOpenTask(card.taskId)}><span>{named(card.title)}</span></button>
+              {card.view}
+            </div>
+          ))}
           {needsYou.map((group) => (
             <div key={group.taskId} className="sro-task">
               <button type="button" className="sro-name" title={group.taskText} onClick={() => onOpenTask(group.taskId)}><span>{named(group.taskText)}</span></button>

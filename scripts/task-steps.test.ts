@@ -33,7 +33,12 @@ const texts = () => open().map((one) => one.text);
 const doneAt = (id: string) => store.readCompletedTaskIndex().tasks[id]?.completedAt;
 const add = async (text: string, fields: Record<string, unknown> = {}) => (await post('tasks/add', { task: text, listType: 'have-to-do', ...fields })).body.taskId!;
 const press = (taskId: string, date: string) => post('tasks/today/complete', { taskId, listType: 'have-to-do', date });
-const finish = (taskId: string, more: Record<string, unknown> = {}) => post('tasks/progress', { taskId, did: 'Sent it.', stepDone: { proof: 'Email “Received”' }, ...more });
+const finish = (taskId: string, more: Record<string, unknown> = {}) => post('tasks/progress', { taskId, did: 'Sent it.', stepDone: { hisWords: 'I did it' }, ...more });
+/** What OpenClaw found, without a word of his: a card. */
+const found = (taskId: string, proof = 'Email “Received”', more: Record<string, unknown> = {}) => finish(taskId, { stepDone: { proof }, ...more });
+type Card = { id: string; taskId: string; status: string; card?: object; proposal?: { completedAt?: string; evidence: string[]; next?: { kind: string; text?: string } } };
+const cards = async () => ((await (await (await import('../src/app/api/tasks/late-check/route.ts')).GET()).json()) as { data: { records: Card[] } }).data.records.filter((one) => one.card && one.status === 'proposed');
+const answer = (id: string, action: 'accept' | 'decline') => post('tasks/late-check', { action, id }) as Promise<{ status: number; body: Answer['body'] & { undo?: Record<string, unknown> } }>;
 const undo = (taskId: string) => post('tasks/steps/undo', { taskId });
 const WALK = { text: 'Walk through', dueDate: '2026-12-26', dueTimeStart: '16:00' };
 
@@ -49,7 +54,7 @@ test('finished at a past day and undone, a task is what it was just before, not 
   at('2026-12-21', '10:00');
   await post('tasks/update', { taskId: id, listType: 'have-to-do', dueDate: '2026-12-28', dueTimeStart: '17:00', notesMarkdown: 'Old note\n\nGate code 4411' });
   at('2026-12-22', '10:00');
-  await finish(id, { stepDone: { at: '2026-12-20T18:00:00-05:00', proof: 'Email “Received”' } });
+  await finish(id, { stepDone: { at: '2026-12-20T18:00:00-05:00', hisWords: 'I sent it on Sunday' } });
   assert.match(store.readCompletedTaskIndex().tasks[id].notesMarkdown ?? '', /Gate code 4411/);
   await undo(id);
   assert.deepEqual([task(id)?.dueDate, /Gate code 4411[^]*Sent it/.test(task(id)?.notesMarkdown ?? '')], ['2026-12-28', true]);
@@ -201,6 +206,112 @@ test('his yes to “done, then a wait” on a task he took back finishes it and 
   assert.ok(accepted.ok, JSON.stringify(accepted));
   assert.match(accepted.record.receipt ?? '', /^Marked done at .*\. The wait on Dana, for the date is not kept: you took this back from OpenClaw$/);
   assert.equal(doneAt(id), '2026-12-21T17:00:00.000Z');
+});
+
+// ───────────── what OpenClaw found: a card ─────────────
+test('evidence changes nothing on a task of any kind and puts one card up; his Done makes the whole move, and Undo takes it back', async () => {
+  const work = await import('../src/app/api/tasks/work/actions.ts');
+  const { readTaskWorkFile } = await import('../src/app/api/tasks/work/store.ts');
+  const dated = await add('Give notice', { dueDate: '2026-12-28', notesMarkdown: 'Old note' });
+  const undated = await add('Order the chair');
+  const off = await add('Email Dana');
+  work.handTaskWork(off, false);
+  const before = [open(), readTaskWorkFile().records];
+  for (const id of [dated, undated, off]) {
+    const { status, body } = await found(id, 'Email “Received”', { nextStep: WALK });
+    assert.equal(status, 200, body.error);
+    assert.equal(body.data?.advanced, null);
+    assert.match(String(body.data?.asked), /Looks done\. Next: “Walk through”.*Email “Received”/);
+  }
+  assert.deepEqual([open(), readTaskWorkFile().records], before);
+  await found(dated);
+  const shown = await cards();
+  assert.deepEqual(shown.map((one) => one.taskId), [dated, undated, off]);
+  assert.deepEqual([shown[0].proposal?.evidence, shown[0].proposal?.next?.text, shown[0].proposal?.completedAt], [['Email “Received”'], 'Walk through', undefined]);
+
+  at('2026-12-22', '11:00');
+  const { body } = await answer(shown[0].id, 'accept');
+  assert.equal(body.success, true, body.error);
+  // Finished by the time it was found, not at his click.
+  assert.equal(doneAt(dated), '2026-12-22T15:00:00.000Z');
+  assert.match(store.readCompletedTaskIndex().tasks[dated].notesMarkdown ?? '', /Old note[^]*Sent it/);
+  assert.ok(texts().includes('Walk through'));
+  assert.equal((await post('tasks/done-at/undo', body.undo)).status, 200);
+  assert.deepEqual(texts().sort(), ['Email Dana', 'Give notice', 'Order the chair']);
+  assert.equal(task(dated)?.dueDate, '2026-12-28');
+});
+
+test('Not yet leaves the task as it was; the same evidence is refused, also in other case and punctuation, and new evidence is asked', async () => {
+  const id = await add('Give notice', { notesMarkdown: 'Old note' });
+  const before = open();
+  await found(id);
+  await answer((await cards())[0].id, 'decline');
+  assert.deepEqual([open(), await cards()], [before, []]);
+  const again = await found(id, 'email "received".');
+  assert.equal(again.status, 409);
+  assert.match(again.body.error ?? '', /Nothing was recorded.*answered Not yet/);
+  assert.deepEqual([open(), await cards()], [before, []]);
+  assert.equal((await found(id, 'Dana wrote “thanks, got the notice”')).status, 200);
+  assert.equal((await cards()).length, 1);
+});
+
+test('new evidence updates the open card, and joins an overdue check that is still running, whose late answer is ignored', async () => {
+  const late = await import('../src/app/api/tasks/late-check/run.ts');
+  const id = await add('Give notice', { dueDate: '2026-12-18' });
+  const started = late.startLateCheck(id, { auto: false }, new Date());
+  assert.ok(started.ok);
+  await found(id, 'Email “Received”', { nothingFollows: true });
+  await found(id, 'Portal: notice on file');
+  const [one, ...rest] = await cards();
+  assert.deepEqual([rest.length, one.id, one.proposal?.evidence, one.proposal?.next?.kind], [0, started.record.id, ['Portal: notice on file', 'Email “Received”'], 'nothing']);
+  // A new check would close the card unanswered.
+  assert.equal(late.startLateCheck(id, { auto: false }, new Date()).ok, false);
+  await answer(one.id, 'decline');
+  for (const proof of ['Email “Received”', 'Portal: notice on file']) assert.equal((await found(id, proof)).status, 409, proof);
+});
+
+test('the card goes when the task is finished, let go or merged some other way', async () => {
+  const [ticked, gone, merged, into] = [await add('Give notice'), await add('Order the chair'), await add('Email Dana'), await add('Write to Dana')];
+  for (const id of [ticked, gone, merged]) await found(id);
+  assert.equal((await cards()).length, 3);
+  await press(ticked, '2026-12-22');
+  assert.equal((await post('tasks/let-go', { taskId: gone, listType: 'have-to-do', reason: 'Not needed' })).status, 200);
+  await post('tasks/merge', { action: 'merge', fromId: merged, intoId: into });
+  assert.deepEqual(await cards(), []);
+});
+
+test('what his Done would be refused for is refused when it is proposed, and nothing is asked', async () => {
+  const id = await add('Give notice');
+  const parent = await add('Move out');
+  await add('Return the keys', { parentTaskId: parent });
+  const visit = await add('Dentist', { dueDate: '2026-12-23', dueTimeStart: '09:00', dueTimeEnd: '10:00' });
+  for (const [taskId, more, status] of [[id, { nextStep: { ...WALK, dueDate: '2027-02-31' } }, 400], [parent, {}, 409], [visit, {}, 409], [id, { stepDone: { proof: ' ' } }, 400]] as const) {
+    const { status: got, body } = await found(taskId, undefined, more);
+    assert.equal(got, status, body.error);
+  }
+  assert.deepEqual(await cards(), []);
+});
+
+test('only his quoted word finishes a task at once, and the answer tells the two apart', async () => {
+  const [his, seen] = [await add('Give notice'), await add('Order the chair')];
+  const said = (await finish(his, { stepDone: { hisWords: 'I gave notice', proof: 'Sent mail' } })).body.data!;
+  assert.deepEqual([said.asked, said.advanced?.doneTaskId, !!doneAt(his)], [null, his, true]);
+  const asked = (await finish(seen, { stepDone: { hisWords: '', proof: 'Adamya said “I ordered it”' } })).body.data!;
+  assert.deepEqual([!!asked.asked, asked.advanced, !!doneAt(seen)], [true, null, false]);
+});
+
+test('a card and the worker’s own “looks done” are shown as one', async () => {
+  const work = await import('../src/app/api/tasks/work/actions.ts');
+  const id = await add('Email Dana');
+  work.handTaskWork(id, true);
+  const token = work.claimTaskWork()!.lease.token;
+  const result = work.updateTaskWork({ action: 'looks-done', taskId: id, token, text: 'the mail was sent' });
+  const waiting = () => work.taskWorkOverview().needsYou.filter((one) => one.taskId === id).length;
+  assert.equal(waiting(), 1, JSON.stringify(result));
+  await found(id);
+  assert.deepEqual([waiting(), (await cards()).length], [0, 1]);
+  await answer((await cards())[0].id, 'decline');
+  assert.equal(waiting(), 1);
 });
 
 // ───────────── a job ─────────────

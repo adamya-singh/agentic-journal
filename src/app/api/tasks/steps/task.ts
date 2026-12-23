@@ -2,7 +2,11 @@ import { LABEL_MAX, STOPS_MAX, type ProjectStop, type TaskProject } from '@/lib/
 import { buildNewTask, insertNewTask } from '../add/create';
 import { mergedInto } from '../merge/store';
 import { mutateProjects, readProjects } from '../project/store';
-import { finishStep, madeAs, openStep, setTaskWhen, type FinishInput, type FinishOptions, type FinishResult, type StepOwner } from './finish';
+import type { Task } from '@/lib/types';
+import {
+  finishStep, madeAs, nextProblem, openStep, setTaskWhen, tooEarly,
+  type FinishInput, type FinishOptions, type FinishProblem, type FinishResult, type StepNext, type StepOwner,
+} from './finish';
 import { mutateMoves, readMoves } from './store';
 import { sameWhen } from './time';
 import { undoMove, undoProblem, type UndoMoveResult } from './undo';
@@ -82,6 +86,12 @@ function taskOwner(taskId: string, now: Date): StepOwner {
       mutateMoves((moves) => { moves[taskId] = { ...move, ...(stopIn ? { stopIn } : {}) }; }, now);
     },
   };
+}
+
+/** Why an open task cannot be proposed as finished, or what is wrong with what would follow it; null when nothing is. */
+export function taskProblem(task: Task, next: StepNext | undefined, now: Date): FinishProblem | null {
+  const owner = taskOwner(task.id, now);
+  return (next ? nextProblem(owner, task.id, next) : null) ?? tooEarly(owner, task, now);
 }
 
 /** Finishes a task that is no step of a job and sets what follows. */

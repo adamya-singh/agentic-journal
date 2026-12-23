@@ -58,18 +58,22 @@ export function lateActions(name: string): HTMLElement {
 }
 
 /**
- * OpenClaw asks whether this step took place: the question, with Yes and No, where an overdue form has Done, Let go
+ * OpenClaw asks whether this step took place (Yes, No), or shows that the task looks done (Done, Not yet), where an overdue form has Done, Let go
  * and Check. The engine reads the press from `data-act`, as it does theirs.
  */
 export function stepAsk(spec: FormSpec): HTMLElement | null {
   if (spec.ask === undefined) return null
   const box = el('div', 'gl-ask')
-  box.append(el('span', '', 'OpenClaw asks'))
+  const {ask} = spec
+  box.append(el('span', '', ask.card === true ? 'OpenClaw found' : 'OpenClaw asks'))
   const text = el('b', '', spec.ask.text)
   text.title = spec.ask.text
   box.append(text)
   const row = el('div', 'late-acts asks')
-  for (const [act, label, title] of [
+  for (const [act, label, title] of ask.card === true ? [
+    ['step-yes', 'Done', ask.next !== undefined ? `Mark it done and add the next step, ${ask.next}` : 'Mark it done'],
+    ['step-no', 'Not yet', 'It stays as it is'],
+  ] as const : [
     ['step-yes', 'Yes, it did', spec.ask.next !== undefined ? `It took place: mark it done and add the next step, ${spec.ask.next}` : 'It took place: mark it done'],
     ['step-no', 'No', 'It has not taken place yet: it stays open'],
   ] as const) {

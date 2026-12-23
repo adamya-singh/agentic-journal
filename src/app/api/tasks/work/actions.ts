@@ -54,6 +54,7 @@ import { adoptedThreadOf } from '../../jobs/thread/load';
 import { adoptedStepIds } from '../../jobs/thread/store';
 import { whatFollowsRule } from '../../jobs/thread/finished';
 import { JOURNAL_LOOPBACK } from '@/lib/same-origin';
+import { cardedTaskIds } from '../late-check/store';
 import { mutateTaskWork, readTaskWorkFile, type TaskWorkFile } from './store';
 
 const RELEASE_RETRY_MS = 30 * 60_000;
@@ -574,11 +575,14 @@ export function taskWorkOverview(now = new Date()) {
   const needsYou: { taskId: string; taskText: string; listType: ListType; items: NeedsYouItem[] }[] = [];
   const waiting: { taskId: string; taskText: string; listType: ListType; on: string; since: string; checkAfter: string }[] = [];
   let working: { taskId: string; taskText: string; since: string } | null = null;
+  const carded = cardedTaskIds();
   for (const [taskId, record] of Object.entries(records)) {
     const open = byId.get(taskId);
     if (!open) continue;
     counts[record.status] += 1;
-    const items = pendingItems(record).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    // A "looks done" card on the task (tasks/late-check/card.ts) already asks what the worker's own "looks done" asks.
+    const items = pendingItems(record).filter((item) => item.kind !== 'done' || !!item.step || !carded.has(taskId))
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     counts.pendingItems += items.length;
     if (items.length) needsYou.push({ taskId, taskText: open.task.text, listType: open.listType, items });
     if (record.status === 'waiting' && record.waiting) {

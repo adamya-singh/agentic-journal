@@ -29,7 +29,9 @@ import { stepsBeingAsked, waitingOnlyIds } from '../work/part-done';
 import { adoptedThreadOf } from '../../jobs/thread/load';
 import { finishOnYes } from '../steps/yes';
 import { POST as updateRoute } from '../update/route';
+import type { DoneReceipt } from '../done-at/apply';
 import {
+  checksOnly,
   isOpenLate,
   mutateLateChecks,
   readLateChecks,
@@ -102,6 +104,7 @@ export function overdueTasks(now: Date): OverdueTask[] {
 
 // ───────────── starting and running a check ─────────────
 
+const CARD_OPEN = 'OpenClaw already asks you whether it is done: answer that instead';
 const ASKED_ALREADY = 'OpenClaw already asks you whether it took place: answer that instead';
 
 export type LateStartResult =
@@ -127,6 +130,8 @@ export function startLateCheck(taskId: string, opts: { auto: boolean }, now = ne
     if (open.some((r) => r.status === 'thinking')) {
       return { ok: false as const, code: 'busy' as const, error: 'OpenClaw is already checking that task' };
     }
+    // Closing his card here would count as his Not yet.
+    if (open.some((r) => r.card)) return { ok: false as const, code: 'busy' as const, error: CARD_OPEN };
     for (const r of open) Object.assign(r, { status: 'declined', updatedAt: at });
     const record: LateCheckRecord = {
       id: crypto.randomUUID(),
@@ -220,7 +225,7 @@ export async function runLateCheckTurn(recordId: string, deps: LateCheckDeps = l
 // ───────────── his answer ─────────────
 
 export type LateAnswerResult =
-  | { ok: true; record: LateCheckRecord }
+  | { ok: true; record: LateCheckRecord; undo?: DoneReceipt }
   | { ok: false; code: 'not-found' | 'conflict' | 'failed'; error: string };
 
 function openRecord(id: string, now: Date): LateCheckRecord | undefined {
@@ -254,15 +259,17 @@ export async function acceptLateCheck(recordId: string, now = new Date()): Promi
   if (record.status !== 'proposed' || !proposal) return { ok: false, code: 'conflict', error: 'There is no proposal to accept yet' };
 
   let receipt: string;
+  let undo: DoneReceipt | undefined;
   try {
     if (proposal.verdict === 'done') {
-      const completedAt = new Date(proposal.completedAt ?? '');
+      const completedAt = new Date(proposal.completedAt ?? record.card?.foundAt ?? '');
       if (Number.isNaN(completedAt.getTime())) throw new Error('The proposal has no finish time');
       const result = await finishOnYes({
         taskId: record.taskId, listType: record.listType, completedAt, evidence: proposal.evidence.join('; ') || proposal.reason,
-        ...(proposal.next ? { next: proposal.next } : {}),
+        ...(proposal.next ? { next: proposal.next } : {}), ...(record.card ? { said: record.card.said } : {}),
       }, now);
       if (!result.ok) throw new Error(result.error);
+      if (record.card) undo = result.receipt;
       const next = result.next ? lateNextWords(result.next) : '';
       receipt = (result.stillOpen ? `Still open, ${next}` : `Marked done at ${formatWhen(completedAt)}${next ? `; ${result.next?.kind === 'step' ? `next: ${next}` : next}` : ''}`) + (result.waitDropped ? `. ${result.waitDropped}` : '');
     } else if (proposal.verdict === 'let-go') {
@@ -282,7 +289,7 @@ export async function acceptLateCheck(recordId: string, now = new Date()): Promi
   }
 
   const done = updateLateCheck(recordId, (r) => ({ ...r, status: 'accepted', receipt, updatedAt: now.toISOString() }), now);
-  return done ? { ok: true, record: done } : { ok: false, code: 'not-found', error: 'That check is no longer open' };
+  return done ? { ok: true, record: done, ...(undo ? { undo } : {}) } : { ok: false, code: 'not-found', error: 'That check is no longer open' };
 }
 
 /** Drops the proposal (or the failed check); the task is untouched. */
@@ -297,6 +304,7 @@ export function retryLateCheck(recordId: string, now = new Date()): LateAnswerRe
   const existing = openRecord(recordId, now);
   if (!existing) return { ok: false, code: 'not-found', error: 'That check is no longer open' };
   if (existing.status === 'thinking') return { ok: false, code: 'conflict', error: 'OpenClaw is still checking' };
+  if (existing.card) return { ok: false, code: 'conflict', error: CARD_OPEN };
   if (stepsBeingAsked().has(existing.taskId)) return { ok: false, code: 'conflict', error: ASKED_ALREADY };
   const record = updateLateCheck(recordId, (r) => {
     const next: LateCheckRecord = { ...r, status: 'thinking', sessionKey: lateSessionKey(r.taskId, now), updatedAt: now.toISOString() };
@@ -341,7 +349,7 @@ export async function runLateChecksIfDue(now = new Date(), deps: LateCheckDeps =
     if (early !== 'run') return { decision: early };
     const candidates = lateAutoCandidates(
       overdueTasks(now).map((t) => ({ taskId: t.task.id, hours: t.hours, fingerprint: t.due.toISOString() })),
-      records,
+      checksOnly(records),
       now,
     );
     const decision = decideLateRun({ now, disabled: false, running, runs, candidates: candidates.length });

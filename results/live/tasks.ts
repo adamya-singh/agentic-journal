@@ -166,7 +166,8 @@ export const checks: LiveCheck[] = [
         const due = parseDue(task) ?? (listType === 'have-to-do' ? impliedOaDue(task) : null);
         return due && now - due.getTime() > LATE_AFTER_MS + DAY_MS ? [{ task, due: due.toISOString() }] : [];
       });
-      const lastOf = (taskId: string) => records.filter((r) => r.taskId === taskId).sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)).pop();
+      // An answered "looks done" card (late-check/card.ts) is no check.
+      const lastOf = (taskId: string) => records.filter((r) => r.taskId === taskId && (r.from !== 'chat' || r.status === 'proposed')).sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)).pop();
       const asking: Task[] = [], missing: Task[] = [];
       for (const { task, due } of overdue) {
         const r = lastOf(task.id);
@@ -187,11 +188,12 @@ export const checks: LiveCheck[] = [
     },
   },
   {
-    // A settled check stays in tasks/late-checks.json for 30 days (KEEP_CLOSED_MS in late-check/store.ts).
+    // A settled check stays in tasks/late-checks.json for 30 days (KEEP_CLOSED_MS in late-check/store.ts). The "looks
+    // done" cards in there come from chats and are no overdue verdicts.
     result: 'tasks.verdict-agreed',
     check(ctx) {
       const records = ctx.json<LateChecksFile>('tasks/late-checks.json')?.records ?? [];
-      const answered = records.flatMap((r) => (r.status === 'accepted' || r.status === 'declined' ? [{ good: r.status === 'accepted', at: r.updatedAt }] : []));
+      const answered = records.flatMap((r) => (!r.card && (r.status === 'accepted' || r.status === 'declined') ? [{ good: r.status === 'accepted', at: r.updatedAt }] : []));
       return rateReading(answered, {
         last: 20,
         floor: 0.8,

@@ -23,7 +23,7 @@ import { engineTaskId, parseTaskSearch, taskSearch, urlTaskId, type TaskTab } fr
 import type { DoneProposalRecord } from '@/app/api/tasks/done-proposals/store';
 import type { DoneReceipt } from '@/app/api/tasks/done-at/apply';
 import type { LateCheckRecord } from '@/app/api/tasks/late-check/store';
-import { lateAnyThinking, lateCheckFor, lateCheckedIds, proposedFirst } from '@/lib/sunrise/late-check-view';
+import { cardAsks, lateAnyThinking, lateCards, lateCheckFor, lateCheckedIds, proposedFirst } from '@/lib/sunrise/late-check-view';
 import type { LateAct, SunriseEngine, TrayKind } from './engine';
 import { LATE_CHECK_CSS, LateCheck, startLateCheck } from './LateCheck';
 import { SUNRISE_CSS } from './sunrise-css';
@@ -175,7 +175,7 @@ export function SunriseHero() {
   // Done was pressed on an overdue task's form in the sky: "Finished when?" opens beside it. Check: OpenClaw's
   // check on it opens there instead.
   const [lateMenu, setLateMenu] = React.useState<{ taskId: string; x: number; y: number; mode: 'done' | 'check' } | null>(null);
-  // OpenClaw's checks on overdue tasks (does it still matter?), and the ones he just asked for that are on their way.
+  // OpenClaw's checks on overdue tasks (does it still matter?) and its "looks done" cards, and the checks he just asked for that are on their way.
   const [checks, setChecks] = React.useState<LateCheckRecord[]>([]);
   const [checkAsk, setCheckAsk] = React.useState<Record<string, { starting: boolean; error: string | null }>>({});
   const startThread = React.useRef<string | null>(null);   // the chat the opening task was asked to show
@@ -322,16 +322,18 @@ export function SunriseHero() {
   const worker = useWorkerOverview(tray === 'openclaw', `${taskRefreshCounter}:${tick}`);
   const chip = workerChip(worker.view);
   const loadWorker = worker.load;
-  const chipCount = chip?.count ?? null;
+  const cards = React.useMemo(() => lateCards(checks), [checks]);
+  const chipCount = chip ? chip.count + cards.length : null;
   React.useEffect(() => { engine?.setWorker(chipCount === null ? null : { count: chipCount }); }, [engine, chipCount]);
-  // OpenClaw's "did this step take place?" questions, on the steps' own forms in the sky (step-advance-view.ts). One
+  // OpenClaw's "did this step take place?" questions, on the steps' own forms in the sky (step-advance-view.ts), and its
+  // "looks done" cards on the forms of the tasks they are about (late-check-view.ts). One
   // he just answered leaves its form at once, before OpenClaw's overview is read again.
   const [answered, setAnswered] = React.useState<ReadonlySet<string>>(() => new Set());
   const asks = React.useMemo(() => {
-    const all = stepAsks(worker.view?.needsYou);
+    const all = { ...cardAsks(cards), ...stepAsks(worker.view?.needsYou) };
     for (const [id, ask] of Object.entries(all)) if (answered.has(ask.itemId)) delete all[id];
     return all;
-  }, [worker.view, answered]);
+  }, [worker.view, cards, answered]);
   const asksKey = JSON.stringify(asks);
   const asksRef = React.useRef<Record<string, FormAsk>>(asks);
   asksRef.current = asks;
@@ -355,14 +357,15 @@ export function SunriseHero() {
     return () => window.clearInterval(timer);
   }, [thinking, loadProposals]);
 
-  // OpenClaw's checks on overdue tasks: with the page's data, and every 3 s while one is being answered.
+  // OpenClaw's checks and cards: with the page's data, with every read of its overview, and every 3 s while a check is
+  // being answered.
   const loadChecks = React.useCallback(() => {
     fetch('/api/tasks/late-check')
       .then((r) => r.json())
       .then((json) => { if (json.success) setChecks(json.data.records as LateCheckRecord[]); })
       .catch(() => {});
   }, []);
-  React.useEffect(() => { loadChecks(); }, [loadChecks, taskRefreshCounter, tick]);
+  React.useEffect(() => { loadChecks(); }, [loadChecks, taskRefreshCounter, tick, worker.view]);
   const checking = lateAnyThinking(checks);
   React.useEffect(() => {
     if (!checking) return;
@@ -503,13 +506,20 @@ export function SunriseHero() {
       void loadWorker();
     });
   }, [offerUndo, loadWorker]);
+  // A "looks done" card was answered with Done: its Undo takes the whole move back.
+  const onCardDone = React.useCallback((short: string, receipt: DoneReceipt | undefined) => {
+    if (receipt) offerStepUndo({ url: '/api/tasks/done-at/undo', body: receipt, doneTaskId: receipt.taskId, said: `Done: ${short.replace(/[.…]+$/, '')}.` });
+    refreshTasks();
+  }, [offerStepUndo, refreshTasks]);
   // His answer to OpenClaw's question on a step's form: the same answer the tray sends.
   const answerStep = React.useCallback(async (taskId: string, yes: boolean) => {
     const ask = asksRef.current[taskId];
     if (!ask || answering.current.has(ask.itemId)) return;   // a second press before the form is drawn again
     answering.current.add(ask.itemId);
     setAnswered((was) => new Set(was).add(ask.itemId));
-    const json = await post('/api/tasks/work/answer', { taskId: ask.workId, itemId: ask.itemId, decision: yes ? 'approve' : 'decline' }).catch(() => null);
+    const json = await (ask.card
+      ? post('/api/tasks/late-check', { action: yes ? 'accept' : 'decline', id: ask.itemId })
+      : post('/api/tasks/work/answer', { taskId: ask.workId, itemId: ask.itemId, decision: yes ? 'approve' : 'decline' })).catch(() => null);
     answering.current.delete(ask.itemId);
     if (!json?.success) {
       setAnswered((was) => { const next = new Set(was); next.delete(ask.itemId); return next; });
@@ -517,12 +527,13 @@ export function SunriseHero() {
       void loadWorker();
       return;
     }
+    if (ask.card && yes) { onCardDone(json.record?.short ?? 'the task', json.undo); return; }
     const undo = yes ? stepUndoOf(ask.workId, json.data, ask.next) : null;
     if (undo) offerStepUndo(undo);
     else engineRef.current?.toast(yes ? 'Marked done' : 'Noted · it stays open');
     void loadWorker();
     refreshTasks();
-  }, [offerStepUndo, refreshTasks, loadWorker]);
+  }, [offerStepUndo, onCardDone, refreshTasks, loadWorker]);
   // The Undo on what OpenClaw or an employer's email finished: it opens again, and the step it led to goes.
   const undoMove = React.useCallback(async (moved: FormMoved | undefined) => {
     if (!moved) return;
@@ -662,7 +673,7 @@ export function SunriseHero() {
     if (!record && !ask?.starting && !ask?.error) return null;
     return (
       <LateCheck record={record} starting={ask?.starting} startError={record ? null : ask?.error ?? null}
-        onChanged={loadChecks} onAccepted={onCheckAccepted} />
+        onChanged={loadChecks} onAccepted={(done, undo) => (done.card ? onCardDone(done.short, undo) : onCheckAccepted())} />
     );
   };
   const canCheck = (taskId: string) => {
@@ -685,7 +696,7 @@ export function SunriseHero() {
     <OpenClawTray worker={worker} onOpenTask={(id) => (id.startsWith('job-') ? openTask(id) : openTaskOn(id, 'brief'))}
       onStepDone={(undo) => { offerStepUndo(undo); refreshTasks(); }}
       threadChats={data.threadChats} onOpenChats={(id) => openTaskOn(id, 'chat')}
-      moves={data.moves} onUndoMove={undoMove} />
+      moves={data.moves} onUndoMove={undoMove} cards={cards.map((card) => ({ taskId: card.taskId, title: card.title, view: lateCheckView(card.taskId) }))} />
   ) : tray === 'holds' ? (
     <>
       <p className="sr-t">Overdue</p>

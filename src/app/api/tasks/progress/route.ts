@@ -8,8 +8,9 @@ import { listingIdOf } from '@/lib/interviews/thread';
 import { adoptedThreadOf } from '../../jobs/thread/load';
 import { proposeHappened } from '../../jobs/thread/happened';
 import { advanceThread, stepOfPost } from '../../jobs/thread/advance';
-import { nextLine, type FinishResult } from '../steps/finish';
 import { finishTask } from '../steps/task';
+import { nextLine, openStep, type FinishResult } from '../steps/finish';
+import { proposeDone } from '../late-check/card';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -21,10 +22,13 @@ export const dynamic = 'force-dynamic';
 // "happened" says a dated thing took place (the interview was held, the form went in). OpenClaw never completes
 // anything with it. On a step of a job's thread, Adamya is asked, and his yes marks that step done at the time
 // it ended. On any other task it means his part is finished: with a "Waiting on", the task shows as waiting.
-// "stepDone" is for a task OpenClaw can show is finished (a confirmation email, a confirmation page, the file): it is
-// completed at once, without asking, and what follows it is set in the same go (tasks/steps/finish.ts). "nextStep" is
-// a dated step, made as a task with its day and time; "waitingOn" is a wait on someone outside; "nothingFollows" says
-// nothing does; none of the three is not known yet. With happened, his yes sets the step or the wait instead.
+// "stepDone" is for something OpenClaw can show is finished (a confirmation email, a confirmation page, the file). A step
+// of a job's thread is completed at once, and what follows it is set in the same go (tasks/steps/finish.ts). Any other
+// task stays as it is: Adamya gets a "looks done" card (tasks/late-check/card.ts), and his Done makes the whole move.
+// Only his own word finishes such a task at once: "hisWords", what he wrote, quoted. The proof alone never does.
+// "nextStep" is a dated step, made as a task with its day and time; "waitingOn" is a wait on someone outside, which
+// keeps a task that is no step of a job open and waiting; "nothingFollows" says nothing follows; none of the three is
+// not known yet. With happened, his yes sets the step or the wait instead.
 
 const line = z.string().trim().max(PROGRESS_LINE_MAX);
 // "partDone" (with a "waitingOn") says his part is finished and only that wait is left: the task (on a job's thread,
@@ -34,7 +38,7 @@ const BodySchema = z.object({
   taskId: stepId, did: line.min(1), next: line.optional(), waitingOn: line.optional(),
   happened: z.object({ taskId: stepId.optional(), at: z.string().datetime({ offset: true }).optional() }).optional(),
   partDone: z.boolean().optional(),
-  stepDone: z.object({ taskId: stepId.optional(), at: z.string().datetime({ offset: true }).optional(), proof: z.string().trim().max(300) }).optional(),
+  stepDone: z.object({ taskId: stepId.optional(), at: z.string().datetime({ offset: true }).optional(), proof: z.string().trim().max(300).optional(), hisWords: z.string().trim().max(2000).optional() }).optional(),
   nextStep: z.object({
     text: z.string().trim().min(1).max(200), dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     dueTimeStart: z.string().regex(/^\d{2}:\d{2}$/).optional(), dueTimeEnd: z.string().regex(/^\d{2}:\d{2}$/).optional(),
@@ -42,12 +46,16 @@ const BodySchema = z.object({
   }).optional(),
   nothingFollows: z.boolean().optional(),
 });
-const SHAPE = 'Send { taskId, did, next?, waitingOn?, happened?: { taskId?, at? }, partDone?, stepDone?: { taskId?, at?, proof }, nextStep?: { text, dueDate: "YYYY-MM-DD", dueTimeStart?: "HH:MM", dueTimeEnd?: "HH:MM", kind?: interview | assessment | other }, nothingFollows?: true }; did, next and waitingOn are one line each, times are New York time.';
+/** What shows it, in one line: his own words first, when he said it. */
+const shownBy = (proof = '', hisWords = '') =>
+  [hisWords && `Adamya said “${hisWords.replace(/^["“]+|["”]+$/g, '')}”`, proof].filter(Boolean).join(' · ').slice(0, 300);
+const SHAPE = 'Send { taskId, did, next?, waitingOn?, happened?: { taskId?, at? }, partDone?, stepDone?: { taskId?, at?, proof, hisWords? }, nextStep?: { text, dueDate: "YYYY-MM-DD", dueTimeStart?: "HH:MM", dueTimeEnd?: "HH:MM", kind?: interview | assessment | other }, nothingFollows?: true }; did, next and waitingOn are one line each, times are New York time.';
 
 /**
  * POST /api/tasks/progress { taskId, did, next?, waitingOn?, happened?: { taskId?, at? }, partDone?, stepDone?, nextStep?, nothingFollows? }
  * → { listType, notesMarkdown, asked, advanced }.
- * `asked` is the question Adamya was asked (a step of a job's thread took place), null when nothing was asked.
+ * `asked` is what Adamya was asked, and nothing is finished yet: whether a step of a job's thread took place, or the
+ * "looks done" card of any other task (nothing was written on the task then). Null when nothing was asked.
  * `advanced` is { doneTaskId, nextTaskId, waitingOn? } when stepDone was taken (nextTaskId null without a nextStep),
  * else null. A task that is no step of a job stays open while it waits: doneTaskId is null then.
  * A job's thread can be named by a step's id or by its own ("job-<listingId>"): both lead to the same result.
@@ -69,8 +77,9 @@ export async function POST(request: NextRequest) {
       : '"nextStep" goes with "stepDone" (the task is finished and you can name the proof). Nothing was recorded: send it again with that, or without "nextStep".');
   }
   if (nothingFollows && !stepDone) return refused('"nothingFollows" goes with "stepDone": it says nothing follows the finished step. Nothing was recorded.');
-  if (stepDone && !stepDone.proof) {
-    return refused(`"stepDone" needs its "proof": one line saying what shows it is finished (a confirmation email and its subject, a confirmation page, the file). Nothing was recorded. Without proof, ${threadId ? 'send "happened" instead and Adamya is asked' : 'send only the progress: the task stays open for Adamya to finish'}.`);
+  const evidence = stepDone ? shownBy(stepDone.proof, stepDone.hisWords) : '';
+  if (stepDone && !evidence) {
+    return refused(`"stepDone" needs its "proof": one line saying what shows it is finished (a confirmation email and its subject, a confirmation page, the file), or "hisWords" when Adamya said it himself. Nothing was recorded. Without either, ${threadId ? 'send "happened" instead and Adamya is asked' : 'send only the progress: the task stays open for Adamya to finish'}.`);
   }
   if (stepDone && [nextStep, waitingOn, nothingFollows].filter(Boolean).length > 1) {
     return refused('One thing follows a finished step: "nextStep" (it has a date), "waitingOn" (someone outside has to act first) or "nothingFollows". Nothing was recorded: send it again with one of them.');
@@ -94,7 +103,21 @@ export async function POST(request: NextRequest) {
   };
   const gone = () => NextResponse.json({ success: false, error: `No open task has the id ${taskId}.` }, { status: 404 });
 
-  // With proof the step is finished now; without it he is asked. stepDone wins over a happened sent beside it.
+  // Evidence OpenClaw found on a task that is no step of a job: the task stays as it is, and he is asked.
+  if (stepDone && !threadId && !stepDone.hisWords && !waitingOn && openStep(taskId)) {
+    const follows = nextStep ? { ...nextStep, kind: 'step' as const } : nothingFollows ? { kind: 'nothing' as const } : undefined;
+    let card: ReturnType<typeof proposeDone>;
+    try {
+      card = proposeDone({ taskId, proof: evidence, at: stepDone.at, ...(follows ? { next: follows } : {}), said: { did, ...(next ? { next } : {}) } });
+    } catch (error) {
+      console.error('Task work: progress could not ask whether the task is done:', error);
+      card = { ok: false, error: 'The Journal could not keep the question.', status: 500 };
+    }
+    if (!card.ok) return NextResponse.json({ success: false, error: `Nothing was recorded, and Adamya was not asked. ${card.error}` }, { status: card.status });
+    return NextResponse.json({ success: true, data: { ...progressNotes(taskId), asked: card.text, advanced: null } });
+  }
+
+  // With proof (or his own word) the step is finished now; without it he is asked. stepDone wins over a happened sent beside it.
   if (stepDone) {
     let result: FinishResult;
     try {
@@ -132,7 +155,7 @@ export async function POST(request: NextRequest) {
   return NextResponse.json({ success: true, data: { ...written, asked: asking?.ok ? asking.text : null, advanced: null } });
 
   async function finish(): Promise<FinishResult> {
-    const { at, proof } = stepDone!;
+    const { at } = stepDone!, proof = evidence;
     const said = { did, ...(next ? { next } : {}) };
     // An empty "waitingOn" says the wait is over, whatever follows the step.
     if (waitingOn === '') noteChatProgress(taskId, waitingOn);

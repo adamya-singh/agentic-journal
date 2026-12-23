@@ -1,9 +1,11 @@
 'use client';
 
 // OpenClaw's check on one overdue task, as the Overdue tray and the red form's popover show it: still checking, its
-// proposal (Accept or No), or what went wrong (Try again). The task stays red until he presses Accept or acts himself;
+// proposal (Accept or No), or what went wrong (Try again). And its "looks done" card on any task, when a chat found what
+// shows it is finished (Done or Not yet), which OpenClaw's tray shows too. The task stays red until he presses Accept or acts himself;
 // nothing here changes it otherwise. The record lives on the server (tasks/late-checks.json), so it survives a reload.
 import React from 'react';
+import type { DoneReceipt } from '@/app/api/tasks/done-at/apply';
 import type { LateCheckRecord } from '@/app/api/tasks/late-check/store';
 import { lateAcceptLabel, lateVerdictLine } from '@/lib/sunrise/late-check-view';
 
@@ -23,7 +25,7 @@ export const LATE_CHECK_CSS = `
 .sr-tray .sr-old+.sr-lc{margin:0 0 8px}
 `;
 
-async function post(body: unknown): Promise<{ success: boolean; error?: string; record?: LateCheckRecord }> {
+async function post(body: unknown): Promise<{ success: boolean; error?: string; record?: LateCheckRecord; undo?: DoneReceipt }> {
   try {
     const res = await fetch('/api/tasks/late-check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     return await res.json();
@@ -38,6 +40,9 @@ export async function startLateCheck(taskId: string): Promise<string | null> {
   return res.success ? null : res.error || 'That didn’t start. Try again.';
 }
 
+/** What Done on a card does beyond marking the task done. */
+const cardDoneTitle = (record: LateCheckRecord) => (record.proposal?.next?.kind === 'step' ? `Marks it done and adds “${record.proposal.next.text}”` : 'Marks it done');
+
 export function LateCheck({ record, starting, startError, onChanged, onAccepted }: {
   /** The task's check (lateCheckFor), or null while one is being started. */
   record: LateCheckRecord | null;
@@ -47,8 +52,8 @@ export function LateCheck({ record, starting, startError, onChanged, onAccepted 
   startError?: string | null;
   /** Reload the checks. */
   onChanged: () => void;
-  /** Accept went through: reload the sky in a moment. */
-  onAccepted: (receipt: string) => void;
+  /** Accept went through: reload the sky in a moment. A "looks done" card comes with the receipt that undoes it. */
+  onAccepted: (record: LateCheckRecord, undo?: DoneReceipt) => void;
 }) {
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -61,7 +66,7 @@ export function LateCheck({ record, starting, startError, onChanged, onAccepted 
     setBusy(false);
     if (!res.success) { setError(res.error || 'That didn’t work. Try again.'); return; }
     onChanged();
-    if (action === 'accept') onAccepted(res.record?.receipt || 'Done');
+    if (action === 'accept') onAccepted(res.record ?? record, res.undo);
   };
 
   if (!record) {
@@ -86,13 +91,13 @@ export function LateCheck({ record, starting, startError, onChanged, onAccepted 
       <div className="hz-bub" role="group" aria-label={`OpenClaw’s check on ${record.short}`}>
         {record.status === 'proposed' && p ? (
           <>
-            <div className="who">OPENCLAW · CHECKED{record.auto ? ' ON ITS OWN' : ''}</div>
+            <div className="who">OPENCLAW · {record.card ? 'FOUND THIS' : `CHECKED${record.auto ? ' ON ITS OWN' : ''}`}</div>
             <div className="say">{lateVerdictLine(p)}</div>
             {p.reason && <p>{p.reason}</p>}
             {p.evidence.length > 0 && <ul>{p.evidence.map((line) => <li key={line}>{line}</li>)}</ul>}
             <div className="hz-acts">
-              <button type="button" className="hz-bb y" disabled={busy} onClick={() => void act('accept')}>{lateAcceptLabel(p)}</button>
-              <button type="button" className="hz-bb" disabled={busy} onClick={() => void act('decline')}>No</button>
+              <button type="button" className="hz-bb y" disabled={busy} title={record.card ? cardDoneTitle(record) : undefined} onClick={() => void act('accept')}>{record.card ? 'Done' : lateAcceptLabel(p)}</button>
+              <button type="button" className="hz-bb" disabled={busy} title={record.card ? 'It stays as it is' : undefined} onClick={() => void act('decline')}>{record.card ? 'Not yet' : 'No'}</button>
             </div>
           </>
         ) : (

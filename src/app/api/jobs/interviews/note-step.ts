@@ -56,11 +56,13 @@ async function finish(process: InterviewProcess, note: StoredNote, input: NoteSt
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ taskId: step, did: `Saved the ${what}.`, stepDone: { taskId: step, ...(finishes!.at ? { at: finishes!.at } : {}), proof: what }, ...follows }),
   }));
-  const answer = await response.json().catch(() => null) as { success?: boolean; done?: boolean; error?: string; data?: { advanced?: { doneTaskId: string | null; nextTaskId: string | null; waitingOn?: string } } } | null;
+  const answer = await response.json().catch(() => null) as { success?: boolean; done?: boolean; error?: string; data?: { asked?: string | null; advanced?: { doneTaskId: string | null; nextTaskId: string | null; waitingOn?: string } } } | null;
   if (answer?.done) return { said: `The note is saved. ${answer.error}`, taskId: step, finished: true, asked: false };
   if (!response.ok || !answer?.success) {
     return { said: `The note is saved, but its step was not finished. ${answer?.error ?? 'The Journal could not finish it.'}`, taskId: step, finished: false, asked: false };
   }
+  // The task is no step of a job's thread, so nothing is finished before his Done.
+  if (answer.data?.asked) return { said: `The note is saved. Adamya is asked on Sunrise whether ${mine ? quoted(mine.text) : 'the task'} is done; it stays open until his Done.`, taskId: step, finished: false, asked: true };
   const advanced = answer.data?.advanced;
   const next = advanced?.waitingOn ? `now waiting on ${advanced.waitingOn}`
     : advanced?.nextTaskId ? `next: ${quoted(String(input.nextStep?.text ?? ''))} on ${String(input.nextStep?.dueDate ?? '')}`

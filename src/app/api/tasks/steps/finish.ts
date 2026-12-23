@@ -122,9 +122,11 @@ export type FinishResult =
   /** `recorded`: what was said is in the Progress all the same. `done`: the step is done, and only what follows it failed. */
   | { ok: false; error: string; status: number; openSubtasks?: OpenSubtask[]; recorded?: true; done?: true };
 
+export type FinishProblem = FinishResult & { ok: false };
+
 const NEXT_SHAPE = '"nextStep": { "text": "<the next step, in a few words>", "dueDate": "YYYY-MM-DD", "dueTimeStart": "HH:MM", "dueTimeEnd": "HH:MM" } (New York time; the times are optional)';
 
-const fail = (error: string, status = 400, openSubtasks?: OpenSubtask[]): FinishResult & { ok: false } =>
+const fail = (error: string, status = 400, openSubtasks?: OpenSubtask[]): FinishProblem =>
   ({ ok: false, error, status, ...(openSubtasks ? { openSubtasks } : {}) });
 const clip = (text: string, limit: number) => (text.length <= limit ? text : `${text.slice(0, limit - 1).trimEnd()}…`);
 
@@ -187,7 +189,7 @@ function sameNext(a: StepNext | undefined, b: StepNext): boolean {
 }
 
 /** What is wrong with what follows as sent; null when nothing is. */
-function nextProblem(owner: StepOwner, taskId: string, next: StepNext): FinishResult | null {
+export function nextProblem(owner: StepOwner, taskId: string, next: StepNext): FinishProblem | null {
   if (next.kind === 'step') {
     const wrong = !next.text?.trim() ? 'It needs its text.' : whenProblem(next);
     return wrong ? fail(`Send ${NEXT_SHAPE}. ${wrong}`) : null;
@@ -198,6 +200,12 @@ function nextProblem(owner: StepOwner, taskId: string, next: StepNext): FinishRe
   if (!owner.waitsOpen && owner.workId === taskId) return fail('This job has no workspace yet to keep a wait on. Send it again without the wait.', 409);
   const wrong = waitProblem(owner.workId, next.on);
   return wrong ? fail(wrong, 409) : null;
+}
+
+/** A meeting cannot be over before it starts (he can still say so himself). What has a deadline can be finished early. */
+export function tooEarly(owner: StepOwner, task: Task, now: Date): FinishProblem | null {
+  if (!task.dueDate || !task.dueTimeStart || !owner.takesPlace(task) || newYorkInstant(task.dueDate, task.dueTimeStart).getTime() <= now.getTime()) return null;
+  return fail(`“${clip(task.text, 80)}” is booked for ${dayAndTime(task as StepWhen)}, which has not come yet, so it cannot be finished. Send "stepDone" for it once it has taken place; if its time changed, tell Adamya.`, 409);
 }
 
 const factsOf = ({ next, waitingOn }: ProgressFacts): ProgressFacts => ({ ...(next ? { next } : {}), ...(waitingOn ? { waitingOn } : {}) });
@@ -270,11 +278,8 @@ export function finishStep(owner: StepOwner, input: FinishInput, now = new Date(
     }
   }
 
-  // A meeting cannot be over before it starts (he can still say so himself). What has a deadline can be finished early.
-  if (open && input.by !== 'adamya' && open.task.dueDate && open.task.dueTimeStart && owner.takesPlace(open.task)
-    && newYorkInstant(open.task.dueDate, open.task.dueTimeStart).getTime() > now.getTime()) {
-    return fail(`“${clip(open.task.text, 80)}” is booked for ${dayAndTime(open.task as StepWhen)}, which has not come yet, so it cannot be finished. Send "stepDone" for it once it has taken place; if its time changed, tell Adamya.`, 409);
-  }
+  const early = open && input.by !== 'adamya' ? tooEarly(owner, open.task, now) : null;
+  if (early) return early;
 
   const done: StepTask = { ...task, listType: open?.listType ?? finished.listType };
   const { workId } = owner;

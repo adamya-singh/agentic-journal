@@ -10,7 +10,8 @@ later its task was still open and the job had no next step. The Journal can move
 
 This makes that move a general part of tasks.
 
-**The rule: a step finishes with evidence, and what follows is a dated step, a wait on someone, or nothing.**
+**The rule: a step finishes with evidence, and what follows is a dated step, a wait on someone, or nothing.** On a job
+that happens by itself. On any other task Adamya presses Done on a card that shows the evidence (his decision of Dec 22).
 
 For Lakeview Systems, saving the transcript would have finished the screen when it ended and left the job waiting on
 Priya Raman for the live coding link, with the existing reply checks looking for the email.
@@ -76,22 +77,39 @@ move is kept before what follows is set, so when that fails there is an Undo, an
 
 ### Who may finish a step
 
-The rule already chosen for jobs on Dec 13 now covers every task:
+| | OpenClaw found evidence | Adamya says he did it | Neither |
+|---|---|---|---|
+| A step of a job | Done at once, with Undo (his rule of Dec 13) | Done at once | The Journal asks (`happened`) |
+| Any other task | A "looks done" card; the task does not change | Done at once, with Undo | It stays open |
 
-- OpenClaw names the evidence: the step is done at once, with Undo on the next step's form, or in OpenClaw's tray
-  ("Moved on") for a week when no next step is on the sky.
-- It has no evidence: the Journal asks.
-- Adamya says so, or presses Done: it is done.
+"Any other task" includes the stops of a project. No agent completes one on its own (`tasks.never-closes`): on Dec 22
+Adamya first let evidence finish them, then chose a card he answers with one press. What was finished at once shows with
+its Undo on the next step's form, or in OpenClaw's tray ("Moved on") for a week when no next step is on the sky.
 
-**This is a change for ordinary tasks**, which OpenClaw could not complete before. Adamya chose it on Dec 22: a finish
-that names no evidence is refused, and what OpenClaw completes shows on Sunrise with its evidence and an Undo. The
-background task worker still asks.
+**The card** says when it looks done, the evidence and what follows ("Next: …", or that nothing follows; nothing when it
+is not known), with **Done** and **Not yet**. Done makes the whole move in one press: the task is finished, its Progress
+line written, the next step made, and one Undo takes all of it back. Not yet leaves the task as it was.
+
+- It is a record of the overdue check (`tasks/late-check/card.ts`, in `tasks/late-checks.json`), which already had the
+  card, the evidence, what follows, and an accept that goes through `finishOnYes`. A work item would have needed a work
+  record, which hands the task over, and there is none on a task he took back.
+- It shows in OpenClaw's tray (its chip counts it), on the task's own form in the sky, and in the Overdue list when the
+  task is overdue. One card per task: said again it stays one; new evidence joins it, also on an overdue check that is
+  open; the worker's own "looks done" is not shown beside it, nor the card beside a "done, but when?" conversation.
+- It goes when the task is finished, let go, removed or merged. Evidence he answered is refused if it is sent again.
+  That goes by its words (case and punctuation aside), so the chat is also told not to rephrase it.
+- What his Done would be refused for (a day that does not exist, open subtasks, a meeting still to come) is refused when
+  the card is proposed. An answered card does not count as an overdue check, so those run as before.
+
+Through `POST /api/tasks/progress`, `stepDone.proof` alone means the card. His own word goes in `stepDone.hisWords`,
+quoted, and only that finishes such a task at once. The answer says which it was: `asked` (the card, still open) or
+`advanced` (taken). `stepDone` with `waitingOn` still keeps the task open and waiting, at once.
 
 ### Every way in leads to it
 
 | Way in | Change |
 |---|---|
-| Progress from any OpenClaw chat | `stepDone` and what follows are accepted on every task |
+| Progress from any OpenClaw chat | `stepDone` and what follows are accepted on every task: a job's step moves on, any other task gets the card |
 | Saving a casebook note | `interviews.ts note` and `POST /api/jobs/interviews` can say which step it finishes and what follows (`interviews/note-step.ts`). If they do not, and that round's step is still open after its start time, the reply says so with the command that finishes it, and the Journal asks once its booked time is over. `interviews.ts show` lists the job's steps with their task ids. The script saves the note itself and calls the server for the rest: with the server down the note is saved and the reply gives the command to run later |
 | Accepting a late check or a "done, but when?" proposal | Goes through `finishStep` (`steps/yes.ts`); the late check may also propose what follows, and says so before he accepts |
 | Done pressed on a task | Same completion as today, and a finished meeting step is recorded as held (`jobs/thread/held.ts`) |
@@ -135,7 +153,7 @@ Each stage is its own commit and leaves the app working.
    with nothing after it.
 4. **Evidence.** Casebook notes, the same-day question, "not confirmed" rounds.
 5. **Tell OpenClaw.** The chat rules in `task-chat.ts` say it to a task's own chat, where his plain word ("I did it")
-   counts as evidence. General chats read the `agentic-journal` skill, the task worker skill and OpenClaw's `AGENTS.md`.
+   finishes a task at once. General chats read the `agentic-journal` skill, the task worker skill and OpenClaw's `AGENTS.md`.
    Those are live as soon as they are edited, so their changes wait in `.claude/skill-patches/task-steps/` and are
    applied after the deploy.
 6. **Correct the job this began with** through the new move: finish the screen that is still open at the time it ended,
