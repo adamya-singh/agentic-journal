@@ -525,6 +525,104 @@ describe('a job moves from one step to the next', () => {
       assert.equal(view.rounds[1].stepTaskId, tech.nextTaskId);
     });
 
+    // The Dec 23 2026 case: the first round's time was only ever kept in the casebook, both rounds' names are of no known
+    // kind, and the first one's booking step was still open.
+    const HM = 'Hiring Manager Virtual Interview';
+    const heldRound = [
+      { ...invite, receivedAt: '2026-12-07T22:53:00Z', interviewRound: 'Recruiter Screen', subject: 'Interview availability' },
+      { ...invite, id: 'u1b', gmailMessageId: 'g1b', receivedAt: '2026-12-08T19:48:00Z', interviewRound: 'Virtual Interview', subject: 'Virtual interview' },
+    ];
+    const casebook = () => writeJson(path.join(jobsDir, 'interviews', 'index.json'), { version: 1, questions: [], lessons: [], domains: {}, processes: [{
+      id: '2026-27/oracle-se', season: '2026-27', listingId: LISTING, company: 'Oracle', role: 'Software Engineer', people: [], createdAt: '', updatedAt: '',
+      rounds: [{ id: 'int-u1', at: '2026-12-14T12:00:00-05:00' }],
+      notes: [{ id: 'n1', title: 'Transcript', kind: 'transcript', round: 'int-u1', date: '2026-12-14T18:00:00Z', author: 'openclaw', file: 'n.md', bytes: 1 }],
+    }] });
+    const hmInvite = email({ gmailMessageId: 'h1', receivedAt: '2026-12-22T10:38:00-05:00', subject: 'Availability for the next interview', interviewRound: HM });
+    const hmBooked = email({ gmailMessageId: 'h2', receivedAt: '2026-12-23T11:05:00-05:00', subject: 'Whiteboarding interview', interviewRound: HM, interviewAt: '2027-01-07T13:00:00-05:00', interviewEndsAt: '2027-01-07T13:30:00-05:00' });
+    const twoRounds = async (nextTaskId: string, nextRound: string) => {
+      const view = await thread();
+      assert.deepEqual(view.rounds.map((r) => [r.id, r.name, Date.parse(r.at!)]), [
+        ['int-u1', 'Recruiter Screen', Date.parse('2026-12-14T12:00:00-05:00')], [nextRound, HM, Date.parse('2027-01-07T13:00:00-05:00')],
+      ]);
+      assert.equal(view.rounds[0].state, 'done');
+      assert.equal(view.rounds[1].stepTaskId, nextTaskId);
+      assert.equal(view.steps.find((s) => s.taskId === BOOK)?.roundId, 'int-u1');
+    };
+    const roundIdOf = (gmailMessageId: string) => `int-${(application() as unknown as { employerUpdates: { id: string; gmailMessageId?: string }[] }).employerUpdates.find((u) => u.gmailMessageId === gmailMessageId)!.id}`;
+
+    test('the next round’s invite after a round only the casebook knows was held: a step and a round of its own', async () => {
+      writeCase({ updates: heldRound });
+      casebook();
+      assert.equal((await post(emailRoute, { action: 'record', emails: [hmInvite] })).status, 200);
+      const scheduleId = application().interviewTask!.taskId;
+      const schedule = openTasks().find((task) => task.id === scheduleId)!;
+      assert.equal(schedule.text, 'Schedule Oracle hiring manager virtual interview (Software Engineer)');
+      assert.doesNotMatch(schedule.notesMarkdown!, /Interview availability|Recruiter Screen/, 'nothing of the first round');
+      assert.equal(openTasks().find((task) => task.id === BOOK)?.notesMarkdown, bookingTask.notesMarkdown, 'the first round’s step takes nothing of the next one');
+
+      assert.equal((await post(emailRoute, { action: 'record', emails: [hmBooked] })).status, 200);
+      const attendId = application().interviewTask!.taskId;
+      assert.deepEqual((({ text, dueDate, dueTimeStart }) => [text, dueDate, dueTimeStart])(openTasks().find((task) => task.id === attendId)!),
+        ['Attend Oracle hiring manager virtual interview (Software Engineer)', '2027-01-07', '13:00']);
+      assert.ok(completed.readCompletedTaskIndex().tasks[scheduleId], 'its own booking step is the one that is done');
+      assert.ok(openTasks().some((task) => task.id === BOOK));
+      await twoRounds(attendId, roundIdOf('h1'));
+    });
+
+    test('its confirmation comes first, with the time: the old booking step is closed as over, not turned into it', async () => {
+      writeCase({ updates: heldRound });
+      casebook();
+      assert.equal((await post(emailRoute, { action: 'record', emails: [hmBooked] })).status, 200);
+      const attend = openTasks().find((task) => task.id === application().interviewTask!.taskId)!;
+      assert.equal(attend.text, 'Attend Oracle hiring manager virtual interview (Software Engineer)');
+      assert.equal(application().interviewTask?.gmailMessageId, 'h2');
+      assert.equal(threads().lastAdvance?.laterRound, HM);
+      assert.match(threads().lastAdvance?.proof as string, /booking the recruiter screen was over/);
+      await twoRounds(attend.id, roundIdOf('h2'));
+    });
+
+    const DETAILS = 'With Edda Marsh, edda@oracle.example\n\n- [Join on Teams](https://teams.example/l/join?p=x)\n- https://pad.example/ABC?key=1';
+    test('notes come with an email in every way it can come, and stand under it in the step', async () => {
+      // Queued, a copy of it folded in that has them, then resolved.
+      writeCase({ interviewTask: null, updates: [] });
+      const unsure = email({ gmailMessageId: 'q1', confidence: 0.3, interviewRound: 'Pre-screen' });
+      assert.equal((await post(emailRoute, { action: 'record', emails: [unsure, { ...unsure, gmailMessageId: 'q2', notes: DETAILS }] })).status, 200);
+      const { pending } = (readJson<{ emailUpdates: { pending: { id: string; details: { notes?: string } }[] } }>(path.join(jobsDir, 'applications.json'))).emailUpdates;
+      assert.deepEqual(pending.map((one) => one.details.notes), [DETAILS]);
+      assert.equal((await post(emailRoute, { action: 'resolve', candidateId: pending[0].id, resolution: { kind: 'apply', listingId: LISTING, stage: 'interview' } })).status, 200);
+      const step = () => openTasks().find((task) => task.id === application().interviewTask?.taskId)!;
+      assert.match(step().notesMarkdown!, /\n {2}With Edda Marsh, edda@oracle\.example\n\n {2}- \[Join on Teams\]\(https:\/\/teams\.example\/l\/join\?p=x\)\n {2}- https:\/\/pad\.example\/ABC\?key=1\n/);
+      // Recorded at once.
+      writeCase();
+      assert.equal((await post(emailRoute, { action: 'record', emails: [email({ notes: DETAILS })] })).status, 200);
+      assert.match(step().notesMarkdown!, /Edda Marsh/);
+    });
+
+    test('enrich adds notes and a round’s name to an email whose steps are open: their notes say so, and nothing else changes', async () => {
+      const MEET = 'meet-oracle-prescreen';
+      const meeting = { id: MEET, text: NEXT.text, dueDate: '2026-12-14', dueTimeStart: '11:00', dueTimeEnd: '11:30', notesMarkdown: bookingTask.notesMarkdown };
+      // The later round's step is the one emails refresh; the first round's meeting stands beside it.
+      writeCase({ updates: [{ ...invite, interviewRound: undefined }, { ...invite, id: 'ut', gmailMessageId: 'g-tech', receivedAt: '2026-12-10T21:37:00Z', interviewRound: TECH, subject: 'Technical' }],
+        interviewTask: { taskId: 'meet-tech', createdAt: '2026-12-10T22:00:00Z', gmailMessageId: 'g-tech' },
+        stepTasks: [{ taskId: MEET, kind: 'interview', createdAt: '2026-12-09T15:05:00Z', gmailMessageId: 'g1', meeting: true }, { taskId: 'meet-tech', kind: 'interview', createdAt: '2026-12-10T22:00:00Z', gmailMessageId: 'g-tech', meeting: true }] });
+      writeJson(path.join(tasksDir, 'have-to-do.json'), { _comment: '', tasks: [meeting, { ...meeting, id: 'meet-tech', text: 'Attend Oracle technical interview', dueDate: '2027-01-07' }] });
+      const before = { tasks: openTasks(), app: application(), milestones: milestones().all, threads: threads() };
+      const res = await post(emailRoute, { action: 'enrich', emails: [
+        { gmailMessageId: 'g1', interviewRound: 'Pre-screen', notes: DETAILS, interviewAt: '2026-12-15T11:00:00-05:00' }, { gmailMessageId: 'g-tech', notes: 'Bring a laptop' }] });
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      const [first, tech] = [MEET, 'meet-tech'].map((id) => openTasks().find((task) => task.id === id)!);
+      assert.match(first.notesMarkdown!, /\*\*Round:\*\* Pre-screen[\s\S]*teams\.example/);
+      assert.doesNotMatch(first.notesMarkdown!, /Bring a laptop/);
+      assert.match(tech.notesMarkdown!, /Bring a laptop/);
+      assert.doesNotMatch(tech.notesMarkdown!, /teams\.example/);
+      for (const task of [first, tech]) assert.ok(task.notesMarkdown!.endsWith(`kept._\n\n${USER_NOTE}`), 'what he wrote is kept');
+      const bare = (tasks: ReturnType<typeof openTasks>) => tasks.map(({ notesMarkdown, ...task }) => (void notesMarkdown, task));
+      assert.deepEqual(bare(openTasks()), bare(before.tasks), 'no step moved');
+      const steps = (one: ReturnType<typeof application>) => [one.interviewTask, one.stepTasks, (one as { employerStage?: string }).employerStage];
+      assert.deepEqual(steps(application()), steps(before.app));
+      assert.deepEqual([milestones().all, threads()], [before.milestones, before.threads]);
+    });
+
     test('round labels: case, spaces and hyphens do not matter, nor other words for the same kind of round', async () => {
       const { namesAnotherRound } = await import('../src/lib/interviews/view');
       assert.equal(namesAnotherRound(['pre-screen'], 'Pre-Screen'), false);

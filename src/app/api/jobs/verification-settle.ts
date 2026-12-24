@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { endWithMarker, oneLine } from '@/lib/employer-email-notes';
 import type { JobApplicationRecord, JobListing, Task } from '@/lib/types';
 import { storedSteps } from '@/lib/interviews/thread';
 import { taskLink } from '@/lib/task-link';
@@ -7,7 +8,7 @@ import { addTaskToCurrent, ensureCurrentSystemThroughToday, refreshActiveDailySn
 import { readCompletedTaskIndex, readGeneralTasks, writeGeneralTasks } from '../tasks/today/today-store-utils';
 import { mutateJobApplicationsStore, readJobApplicationsStore } from './application-store-utils';
 import { queueUrgentNotice } from './applications/urgent-email-notify';
-import { ASSESSMENT_NOTES_MARKER, displayTime, gmailLink, link, localDate } from './assessment-task-utils';
+import { displayTime, gmailLink, link, localDate } from './assessment-task-utils';
 import { readJobListings } from './job-store-utils';
 import { endVerificationTry, isVerificationRun, markVerified, VERIFICATION_MAX_TRIES, verificationOverdue, type VerificationFailure } from './verification-utils';
 
@@ -20,7 +21,7 @@ const DAY_MS = 24 * 60 * 60_000;
 function verificationNotes(listing: JobListing, application: JobApplicationRecord): string {
   const { email, problem, attempts, suspicious } = application.verification!;
   const gmail = gmailLink(email);
-  return [
+  return endWithMarker([
     ...(suspicious ? [
       `An email that says it is from **${listing.company}** asks you to verify your email address for your **${listing.positionTitle}** application. It looks suspicious, so OpenClaw opened nothing in it.`,
       '',
@@ -39,10 +40,9 @@ function verificationNotes(listing: JobListing, application: JobApplicationRecor
     '',
     '**Email**',
     '',
-    `- ${[email.subject ? `"${email.subject}"` : undefined, email.from ? `from ${email.from}` : undefined, displayTime(new Date(email.receivedAt))].filter(Boolean).join(' · ')}${gmail ? ` — ${link(suspicious ? 'look at it in Gmail' : 'open in Gmail', gmail)}` : ''}`,
+    `- ${[email.subject ? `"${oneLine(email.subject)}"` : undefined, email.from ? `from ${oneLine(email.from)}` : undefined, displayTime(new Date(email.receivedAt))].filter(Boolean).join(' · ')}${gmail ? ` — ${link(suspicious ? 'look at it in Gmail' : 'open in Gmail', gmail)}` : ''}`,
     '',
-    ASSESSMENT_NOTES_MARKER,
-  ].join('\n');
+  ]);
 }
 
 /** The verification is Adamya's now: a task due the next day at the top of Current, and one message. */

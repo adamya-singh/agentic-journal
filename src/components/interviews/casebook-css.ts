@@ -127,9 +127,9 @@ export const CASEBOOK_CSS = missionBase('cb') + `
 .cb .rmeta{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;font:11.5px var(--mono);color:var(--dim);padding-bottom:12px;margin-bottom:14px;border-bottom:1px solid var(--line)}
 .cb .rmeta .p{flex-basis:100%;color:var(--faint);overflow-wrap:anywhere}
 .cb .tl{list-style:none;margin:0;padding:0;display:grid}
-.cb .tl li{display:grid;grid-template-columns:16px minmax(0,1fr);gap:11px;position:relative;padding-bottom:15px}
-.cb .tl li::before{content:"";position:absolute;left:7px;top:16px;bottom:0;width:2px;background:var(--line)}
-.cb .tl li:last-child::before{display:none}
+.cb .tl>li{display:grid;grid-template-columns:16px minmax(0,1fr);gap:11px;position:relative;padding-bottom:15px}
+.cb .tl>li::before{content:"";position:absolute;left:7px;top:16px;bottom:0;width:2px;background:var(--line)}
+.cb .tl>li:last-child::before{display:none}
 .cb .tl .d{width:16px;height:16px;border-radius:50%;margin-top:2px;box-shadow:inset 0 0 0 2px var(--k);background:var(--bg)}
 .cb .tl .d.f{background:var(--k);box-shadow:0 0 10px var(--k)}
 .cb .tl .l{font-size:13.5px;color:var(--ink)}
@@ -138,6 +138,8 @@ export const CASEBOOK_CSS = missionBase('cb') + `
 .cb .tl .sj{font-size:13px;color:var(--ink2);font-weight:600;margin-top:4px;overflow-wrap:anywhere}
 .cb .tl .dt{font:11.5px var(--mono);color:var(--ink2)}
 .cb .tl .qt{font-style:italic}
+.cb .tl .nt{font-size:12.5px;color:var(--ink2);margin-top:5px;overflow-wrap:anywhere}
+.cb .tl .nt p,.cb .tl .nt ul,.cb .tl .nt ol{margin:4px 0}.cb .tl .nt h4{font-size:12.5px;margin:8px 0 2px}
 .cb .tl .fr{display:flex;flex-wrap:wrap;gap:3px 12px;align-items:center;font:11.5px var(--mono);color:var(--faint);overflow-wrap:anywhere}
 .cb .tl .fr a{display:inline-flex;gap:5px;align-items:center;color:var(--em)}
 /* tasks about this job */

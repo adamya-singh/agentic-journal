@@ -19,6 +19,13 @@ test('folds close duplicate email IDs, keeps details and survives persistence', 
   foldEmployerEmail(application.employerUpdates![0], second);
   assert.deepEqual(application.employerUpdates![0].emailMessageIds, ['one', 'two']);
 });
+test('a copy that has the notes the first one lacks gives them to it; notes already there stay', () => {
+  const application = { employerUpdates: [{ ...first }], employerStage: 'assessment' } as JobApplicationRecord;
+  applyEmployerUpdate(application, { ...second, notes: '[Start](https://oa.example/x)' }, '2026-09-24T00:00:00Z');
+  applyEmployerUpdate(application, { ...second, gmailMessageId: 'three', notes: 'Other words' }, '2026-09-24T00:00:00Z');
+  assert.equal(application.employerUpdates!.length, 1);
+  assert.equal(normalizeEmployerUpdates(application.employerUpdates)[0].notes, '[Start](https://oa.example/x)');
+});
 test('does not merge reminders, new rounds, conflicting deadlines, distant invitations or different senders', () => {
   for (const changes of [
     { eventKind: 'assessment-reminder' as const, stage: null }, { interviewRound: 'onsite' },

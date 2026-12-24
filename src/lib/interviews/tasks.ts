@@ -1,4 +1,5 @@
 import type { JobApplicationRecord } from '@/lib/types';
+import { withoutEmailText } from '@/lib/employer-email-notes';
 import { taskLink } from '@/lib/task-link';
 import type { ProcessTask } from './types';
 
@@ -31,10 +32,10 @@ function namesCompany(text: string, company: string): boolean {
   return new RegExp(`(?<![\\p{L}\\p{N}])${escape(name)}(?![\\p{L}\\p{N}])`, 'iu').test(text) && JOB_WORK.test(text);
 }
 
-/** The applications and Interviews pages a task's notes link to. */
+/** The applications and Interviews pages a task's notes link to. A link inside an employer's email ties nothing. */
 export function linkedJobs(notes: string | undefined): string[] {
   if (!notes) return [];
-  return [...notes.matchAll(/[?&](?:application|process)=([^)\s>&#"']+)/g)].map((m) => {
+  return [...withoutEmailText(notes).matchAll(/[?&](?:application|process)=([^)\s>&#"']+)/g)].map((m) => {
     try { return decodeURIComponent(m[1]); } catch { return m[1]; }
   });
 }

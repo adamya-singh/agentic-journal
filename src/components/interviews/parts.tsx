@@ -182,6 +182,13 @@ export function Markdown({ body }: { body: string }) {
   );
 }
 
+// An employer's email, in the agent's words: only a web or mail address is a link, nothing leads into the Journal.
+const EMAIL_LINKS = {
+  a: ({ href, children }: React.AnchorHTMLAttributes<HTMLAnchorElement>) =>
+    (href && /^(https?:\/\/|mailto:)/i.test(href) ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <>{children}</>),
+};
+export const EmailMarkdown = ({ body }: { body: string }) => <Md components={EMAIL_LINKS}>{body}</Md>;
+
 export function DocChip({ note, active, onOpen }: { note: NoteView; active: boolean; onOpen: () => void }) {
   const k = NOTE_KIND[note.kind] ?? NOTE_KIND.file;
   return (

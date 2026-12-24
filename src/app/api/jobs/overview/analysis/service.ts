@@ -27,6 +27,10 @@ export function safeQualifications(row: Overview['rows'][number]) {
       reconstructed: row.reconstructed,
     }));
 }
+/** Words about an email as the report's model may read them: without links, addresses, or what follows a password or code. */
+const redacted = (text: string | undefined) => text
+  ?.replace(/https?:\/\/\S+|\S+@\S+/gi, '[redacted]')
+  .replace(/\b(password|passcode|verification code|magic link)\b[^.;\n]*/gi, '$1 [redacted]');
 export function evidenceBundle(view: Overview) {
   const rows = view.rows
     .filter((r) => r.submitted)
@@ -50,8 +54,9 @@ export function evidenceBundle(view: Overview) {
         stage: e.stage,
         receivedAt: e.receivedAt,
         responseMilliseconds: duration(r.baseline, e.receivedAt),
-        reason: e.outcomeReason,
-        paraphrase: e.supportingParaphrase,
+        // Never the email's `notes`.
+        reason: redacted(e.outcomeReason),
+        paraphrase: redacted(e.supportingParaphrase),
       })),
       milestones: r.milestones.map((m) => ({ id: m.id, kind: m.kind, occurredAt: m.occurredAt })),
     }));

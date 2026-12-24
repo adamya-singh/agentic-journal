@@ -32,7 +32,7 @@ export function sameEmployerEmail(first: Email, second: Email, sharedAssessment 
 export function foldEmployerEmail(target: JobEmployerUpdate, incoming: Partial<JobEmployerUpdate>): void {
   target.emailMessageIds = [...new Set([...emailMessageIds(target), ...emailMessageIds(incoming)])];
   // Fill missing details, never overwrite a recorded deadline or invitation link.
-  for (const key of ['gmailThreadId', 'provider', 'assessmentType', 'deadline', 'interviewRound', 'interviewAt', 'interviewEndsAt', 'assessmentUrl', 'supportingParaphrase', 'outcomeReason', 'enrichedAt'] as const) {
+  for (const key of ['gmailThreadId', 'provider', 'assessmentType', 'deadline', 'interviewRound', 'interviewAt', 'interviewEndsAt', 'assessmentUrl', 'supportingParaphrase', 'notes', 'outcomeReason', 'enrichedAt'] as const) {
     if (!target[key] && incoming[key]) target[key] = incoming[key];
   }
 }

@@ -179,6 +179,8 @@ export interface TimelineEvent {
   detail?: string;
   /** A paraphrase of the sentence the stage was read from. */
   quote?: string;
+  /** What he would want at hand from the email (Markdown, links and all). */
+  notes?: string;
   /** Opens the email in Gmail. */
   mailUrl?: string;
   /** How many emails were folded into this one event, when more than one. */

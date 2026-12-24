@@ -29,6 +29,7 @@ import {
   toEmailUpdatesView,
 } from '../../email-update-utils';
 import { ensureAssessmentTask, syncAssessmentTask, foldSharedAssessmentTasks } from '../../assessment-task-utils';
+import { refreshInterviewNotes } from '../../interview-task-utils';
 import { interviewEmailArrived } from '../../thread/advance';
 import { jobThreadId } from '@/lib/interviews/thread';
 import { readThreads } from '../../thread/store';
@@ -57,7 +58,7 @@ const EmailSchema = EventDetailsSchema.extend({
   receivedAt: z.string().datetime({ offset: true }),
   from: z.string().trim().max(320).default(''),
   subject: z.string().trim().max(500).default(''),
-  // Never the body: one sentence written by the agent.
+  // One sentence written by the agent; what else he would want at hand goes in `notes`.
   summary: z.string().trim().max(JOB_EMAIL_UPDATE_SUMMARY_MAX_LENGTH).default(''),
   relevant: z.boolean(),
   stage: StageSchema.optional(),
@@ -318,13 +319,18 @@ export async function POST(request: NextRequest) {
             }
           }
         }
-        // Late details (a deadline, the OA link) belong on an open OA task too.
+        // Late details (a deadline, the OA link, notes, a round's name) belong in the notes of its open tasks too.
         for (const application of enriched) {
           const listing = listings.find((candidate) => candidate.id === application.listingId);
           try {
             if (listing) syncAssessmentTask(application, listing);
           } catch (error) {
             console.error('Failed to update the online assessment task:', error);
+          }
+          try {
+            if (listing) refreshInterviewNotes(application, listing);
+          } catch (error) {
+            console.error('Failed to update the interview task:', error);
           }
         }
         foldSharedAssessmentTasks(store.applications, listings, now);
@@ -495,8 +501,10 @@ export async function POST(request: NextRequest) {
         const pending: typeof state.pending = [];
         for (const candidate of state.pending) {
           const duplicate = pending.find(item => sameCandidateEmail(item, candidate));
-          if (duplicate) duplicate.emailMessageIds = [...new Set([...emailMessageIds(duplicate), ...emailMessageIds(candidate)])];
-          else pending.push(candidate);
+          if (duplicate) {
+            duplicate.emailMessageIds = [...new Set([...emailMessageIds(duplicate), ...emailMessageIds(candidate)])];
+            duplicate.details = { ...candidate.details, ...duplicate.details };
+          } else pending.push(candidate);
         }
         state.pending = pending;
       }

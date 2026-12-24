@@ -39,6 +39,47 @@ test('one booking thread becomes one round, named by the latest email, with the 
   assert.deepEqual(two.map((r) => [r.id, r.at, r.kind]), [['int-u1', '2026-10-22T13:00:00-04:00', 'screen'], ['int-u4', undefined, 'tech']]);
 });
 
+test('a round is over by any time known for it: what the casebook keeps, what an email states, a meeting recorded as held', async () => {
+  const { deriveRounds, roundName } = await import('../src/lib/interviews/view.ts');
+  const mail = (id: string, receivedAt: string, interviewRound?: string, extra: Partial<JobEmployerUpdate> = {}) => update(id, receivedAt, { stage: 'interview', gmailMessageId: `g-${id}`, ...(interviewRound ? { interviewRound } : {}), ...extra });
+  const milestone = (kind: 'interview-scheduled' | 'interview-completed', occurredAt: string, createdAt: string, taskId?: string) => ({ id: `${kind}-${occurredAt}`, kind, occurredAt, createdAt, source: 'manual' as const, note: '', ...(taskId ? { taskId } : {}) });
+  const first = [
+    mail('a1', '2026-12-07T17:53:00-05:00', 'Recruiter Screen'),
+    mail('a2', '2026-12-08T14:48:00-05:00', 'Virtual Interview'),
+    mail('a3', '2026-12-08T20:56:00-05:00', 'Virtual Interview'),
+  ];
+  const later = [
+    mail('b1', '2026-12-22T10:38:00-05:00', 'Hiring Manager Virtual Interview'),
+    mail('b2', '2026-12-22T10:40:00-05:00', 'Hiring Manager Virtual Interview'),
+    mail('b3', '2026-12-23T11:05:00-05:00', 'Hiring Manager Virtual Interview', { interviewAt: '2027-01-07T13:00:00-05:00', interviewEndsAt: '2027-01-07T13:30:00-05:00' }),
+  ];
+  const HELD = '2026-12-14T12:00:00-05:00', NEXT = '2027-01-07T13:00:00-05:00';
+  const read = (rounds: ReturnType<typeof deriveRounds>) => rounds.map((r) => [r.id, r.name, r.at ? Date.parse(r.at) : undefined, r.updateIds?.length]);
+  const two = [['int-a1', 'Recruiter Screen', undefined, 3], ['int-b1', 'Hiring Manager Virtual Interview', Date.parse(NEXT), 3]];
+  // Nothing says the first one took place: one round, as before, now at the time its last email states.
+  assert.deepEqual(read(deriveRounds([...first, ...later], [])), [['int-a1', 'Recruiter Screen', Date.parse(NEXT), 6]]);
+  // The casebook keeps its time; or the Jobs overview has it as held.
+  assert.deepEqual(read(deriveRounds([...first, ...later], [], {}, [{ id: 'int-a1', at: HELD }])), two);
+  assert.deepEqual(read(deriveRounds([...first, ...later], [milestone('interview-completed', '2026-12-14T12:36:00-05:00', '2026-12-23T00:05:00-05:00')])), two);
+  // The meeting's own milestone adds nothing, also when its step was made from an email of the round before.
+  const booked = milestone('interview-scheduled', '2027-01-07T18:00:00.000Z', '2026-12-23T16:33:00Z', 't2');
+  assert.deepEqual(read(deriveRounds([...first, ...later], [booked], { t2: 'g-a1' }, [{ id: 'int-a1', at: HELD }])), two);
+  assert.deepEqual(read(deriveRounds([...first, ...later], [{ ...booked, taskId: undefined }], {}, [{ id: 'int-a1', at: HELD }])), two);
+  // An email that states the first one's time: the next email after it is the next round's; one before it, or about it, is not.
+  const stated = mail('a4', '2026-12-10T09:00:00-05:00', 'Virtual Interview', { interviewAt: HELD, interviewEndsAt: '2026-12-14T14:00:00-05:00' });
+  assert.deepEqual(read(deriveRounds([...first, stated, mail('a5', '2026-12-14T13:30:00-05:00'), mail('a6', '2026-12-15T09:00:00-05:00', undefined, { interviewAt: HELD }), ...later], [])),
+    [['int-a1', 'Recruiter Screen', Date.parse(HELD), 6], two[1]]);
+  // A time recorded for its step only after the fact still tells which emails came after it.
+  assert.deepEqual(read(deriveRounds([...first, ...later], [milestone('interview-scheduled', HELD, '2026-12-24T09:00:00-05:00', 't1')], { t1: 'g-a1' })).map((r) => r[0]), ['int-a1', 'int-b1']);
+  // A time moved to a later day keeps the round together until then.
+  assert.equal(deriveRounds([...first, stated, mail('a5', '2026-12-12T09:00:00-05:00', undefined, { interviewAt: '2026-12-16T12:00:00-05:00' }), mail('a6', '2026-12-15T09:00:00-05:00')], []).length, 1);
+
+  assert.equal(roundName(['Recruiter Screen', 'Virtual Interview']), 'Recruiter Screen');
+  assert.equal(roundName(['Virtual Interview', 'Recruiter Screen', undefined, 'Intro chat']), 'Intro chat');
+  assert.equal(roundName(['Hiring Manager Virtual Interview', 'Virtual Whiteboarding Interview']), 'Virtual Whiteboarding Interview');
+  assert.equal(roundName([undefined]), undefined);
+});
+
 test('a call whose time passed is not confirmed until a note is written from it or its record says it was held', async () => {
   const { buildCasebook } = await import('../src/lib/interviews/view.ts');
   const { EMPTY_INDEX } = await import('../src/lib/interviews/store.ts');

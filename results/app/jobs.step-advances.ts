@@ -72,6 +72,9 @@ async function saveTranscript(d: Doors, w: W, screen: { taskId: string }, ...mor
   expect(processes.find((p) => p.listingId === w.jobId)?.notes.some((n) => n.title === 'Pre-screen transcript'), 'The transcript OpenClaw saved is not on the job’s Interviews page.');
   return data as { said?: string };
 }
+/** A transcript of a round, saved on it. */
+const saveNote = async (d: Doors, w: W, round: string) => d.journal('interviews.ts', 'note', '--process', `listing:${w.jobId}`, '--title', 'Transcript', '--kind', 'transcript', '--round', round,
+  '--file', await d.agentFile('interviews/lakeview-first-round.md', '# First round\n\n[11:00] Priya: Thanks for joining.\n'));
 /** The questions waiting for him about this step. */
 const askedAbout = async (d: Doors, taskId: string) =>
   ((await d.get('/api/tasks/work')).data.needsYou as { items: { id: string; text: string; step?: { taskId: string } }[] }[])
@@ -229,6 +232,34 @@ export default {
       expect(prescreen && prescreen.id !== tech.id,
         `The pre-screen is gone from the job’s thread: it was renamed or merged into the technical interview: ${names}.`);
       expect(prescreen.stepTaskId !== attend.id, `The job’s thread ties “${attend.title}” to the pre-screen round: ${names}.`);
+    },
+    // The Dec 23 2026 case: only the Interviews page knew when the first round was, and neither email about the next one
+    // names it by a kind that tells it apart. The two read as one round, renamed, with the first one's notes.
+    async 'the employer writes about the next round, and the first one’s time stands only on the Interviews page'(d) {
+      const w = await booking(d);
+      await d.post('/api/tasks/today/complete', { taskId: w.stepId, listType: 'have-to-do', date: d.today(), completed: true });
+      const first = (await threadOf(d, w.jobId)).rounds[0];
+      await d.journal('interviews.ts', 'round', '--process', `listing:${w.jobId}`, '--id', first.id, '--at', newYork(held(d).day, held(d).start));
+      await saveNote(d, w, first.id);
+      const NEXT = 'Hiring Manager Virtual Interview', at = { day: d.today(7), start: '13:00', end: '13:30' };
+      const recruiting = { listingId: w.jobId, stage: 'interview', interviewRound: NEXT, from: 'Lakeview Systems Recruiting <recruiting@lakeview-systems.example>' };
+      await employerEmails(d, { ...recruiting, receivedAt: newYork(d.today(), '09:00'), subject: 'Your availability for the next interview', summary: 'Lakeview Systems asks for times.' });
+      const schedule = (await threadOf(d, w.jobId)).steps.find((s) => s.open);
+      expect(schedule && /^Schedule .*hiring manager/i.test(schedule.text), `The employer asked for times for the next round, and the job’s open step is “${schedule?.text ?? 'none'}”, not scheduling it.`);
+      await employerEmails(d, {
+        ...recruiting, receivedAt: newYork(d.today(), '12:00'), subject: 'Your interview is confirmed', summary: 'Lakeview Systems confirms the time.',
+        interviewAt: newYork(at.day, at.start), interviewEndsAt: newYork(at.day, at.end),
+      });
+      const thread = await threadOf(d, w.jobId);
+      const names = thread.rounds.map((r) => `“${r.name}” at ${r.at ?? 'no time'} (${r.state})`).join(', ');
+      expect(thread.rounds.length === 2, `The job has ${thread.rounds.length} rounds after the employer booked the second one, not two: ${names}.`);
+      const [one, two] = thread.rounds;
+      expect(/pre-?screen/i.test(one.name) && Date.parse(one.at ?? '') === Date.parse(newYork(held(d).day, held(d).start)), `The first round is not the pre-screen at its own time any more: ${names}.`);
+      expect(two.name === NEXT && Date.parse(two.at ?? '') === Date.parse(newYork(at.day, at.start)) && two.state === 'upcoming', `The second round is not “${NEXT}”, upcoming at its booked time: ${names}.`);
+      const attend = thread.steps.find((s) => s.open);
+      expect(attend && /^Attend .*hiring manager/i.test(attend.text) && two.stepTaskId === attend.taskId, `The second round’s step is not attending it: “${attend?.text ?? 'none'}”.`);
+      const page = ((await d.get('/api/jobs/interviews')).data.processes as { listingId?: string; rounds: { id: string; noteIds: string[] }[] }[]).find((p) => p.listingId === w.jobId);
+      expect(page?.rounds.find((r) => r.id === one.id)?.noteIds.length === 1 && !page.rounds.find((r) => r.id === two.id)?.noteIds.length, 'The first round’s transcript does not stand with the first round alone.');
     },
     // The screen was held, what comes next is Priya Raman's to send, and the job stood still for days.
     async 'the pre-screen was held yesterday and the recruiter has to write next'(d) {

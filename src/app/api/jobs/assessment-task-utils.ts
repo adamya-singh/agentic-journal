@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { emailMessageIds, sameEmployerEmail, foldEmployerEmail } from './email-duplicate-utils';
 import type { JobApplicationRecord, JobEmployerUpdate, JobListing, Task } from '@/lib/types';
+import { EMAIL_NOTES_MARKER, endWithMarker, notesUnderEmail, oneLine, SHARED_ASSESSMENT_HEADING } from '@/lib/employer-email-notes';
 import { guessNote } from './posting-guess-notes';
 import { readGeneralTasks, writeGeneralTasks, removeTaskIdsFromTodayOverrides } from '../tasks/today/today-store-utils';
 import { handleDueDateSetup } from '../tasks/due-date-utils';
@@ -14,8 +15,7 @@ import {
 const LIST_TYPE = 'have-to-do' as const;
 // Everything above this line is regenerated as new details arrive; notes the
 // user adds below it are kept.
-export const ASSESSMENT_NOTES_MARKER =
-  '_Filled in from employer emails. Anything you add below this line is kept._';
+export const ASSESSMENT_NOTES_MARKER = EMAIL_NOTES_MARKER;
 
 type AssessmentListing = Pick<JobListing, 'id' | 'company' | 'positionTitle' | 'link'>;
 
@@ -90,8 +90,8 @@ export function buildAssessmentNotes(listing: AssessmentListing, application: Jo
     `- **Deadline:** ${deadline ? window && window.unit !== 'hours'
       ? `${localDate(deadline)} (${window.count} ${window.unit.replace('-', ' ')} from invitation; no clock time stated${window.unit === 'business-days' ? '; weekends excluded' : ''})`
       : displayTime(deadline) : 'not stated in the email'}`,
-    ...(assessmentType ? [`- **Type:** ${assessmentType}`] : []),
-    ...(provider ? [`- **Platform:** ${provider}`] : []),
+    ...(assessmentType ? [`- **Type:** ${oneLine(assessmentType)}`] : []),
+    ...(provider ? [`- **Platform:** ${oneLine(provider)}`] : []),
     `- **Role:** ${listing.positionTitle} at ${listing.company}`,
     ...guessNote(application, 'assessment'),
     ...(listing.link ? [`- **Posting:** ${link('job posting', listing.link)}`] : []),
@@ -106,7 +106,7 @@ export function buildAssessmentNotes(listing: AssessmentListing, application: Jo
       '',
       `**${preview.status === 'saved' ? 'What the OA page shows' : 'OpenClaw could not see the assessment'}** (OpenClaw opened the link without starting it${preview.at ? `, ${displayTime(new Date(preview.at))}` : ''})`,
       '',
-      ...(preview.summary ?? []).map((line) => `- ${line}`),
+      ...(preview.summary ?? []).map((line) => `- ${oneLine(line)}`),
       ...(preview.processId
         ? [`- **Everything it saw:** ${link('open in Interviews', `/jobs/interviews?process=${encodeURIComponent(preview.processId)}${preview.noteId ? `&note=${encodeURIComponent(preview.noteId)}` : ''}`)}`]
         : []),
@@ -118,29 +118,29 @@ export function buildAssessmentNotes(listing: AssessmentListing, application: Jo
     const kind = email.eventKind === 'assessment-reminder' ? 'Reminder' : 'Invitation';
     const heading = [
       `**${kind}**`,
-      email.subject ? `"${email.subject}"` : undefined,
-      email.from ? `from ${email.from}` : undefined,
+      email.subject ? `"${oneLine(email.subject)}"` : undefined,
+      email.from ? `from ${oneLine(email.from)}` : undefined,
       displayTime(new Date(email.receivedAt)),
     ].filter(Boolean).join(' · ');
     return [
       `- ${heading}${gmail ? ` — ${link('open in Gmail', gmail)}` : ''}`,
-      ...(email.summary ? [`  - ${email.summary}`] : []),
+      ...(email.summary ? [`  - ${oneLine(email.summary)}`] : []),
       ...(emailMessageIds(email).length > 1 ? [`  - Received ${emailMessageIds(email).length} emails; folded into one assessment.`] : []),
       ...(email.supportingParaphrase && email.supportingParaphrase !== email.summary
-        ? [`  - ${email.supportingParaphrase}`]
+        ? [`  - ${oneLine(email.supportingParaphrase)}`]
         : []),
+      ...notesUnderEmail(email.notes),
     ];
   });
 
-  return [
+  return endWithMarker([
     `Online assessment from **${listing.company}** for **${listing.positionTitle}**.`,
     '',
     ...facts,
     ...previewLines,
     ...(emailLines.length > 0 ? ['', '**Emails**', '', ...emailLines] : []),
     '',
-    ASSESSMENT_NOTES_MARKER,
-  ].join('\n');
+  ]);
 }
 
 /** Regenerates the block above the marker; text below it (or notes with no marker) is kept. */
@@ -249,7 +249,7 @@ export function foldSharedAssessmentTasks(
     }
     const roleNotes = group.map(item => `- ${item.listing.positionTitle}: ${link('open application', `/jobs?application=${encodeURIComponent(item.listing.id)}`)}`).join('\n');
     const generated = buildAssessmentNotes(retained.listing, retained.application)
-      .replace(`\n${ASSESSMENT_NOTES_MARKER}`, `\n**Applications sharing this assessment**\n\n${roleNotes}\n\n${ASSESSMENT_NOTES_MARKER}`);
+      .replace(`\n${ASSESSMENT_NOTES_MARKER}`, `\n${SHARED_ASSESSMENT_HEADING}\n\n${roleNotes}\n\n${ASSESSMENT_NOTES_MARKER}`);
     let notes = mergeNotes(generated, retained.task.notesMarkdown);
     const duplicateTasks = [...new Map(open.filter(item => item.task.id !== retained.task.id).map(item => [item.task.id, item.task])).values()];
     for (const task of duplicateTasks) {

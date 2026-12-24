@@ -1,3 +1,4 @@
+import { emailMarkdown } from '@/lib/employer-email-notes';
 import type { Milestone } from '@/lib/job-overview';
 import type { JobApplicationRecord, JobEmployerUpdate, JobListing } from '@/lib/types';
 import { seasonFor } from './store';
@@ -69,6 +70,18 @@ export function namesAnotherRound(labels: readonly (string | undefined)[], label
   return kind !== 'other' && kinds.size > 0 && !kinds.has(kind);
 }
 
+/**
+ * What a round is called, from the labels its emails carry, oldest first: the latest one, except that a label of no
+ * known kind ("Virtual Interview") never takes the place of one that says what the round is ("Recruiter Screen").
+ */
+export function roundName(labels: readonly (string | undefined)[]): string | undefined {
+  let name: string | undefined;
+  for (const label of labels) {
+    if (label && (!name || kindFromName(label) !== 'other' || kindFromName(name) === 'other')) name = label;
+  }
+  return name;
+}
+
 /** "Michelle Galan <michelle@roadrunner.ai>" → a person; "Roadrunner Hiring Team <no-reply@…>" → nobody. */
 export function senderPerson(from?: string): { name: string; email?: string } | undefined {
   if (!from) return undefined;
@@ -89,6 +102,7 @@ function timelineEvent(update: JobEmployerUpdate, mail: MailLink): TimelineEvent
     ...(update.subject ? { subject: update.subject } : {}),
     ...(detail ? { detail } : {}),
     ...(update.supportingParaphrase ? { quote: update.supportingParaphrase } : {}),
+    ...(update.notes ? { notes: emailMarkdown(update.notes) } : {}),
     ...(mailUrl ? { mailUrl } : {}),
     ...(emails > 1 ? { emails } : {}),
     ...(update.source === 'manual' ? { byYou: true } : {}),
@@ -106,13 +120,34 @@ function timelineEvent(update: JobEmployerUpdate, mail: MailLink): TimelineEvent
   }
 }
 
-interface DerivedRound extends RoundView { lastEventAt?: number }
+interface DerivedRound extends RoundView {
+  lastEventAt?: number;
+  /** When the round is known to have been over (epoch ms), from any time known for it. An email after that is the next round's. */
+  overAt?: number;
+}
+/** An email this long after a meeting began is no longer about it, when its end is not known. */
+const MEETING_MS = 3600e3;
+
+/** When a meeting is over for the emails about it; NaN when its time is not known. */
+function overBy(at: string | undefined, endsAt?: string): number {
+  if (!at) return NaN;
+  // A day alone: any time that day.
+  if (at.length === 10) return epoch(at) + 12 * 3600e3;
+  const start = epoch(at), end = epoch(endsAt);
+  return end > start && end - start < 864e5 ? Math.max(start + MEETING_MS, end) : start + MEETING_MS;
+}
+const sameDay = (a: string | undefined, b: string | undefined) => !!a && !!b && newYorkWhen(a)?.day === newYorkWhen(b)?.day;
+
+/** The email each step task was made for (task id → Gmail id), as deriveRounds takes it. */
+export const stepTies = (app: Pick<JobApplicationRecord, 'stepTasks' | 'assessmentTask' | 'interviewTask'> | undefined): Record<string, string> =>
+  Object.fromEntries((app ? storedSteps(app) : []).flatMap((step) => (step.gmailMessageId ? [[step.taskId, step.gmailMessageId]] : [])));
 
 /**
  * OA and interview rounds a Jobs process has been through, from its emails and milestones. `ties`: the email each
- * step task was made for (task id → Gmail id), so a step's "scheduled" milestone lands on that email's round.
+ * step task was made for (task id → Gmail id), so a step's "scheduled" milestone lands on that email's round. `stored`:
+ * what the casebook keeps about the rounds, whose times say when one was over as well as an email's or a milestone's.
  */
-export function deriveRounds(updates: JobEmployerUpdate[], milestones: Milestone[], ties: Record<string, string> = {}): DerivedRound[] {
+export function deriveRounds(updates: JobEmployerUpdate[], milestones: Milestone[], ties: Record<string, string> = {}, stored: StoredRound[] = []): DerivedRound[] {
   const sorted = [...updates].sort((a, b) => epoch(a.receivedAt) - epoch(b.receivedAt));
   const rounds: DerivedRound[] = [];
   for (const u of sorted) {
@@ -124,48 +159,81 @@ export function deriveRounds(updates: JobEmployerUpdate[], milestones: Milestone
       note: u.deadline ? `Due ${new Date(u.deadline).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' })}` : undefined,
     });
   }
-  // Interview emails and "scheduled" milestones in time order. Emails before a round's
-  // booked time belong to it; the first one after that time starts the next round, and so
-  // does one that names another round (a technical interview after a pre-screen).
+  // Interview emails and milestones in time order. Emails before a round is over belong to it; the first one after
+  // starts the next round, and so does one that names another round (a technical interview after a pre-screen).
   type Item = { t: number; u?: JobEmployerUpdate; m?: Milestone };
   const interviews = sorted.filter((u) => u.stage === 'interview');
+  const tiedEmail = (m: Milestone) => {
+    const gmailId = m.taskId ? ties[m.taskId] : undefined;
+    return gmailId ? interviews.find((u) => u.gmailMessageId === gmailId || u.emailMessageIds?.includes(gmailId)) : undefined;
+  };
+  /** When a milestone says something: a meeting held, then; a time, when it was recorded, or for a step already over by then, at that time. */
+  const saidAt = (m: Milestone) => {
+    if (m.kind === 'interview-completed') return epoch(m.occurredAt);
+    const email = tiedEmail(m);
+    return email ? Math.min(epoch(m.createdAt), Math.max(epoch(m.occurredAt), epoch(email.receivedAt))) : epoch(m.createdAt);
+  };
   const items: Item[] = [
     ...interviews.map((u) => ({ t: epoch(u.receivedAt), u })),
-    ...milestones.filter((m) => m.kind === 'interview-scheduled').map((m) => ({ t: epoch(m.createdAt), m })),
+    ...milestones.filter((m) => m.kind === 'interview-scheduled' || m.kind === 'interview-completed').map((m) => ({ t: saidAt(m), m })),
   ].sort((a, b) => a.t - b.t);
   const labels = new Map<DerivedRound, string[]>();
-  /** The round a step's milestone belongs to: the one holding the email its step was made for. */
-  const tiedRound = (m: Milestone) => {
-    const gmailId = m.taskId ? ties[m.taskId] : undefined;
-    const email = gmailId && interviews.find((u) => u.gmailMessageId === gmailId || u.emailMessageIds?.includes(gmailId));
-    return email ? rounds.find((r) => r.kind !== 'oa' && r.updateIds?.includes(email.id)) : undefined;
+  /** Rounds whose time a milestone gave: the next one tied to nothing is another round's. */
+  const scheduled = new Set<DerivedRound>();
+  const ends = new Map<DerivedRound, string>();
+  const storedAt = (r: DerivedRound) => stored.find((s) => s.id === r.id)?.at;
+  const startOf = (r: DerivedRound) => storedAt(r) ?? r.at;
+  /** A time given for a round: with the one the casebook keeps, the later of the two says when it is over. */
+  const setTime = (r: DerivedRound, at: string | undefined, endsAt?: string) => {
+    if (at && epoch(at) !== epoch(r.at)) ends.delete(r);
+    if (at) r.at = at;
+    if (endsAt) ends.set(r, endsAt);
+    const known = [overBy(storedAt(r)), overBy(r.at, ends.get(r))].filter(Number.isFinite);
+    if (known.length) r.overAt = Math.max(...known);
+  };
+  const begin = (round: Pick<DerivedRound, 'id' | 'name'> & Partial<DerivedRound>): DerivedRound => {
+    const made: DerivedRound = { kind: 'other', people: [], state: 'unscheduled', noteIds: [], ...round };
+    rounds.push(made);
+    labels.set(made, []);
+    setTime(made, undefined);
+    return made;
   };
   let current: DerivedRound | undefined;
   for (const item of items) {
-    const past = current?.at && item.t > epoch(current.at) + 3600e3;
+    const past = current?.overAt !== undefined && item.t > current.overAt;
     if (item.u) {
       const u = item.u;
-      if (!current || past || namesAnotherRound(labels.get(current) ?? [], u.interviewRound)) {
-        current = { id: `int-${u.id}`, name: u.interviewRound || 'Interview', kind: 'other', people: [], state: 'unscheduled', invitedAt: u.receivedAt, noteIds: [], updateIds: [] };
-        rounds.push(current);
-        labels.set(current, []);
-      } else if (u.interviewRound) current.name = u.interviewRound;
+      // An email that states the time the round already has is about that round, also after it (its recording, a thank-you).
+      const itsTime = !!current && !!u.interviewAt && epoch(u.interviewAt) === epoch(startOf(current));
+      if (!current || (past && !itsTime) || namesAnotherRound(labels.get(current) ?? [], u.interviewRound)) {
+        current = begin({ id: `int-${u.id}`, name: 'Interview', invitedAt: u.receivedAt, updateIds: [] });
+      }
       if (u.interviewRound) labels.get(current)?.push(u.interviewRound);
+      current.name = roundName(labels.get(current) ?? []) ?? current.name;
+      if (u.interviewAt) setTime(current, u.interviewAt, u.interviewEndsAt);
       current.updateIds?.push(u.id);
       const person = senderPerson(u.from);
       if (person && !current.people.includes(person.name)) current.people.push(person.name);
       current.lastEventAt = item.t;
     } else if (item.m) {
-      const tied = tiedRound(item.m);
-      if (tied) {
-        tied.at = item.m.occurredAt;
+      const m = item.m;
+      const email = tiedEmail(m);
+      const tied = email && rounds.find((r) => r.updateIds?.includes(email.id) && r.id.startsWith('int-'));
+      const meetings = rounds.filter((r) => !r.id.startsWith('oa-'));
+      if (m.kind === 'interview-completed') {
+        const round = tied ?? meetings.findLast((r) => sameDay(startOf(r), m.occurredAt)) ?? (current && !startOf(current) ? current : undefined);
+        if (round) round.overAt = Math.min(round.overAt ?? Infinity, item.t + MEETING_MS);
         continue;
       }
-      if (!current || past || current.at) {
-        current = { id: `ms-${item.m.id}`, name: item.m.note || 'Interview', kind: 'other', people: [], state: 'unscheduled', noteIds: [] };
-        rounds.push(current);
-      }
-      current.at = item.m.occurredAt;
+      // The round whose email states this very time, whatever its step is tied to; else the step's; else the one that
+      // day; else the current one, unless it has its time already or was over before this meeting.
+      const round = interviews.filter((u) => epoch(u.interviewAt) === epoch(m.occurredAt)).map((u) => meetings.find((r) => r.updateIds?.includes(u.id))).findLast(Boolean)
+        ?? tied
+        ?? meetings.findLast((r) => !scheduled.has(r) && sameDay(startOf(r), m.occurredAt))
+        ?? (current && !scheduled.has(current) && !(past && epoch(m.occurredAt) > epoch(startOf(current))) ? current : undefined)
+        ?? (current = begin({ id: `ms-${m.id}`, name: m.note || 'Interview' }));
+      setTime(round, m.occurredAt);
+      scheduled.add(round);
     }
   }
   for (const r of rounds) if (r.kind === 'other') r.kind = kindFromName(r.name);
@@ -296,7 +364,6 @@ export function jobsProcess(
     })),
   ].sort((a, b) => epoch(a.at) - epoch(b.at));
   const notes = noteViews(stored);
-  const ties = Object.fromEntries((app ? storedSteps(app) : []).flatMap((step) => (step.gmailMessageId ? [[step.taskId, step.gmailMessageId]] : [])));
   const rejected = updates.findLast((u) => u.stage === 'rejected');
   const stage = app?.employerStage;
   const outcome: ProcessView['outcome'] = stored?.outcome
@@ -311,7 +378,7 @@ export function jobsProcess(
     company: listing.company, listingId: listing.id, processKey: key, application: app,
     from: appliedAt ?? updates[0]?.receivedAt, ...(outcome.kind !== 'open' ? { until: outcome.at } : {}), now, ...tasks,
   });
-  const named = overlay(deriveRounds(updates, milestones, ties), stored?.rounds ?? []);
+  const named = overlay(deriveRounds(updates, milestones, stepTies(app), stored?.rounds), stored?.rounds ?? []);
   const rounds = settleStates(named, notes, now, heldRounds(named, milestones, app, tasks.done, key));
   const senders = updates.map((u) => senderPerson(u.from)).filter((p): p is { name: string; email?: string } => !!p);
   const view: ProcessView = {

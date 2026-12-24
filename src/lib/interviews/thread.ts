@@ -218,21 +218,24 @@ const localDay = (iso: string | undefined): string | undefined => {
   return Number.isFinite(at) ? NEW_YORK_DAY.format(new Date(at)) : undefined;
 };
 
-/** The round a step was made for: the one its invite email was folded into, else the one booked for its due day. */
+/**
+ * The round a step was made for: the one its invite email was folded into, else the one booked for its due day. A booked
+ * meeting whose email's round is at another day is the round of its own day: its booking step was made from an earlier
+ * round's email.
+ */
 function roundOfStep(
-  step: { kind: JobStepTask['kind']; gmailMessageId?: string; dueDate?: string },
+  step: { kind: JobStepTask['kind']; gmailMessageId?: string; dueDate?: string; dueTime?: string },
   application: Pick<JobApplicationRecord, 'employerUpdates'>,
   rounds: ProcessView['rounds'],
 ): string | undefined {
+  const thatDay = step.dueDate ? rounds.find((r) => r.kind !== 'oa' && localDay(r.at) === step.dueDate) : undefined;
   if (step.gmailMessageId) {
     const update = (application.employerUpdates ?? []).find((u) => u.gmailMessageId === step.gmailMessageId || u.emailMessageIds?.includes(step.gmailMessageId!));
     const round = update && rounds.find((r) => r.updateIds?.includes(update.id));
-    if (round) return round.id;
+    const booked = round && step.kind === 'interview' && step.dueTime && round.at && localDay(round.at) !== step.dueDate ? thatDay : undefined;
+    if (round) return (booked ?? round).id;
   }
-  if (step.dueDate) {
-    const round = rounds.find((r) => r.kind !== 'oa' && localDay(r.at) === step.dueDate);
-    if (round) return round.id;
-  }
+  if (thatDay) return thatDay.id;
   if (step.kind === 'assessment') return rounds.findLast((r) => r.kind === 'oa')?.id;
   return undefined;
 }
@@ -254,7 +257,7 @@ export function buildThread(input: {
   const steps: ThreadStep[] = process.tasks.filter((task) => task.via !== 'name').map((task) => {
     const tie = ties.get(task.id);
     const kind: JobStepTask['kind'] = tie?.kind ?? (task.via === 'assessment' || task.via === 'interview' ? task.via : stepKindOf(task.text));
-    const roundId = roundOfStep({ kind, gmailMessageId: tie?.gmailMessageId, dueDate: task.dueDate }, application, process.rounds);
+    const roundId = roundOfStep({ kind, gmailMessageId: tie?.gmailMessageId, dueDate: task.dueDate, dueTime: task.dueTime }, application, process.rounds);
     return {
       taskId: task.id, text: task.text, kind, open: !task.done,
       ...(!task.done && input.listTypes?.[task.id] ? { listType: input.listTypes[task.id] } : {}),

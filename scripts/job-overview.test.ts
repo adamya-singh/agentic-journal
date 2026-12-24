@@ -431,6 +431,15 @@ test('resume match never reaches the AI report: the analysis fingerprint is the 
   assert.equal(fingerprint(withMatch), fingerprint(view()));
   assert.ok(!JSON.stringify(evidenceBundle(withMatch)).includes('Strong Resume Match'));
 });
+test('the AI report gets neither an email’s notes nor a link, an address or a password from its other words', async () => {
+  const { evidenceBundle } = await import('../src/app/api/jobs/overview/analysis/service');
+  const told = application();
+  told.employerUpdates = [{ id: 'e-told', source: 'email', stage: 'interview', receivedAt: '2026-09-04T12:00:00Z', appliedAt: '2026-09-04T12:00:00Z',
+    notes: 'With Edda Marsh, passcode Qx7: https://teams.example/join', supportingParaphrase: 'Edda (edda@lakeview.example) shared https://pad.example/A?key=1. The password is hunter2.', outcomeReason: 'See https://jobs.example/why' }];
+  const [event] = evidenceBundle(view(told)).rows[0].events;
+  assert.deepEqual([event.reason, event.paraphrase], ['See [redacted]', 'Edda [redacted] shared [redacted] The password [redacted].']);
+  assert.ok(!/Marsh|Qx7|https:|hunter2|notes/.test(JSON.stringify(event)));
+});
 test('the overview cron is declared at 9 AM New York time only when OpenClaw has none, and startup skips it when disabled', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'overview-cron-test-'));
   const log = path.join(root, 'calls.log');

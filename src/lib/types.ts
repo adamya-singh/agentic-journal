@@ -308,6 +308,8 @@ export interface JobEmployerUpdate {
   interviewEndsAt?: string;
   outcomeReason?: string;
   supportingParaphrase?: string;
+  /** What he would want at hand from the email (Markdown, links and all), as the agent wrote it for him. */
+  notes?: string;
   automation?: 'explicit' | 'unknown';
   assessmentUrl?: string;
   id: string;
@@ -364,7 +366,7 @@ export interface JobApplicationVerification {
 /** An email OpenClaw could not confidently tie to one posting and stage. */
 export interface JobEmailUpdateCandidate {
   enrichedAt?: string;
-  details?: Partial<Pick<JobEmployerUpdate, 'eventKind' | 'assessmentType' | 'provider' | 'deadline' | 'deadlineWindow' | 'interviewRound' | 'interviewAt' | 'interviewEndsAt' | 'outcomeReason' | 'supportingParaphrase' | 'automation' | 'assessmentUrl'>>;
+  details?: Partial<Pick<JobEmployerUpdate, 'eventKind' | 'assessmentType' | 'provider' | 'deadline' | 'deadlineWindow' | 'interviewRound' | 'interviewAt' | 'interviewEndsAt' | 'outcomeReason' | 'supportingParaphrase' | 'notes' | 'automation' | 'assessmentUrl'>>;
   id: string;
   gmailMessageId: string;
   emailMessageIds?: string[];

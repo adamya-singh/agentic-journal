@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { resolveAssessmentDeadline } from './assessment-deadline';
-/** Words an agent wrote about an email: never a link, a code or a credential. */
+/** What was seen when his email address was verified: never a link, a code or a credential. */
 export const safeText = z
   .string()
   .trim()
@@ -9,10 +9,12 @@ export const safeText = z
     (s) => !/https?:\/\/|password|verification code|magic link/i.test(s),
     'Use a short paraphrase without URLs or credentials',
   );
+/** Words an agent wrote about an employer email. Names, addresses and links are fine: only he and OpenClaw read them. */
+const emailText = z.string().trim().max(500);
 export const EventDetailsSchema = z.object({
   eventKind: z.enum(['stage-change', 'assessment-reminder', 'still-reviewing', 'verification-needed']).optional(),
-  assessmentType: safeText.optional(),
-  provider: safeText.optional(),
+  assessmentType: emailText.optional(),
+  provider: emailText.optional(),
   deadline: z.string().datetime({ offset: true }).optional(),
   deadlineWindow: z.object({
     count: z.number().int().min(1).max(365),
@@ -21,16 +23,18 @@ export const EventDetailsSchema = z.object({
       try { new Intl.DateTimeFormat('en', { timeZone: zone }); return true; } catch { return false; }
     }, 'Invalid deadline timezone').optional(),
   }).optional(),
-  interviewRound: safeText.optional(),
+  interviewRound: emailText.optional(),
   // The booked time of an interview, when the email states it (a confirmation, or an invite with the time already
   // set): the Journal turns the booking step into the meeting itself (app/api/jobs/thread/advance.ts).
   interviewAt: z.string().datetime({ offset: true }).optional(),
   interviewEndsAt: z.string().datetime({ offset: true }).optional(),
-  outcomeReason: safeText.optional(),
-  supportingParaphrase: safeText.optional(),
+  outcomeReason: emailText.optional(),
+  supportingParaphrase: emailText.optional(),
+  // Whatever he would want at hand from the email, as Markdown: people, links, codes for the meeting, what to prepare.
+  notes: z.string().trim().max(4000).optional(),
   automation: z.enum(['explicit', 'unknown']).optional(),
-  // The one link kept from an email: where Adamya starts the assessment. It is
-  // shown on his OA task only, never sent to the AI report or opened by an agent.
+  // Where Adamya starts the assessment. It has its own field because his OA task
+  // opens it and OpenClaw previews it; it is never sent to the AI report.
   assessmentUrl: z
     .string()
     .trim()

@@ -5,6 +5,7 @@ import { learnBrief, learnRef } from '@/lib/learn/brief';
 import * as path from 'path';
 import type { Task } from '@/lib/types';
 import { journalDataDir } from '@/lib/backend-data';
+import { withoutEmailText } from '@/lib/employer-email-notes';
 import { buildTaskBrief, type BriefTaskRef, type JournalTaskEntry, type TaskBrief } from '@/lib/task-brief';
 import { fillFingerprint, layerOrigin, mergeAgentLayer, type AgentRecord } from '@/lib/brief-agent';
 import { readBlocks, type HookWorkRecord } from '@/lib/hook-work';
@@ -132,7 +133,7 @@ export function loadRuleBriefs(taskIds: string[], now = new Date(), tasks = open
     if (!wanted.has(taskId)) continue;
     // Online assessments link their application; the listing is keyed by the same id.
     let job = null;
-    const appId = /\/jobs\?application=([0-9a-f-]{36})/.exec(ref.task.notesMarkdown || '')?.[1];
+    const appId = /\/jobs\?application=([0-9a-f-]{36})/.exec(withoutEmailText(ref.task.notesMarkdown || ''))?.[1];
     if (appId) {
       listings ??= readJobListings().listings;
       applications ??= readJobApplicationsStore().applications;

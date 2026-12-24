@@ -7,7 +7,7 @@ import { toWriteUp } from '@/lib/interviews/round-state';
 import { describeResumeMatch } from '@/lib/job-resume-match';
 import { CASEBOOK_CSS } from './casebook-css';
 import {
-  AUTHOR, DayRuler, DocChip, Icon, KC, Logo, Markdown, NOTE_KIND, Pips, ROUND_TAG, RingLogo, TalkStrip,
+  AUTHOR, DayRuler, DocChip, EmailMarkdown, Icon, KC, Logo, Markdown, NOTE_KIND, Pips, ROUND_TAG, RingLogo, TalkStrip,
   ago, fmt, fmtLong, fmtTime, ini, kb, roundIcon, toDate,
 } from './parts';
 
@@ -667,6 +667,7 @@ function Timeline({ p }: { p: ProcessView }) {
             {e.summary && <div className="s">{e.summary}</div>}
             {e.detail && <div className="s dt">{e.detail}</div>}
             {e.quote && <div className="s qt">“{e.quote}”</div>}
+            {e.notes && <div className="md nt"><EmailMarkdown body={e.notes} /></div>}
             {(e.from || e.mailUrl) && (
               <div className="s fr">
                 {e.from && <span>{e.from}</span>}

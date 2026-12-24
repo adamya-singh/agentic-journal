@@ -4,13 +4,12 @@ import { readJobListings } from '../job-store-utils';
 import { mutateJobApplicationsStore } from '../application-store-utils';
 import {
   emailBookedTime, ensureInterviewTask, heldBefore, interviewRoundOf, meetingText, openInterviewTask,
-  stepRoundEmails, stepRoundOf, type InterviewListing,
+  otherRoundThan, stepRoundEmails, stepRoundOf, upcoming, type InterviewListing,
 } from '../interview-task-utils';
 import { namesAnotherRound } from '@/lib/interviews/view';
 import { openTaskRefs } from '../../tasks/brief/build';
 import { readGeneralTasks } from '../../tasks/today/today-store-utils';
 import { finishStep, madeAs, openStep, type FinishOptions, type FinishResult } from '../../tasks/steps/finish';
-import { newYorkInstant } from '../../tasks/steps/time';
 import { undoMove, undoProblem, type UndoMoveResult } from '../../tasks/steps/undo';
 import { isMeetingStep, withdrawInterviewScheduled } from './happened';
 import { asMove, asStepNext, jobOwner, moveOn, workRecordId, type MoveResult, type StepTime } from './steps';
@@ -145,7 +144,8 @@ export function stepOfPost(asked: string, threadId: string, taskId?: string): { 
 /**
  * An employer's interview email (the email-updates route, inside its write of the applications). A booked time
  * belongs to the open interview step of the same round only (namesAnotherRound: the email's round label against the
- * labels of the emails that step's round has had; no label on either side is the same round, as before).
+ * labels of the emails that step's round has had; no label on either side is the same round, as before), and not when
+ * the round of a booking step is known to have been over before this email came (otherRoundThan).
  * - Its round's open booking step: the booking step is done when the email came, and "Attend …" is made at that time.
  * - Its round's meeting, at another time: the meeting moves.
  * - The open step is another round's booking step that is still open (the Journal never saw that round booked: an
@@ -170,9 +170,11 @@ export function interviewEmailArrived(
     .map((step) => tasks.find((task) => task.id === step.taskId))
     .filter(live);
   const labelsOf = (task: Task) => stepRoundEmails(application, task.id).map((one) => one.interviewRound);
+  // A step with no time of its own (booking one) can be of a round known to be over by now; a booked one says so itself.
+  const ofThisRound = (task: Task) => !(!task.dueTimeStart && otherRoundThan(application, task.id, email)) && !namesAnotherRound(labelsOf(task), email.interviewRound);
   // The pointer's round when it cannot be told is this one (as before); another step's only when its labels say so.
-  const mine = (live(pointer) && !namesAnotherRound(labelsOf(pointer), email.interviewRound) ? pointer : undefined)
-    ?? others.find((task) => labelsOf(task).some(Boolean) && !namesAnotherRound(labelsOf(task), email.interviewRound));
+  const mine = (live(pointer) && ofThisRound(pointer) ? pointer : undefined)
+    ?? others.find((task) => labelsOf(task).some(Boolean) && ofThisRound(task));
   const at = new Date(now);
   const tie = email.gmailMessageId ? { gmailMessageId: email.gmailMessageId } : {};
   if (time && mine) {
@@ -206,10 +208,6 @@ export function interviewEmailArrived(
     if (next) last!.made = madeAs(next.task);
   });
 }
-
-/** The booked time is still to come when the email came. */
-const upcoming = (time: Pick<JobNextStep, 'dueDate' | 'dueTimeStart'>, receivedAt: string) =>
-  newYorkInstant(time.dueDate, time.dueTimeStart ?? '23:59').getTime() > Date.parse(receivedAt);
 
 /**
  * A later round's booked time came while an earlier round's booking step is still open: the Journal never saw that

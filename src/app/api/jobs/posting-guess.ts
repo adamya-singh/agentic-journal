@@ -11,7 +11,7 @@ import { withdrawAssessmentCompletion } from './assessment-completion-utils';
 import { ASSESSMENT_NOTES_MARKER, currentAssessment, ensureAssessmentTask, mergeNotes, syncAssessmentTask } from './assessment-task-utils';
 import { emailMessageIds, foldEmployerEmail, sameEmployerEmail } from './email-duplicate-utils';
 import { restage } from './email-update-utils';
-import { bookedOf, buildInterviewNotes, joinThread, openInterviewTask } from './interview-task-utils';
+import { bookedOf, buildInterviewNotes, joinThread, openInterviewTask, refreshInterviewNotes, roundOf } from './interview-task-utils';
 import { readJobListings } from './job-store-utils';
 import { guessedOthers, guessKindOf, openGuesses, postingName, type GuessKind } from './posting-guess-notes';
 import { interviewEmailArrived } from './thread/advance';
@@ -117,14 +117,7 @@ export function confirmPosting(store: Store, listings: JobListing[], input: { li
 
 function refreshNotes(application: JobApplicationRecord, listing: JobListing): void {
   syncAssessmentTask(application, listing);
-  const general = readGeneralTasks(LIST);
-  const task = openInterviewTask(application, general.tasks);
-  if (!task) return;
-  const notes = mergeNotes(buildInterviewNotes(listing, application, bookedOf(application, task)), task.notesMarkdown);
-  if (notes === task.notesMarkdown) return;
-  task.notesMarkdown = notes;
-  writeGeneralTasks(general, LIST);
-  refreshActiveDailySnapshots();
+  refreshInterviewNotes(application, listing);
 }
 
 export interface MovedPosting {
@@ -279,7 +272,7 @@ function moveInterview(
     if (done && withdrawAssessmentCompletion(step.taskId) > 0) recordInterviewCompleted(to.listingId, step.taskId, done.completedAt);
     const task = tasks.find((one) => one.id === step.taskId) ?? done;
     if (step.meeting && task?.dueDate && task.dueTimeStart) {
-      recordInterviewScheduled(to.listingId, step.taskId, newYorkInstant(task.dueDate, task.dueTimeStart), new Date(now), moved.findLast((one) => one.interviewRound)?.interviewRound ?? '');
+      recordInterviewScheduled(to.listingId, step.taskId, newYorkInstant(task.dueDate, task.dueTimeStart), new Date(now), roundOf(moved) ?? '');
     }
     editTask(step.taskId, (one) => {
       one.text = retitled(one, listingFrom, listingTo);
